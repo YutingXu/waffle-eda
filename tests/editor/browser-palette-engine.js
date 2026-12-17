@@ -46,7 +46,7 @@ module.exports = async function paletteEngine(browser) {
     await canvas.focus();
     await page.keyboard.press("/");
     assert.equal(await box.evaluate(n => n === document.activeElement),true);
-    assert.equal(await dialog.getAttribute("data-mode"),"search","/ opens the one palette unfiltered (insert stays on Place › Insert or Search…)");
+    assert.equal(await dialog.getAttribute("data-mode"),"search","/ opens the one palette unfiltered (insert stays on Place › Insert or search…)");
     assert.equal(await page.evaluate(() => typeof globalThis.WafflePalette),"undefined");
     await page.keyboard.type(">teardorps");
     paletteModule.resolve();
@@ -79,7 +79,7 @@ module.exports = async function paletteEngine(browser) {
     assert.ok(rawSections.indexOf("File") < viewRank && rawSections.lastIndexOf("File") > viewRank,
       "the underlying rank has a File/View/File interleave");
     const fileGroup=dialog.getByRole("group",{name:"File",exact:true});
-    await fileGroup.getByRole("option",{name:/^Save Project/}).waitFor();
+    await fileGroup.getByRole("option",{name:/^Save project/}).waitFor();
     assert.equal(await fileGroup.count(),1);
     assert.deepEqual(await dialog.locator(".nav-palette-group > span:first-child").allTextContents().then(headings=>headings.slice(0,2)),["File","View"]);
     await dialog.locator('.nav-palette-scopes [data-palette-filter=""]').click();
@@ -88,7 +88,7 @@ module.exports = async function paletteEngine(browser) {
     await box.fill("@U1");
     await labels.filter({hasText:/^U1$/}).first().waitFor();
     await box.press("Escape");
-    // View › Quick Search… (the app bar has no Search field since 2026-11-23).
+    // View › Quick search… (the app bar has no Search field since 2026-11-23).
     await page.locator('.work-menu[data-menu="view"] > summary').click(); await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
     assert.equal(await dialog.getAttribute("data-mode"),"search");
     await box.fill("resistor");
@@ -163,7 +163,7 @@ module.exports = async function paletteEngine(browser) {
       }
       await box.press("Control+k");
       const menu = dialog.getByRole("menu",{name:"Actions",exact:true});
-      for (const name of ["Copy Result","Insert Calculation","Set Selected Part Value…"]) {
+      for (const name of ["Copy result","Insert calculation","Set selected part value…"]) {
         await menu.getByRole("menuitem",{name,exact:true}).waitFor();
       }
       await page.keyboard.press("Escape");

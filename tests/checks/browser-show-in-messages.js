@@ -113,7 +113,7 @@ module.exports = async function showInMessages(browser) {
     if (await props.count()) await props.first().click();
     m = await marker(page);
     await page.mouse.click(m.x, m.y, {button: "right"});
-    await page.getByRole("menuitem", {name: "Show in Messages"}).click();
+    await page.getByRole("menuitem", {name: "Show in messages"}).click();
     await page.waitForFunction(() => document.activeElement?.matches?.(".msg-panel tr[aria-selected=true]"));
     await page.waitForFunction(() => !globalThis.WaffleMotion?.active());
     s = await shown(page);

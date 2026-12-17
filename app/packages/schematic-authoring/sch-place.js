@@ -495,7 +495,7 @@ globalThis.WaffleSchPlace = (() => {
     doc.items.push(...items);
     return items;
   }
-  // Place › Directives › No ERC on Unused Pins: the selected parts, or the whole sheet.
+  // Place › Directives › No ERC on unused pins: the selected parts, or the whole sheet.
   function noErcCommand(h) {
     const doc = h.doc();
     if (doc?.kind !== "schematic") {h.info("Open a schematic sheet first."); return 0;}

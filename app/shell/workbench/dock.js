@@ -9,11 +9,11 @@
 //   - Panels in one group are tabs: every group has its tab strip, one tab or many, so each panel has its tab,
 //     its × and the ⋯ menu, and is dragged by its tab. A floating window's tab strip is its title bar. Sashes resize the
 //     side bars, the bottom area and the groups; a double click (or Enter) restores the default.
-//   - Window › Move Panel… does every docking move from the keyboard; F6 / Shift+F6 move focus
+//   - Window › Move panel… does every docking move from the keyboard; F6 / Shift+F6 move focus
 //     through the parts (side-bar groups, editor panes, bottom groups, floating windows).
-//   - Window › Layouts: Save Current…, Manage…, Default, Schematic Capture, PCB Routing, Review
-//     and saved layouts; Switch by Document Kind (off by default) applies Schematic Capture to
-//     sheets and PCB Routing to boards, remembering changes per kind. Ctrl/⌘+K Z is Zen mode.
+//   - Window › Layouts: Save current…, Manage…, Default, Schematic capture, PCB routing, Review
+//     and saved layouts; Switch by document kind (off by default) applies Schematic capture to
+//     sheets and PCB routing to boards, remembering changes per kind. Ctrl/⌘+K Z is Zen mode.
 //
 // Layouts live in the user's preferences (WafflePref / WafflePrefs), never in the project, so
 // Export / Import Settings carry them:
@@ -28,7 +28,7 @@
 //   WaffleDock.register({id, title, element | match, area: "left"|"right"|"bottom", action, scope})
 // Any <section class="panel panel-x"> a module appends to a side bar is adopted as "x".
 //
-// Pure model (headless, tests/dock.cjs): BUILTINS, builtin(key), normalize(layout), locate(layout, id),
+// Pure model (headless, tests/dock.cjs): BUILTINS, builtin(key), builtinName(name), normalize(layout), locate(layout, id),
 // remove(layout, id), move(layout, id, target), place(layout, id, area), activate(layout, id), isCustom(layout).
 globalThis.WaffleDock = (() => {
   const PREF = "workbench.layout", NAMED = "workbench.layouts", SLOTS = "workbench.kindLayouts", AUTO = "general.layoutByKind", TOOL_SLOTS = "workbench.toolSlots";
@@ -65,9 +65,9 @@ globalThis.WaffleDock = (() => {
     default: {name: "Default", areas: {left: [G(["projects"], {auto: true})], right: [G(["properties", "components", "library", "nets", "messages", "pcb-list", "scripting"])], bottom: []}, floats: [], sizes: {}, hide: {}, open: []},
     // One convention in every layout, as in Altium: the project tree and Navigator on the left; Properties,
     // Components, Library, Nets and the other browse panels on the right.
-    schematic: {name: "Schematic Capture", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
+    schematic: {name: "Schematic capture", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
       right: [G(["properties", "components", "library", "comments", "messages", "scripting"])], bottom: []}, floats: [], sizes: {}, hide: {}, open: ["library"]},
-    pcb: {name: "PCB Routing", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
+    pcb: {name: "PCB routing", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
       right: [G(["properties", "components"]), G(["nets", "filter", "messages", "pcb-list", "scripting"])], bottom: []},
       floats: [], sizes: {right: 344}, hide: {left: true}, open: ["nets"]},
     review: {name: "Review", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
@@ -151,8 +151,11 @@ globalThis.WaffleDock = (() => {
     return normalize(o);
   }
   function activate(L, id) {const o = clone(L), at = locate(o, id); if (at) at.group.active = id; return normalize(o);}
+  // A built-in's name as saved by an older version ("Schematic Capture") is that built-in's name today.
+  function builtinName(name) {return Object.values(BUILTINS).find(b => b.name.toLowerCase() === String(name).toLowerCase())?.name ?? name;}
   function restoreLayout(saved) {
     const layout = saved ? normalize(saved) : builtin("default");
+    if (layout.name) layout.name = builtinName(layout.name);
     // Only a stock layout bears the Default name: a move, a sash or a float renames it. Migrate an older
     // version's Default (its tools elsewhere, Components in a group of its own under Properties) to today's,
     // and leave every layout the user arranged as it is.
@@ -187,7 +190,7 @@ globalThis.WaffleDock = (() => {
   // ------------------------------------------------------------------ DOM
   const D = globalThis.document;
   const live = !!(D && D.getElementById && D.getElementById("workbench"));
-  if (!live) return {BUILTINS, KNOWN, MIN, builtin, normalize, locate, remove, move, place, activate, isCustom, stripTransient, restoreLayout, register() {}, registerTool() {}, unregisterTool() {}, current: () => null};
+  if (!live) return {BUILTINS, KNOWN, MIN, builtin, builtinName, normalize, locate, remove, move, place, activate, isCustom, stripTransient, restoreLayout, register() {}, registerTool() {}, unregisterTool() {}, current: () => null};
 
   const reg = new Map(); // id -> {id, title, el, action, startup, area, scope, transient, ...}
   let L = null, host = null, queued = false, saveTimer = 0, drag = null, lastFocused = null, kindSeen = D.body.dataset.kind || "", applying = false, pendingInto = null, floatZ = 1, floatsRoot = null;
@@ -1078,7 +1081,7 @@ globalThis.WaffleDock = (() => {
     const draw = () => {
       list.replaceChildren();
       const n = named(), names = Object.keys(n).sort((a, b) => a.localeCompare(b));
-      if (!names.length) list.append(el("p", "empty-state", "No saved layouts yet. Window › Layouts › Save Current… adds one."));
+      if (!names.length) list.append(el("p", "empty-state", "No saved layouts yet. Window › Layouts › Save current… adds one."));
       for (const name of names) {
         const row = el("div", "dock-manage-row"); row.setAttribute("role", "listitem");
         const use = el("button", "ui-button", "Apply"), del = el("button", "ui-button", "Delete"); use.type = del.type = "button";
@@ -1091,7 +1094,7 @@ globalThis.WaffleDock = (() => {
     draw();
     const auto = el("input", "ui-checkbox"); auto.type = "checkbox"; auto.checked = !!pref(AUTO, false);
     auto.onchange = () => setAuto(auto.checked);
-    const autoRow = el("label", "dock-auto-row"); autoRow.append(auto, el("span", null, " Switch layout by document kind (Schematic Capture for sheets, PCB Routing for boards)"));
+    const autoRow = el("label", "dock-auto-row"); autoRow.append(auto, el("span", null, " Switch layout by document kind (Schematic capture for sheets, PCB routing for boards)"));
     return dialog({title: "Workspace layouts", className: "dock-dialog", body: [list, autoRow], actions: [{label: "Close", variant: "primary"}]});
   }
   function panelAt(node) {const n = node?.closest?.("[data-dock-panel]"); return n ? reg.get(n.dataset.dockPanel) : null;}
@@ -1213,7 +1216,7 @@ globalThis.WaffleDock = (() => {
     syncMenus();
     try {globalThis.dispatchEvent(new Event("resize"));} catch {}
     const KM = globalThis.WaffleKeymap, key = KM?.bindingsFor?.("zen-mode")?.[0]?.key;
-    info(now ? "Zen mode: " + (key ? KM.display(key) : "Window › Zen Mode") + " again restores the panels." : "Zen mode off.");
+    info(now ? "Zen mode: " + (key ? KM.display(key) : "Window › Zen mode") + " again restores the panels." : "Zen mode off.");
     if (now) (host?.canvas?.() || D.getElementById("canvas"))?.focus();
   }
 
@@ -1594,7 +1597,7 @@ globalThis.WaffleDock = (() => {
     kindSeen = k;
     if (pref(AUTO, false) && k && was) {
       const slot = (pref(SLOTS, {}) || {})[k];
-      if (slot) apply(slot, {quiet: true, name: slot.name}); else applyBuiltin(k === "pcb" ? "pcb" : "schematic");
+      if (slot) apply(slot, {quiet: true, name: slot.name && builtinName(slot.name)}); else applyBuiltin(k === "pcb" ? "pcb" : "schematic");
       info("Layout for " + (k === "pcb" ? "boards" : "schematics") + ": " + (L.name || "custom") + " (Window › Layouts)");
     } else if ([...reg.values()].some(p => p.transient && p.scope && p.scope !== "any")) {
       render();
@@ -1647,7 +1650,6 @@ globalThis.WaffleDock = (() => {
     wrapProperties();
     const stored = pref(PREF, null);
     L = restoreLayout(stored);
-    if (stored?.name) L.name = stored.name; else if (!stored) L.name = "Default";
     lastSaved = stored ? JSON.stringify(stored) : "";
     for (const q of globalThis.WaffleDockPending || []) register(q);
     globalThis.WaffleDockPending = {push: s => register(s)};
@@ -1691,7 +1693,7 @@ globalThis.WaffleDock = (() => {
   }
   init();
 
-  return {BUILTINS, KNOWN, MIN, builtin, normalize, locate, remove, move, place, activate, isCustom, stripTransient,
+  return {BUILTINS, KNOWN, MIN, builtin, builtinName, normalize, locate, remove, move, place, activate, isCustom, stripTransient,
     register, registerTool, unregisterTool, setToolTitle, setHostState, dockTool, floatTool, focusTool, toolSlot, saveToolSlot, saveWindowSlot,
     adopt, apply, applyBuiltin, applyNamed, moveTo, focusPart, toggle, reveal, zen, render, syncMenus,
     previewExternalDrop, clearExternalDrop,

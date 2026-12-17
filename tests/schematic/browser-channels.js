@@ -1,6 +1,6 @@
 "use strict";
 // End-to-end Chromium browser test for Channeled Schematics (app/packages/schematic-authoring/channels.js):
-// 1. Triggering Repeat as Channels with no selection enters Region Picker mode; dragging
+// 1. Triggering Repeat as channels with no selection enters Region Picker mode; dragging
 //    over the circuit selects it and opens the floating .ui-popover card.
 // 2. Controls (Count stepper, Layout segmented Row/Col/Grid, net chips, option lists) update the live
 //    preview; property rows do not overlap; an option chosen with the mouse keeps the card open.
@@ -395,14 +395,14 @@ async function browserChannels(browser) {
         await spage.evaluate(() => WaffleNavCommon.openPalette("search"));
         const palette = spage.locator("dialog#palette");
         await palette.getByRole("combobox").fill(">channel");
-        const hit = palette.getByRole("listbox").getByText(/^(Manage Channel Group|Repeat as Channels)…$/).first();
+        const hit = palette.getByRole("listbox").getByText(/^(Manage channel group|Repeat as channels)…$/).first();
         const label = await hit.textContent();
         await spage.keyboard.press("Escape");
         await palette.waitFor({state: "hidden"});
         return label;
       };
-      assert.equal(await editLabel(), "Manage Channel Group…", "the Edit menu manages the selection's group");
-      assert.equal(await searchLabel(), "Manage Channel Group…", "Quick Search manages the selection's group");
+      assert.equal(await editLabel(), "Manage channel group…", "the Edit menu manages the selection's group");
+      assert.equal(await searchLabel(), "Manage channel group…", "Quick Search manages the selection's group");
       // A channel's frame shows Manage channel group… once, in its Channel section.
       await spage.evaluate(() => { const id = WaffleNavHost.doc().channelGroups[0].channels[1].frameId; WaffleNavHost.select([id], id); });
       await spage.locator("#inspector button", {hasText: "Unlink "}).waitFor();
@@ -412,7 +412,7 @@ async function browserChannels(browser) {
       await spage.evaluate(() => WaffleNavHost.canvas().focus());
       await spage.keyboard.press("Shift+F10");
       const frameMenu = spage.getByRole("menu").first();
-      await frameMenu.getByRole("menuitem", {name: "Manage Channel Group…"}).waitFor({timeout: 5000});
+      await frameMenu.getByRole("menuitem", {name: "Manage channel group…"}).waitFor({timeout: 5000});
       assert.equal(await frameMenu.getByRole("menuitem", {name: /Repeat .*as Channels/}).count(), 0, "the frame's canvas menu manages its group");
       await spage.keyboard.press("Escape");
       await spage.evaluate(() => {
@@ -420,8 +420,8 @@ async function browserChannels(browser) {
         const free = d.items.find(i => i.kind === "part" && !owned.has(i.id));
         WaffleNavHost.select([free.id], free.id);
       });
-      assert.equal(await editLabel(), "Repeat as Channels…", "the Edit menu repeats objects of no group");
-      assert.equal(await searchLabel(), "Repeat as Channels…", "Quick Search repeats objects of no group");
+      assert.equal(await editLabel(), "Repeat as channels…", "the Edit menu repeats objects of no group");
+      assert.equal(await searchLabel(), "Repeat as channels…", "Quick Search repeats objects of no group");
       // Members of two groups: Repeat opens no card (it says the selection overlaps a group), so no entry offers to manage one.
       const two = await spage.evaluate(() => {
         const H = WaffleNavHost, C = WaffleSchChannels, p = H.project(), d = H.doc(), defs = H.defs();
@@ -433,7 +433,7 @@ async function browserChannels(browser) {
         return d.channelGroups.length;
       });
       assert.equal(two, 2);
-      assert.equal(await editLabel(), "Repeat as Channels…", "members of two groups: the Edit menu does not offer to manage one");
+      assert.equal(await editLabel(), "Repeat as channels…", "members of two groups: the Edit menu does not offer to manage one");
       await spage.locator("#inspector button", {hasText: "Repeat as channels…"}).waitFor();
       assert.equal(await spage.locator("#inspector button", {hasText: "Manage channel group…"}).count(), 0, "nor does Properties");
       assert.deepEqual(serrors, [], "no page errors: " + serrors.join("; "));

@@ -392,7 +392,7 @@ globalThis.WaffleDFA = (() => {
     H = host;
     host.addRenderer(render);
     host.registerAction?.("dfa-live", () => { live = !live; globalThis.WaffleNavCommon?.setChecked?.("dfa-live", live); host.info?.(live ? "Live DFA spacing check on." : "Live DFA spacing check off."); host.redraw?.(); });
-    globalThis.WaffleNavCommon?.menuItem?.("tools", "dfa-live", "Live DFA Spacing Check", {after: "drc", scope: "pcb", checkable: true});
+    globalThis.WaffleNavCommon?.menuItem?.("tools", "dfa-live", "Live DFA spacing check", {after: "drc", scope: "pcb", checkable: true});
     globalThis.WaffleNavCommon?.setChecked?.("dfa-live", live);
   }
   if (globalThis.WaffleNavCommon?.ready && typeof document !== "undefined") WaffleNavCommon.ready(install);

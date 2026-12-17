@@ -514,7 +514,7 @@ async function shortcuts(page, session, profile, report) {
   await page.locator('.work-menu[data-menu="view"] > summary').click(); await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
   const palette = page.locator("#palette[open]");
   await palette.getByRole("combobox").fill(">save");
-  const result = palette.locator('[role=option]').filter({has:page.locator(".nav-palette-label", {hasText:/^Save Project$/})}).first();
+  const result = palette.locator('[role=option]').filter({has:page.locator(".nav-palette-label", {hasText:/^Save project$/})}).first();
   samples.push(await renderedShortcut(result.locator(shortcut), "Command palette"));
   await auditDialogs(page, session, report, "Command palette", "shortcuts", new Set());
   await page.keyboard.press("Escape");

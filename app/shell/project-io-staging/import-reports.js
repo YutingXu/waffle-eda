@@ -389,7 +389,7 @@ globalThis.WaffleImportReports = (() => {
     }, "Link Altium source", NOTHING);
     host.fileSession().folder?.markSidecarsDirty?.();
   }
-  // Reports › Import Report, the project's ⋯ menu and the import notice: the document's report, with
+  // Reports › Import report, the project's ⋯ menu and the import notice: the document's report, with
   // its boards' source rules and Restore source appearance…, never Properties. A design without a retained
   // report (an older import) gets its translator notes and rules in an Import details sheet.
   async function openDocument(id = host.currentId()) {

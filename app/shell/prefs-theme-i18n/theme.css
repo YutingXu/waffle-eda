@@ -19,7 +19,7 @@
   --shadow-drawer:#00000030;--swatch-edge:#00000059;--preview-edge:#00000033;--shadow-side:#00000022;--shadow-vc:#0000002e;--swatch-line:#0000004d;--danger:#b42318;
   --warning:#7f5200;--info:#0b62b0;--danger-fill:#c4281c;--on-danger:#ffffff;--insight:#6a4fd8;--insight-ink:#5a3fc4;}
 :root[data-theme=light] :is(.msg-panel,.erc-options) {--msg-fatal:#b3261e;--msg-error:#c4281c;--erc-none:#d3ead3;--erc-warning:#f6e2b3;--erc-error:#f6d0ba;--erc-fatal:#f4c4c4}
-/* High Contrast Dark */
+/* High contrast dark */
 :root[data-theme=hc] {color-scheme:dark;
   --app:#000000;--chrome:#000000;--panel:#000000;--panel-head:#121212;--raised:#2a2a2a;--hover:#1e1e1e;--field:#000000;
   --ink:#ffffff;--muted:#dedede;--faint:#bcbcbc;--line:#8a8a8a;--line-strong:#6fc3df;--soft:#161616;--accent:#85bfff;
@@ -36,7 +36,7 @@
   --shadow-drawer:#000000cc;--swatch-edge:#ffffff80;--preview-edge:#ffffff80;--shadow-side:#000000cc;--shadow-vc:#000000cc;--swatch-line:#ffffff99;--danger:#ff6b5e;
   --warning:#ffb340;--info:#75beff;--danger-fill:#b3261e;--on-danger:#ffffff;--insight:#c8b6ff;--insight-ink:#d9ccff;}
 :root[data-theme=hc] :is(.msg-panel,.erc-options) {--msg-fatal:#ff6b5e;--msg-error:#ff8a80;--erc-none:#1f4d1f;--erc-warning:#6b5210;--erc-error:#7a3a12;--erc-fatal:#7a1f1f}
-/* Classic Grey */
+/* Classic grey */
 :root[data-theme=classic] {color-scheme:light;
   --app:#c8c8c8;--chrome:#dadada;--panel:#e9e9e9;--panel-head:#c5cbd3;--raised:#c3c9d1;--hover:#d8dee6;--field:#ffffff;
   --ink:#000000;--muted:#363636;--faint:#4f4f4f;--line:#b2b2b2;--line-strong:#8c8c8c;--soft:#dddddd;--accent:#0f4a8c;

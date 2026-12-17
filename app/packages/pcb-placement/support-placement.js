@@ -1,5 +1,5 @@
 "use strict";
-// Smart placement of support components (Tools › Component Placement › Place Decoupling,
+// Smart placement of support components (Tools › Component placement › Place decoupling,
 // Place Terminations, Place Support Components; MCP place_support_components).
 //
 // Associations are inferred from the netlist on the board (pad nets) and the schematic

@@ -3,7 +3,7 @@
 // project, a foreign import over the Starter and a .waffle folder open with no unsaved marker, no autosave
 // asked by derived data and nothing to undo but the Open itself. A derived change still reaches a folder's
 // Save (a generic part's definition, a numeric field, a refill's marker) while live pour copper does not,
-// a clean copy is written to its new autosave slot so Reopen last project finds it, and Close Project of
+// a clean copy is written to its new autosave slot so Reopen last project finds it, and Close project of
 // a clean project asks nothing.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), {pathToFileURL} = require("node:url");
 const url = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
@@ -63,7 +63,7 @@ async function demo(browser) {
     assert.deepEqual(await state(page), {...opened, autosave: opened.autosave + 1}, "a kept derived change is autosaved and leaves the project saved");
     await page.evaluate(() => WaffleNavHost.act("close-project"));
     await page.waitForFunction(() => WaffleNavHost.isStarter(), null, {timeout: 5000})
-      .catch(() => assert.fail("Close Project of a clean project asks nothing: " + document.querySelector("dialog[open]")?.textContent));
+      .catch(() => assert.fail("Close project of a clean project asks nothing: " + document.querySelector("dialog[open]")?.textContent));
     assert.equal(await page.evaluate(() => WaffleNavHost.undoSteps().history.length), 0, "a closed project leaves nothing to undo");
     const recent = await page.evaluate(async () => { await WaffleAutosave.refreshRecent();
       return (await (await WaffleLazy.need("WaffleStartPage")).recent()).map(r => r.name); });
@@ -193,7 +193,7 @@ module.exports = async function cleanOpen(browser) {
   await released(browser);
   await starterImport(browser);
   await folder(browser);
-  console.log("PASS clean open: demo, clean copy over a released project, import over the Starter and a folder stay saved; derived folder changes are saved; Reopen last project and Close Project");
+  console.log("PASS clean open: demo, clean copy over a released project, import over the Starter and a folder stay saved; derived folder changes are saved; Reopen last project and Close project");
 };
 
 if (require.main === module) (async () => {

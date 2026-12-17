@@ -343,7 +343,7 @@ module.exports = async function accessibility(browser, {screenshotDir} = {}) {
   const errors = [], violations = [], inventory = {};
   page.on("pageerror", error => errors.push(error.message));
   const cdp = await page.context().newCDPSession(page);
-  let context = "Start Page", audits = 0;
+  let context = "Start page", audits = 0;
   async function audit(state) {
     violations.push(...await axeFindings(page, context + " / " + state));
     audits++;
@@ -380,12 +380,12 @@ module.exports = async function accessibility(browser, {screenshotDir} = {}) {
         const trigger = menuOf(page, "file").locator(":scope > summary");
         await trigger.focus();
         await page.keyboard.press("Enter");
-        await focusRing(menuOf(page, "file").getByRole("menuitem", {name:"New Project…", exact:true}), "Enter places focus inside File");
+        await focusRing(menuOf(page, "file").getByRole("menuitem", {name:"New project…", exact:true}), "Enter places focus inside File");
         await audit("File menu");
         await page.keyboard.press("Tab");
         assert.ok(await focused(menuOf(page, "edit").locator(":scope > summary")), "Tab leaves File from its trigger");
         assert.equal(await trigger.getAttribute("aria-expanded"), "false");
-        const toolbar = page.getByRole("toolbar", {name:"Active Bar", exact:true});
+        const toolbar = page.getByRole("toolbar", {name:"Active bar", exact:true});
         const select = toolbar.getByRole("button", {name:"Select", exact:true});
         await select.focus();
         await page.keyboard.press("ArrowDown");
@@ -462,7 +462,7 @@ module.exports = async function accessibility(browser, {screenshotDir} = {}) {
       await editorPanels(page, audit, kind);
       await editorViews(page, audit, kind, theme, screenshotDir);
       if (kind === "pcb") {
-        await page.getByRole("button", {name:"Split with Schematic", exact:true}).press("Enter");
+        await page.getByRole("button", {name:"Split with schematic", exact:true}).press("Enter");
         const pane = page.getByRole("tablist", {name:"Pane 2 documents"});
         await pane.waitFor();
         await inspectAX(cdp, "tablist", /^Pane 2 documents$/);

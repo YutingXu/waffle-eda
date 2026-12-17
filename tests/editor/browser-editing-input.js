@@ -552,7 +552,7 @@ async function propertiesChrome(page) {
   }
   await toKind(page,"pcb");
   const inspector = page.locator("#inspector");
-  assert.equal(await inspector.getByRole("button", {name:"Board Shape…",exact:true}).count(),0);
+  assert.equal(await inspector.getByRole("button", {name:"Board shape…",exact:true}).count(),0);
   const shape = inspector.locator('summary[data-t="Board Shape"]');
   assert.equal(await shape.count(),1,"Board Shape occurs once in Properties");
   await shape.focus();
@@ -560,8 +560,8 @@ async function propertiesChrome(page) {
   await inspector.getByRole("textbox", {name:/^Width \(/}).waitFor();
   const design = page.locator('.work-menu[data-menu="design"]');
   await design.locator("summary").click();
-  await design.getByRole("menuitem", {name:"Board Shape",exact:true}).hover();
-  await design.getByRole("menuitem", {name:"Edit Dimensions…",exact:true}).click();
+  await design.getByRole("menuitem", {name:"Board shape",exact:true}).hover();
+  await design.getByRole("menuitem", {name:"Edit dimensions…",exact:true}).click();
   const dialog = page.locator('[data-tool-surface="board-shape"]');
   await dialog.waitFor();
   await page.keyboard.press("Escape");
@@ -755,7 +755,7 @@ async function fitDocument(page) {
   await reset();
   const menu = page.locator('[data-menu="view"]');
   await menu.locator(":scope > summary").click();
-  await menu.getByRole("menuitem", {name: "Fit Document", exact: true}).click();
+  await menu.getByRole("menuitem", {name: "Fit document", exact: true}).click();
   assert.deepEqual(await read(), expected);
   await reset();
   const canvas = await page.evaluate(() => {
@@ -769,13 +769,13 @@ async function fitDocument(page) {
   await reset();
   await page.evaluate(() => WaffleNavHost.act("command-palette"));
   const palette = page.getByRole("dialog", {name: "Quick Search"});
-  await palette.getByRole("combobox").fill("Fit Document");
-  await palette.getByRole("option").filter({hasText: "Fit Document"}).click();
+  await palette.getByRole("combobox").fill("Fit document");
+  await palette.getByRole("option").filter({hasText: "Fit document"}).click();
   await palette.waitFor({state: "hidden"});
   assert.deepEqual(await read(), expected);
 
   const registration = await page.evaluate(() => WaffleKeymap.documentFitRegistration());
-  assert.deepEqual(registration, {title: "Fit Document", key: "0", action: "fit-document"});
+  assert.deepEqual(registration, {title: "Fit document", key: "0", action: "fit-document"});
   assert.deepEqual(await call(registration.action), expected, "the native bridge action reaches the document camera");
 
   await page.evaluate(() => WaffleLazy.need("WaffleKeymapPresets"));

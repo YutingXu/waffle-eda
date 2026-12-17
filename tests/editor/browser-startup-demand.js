@@ -357,7 +357,7 @@ module.exports = async browser => {
   await fresh(browser, async page => {
     await demo(page);
     const position = await page.evaluate(() => {
-      if (globalThis.WaffleCrossProbe) throw Error("Cross Probe is already loaded");
+      if (globalThis.WaffleCrossProbe) throw Error("Cross probe is already loaded");
       const h = WaffleNavHost;
       const board = h.doc(), sheet = h.project().documents.find(d => d.kind === "schematic");
       const rect = h.canvas().getBoundingClientRect();
@@ -463,7 +463,7 @@ module.exports = async browser => {
   }
   console.log("PASS cold Welcome in both power modes, Escape to editor, F5 net colours, and Nets through Window");
   console.log("PASS default Preferences caret and opted-in numeric entry on the first click");
-  console.log("PASS cold Cross Probe gesture, Cross Select menu, Nets table, and Altium file open");
+  console.log("PASS cold Cross probe gesture, Cross Select menu, Nets table, and Altium file open");
 };
 
 module.exports.historyDemand = historyDemand;

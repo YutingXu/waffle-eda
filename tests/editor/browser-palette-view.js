@@ -190,19 +190,19 @@ async function testDesktop(browser, theme, capture) {
     const close = dialog.getByRole("button", {name:"Close", exact:true});
     await page.keyboard.press("Tab");
     assert.ok(await focused(close), "Tab from an empty result set reaches Close");
-    await input.fill(">Fit Document");
-    const fit = dialog.getByRole("option", {name:/^Fit Document/}).first();
+    await input.fill(">Fit document");
+    const fit = dialog.getByRole("option", {name:/^Fit document/}).first();
     await fit.waitFor();
     assert.equal(await fit.locator("svg use").getAttribute("href"), "#i-fit");
-    assert.ok(await dialog.getByRole("group", {name:"View",exact:true}).first().getByRole("option", {name:/^Fit Document/}).count());
-    assert.doesNotMatch(await fit.textContent(), /Fit Document.*Fit Document/i);
-    await input.fill(">Reset View Rotation");
-    const rotation = dialog.getByRole("option", {name:/^Reset View Rotation/}).first();
+    assert.ok(await dialog.getByRole("group", {name:"View",exact:true}).first().getByRole("option", {name:/^Fit document/}).count());
+    assert.doesNotMatch(await fit.textContent(), /Fit document.*Fit document/i);
+    await input.fill(">Reset view rotation");
+    const rotation = dialog.getByRole("option", {name:/^Reset view rotation/}).first();
     await rotation.waitFor();
-    assert.doesNotMatch(await rotation.textContent(), /Reset View Rotation.*View/i);
+    assert.doesNotMatch(await rotation.textContent(), /Reset view rotation.*View/i);
     assert.equal(await dialog.locator(".nav-palette-preview").isVisible(), false);
     await page.keyboard.press(actionsKey);
-    await menu.getByRole("menuitem", {name:"Run Reset View Rotation", exact:true}).waitFor();
+    await menu.getByRole("menuitem", {name:"Run Reset view rotation", exact:true}).waitFor();
     await page.keyboard.press("Escape");
     await input.fill(":10,20");
     await dialog.getByRole("option", {name:/10.*20/, selected:true}).waitFor();
@@ -337,7 +337,7 @@ async function testTouch(browser, capture) {
     await ready(page);
     assert.equal(await focused(input), true);
     await input.fill("port");
-    const option = dialog.getByRole("option", {name:/^Power Port\b/}).first();
+    const option = dialog.getByRole("option", {name:/^Power port\b/}).first();
     await option.tap();
     assert.equal(await option.getAttribute("aria-selected"), "true");
     assert.equal(await dialog.evaluate(node => node.open), true, "touch selection offers a preview and action");
@@ -411,7 +411,7 @@ async function testNativeShortcutBridge(browser) {
     const dialog = page.locator("#palette"), input = dialog.getByRole("combobox");
     const primary = dialog.locator("button[aria-keyshortcuts=Enter]");
     const actions = dialog.getByRole("button", {name:"Actions", exact:true});
-    await input.fill(">Fit Document");
+    await input.fill(">Fit document");
     await actions.waitFor();
     assert.match(await input.evaluate(el => document.getElementById(el.getAttribute("aria-describedby")).textContent), /Return to act/);
     const width = (await primary.boundingBox()).width;
@@ -427,7 +427,7 @@ async function testNativeShortcutBridge(browser) {
     assert.deepEqual(await actions.locator(".ui-shortcut-cap").evaluateAll(caps => caps.map(cap => cap.dataset.nativeShortcut)), ["⌘","K"]);
     assert.equal(await actions.locator(".ui-shortcut").getAttribute("data-variant"), "keycap");
     await input.press("Meta+k");
-    await dialog.getByRole("menuitem", {name:"Run Fit Document", exact:true}).locator(".ui-shortcut-cap[data-native-rendered]").waitFor();
+    await dialog.getByRole("menuitem", {name:"Run Fit document", exact:true}).locator(".ui-shortcut-cap[data-native-rendered]").waitFor();
     await page.keyboard.press("Escape");
     assert.ok(await focused(input));
     await input.press("Escape");
@@ -559,7 +559,7 @@ async function testCommandIconsAndFade(browser) {
     await input.press("PageUp");
     await dialog.locator(".nav-palette-results[data-more-below]").waitFor();
     for (const [query, expected] of [
-      ["Save as Zip","#i-folder"],["Duplicate","#i-select"],["Previous View","#i-dview"],["Interactive Differential Pair Routing","#i-route"]
+      ["Save as Zip","#i-folder"],["Duplicate","#i-select"],["Previous view","#i-dview"],["Interactive differential pair routing","#i-route"]
     ]) {
       await input.fill(query);
       const option = dialog.getByRole("option",{name:new RegExp("^"+query,"i")}).first();

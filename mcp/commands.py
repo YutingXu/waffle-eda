@@ -250,7 +250,7 @@ COMMANDS = {
                              "severity, the leading change sentences, or a Markdown report.", "read", ("diff",),
                              dict(before=S(80, minLength=1, description="Revision letter or ID."), after=S(80, description="Revision letter or ID, or working (default)."),
                                   format={"enum": ["summary", "markdown"]}), ["before"]),
-    "new_revision": cmd("Start the next board revision as an editable draft (New Revision From...): from the released working design, or from an older "
+    "new_revision": cmd("Start the next board revision as an editable draft (Project > Start a new revision...): from the released working design, or from an older "
                         "frozen revision (its design replaces the working one; a draft is replaced only with replace_draft).", "edit", (),
                         dict({"from": S(80, description="Revision letter or ID to start from; omitted: the working design.")}, letter=S(8), notes=S(4000), replace_draft=BOOL),
                         allows_locked_revision=True, group="revisions and variants"),
@@ -309,9 +309,9 @@ COMMANDS = {
                             dict(SEL, gap_mode={"enum": ["min", "max", "preferred", "current", "custom"]}, gap=MM(0.001, 100),
                                  width=MM(0.001, 100), pair=S(),
                                  transition={"enum": ["mitered", "rounded", "step"]}), [needs(*TARGETS, "pair")], group="routing clean-up"),
-    "route_gloss": cmd("Gloss Selected: merge end-to-end pieces and tidy the given single-ended tracks (pair tracks are left to diffpair_gloss).", "edit",
+    "route_gloss": cmd("Gloss selected: merge end-to-end pieces and tidy the given single-ended tracks (pair tracks are left to diffpair_gloss).", "edit",
                        ("router", "diffpair"), dict(SEL, effort={"enum": ["weak", "strong"]}), [needs(*TARGETS)], group="routing clean-up"),
-    "route_retrace": cmd("Retrace Selected: re-apply the width and clearance rules to the given single-ended tracks; push or hug mode shoves "
+    "route_retrace": cmd("Retrace selected: re-apply the width and clearance rules to the given single-ended tracks; push or hug mode shoves "
                          "other-net copper aside, otherwise tracks walk round it (pair tracks are left to diffpair_retrace). A width outside a "
                          "track's Width rule is refused for that track.", "edit", ("router", "diffpair"),
                          dict(SEL, mode={"enum": ["walkaround", "push", "hug", "stop", "ignore"]}, width=MM(0.01, 20),
@@ -346,7 +346,7 @@ COMMANDS = {
     "rooms_lock": cmd("Lock or unlock rooms (all, or the given IDs or names).", "edit", ("rooms",), dict(document_id=DOC, room_ids=IDS, locked=BOOL), ["locked"], group="rooms and channels"),
     "room": cmd("Rooms (Design › Rooms): add a room from points, bound to the given components (ids or designators), a component_class or a channel, "
                 "else to the components whose origin is inside (empty: none); delete rooms; set_points to reshape one (locked rooms are refused); "
-                "or arrange to pack a room's components inside its outline (Arrange Within Room).",
+                "or arrange to pack a room's components inside its outline (Arrange within room).",
                 "edit", ("rooms", "pcb-draw", "arrange", "component-classes", "multichannel"),
                 dict(SEL, action={"enum": ["add", "delete", "set_points", "arrange"]}, room_id=S(), room_ids=IDS, name=S(200, minLength=1), gap=MM(0, 100),
                      points={"type": "array", "items": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 2, "maxItems": 2},

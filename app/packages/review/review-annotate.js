@@ -1,8 +1,8 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 // Annotate mode: point at a schematic or board object and comment on it, the way a web page
-// inspector picks elements. Entered from the Active Bar's Comment tool, Project › Annotate Mode,
-// the palette ("Annotate"), C M, or right-click › Add Comment (which opens the composer at once).
+// inspector picks elements. Entered from the Active Bar's Comment tool, Project › Annotate mode,
+// the palette ("Annotate"), C M, or right-click › Add comment (which opens the composer at once).
 //
 //   Hover      the object under the pointer gets an accent box (rounded, soft tint) that eases
 //              between objects in 140 ms, with a label: "R12 · 10 kΩ", "Track · 0.25 mm · GND",
@@ -737,7 +737,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     announce("Annotate mode off.");
   }
   function toggle(v) { if (v ?? !on) enter(); else exit(); }
-  // Right-click › Add Comment: the composer opens on the object (or point) that was clicked.
+  // Right-click › Add comment: the composer opens on the object (or point) that was clicked.
   function commentOn(item, point) {
     if (!host) return;
     enter();

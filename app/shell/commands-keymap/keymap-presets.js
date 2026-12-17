@@ -15,7 +15,7 @@ globalThis.WaffleKeymapPresets = (() => {
     const L=globalThis.WaffleLazy;
     L?.register?.("WaffleCommandBar",{scripts:["packages/editor-tools/command-bar.js"],css:["packages/editor-tools/command-bar.css"]},["command-bar","escape-done","escape-cancel"]);
     L?.register?.("WaffleVSKeys",{scripts:["packages/onboarding-compat/vscode-keys.js"],css:["packages/onboarding-compat/vscode-keys.css"],deps:["WaffleUIKit"]},[1,2,3,4,5,6,7,8,9].map(n=>"doc-tab-"+n));
-    if(globalThis.document&&!globalThis.WaffleCommandBar)globalThis.WaffleNavCommon?.menuItem?.("edit","command-bar","Coordinate Entry…",{after:"goto-location"});
+    if(globalThis.document&&!globalThis.WaffleCommandBar)globalThis.WaffleNavCommon?.menuItem?.("edit","command-bar","Coordinate entry…",{after:"goto-location"});
   }
   // [keys, command, when, hint label, any Shift] in hint order.
   const CLASSIC=[
@@ -82,7 +82,7 @@ globalThis.WaffleKeymapPresets = (() => {
   }});
   // [key, VS Code meaning, Altium-style default, VS Code-like preset, why]. Rendered into docs/shortcuts.md.
   const VSCODE_DECISIONS=[
-    ["Mod+Shift+P / F1","Quick Search","Quick Search","Quick Search","Same meaning everywhere."],
+    ["Mod+Shift+P / F1","Quick search","Quick search","Quick search","Same meaning everywhere."],
     ["Mod+P","Quick open","Quick open","Quick open","Quick open lists the project's documents and recent files (2026-11-23; was Print, as in Altium). Print stays on File › Print…."],
     ["Mod+E","Quick open (Windows)","—","Quick open",""],
     ["Mod+Shift+O","Go to symbol in editor","Jump to object","Jump to object","Free in Altium: added to the default."],
@@ -97,7 +97,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["Mod+Shift+M","Problems","Measure primitives (Altium)","Messages panel","Measure Primitives stays on R P."],
     ["Mod+,","Settings","Preferences","Preferences",""],
     ["Mod+K Mod+S","Keyboard shortcuts","Keyboard shortcuts","Keyboard shortcuts",""],
-    ["Mod+K Mod+T","Color theme","Color theme picker","Color theme picker",""],
+    ["Mod+K Mod+T","Colour theme","Colour theme picker","Colour theme picker",""],
     ["Mod+K Z","Zen mode","Zen mode","Zen mode","Owned by the docking work (dock.js)."],
     ["Mod+K ←/→, F6","Focus editor group","Focus pane / part","Focus pane / part",""],
     ["Mod+K W","Close editor group","Close split","Close split",""],
@@ -149,14 +149,14 @@ globalThis.WaffleKeymapPresets = (() => {
     ["F8, F9","cancel","F8, F9","Cancel the current command","Discards the unfinished route or placement and returns to Select. Next Violation stays on Tools."],
     ["F10","grid toggle","F10","Toggle visible grid",""],
     ["F11, F12","zoom in, zoom out","F11, F12","Zoom in, zoom out","On macOS, F11 is Show Desktop unless the function keys are set to standard function keys."],
-    ["Ctrl+R","rotate 90° while moving (alias ~R angle 90)","Ctrl+R","Rotate counterclockwise","Only while something can rotate; Ctrl/⌘+R stays Rubber stamp otherwise."],
-    ["x X Y","pick at an absolute coordinate","X, then x X Y","Coordinate entry (command line)","Typed during placement or routing; the point snaps like a click. Edit › Coordinate Entry… opens it too."],
+    ["Ctrl+R","rotate 90° while moving (alias ~R angle 90)","Ctrl+R","Rotate anticlockwise","Only while something can rotate; Ctrl/⌘+R stays Rubber stamp otherwise."],
+    ["x X Y","pick at an absolute coordinate","X, then x X Y","Coordinate entry (command line)","Typed during placement or routing; the point snaps like a click. Edit › Coordinate entry… opens it too."],
     ["ix DX, iy DY","pick relative to the last pick","X, then ix / iy / ixy","Coordinate entry (command line)","Relative to the last point you clicked or entered."],
     ["Right-click › Done / Oops / Cancel","finish, undo a pick, abort","F6 / F7 / F8","Done / Oops / Cancel","Waffle's right-click ends the current stage, as in Altium; the Allegro pop-up menu is not reproduced."],
     ["Right-click › Next","next candidate under the pointer","—","—","No equivalent: click again to cycle overlapping objects."],
     ["Strokes (right-drag gestures)","stroke commands (copy, move, zoom, undo…)","—","—","Right-drag pans in Waffle; there is no stroke recogniser."],
     ["Typed commands (add connect, slide, move, delete, show element, zoom fit…)","the command console","X, then the command","The command line maps the common ones","add connect, slide, move, delete, show element, show measure, zoom fit/in/out, grid toggle, undo, redo, done, oops, cancel. Anything else: Quick Search."],
-    ["Environment aliases / funckey","user key bindings in the env file","—","Tools › Keyboard Shortcuts…","Waffle imports VS Code keybindings, not Allegro env files."],
+    ["Environment aliases / funckey","user key bindings in the env file","—","Tools › Keyboard shortcuts…","Waffle imports VS Code keybindings, not Allegro env files."],
     ["Design Workflow / Options, Find and Visibility panes","the right-hand panes","—","Properties, Filter and View Configuration panels","Not key bindings."]
   ];
   // Modern (Mac): ⌘-centric, single letters for tools as in Figma, no two-key Altium sequences; rare commands on
@@ -205,7 +205,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ...[1,2,3,4,5,6,7,8,9].map(n=>["Mod+"+n,"doc-tab-"+n]),
     ["Mod+?","cheatsheet"],["Mod+Shift+/","cheatsheet"],["Mod+'","drc-next","pcb"],["Mod+\"","drc-prev","pcb"],["Mod+Shift+'","drc-prev","pcb"],
     // Rare commands: ⌘K, then ⌘ and a letter.
-    ["Mod+K Mod+T","theme-picker","","Color theme"],["Mod+K Mod+S","keyboard-shortcuts","","Keyboard shortcuts"],["Mod+K Mod+Z","zen-mode","","Zen mode"],
+    ["Mod+K Mod+T","theme-picker","","Colour theme"],["Mod+K Mod+S","keyboard-shortcuts","","Keyboard shortcuts"],["Mod+K Mod+Z","zen-mode","","Zen mode"],
     ["Mod+K Mod+U","toggle-units","","Units (mm / mil)"],["Mod+K Mod+G","grid-picker","","Snap grid…"],["Mod+K Mod+Shift+G","grid","","Show grid"],
     ["Mod+K Mod+R","rules","","Design rules"],["Mod+K Mod+L","stackup","pcb","Layer stack"],["Mod+K Mod+D","drc","","Design rule check"],["Mod+K Mod+E","compile","","Compile (ERC)"],
     ["Mod+K Mod+P","eco","","Update PCB"],["Mod+K Mod+B","bom","","Bill of materials"],["Mod+K Mod+A","annotate","schematic","Annotate"],["Mod+K Mod+X","cross-probe","","Cross probe"],
@@ -255,7 +255,7 @@ globalThis.WaffleKeymapPresets = (() => {
     "J":"Junction.","B":"Bus.","Shift+B":"Bus routing.","D":"Differential pair routing.","U":"Length tuning (tune).","Shift+U":"Differential pair length tuning.",
     "M":"Measure. While routing, M cycles the corner mode (90°, 45°, free).","Shift+M":"Measure clearance between primitives.","L":"Layers (View Configuration).",
     "C":"Figma: C is comments (annotate mode).","Shift+L":"Lasso select.","G":"Next snap grid.","Shift+G":"Previous snap grid.","Shift+C":"Clear the filter and net highlight.",
-    "Mod+=":"macOS: Zoom In.","Mod++":"As ⌘=.","Mod+-":"macOS: Zoom Out.","Mod+0":"The native View › Fit Document shortcut.","+":"Figma: + zooms in.","-":"Figma: − zooms out.",
+    "Mod+=":"macOS: Zoom In.","Mod++":"As ⌘=.","Mod+-":"macOS: Zoom Out.","Mod+0":"The native View › Fit document shortcut.","+":"Figma: + zooms in.","-":"Figma: − zooms out.",
     "PageUp":"Zoom in at the cursor.","PageDown":"Zoom out at the cursor.","Mod+[":"Safari, Finder, Xcode: Back (view history).","Mod+]":"Forward (view history).",
     "]":"Figma: ] and [ move through layers. Next copper layer (also while routing).","[":"Previous copper layer.","*":"Next signal layer (Altium's numpad *).",
     "1":"Board planning mode.","2":"2D layout. While routing, add a via (Altium 2).","3":"3D view. While routing, next track width.","4":"While routing, next via size.",
@@ -282,11 +282,11 @@ globalThis.WaffleKeymapPresets = (() => {
   const MODERN_LEFT_OFF=[
     ["⌘H, ⌥⌘H","macOS: Hide Waffle, Hide Others."],["⌘M, ⌥⌘M","macOS: Minimize, Minimize All."],["⌘Q, ⇧⌘Q, ⌃⌘Q","Quit, Log Out, Lock Screen."],
     ["⌘⇥, ⌘`","App and window cycling."],["⌘Space, ⌃⌘Space, ⌥⌘Space","Spotlight, the emoji viewer, Finder search."],["⌃⌘F","Full screen (the native View menu)."],
-    ["⌥⌘⎋, ⇧⌘⎋","Force Quit; Waffle's Pause All Extensions kill switch."],["⇧⌘3, ⇧⌘4, ⇧⌘5","Screenshots."],["⌥⌘D","Show or hide the Dock."],
+    ["⌥⌘⎋, ⇧⌘⎋","Force Quit; Waffle's Pause all extensions kill switch."],["⇧⌘3, ⇧⌘4, ⇧⌘5","Screenshots."],["⌥⌘D","Show or hide the Dock."],
     ["⌃←, ⌃→, ⌃↑, ⌃↓","Mission Control and Spaces. (So nothing uses ⌘ arrows either: on a PC they would be Ctrl arrows.)"],
     ["F-keys","Mac keyboards make them media keys; the Allegro-like preset is the function-key profile."],
     ["Two-key Altium sequences (P W, T D …)","The point of this preset; rare commands are ⌘K chords or the palette instead."],
-    ["⌘1…⌘9 selection memory, J 1…9 saved views","⌘1…⌘9 are document tabs here. Selection memory and saved views stay on Window › Selection Memory and the palette."],
+    ["⌘1…⌘9 selection memory, J 1…9 saved views","⌘1…⌘9 are document tabs here. Selection memory and saved views stay on Window › Selection memory and the palette."],
     ["⌘G Find Next","Waffle's find opens a list; there is no incremental find to repeat, so ⌘G groups as in Figma."],
     ["⇧⌘1 / ⇧1 zoom to fit (Figma)","Shift+digit types a different character on each layout; ⌘0 fits."],
     ["F2 rename","Return renames, as in Finder."],["Ctrl+W route, Ctrl+M measure, Ctrl+H select net","Altium-isms on Control; R, M and the palette replace them."]

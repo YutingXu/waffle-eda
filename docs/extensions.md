@@ -87,7 +87,7 @@ Panels are declarative data: headings, text, tables, lists, forms, buttons and p
 2. **Tools → Extensions… → Load unpacked…** and pick `hello-nets/`. The dialog lists the permissions requested. The extension carries a **Developer** badge.
 3. Run **Tools → Hello Nets: Show**, or find it in the command palette.
 4. Edit `main.js` and press **Reload from folder** in the manager. **Console** shows its `console.log` output and errors live.
-5. Try API calls first in **Tools → Scripting Console**. It runs the body of an async function with `api`, `console` and `args`, and `Mod+Enter` runs it.
+5. Try API calls first in **Tools → Scripting console**. It runs the body of an async function with `api`, `console` and `args`, and `Mod+Enter` runs it.
 
 Without developer mode, **Install folder…** installs the folder as an ordinary extension.
 

@@ -18,11 +18,11 @@
       {"id": "ngspice", "name": "ngspice", "description": "Run a SPICE test bench in batch mode.", "homepage": "https://ngspice.sourceforge.io", "args": ["-n", "-b", "-r"]}
     ],
     "commands": [
-      {"command": "spice.show", "title": "SPICE Simulation", "description": "Open the SPICE Simulation panel in the editor."},
-      {"command": "spice.probeSelection", "title": "Probe Selected Nets (SPICE)", "when": "schematic && selection", "description": "Add SPICE probes for the currently selected schematic nets or parts."},
+      {"command": "spice.show", "title": "SPICE simulation", "description": "Open the SPICE Simulation panel in the editor."},
+      {"command": "spice.probeSelection", "title": "Probe selected nets (SPICE)", "when": "schematic && selection", "description": "Add SPICE probes for the currently selected schematic nets or parts."},
       {
         "command": "spice.exportNetlist",
-        "title": "Export SPICE Netlist…",
+        "title": "Export SPICE netlist…",
         "when": "schematic",
         "description": "Export the active schematic design as a SPICE .cir netlist file.",
         "argsSchema": {"type": "array", "maxItems": 0}
@@ -76,13 +76,13 @@
       },
       {
         "command": "spice.coverage",
-        "title": "Simulation Coverage (SPICE, programmatic)",
+        "title": "Simulation coverage (SPICE, programmatic)",
         "description": "Compute SPICE model coverage across schematic parts.",
         "argsSchema": {"type": "array", "maxItems": 0}
       },
       {
         "command": "spice.modelWizard",
-        "title": "SPICE Model Wizard…",
+        "title": "SPICE model wizard…",
         "when": "schematic",
         "description": "Open the SPICE Model Wizard in the editor, optionally for a part designator.",
         "argsSchema": {"type": "array", "maxItems": 1, "prefixItems": [{"type": "string", "description": "Optional part designator."}]}

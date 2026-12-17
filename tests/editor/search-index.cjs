@@ -40,8 +40,8 @@ for (let n = 0; n < 40; n++) lib.push({id: "lib-" + n, name: ["RC0603FR-07", "GR
 project.library.push(...lib);
 const defs = new Map(project.library.map(d => [d.id, d]));
 // Commands: the keymap's, plus menu-only actions with their menu wording and palette words.
-const menu = [["teardrops", "Teardrops…", "Tools"], ["polygon-pour", "Polygon Pour", "Place"], ["eco", "Update PCB Document…", "Design"], ["fab", "Fabrication Outputs…", "File"],
-  ["board-wizard", "Board Wizard…", "Design"], ["bom", "Bill of Materials…", "Reports"]];
+const menu = [["teardrops", "Teardrops…", "Tools"], ["polygon-pour", "Polygon Pour", "Place"], ["eco", "Update PCB document…", "Design"], ["fab", "Fabrication outputs…", "File"],
+  ["board-wizard", "Board wizard…", "Design"], ["bom", "Bill of materials…", "Reports"]];
 const commands = [...P.entries(">").filter(e => !menu.some(m => e.key === "cmd:" + m[0])),
   ...menu.map(([a, label, m]) => ({key: "menu:" + a, kind: "command", label, detail: m + " › " + label, alias: a, keywords: KW[a] || "", run() {}}))];
 
@@ -77,9 +77,9 @@ expect("plygon", label("Polygon Pour"));                   // typo as the word i
 expect("zone", label("Polygon Pour"));                     // KiCad synonym
 expect("copper pour", label("Polygon Pour"));              // synonym phrase
 // PR #169 added three literal "Gerber" commands (Viewer, Overlay, Compare Gerbers) that rank ahead of fab's synonym match.
-expect("gerber", label("Fabrication Outputs…"), 5);        // synonym
-expect("gerbr", label("Fabrication Outputs…"), 5);         // synonym with a typo
-expect("bom", label("Bill of Materials…"));                // initials
+expect("gerber", label("Fabrication outputs…"), 5);        // synonym
+expect("gerbr", label("Fabrication outputs…"), 5);         // synonym with a typo
+expect("bom", label("Bill of materials…"));                // initials
 expect("r12", e => e.label === "R12" && e.kind === "component"); // designator first, before R120..R129
 expect("R1", e => e.label === "R1" && e.kind === "component");
 expect("u1", e => e.label === "U1" && e.kind === "component");
@@ -112,8 +112,8 @@ assert.ok(grouped.groups.some(g => g.name === "Components"));
 assert.ok(top("drc", ">").every(e => e.kind === "command"), "> is commands only");
 assert.ok(top("r1", "@").every(e => ["component", "net", "netclass", "port", "pin"].includes(e.kind)), "@ is objects only");
 // Usage: frequency and recency lift a result.
-const before = rank("design rul", e => e.kind === "command" && /Rules/.test(e.label));
-const target = top("design rul").find(e => e.kind === "command" && /Rules/.test(e.label));
+const before = rank("design rul", e => e.kind === "command" && /rules/i.test(e.label));
+const target = top("design rul").find(e => e.kind === "command" && /rules/i.test(e.label));
 assert.ok(target, "design rules command");
 for (let n = 0; n < 4; n++) P.remember(target.key);
 assert.ok(P.usageBonus(target.key) > 40, "used four times just now");

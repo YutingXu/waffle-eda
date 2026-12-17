@@ -58,7 +58,7 @@ variant takes priority, including when one source spells the field `MPN` and ano
 1. **By hand.** Select the part in the Library panel and edit its parameters in the symbol editor,
    or select a placed part on a schematic sheet and edit its parameters in the Properties panel. Type the `LCSC #`, `MPN` and
    `Manufacturer` from the datasheet or distributor page of the part you chose.
-2. **From a parts CSV you supply (offline).** Open **Reports › Bill of Materials**, choose
+2. **From a parts CSV you supply (offline).** Open **Reports › Bill of materials**, choose
    **Optimise**, then **Suppliers**. Enable *JLCPCB parts library (offline CSV)* and choose
    **Import CSV…**. Use a file you are allowed to use, such as JLCPCB's parts-library download or
    your own stock list. Waffle reads it on your machine; nothing is uploaded.

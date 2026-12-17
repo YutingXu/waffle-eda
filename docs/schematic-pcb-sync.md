@@ -1,6 +1,6 @@
 # Schematic ↔ PCB sync and support placement
 
-Waffle keeps the schematic and the board in step the way Altium does: **Design › Update PCB from Schematics** and **Design › Update Schematics from PCB**. Both open one dialog, the Engineering Change Order (ECO): the list of differences, which you tick and then apply.
+Waffle keeps the schematic and the board in step the way Altium does: **Design › Update PCB from schematics** and **Design › Update schematics from PCB**. Both open one dialog, the Engineering Change Order (ECO): the list of differences, which you tick and then apply.
 
 ![The sync dialog](images/sync-dialog.png)
 
@@ -12,7 +12,7 @@ Waffle keeps the schematic and the board in step the way Altium does: **Design �
 - **Search and filters.** The search box matches designators, nets and terms. The chips show All, Conflicts, Changed since last sync, Excluded, Never sync and Problems.
 - **Linked preview.** Click a row and the affected parts are selected and framed on the target canvas, with their net highlighted. The dialog docks to the right so that the canvas stays visible. New parts appear as dashed ghosts where they will arrive. Closing without executing returns you to the document you were on.
 - **Never sync this.** Each row has a Never Sync button (it shows on hover). It adds a rule that leaves that difference alone in every later update, for example a footprint you deliberately changed on the board only.
-  - **Sync Settings** (the dialog's header button, or **Design › Sync Settings…**) lists the rules. **Sync Again** removes a rule.
+  - **Sync Settings** (the dialog's header button, or **Design › Sync settings…**) lists the rules. **Sync Again** removes a rule.
 
 ## Which side changed: origins and conflicts
 
@@ -61,13 +61,13 @@ The check is cheap. When the editor is idle after an edit, Waffle takes a finger
 
 ## Place support components
 
-**Tools › Component Placement** has three commands:
+**Tools › Component placement** has three commands:
 
 | Command | What it places |
 |---|---|
-| **Place Decoupling** | Decoupling and bulk capacitors |
-| **Place Terminations** | Series resistors |
-| **Place Support Components** | Everything in the table below |
+| **Place decoupling** | Decoupling and bulk capacitors |
+| **Place terminations** | Series resistors |
+| **Place support components** | Everything in the table below |
 
 Each command works on the selection: either support parts, or ICs, whose support parts are then placed. With nothing selected, it works on every support part outside the board. A card lists each part with its role and distance, and the canvas shows a ghost of each new position with an arrow to the pin it serves. You can untick parts and change the side, the termination end or the maximum distance, then **Apply**. The result is one undo step.
 

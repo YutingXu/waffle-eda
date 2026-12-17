@@ -85,7 +85,7 @@ symbol this way.
 A command with no icon shows a text face. The first draft said `route` and `label` already show text
 (`.tool-label`); they do not: on the Active Bar `.tool-label` is visually hidden and only names the
 button for assistive technology. The owner chose (2026-11-27) the command's short title over two
-letters: the `short` title (a macro's name, Place › Power Port's net) in a wider tool, with the same
+letters: the `short` title (a macro's name, Place › Power port's net) in a wider tool, with the same
 28 px height, radius, hover, pressed and focus states, `--s-8` padding and `--fs-12` type, one line,
 at most four tool widths with an ellipsis, and the full name in the tooltip. Extension buttons
 without an icon use the same face.
@@ -174,7 +174,7 @@ A **Toolbars** page in Preferences, registered with `registerPage` like the othe
 - Restore Defaults for this bar, using the page's existing reset pattern.
 - The real bar updates as you edit; Preferences is already modeless.
 
-Entry points: **View › Customise Active Bar…**, the same command in the palette (so it can be bound
+Entry points: **View › Customise active bar…**, the same command in the palette (so it can be bound
 to a key), and the bar's context menu on empty space. All three open Preferences on this page.
 
 Nothing here needs a new control. If the reorderable list needs behaviour the kit lacks, it is added

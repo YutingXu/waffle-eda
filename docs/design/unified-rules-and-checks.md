@@ -411,7 +411,7 @@ ERC has none and runs only on Compile. Replace them with one:
 5. **ERC goes live** at the hint tier. `erc.graph` already builds per sheet. Re-running per touched net is
    cheap, and schematics are small next to boards. **Compile** runs the full set at the configured
    severity and writes a checkpoint for the release gate. Live and batch use the same code.
-6. **Batch** (Tools › Check Design; also T D R and Compile, filtered) runs the registry with `dirty = null`
+6. **Batch** (Tools › Check design; also T D R and Compile, filtered) runs the registry with `dirty = null`
    through the same generators, without slicing and with a progress row in Problems.
 
 ### 2.4 Cross-domain checks

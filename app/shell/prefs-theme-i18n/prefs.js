@@ -815,7 +815,7 @@ globalThis.WafflePrefs = (() => {
   function openStartPage(o = {}) {
     return globalThis.WaffleLazy.need("WaffleStartPage").then(S => o.launch ? S.launch() : S.open(o)).catch(e => host()?.info?.(e.message));
   }
-  // File › New from Template…: the start page on its templates.
+  // File › New from template…: the start page on its templates.
   function newProject() { openStartPage({focus: "templates"}); return true; }
 
   // ------------------------------------------------------------------ boot
@@ -845,13 +845,13 @@ globalThis.WafflePrefs = (() => {
         try { if (!K?.command?.(id)) K?.registerCommand?.({id, title, run, defaultKeys, category: "File"}); } catch {}
       };
       add("preferences", "Preferences…", () => open(), ["Mod+,", "T P"]);
-      add("start-page", "Start Page", () => openStartPage());
+      add("start-page", "Start page", () => openStartPage());
       add("new-from-template", "New project from template…", newProject);
       add("import-vscode-theme", "Import VS Code theme…", () => vscode("themeDialog"));
       add("import-vscode-keybindings", "Import VS Code keybindings…", () => vscode("keysDialog"));
       add("export-settings", "Export settings…", exportAll);
       add("import-settings", "Import settings…", () => { importAll(); });
-      globalThis.WaffleNavCommon?.menuItem("file", "new-from-template", "New from Template…", {after: "new"});
+      globalThis.WaffleNavCommon?.menuItem("file", "new-from-template", "New from template…", {after: "new"});
       globalThis.WaffleAutosave?.launchHome?.(() => openStartPage({launch:true}));
     };
     if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", ready, {once: true}); else ready();

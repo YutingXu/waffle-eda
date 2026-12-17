@@ -1,4 +1,4 @@
-/* Design › Library › Related Components… (related-parts.js). Builds on .work-dialog (workflows.css). */
+/* Design › Library › Related components… (related-parts.js). Builds on .work-dialog (workflows.css). */
 .related-components-dialog {width:min(720px,calc(100vw - 32px));max-height:min(86vh,760px);display:flex;flex-direction:column;gap:var(--s-6)}
 .related-components-field {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);align-items:center;gap:var(--s-8)}
 .related-components-field > .ui-field:not([type=number]) {inline-size:100%;min-inline-size:0}

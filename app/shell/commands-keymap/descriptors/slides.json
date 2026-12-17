@@ -2,13 +2,13 @@
   "feature": "slides",
   "title": "Slides",
   "editorActions": [
-    {"id":"panel","title":"Slides Panel","module":"WaffleViewsPanel"},
-    {"id":"present","title":"Present Slides","module":"WaffleViewsPanel"}
+    {"id":"panel","title":"Slides panel","module":"WaffleViewsPanel"},
+    {"id":"present","title":"Present slides","module":"WaffleViewsPanel"}
   ],
   "modules": {"editor":["WaffleSlides"], "mcp":["slides"]},
   "commands": [
     {
-      "id":"list", "title":"List Slides", "kind":"read",
+      "id":"list", "title":"List slides", "kind":"read",
       "properties":{
         "offset":{"type":"integer","minimum":0,"maximum":128},
         "limit":{"type":"integer","minimum":1,"maximum":128}
@@ -16,7 +16,7 @@
       "required":[]
     },
     {
-      "id":"add", "title":"Add Slide", "kind":"edit",
+      "id":"add", "title":"Add slide", "kind":"edit",
       "properties":{
         "name":{"type":"string","minLength":1,"maxLength":200},
         "aspect":{"type":"string","enum":["16:9","4:3"]},
@@ -34,7 +34,7 @@
       "required":["name","source"]
     },
     {
-      "id":"update", "title":"Update Slide", "kind":"edit",
+      "id":"update", "title":"Update slide", "kind":"edit",
       "properties":{
         "id":{"type":"string","minLength":36,"maxLength":36},
         "name":{"type":"string","minLength":1,"maxLength":200},
@@ -53,23 +53,23 @@
       "required":["id"]
     },
     {
-      "id":"remove", "title":"Remove Slide", "kind":"edit",
+      "id":"remove", "title":"Remove slide", "kind":"edit",
       "properties":{"id":{"type":"string","minLength":36,"maxLength":36}},
       "required":["id"]
     },
     {
-      "id":"reorder", "title":"Reorder Slides", "kind":"edit",
+      "id":"reorder", "title":"Reorder slides", "kind":"edit",
       "properties":{"ids":{"type":"array","maxItems":128,"uniqueItems":true,"items":{"type":"string","minLength":36,"maxLength":36}}},
       "required":["ids"]
     },
     {
-      "id":"apply", "title":"Go to Slide", "kind":"state", "editorTransition":true,
+      "id":"apply", "title":"Go to slide", "kind":"state", "editorTransition":true,
       "modules":{"mcp":["drawing","query","butter-query-service"]},
       "properties":{"id":{"type":"string","minLength":36,"maxLength":36}},
       "required":["id"]
     },
     {
-      "id":"start", "title":"Start Slide Presentation", "kind":"state", "editorTransition":true, "editorMode":"write",
+      "id":"start", "title":"Start slide presentation", "kind":"state", "editorTransition":true, "editorMode":"write",
       "modules":{"mcp":["drawing","query","butter-query-service"]},
       "properties":{
         "ids":{"type":"array","maxItems":128,"uniqueItems":true,"items":{"type":"string","minLength":36,"maxLength":36}},
@@ -79,7 +79,7 @@
       "required":[]
     },
     {
-      "id":"step", "title":"Move to Slide", "kind":"state", "editorTransition":true, "editorMode":"write",
+      "id":"step", "title":"Move to slide", "kind":"state", "editorTransition":true, "editorMode":"write",
       "modules":{"mcp":["drawing","query","butter-query-service"]},
       "properties":{
         "index":{"type":"integer","minimum":0,"maximum":127},
@@ -88,20 +88,20 @@
       "required":[]
     },
     {
-      "id":"resume", "title":"Return to Current Slide", "kind":"state", "editorTransition":true, "editorMode":"write",
+      "id":"resume", "title":"Return to current slide", "kind":"state", "editorTransition":true, "editorMode":"write",
       "modules":{"mcp":["drawing","query","butter-query-service"]},
       "properties":{}, "required":[]
     },
     {
-      "id":"stop", "title":"End Slide Presentation", "kind":"state", "editorTransition":true, "editorMode":"write",
+      "id":"stop", "title":"End slide presentation", "kind":"state", "editorTransition":true, "editorMode":"write",
       "properties":{}, "required":[]
     },
     {
-      "id":"presenter", "title":"Read Presenter State", "kind":"read",
+      "id":"presenter", "title":"Read presenter state", "kind":"read",
       "properties":{}, "required":[]
     },
     {
-      "id":"export-pdf", "title":"Export Slides as PDF", "kind":"output", "outputKind":"slides",
+      "id":"export-pdf", "title":"Export slides as PDF", "kind":"output", "outputKind":"slides",
       "modules":{
         "editor":["WafflePrint","WaffleDrawing","WafflePanel","WaffleCanvasInput","WaffleQuery"],
         "mcp":["print","drawing","panel","canvas-input","query","butter-query-service"]

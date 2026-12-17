@@ -197,7 +197,7 @@ function cases(page) {
       },
     },
     {
-      name:"IPC Footprint Wizard package family choices",
+      name:"IPC footprint wizard package family choices",
       async open() {
         const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B Footprint Wizard");
         const family = target.getByRole("combobox", {name:"Package family", exact:true});

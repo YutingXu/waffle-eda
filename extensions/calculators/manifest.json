@@ -22,7 +22,7 @@
     "commands": [
       {
         "command": "calculators.show",
-        "title": "Engineering Calculators",
+        "title": "Engineering calculators",
         "description": "Open the Engineering Calculators panel in the editor."
       },
       {

@@ -577,7 +577,7 @@ globalThis.WaffleViewsPanel = (() => {
     M.dropdown(anchor, menu([
       {label: "Export PDF…", run: () => void exportSlides()},
       {label: "Export PowerPoint (.pptx)…", enabled: pptxOk, run: () => void exportSlidesPptx()},
-      ...(pptxOk ? [] : ["-", {label: "Enable PowerPoint Export…", run: () => X?.openManager?.()}])
+      ...(pptxOk ? [] : ["-", {label: "Enable PowerPoint export…", run: () => X?.openManager?.()}])
     ]));
   }
   async function exportSlides() {

@@ -338,7 +338,7 @@ var world = fourChannels();
   assert.ok(!("rooms" in board), "deleting the last room drops doc.rooms");
   board.rooms = [{id:"c", name:"CH1", points:sq, channel:"top/ch1"}]; sel.length = 0; sel.push("u1");
   acts["room-delete"]();
-  assert.match(msgs.at(-1), /Deleted room CH1 · Update Board from Channels adds channel rooms back/);
+  assert.match(msgs.at(-1), /Deleted room CH1 · Update board from channels adds channel rooms back/);
 }
 
 // 11. One definition of a room's parts and of the room a selection means (contents, roomFor), and the

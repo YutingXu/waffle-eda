@@ -1,6 +1,6 @@
 "use strict";
 
-// Route in Corridor in the editor: with nothing selected it asks for a click inside a room; Escape never
+// Route in corridor in the editor: with nothing selected it asks for a click inside a room; Escape never
 // clears it (only running the command again does); routes stay inside it; deleting its room clears it with a
 // message and unchecks the menu item, and a route started then is not confined.
 const assert = require("node:assert/strict");
@@ -75,7 +75,7 @@ async function routeCorridor(browser) {
   } finally {
     await context.close();
   }
-  console.log("PASS Route in Corridor: room pick, Escape keeps it, confined route, deleted room clears it, toggle");
+  console.log("PASS Route in corridor: room pick, Escape keeps it, confined route, deleted room clears it, toggle");
 }
 
 if (require.main === module) {

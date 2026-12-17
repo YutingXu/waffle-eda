@@ -10,8 +10,8 @@
 //     Insights › Expand: On hover opens the card after a short delay instead; it closes when the
 //     pointer leaves both marker and card.
 //   - Tools › Next / Previous Insight (Alt+F8 / Shift+Alt+F8) fly to each insight and open its card
-//     with the keyboard focus on its first button. View › Design Insights shows or hides the markers.
-//   - Tools › List Design Insights lists them in the Messages panel, in their own group; choosing a row
+//     with the keyboard focus on its first button. View › Design insights shows or hides the markers.
+//   - Tools › List design insights lists them in the Messages panel, in their own group; choosing a row
 //     goes to it.
 //   - Dismissals are design edits (undo restores them) kept with the project (project.insights), so
 //     collaborators share them.
@@ -50,7 +50,7 @@ globalThis.WaffleInsightsUI = (() => {
     "insights.ui.prefs_title": "Design Insights preferences",
     "insights.ui.restored": "{count} dismissed insights shown again.",
     "insights.ui.shown": "Design Insights markers shown.",
-    "insights.ui.hidden": "Design Insights markers hidden. Tools › List Design Insights still lists them.",
+    "insights.ui.hidden": "Design Insights markers hidden. Tools › List design insights still lists them.",
     "insights.ui.not_advice": "Advice only: insights never fail DRC, ERC or Release.",
     "insights.pref.title": "Design Insights",
     "insights.pref.general": "General",
@@ -762,10 +762,10 @@ globalThis.WaffleInsightsUI = (() => {
     h.on("folder-owner", () => {const d = h.doc(); if (workerSchematic(d) || workerCreepage(d)) schedule();});
     client(h);
     if (doc) {
-      C()?.menuItem?.("tools", "insights-panel", "List Design Insights", {after: "drc-prev"});
-      C()?.menuItem?.("tools", "insights-next", "Next Insight", {after: "insights-panel"});
-      C()?.menuItem?.("tools", "insights-prev", "Previous Insight", {after: "insights-next"});
-      C()?.menuItem?.("view", "insights-markers", "Design Insights", {after: "minimap", checkable: true});
+      C()?.menuItem?.("tools", "insights-panel", "List design insights", {after: "drc-prev"});
+      C()?.menuItem?.("tools", "insights-next", "Next insight", {after: "insights-panel"});
+      C()?.menuItem?.("tools", "insights-prev", "Previous insight", {after: "insights-next"});
+      C()?.menuItem?.("view", "insights-markers", "Design insights", {after: "minimap", checkable: true});
       C()?.setChecked?.("insights-markers", markers);
       doc.addEventListener("pointermove", onMove, {passive: true});
       doc.addEventListener("pointerdown", onDown, true);

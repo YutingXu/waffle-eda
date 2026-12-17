@@ -2,7 +2,7 @@
 """Reachability matrix: where every user-facing action can be reached from.
 
 Surfaces, per editor (schematic, board):
-  menu      the menu bar, with its path (Tools › Polygon Pours › Repour All)
+  menu      the menu bar, with its path (Tools › Polygon pours › Repour all)
   palette   the command palette (Ctrl/Cmd+Shift+P), with its title
   shortcut  a keyboard shortcut (the keymap's default Altium preset)
   context   the right-click context menu for canvas objects, the project or a document
@@ -111,9 +111,7 @@ STATEFUL = {
 CANVAS_CONTROLS = {"sch-toggle-channel-collapse": "the Stack / Expand pill on a channel group's frame (channels.js)"}
 # Context-menu entries that run their own function rather than the action (custom:true from
 # WaffleContextMenu.labels); the label describes that function. Checked by hand.
-CUSTOM_DIALOG = {"Pour Properties…": "the pour's properties dialog"}
-
-SMALL = {"a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "of", "on", "or", "the", "to", "vs", "with", "within", "per", "via"}
+CUSTOM_DIALOG = {"Pour properties…": "the pour's properties dialog"}
 
 PROBE = r"""
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -195,7 +193,7 @@ function settle(kind){
   globalThis.WaffleContextMenu?.close?.(false);
   for(const id of globalThis.WaffleToolSurface?.list?.()||[])try{globalThis.WaffleToolSurface.get(id)?.close?.();}catch{}
   for(const n of floating())n.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
-  // An action that opened the 3D view (3D STEP…) would leave the next ones answering "Press 2".
+  // An action that opened the 3D view (3D model…) would leave the next ones answering "Press 2".
   if(kind==="pcb")window.dispatchEvent(new CustomEvent("atrium-command",{detail:"view-2d"}));
   document.getElementById("canvas")?.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",code:"Escape",bubbles:true}));
 }
@@ -329,19 +327,6 @@ def static(fixture=None):
 
 
 # ------------------------------------------------------------------ analysis
-def title_case_problem(label):
-    text = re.sub(r"\(.*?\)|“.*?”|\".*?\"", "", label).replace("…", "").strip()
-    words = re.findall(r"[A-Za-z][\w'’-]*", text)
-    for i, w in enumerate(words):
-        if w.lower() in SMALL and i:
-            continue
-        if re.fullmatch(r"(mm|mil|mils|vs|x2|ps|db)", w):
-            continue
-        if w[0].islower():
-            return "not Title Case (“%s”)" % w
-    return ""
-
-
 def analyse(data, actions):
     rows = {}
     for a in actions:
@@ -380,9 +365,6 @@ def analyse(data, actions):
             for m in ms:
                 if "..." in m["label"]:
                     r["issues"].append("“...” instead of “…”")
-                p = title_case_problem(m["label"])
-                if p:
-                    r["issues"].append(kind + " menu label " + p)
                 if a in TOGGLES and not m["check"]:
                     r["issues"].append("toggle without a check mark")
             if a in pal and "..." in pal[a]["label"]:

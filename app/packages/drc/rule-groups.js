@@ -20,7 +20,7 @@
 //   create / duplicate / setEnabled / rename / remove / assign / addSet / importText / exportText
 //   WaffleRuleGroups.edit(doc, project, fn)            -> runs fn(rules) on the board rules, stores them normalised
 //   WaffleRuleGroups.headless(project, doc, a)         -> MCP command board_rule_sets
-//   WaffleRuleGroups.section(o)                        -> the "Sets on this board" part of Design › Rule Sets…
+//   WaffleRuleGroups.section(o)                        -> the "Sets on this board" part of Design › Rule sets…
 globalThis.WaffleRuleGroups = (() => {
   const DEFAULT = "Default", MAX = 200;
   const fail = m => { throw Error(m); };

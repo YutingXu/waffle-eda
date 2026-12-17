@@ -209,7 +209,7 @@ async function execute(api, name, input, ctx) {
     case "generate_fabrication": {
       const doc = await pcbDoc(api, a.document_id), r = await api.outputs.build({doc});
       const files = (r.files || []).map(f => ({name: f.name, kind: f.kind, title: f.title, bytes: typeof f.content === "string" ? f.content.length : f.content?.byteLength ?? 0}));
-      return {summary: "Built " + plural(files.length, "fabrication file"), data: {name: r.name, warnings: r.warnings, files, note: "Not saved. The user saves outputs from File › Fabrication Outputs."}};
+      return {summary: "Built " + plural(files.length, "fabrication file"), data: {name: r.name, warnings: r.warnings, files, note: "Not saved. The user saves outputs from File › Fabrication outputs."}};
     }
     case "select_objects": {
       await api.selection.set(a.ids);

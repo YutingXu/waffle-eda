@@ -1,7 +1,7 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleNetIntent && typeof require === "function") require("../insights/net-intent.js");
-// SI-lite in-design analysis (Tools › Signal Integrity…), after Allegro Sigrity Aurora:
+// SI-lite in-design analysis (Tools › Signal integrity…), after Allegro Sigrity Aurora:
 // per-segment impedance, reference-plane continuity, return-path vias, a parallel-run
 // crosstalk estimate and differential-pair phase/coupling, as a table, a per-net impedance
 // profile plot and canvas overlays. The core (everything above "dialog") is DOM-free.

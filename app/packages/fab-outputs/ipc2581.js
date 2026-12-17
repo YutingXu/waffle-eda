@@ -1,6 +1,6 @@
 "use strict";
 
-// IPC-2581 revision C (default) and revision B export (File → Output Job Sets, MCP run_output_job).
+// IPC-2581 revision C (default) and revision B export (File → Output job sets, MCP run_output_job).
 //
 // Revision C (IPC-2581C, 2020) is the default output revision and adds
 // rigid-flex sub-stackups, Zones/StackupRefs, BendAreas, Backdrill Specs,

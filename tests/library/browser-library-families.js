@@ -255,7 +255,7 @@ module.exports = async function libraryFamilies(browser) {
     await canvas.focus();
     await page.keyboard.press("p");
     await page.keyboard.press("c");
-    // P C brings the Library panel forward with its search focused; the catalogue dialog is Place › Component Catalogue….
+    // P C brings the Library panel forward with its search focused; the catalogue dialog is Place › Component catalogue….
     await page.waitForFunction(() => document.activeElement?.matches?.(".panel-library input[type=search]"));
     await page.evaluate(() => WaffleNavHost.act("library-catalogue"));
     const place = page.getByRole("dialog", {name: "Component library", exact: true}), query = place.getByRole("searchbox");
@@ -406,7 +406,7 @@ module.exports = async function libraryFamilies(browser) {
     await placed.click();
     await row("family-qfn").waitFor();
 
-    // Close Project asks the editor tabs before the project, and one Discard holds through the whole close.
+    // Close project asks the editor tabs before the project, and one Discard holds through the whole close.
     const closeWith = answer => page.evaluate(answer => {
       const def = WaffleNavHost.defs().get("family-bga"), editor = WaffleLibrary.openSymbolEditor({project: WaffleNavHost.project(), info() {}}, def, {asTab: true});
       editor.change(() => { editor.meta.description = "Unsaved before close"; });

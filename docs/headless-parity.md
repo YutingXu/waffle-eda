@@ -43,7 +43,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `list_revisions` | read | — | List board revisions: the working revision (letter, status Draft/Released/Obsolete, notes, read-only), the frozen revisions (Rev A, B... with date, status, notes, checks and stored size), the store size and the next letter. |
 | `variant_bom` | read | variant, revision, offset, limit | Bill of materials of an assembly variant (omitted: the active variant; null or "": the base design), optionally of a frozen revision: grouped lines (designators, quantity, comment, footprint, MPN, manufacturer) and the parts not fitted. |
 | `compare_revisions` | read | **before**, after, format | Compare two board revisions, or a revision with the working design, with the design diff engine: identical, totals by severity, the leading change sentences, or a Markdown report. |
-| `new_revision` | edit | from, letter, notes, replace_draft | Start the next board revision as an editable draft (New Revision From...): from the released working design, or from an older frozen revision (its design replaces the working one; a draft is replaced only with replace_draft). |
+| `new_revision` | edit | from, letter, notes, replace_draft | Start the next board revision as an editable draft (Project > Start a new revision...): from the released working design, or from an older frozen revision (its design replaces the working one; a draft is replaced only with replace_draft). |
 | `release_revision` | edit | notes, job, variants, letter, overrides | Release the working revision: run the job set's checks (DRC, ERC, BOM, variants), refuse on a failed check without an override, then freeze the design as a read-only snapshot (stored content-addressed in the project). Its outputs come from the release tool with the arguments returned under outputs (output_dir <project>-outputs/<rev>). |
 | `set_revision_status` | edit | **revision**, **status** | Mark a frozen revision obsolete, or released again (its snapshot never changes). |
 | `variant_edit` | edit | **op**, variant, name, description, designators, fitted, reset, alternate, params | Edit assembly variants (Variant Management): create, rename or delete a variant, or set parts in one: fitted true/false, an alternate part {def, value, params}, parameter overrides, or reset (inherit the base design). |
@@ -56,8 +56,8 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `length_tune` | edit | document_id, groups, phase, tolerance, distance, rounding | Tune short members of matched-length groups automatically; with phase, static phase matching of pairs. |
 | `diffpair_gloss` | edit | document_id, ids, designators, where, expect_count, transition; needs ids, designators, or where and document_id | Smooth differential pair width and gap transitions on the given tracks. |
 | `diffpair_retrace` | edit | document_id, ids, designators, where, expect_count, gap_mode, gap, width, pair, transition; needs ids, designators, where and document_id, or pair | Retrace a differential pair at the rule's min, max or preferred gap, the current gap, or a custom gap. |
-| `route_gloss` | edit | document_id, ids, designators, where, expect_count, effort; needs ids, designators, or where and document_id | Gloss Selected: merge end-to-end pieces and tidy the given single-ended tracks (pair tracks are left to diffpair_gloss). |
-| `route_retrace` | edit | document_id, ids, designators, where, expect_count, mode, width, push_vias; needs ids, designators, or where and document_id | Retrace Selected: re-apply the width and clearance rules to the given single-ended tracks; push or hug mode shoves other-net copper aside, otherwise tracks walk round it (pair tracks are left to diffpair_retrace). A width outside a track's Width rule is refused for that track. |
+| `route_gloss` | edit | document_id, ids, designators, where, expect_count, effort; needs ids, designators, or where and document_id | Gloss selected: merge end-to-end pieces and tidy the given single-ended tracks (pair tracks are left to diffpair_gloss). |
+| `route_retrace` | edit | document_id, ids, designators, where, expect_count, mode, width, push_vias; needs ids, designators, or where and document_id | Retrace selected: re-apply the width and clearance rules to the given single-ended tracks; push or hug mode shoves other-net copper aside, otherwise tracks walk round it (pair tracks are left to diffpair_retrace). A width outside a track's Width rule is refused for that track. |
 | `slide_track` | edit | document_id, **track**, segment, at, offset, to, mode, push_vias | Slide one segment of a routed track along its normal, keeping it connected (the editor's drag of a track segment): neighbouring segments lengthen or shorten, an end on a pad or via stays and a jog joins it, tracks ending on the segment follow. Walkaround and stop hold at the last clear offset, push and hug shove other-net copper, ignore allows violations; the board edge, keep-outs and locked copper always stop it. Returns what moved, what was pushed and whether (and why) it stopped short. Arc, differential pair, length-tuning and locked tracks are refused. |
 | `route_tabs` | edit | document_id, ids, designators, where, expect_count, shape, side, pitch, tab_width, tab_length; needs ids, designators, or where and document_id | Tabbed routing: add T or trapezoid tabs along the given tracks. |
 | `rooms_fit` | edit | document_id, room_ids, margin | Fit rooms to their components (all unlocked rooms, or the given ones). |
@@ -66,7 +66,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `list_dynamic_connectors` | read | — | List dynamic connectors and their pins. |
 | `dynamic_symbol` | edit | document_id, **op**, def_id, designator, x, y, number, name, rows, height, width, order | Dynamic connectors: place one, settle wires on its edge into pins, rename or reorder pins, set header rows, or freeze it into a library symbol. |
 | `rooms_lock` | edit | document_id, room_ids, **locked** | Lock or unlock rooms (all, or the given IDs or names). |
-| `room` | edit | document_id, ids, designators, where, expect_count, **action**, room_id, room_ids, name, gap, points, component_class, channel, empty; needs action "add" and points, action "set_points" and room_id and points, action "delete" and room_id, action "delete" and room_ids, or action "arrange" and room_id | Rooms (Design › Rooms): add a room from points, bound to the given components (ids or designators), a component_class or a channel, else to the components whose origin is inside (empty: none); delete rooms; set_points to reshape one (locked rooms are refused); or arrange to pack a room's components inside its outline (Arrange Within Room). |
+| `room` | edit | document_id, ids, designators, where, expect_count, **action**, room_id, room_ids, name, gap, points, component_class, channel, empty; needs action "add" and points, action "set_points" and room_id and points, action "delete" and room_id, action "delete" and room_ids, or action "arrange" and room_id | Rooms (Design › Rooms): add a room from points, bound to the given components (ids or designators), a component_class or a channel, else to the components whose origin is inside (empty: none); delete rooms; set_points to reshape one (locked rooms are refused); or arrange to pack a room's components inside its outline (Arrange within room). |
 | `swap_components` | edit | document_id, ids, designators, where, expect_count, anchor, swap_text; needs ids, designators, or where and document_id | Swap the positions of two or more components. |
 | `swap_footprint` | edit | document_id, ids, designators, where, expect_count, def_id, direction, all_same; needs ids, designators, or where and document_id | Change a component's footprint: the next or previous size in its family, or a library definition. |
 | `hdi_report` | read | document_id | HDI build-up of a board: lamination stages, the drill pairs it offers and the fabrication notes for its vias. |
@@ -102,48 +102,48 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | Action | Label | Where | Headless path |
 | --- | --- | --- | --- |
 | `about` | About Waffle | help | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `add-bend-line` | Add Bend Line | design | interactive only: pointer drawing of flex bend lines; the stack is edited with stackup_propose. |
-| `add-drawing` | Add New Drawing… | project | `edit_drawing` |
-| `add-existing` | Add Existing to Project… | project | interactive only: adds files through the editor's file panel; headless, import_design converts a design file. |
-| `add-pcb` | Add New PCB… | project | `run_command` `add_document` |
-| `add-schematic` | Add New Schematic… | project | `run_command` `add_document` |
-| `align-bottom` | Align Bottom | edit | `run_command` `align` |
+| `add-bend-line` | Add bend line | design | interactive only: pointer drawing of flex bend lines; the stack is edited with stackup_propose. |
+| `add-drawing` | Add drawing… | project | `edit_drawing` |
+| `add-existing` | Add existing to project… | project | interactive only: adds files through the editor's file panel; headless, import_design converts a design file. |
+| `add-pcb` | Add new PCB… | project | `run_command` `add_document` |
+| `add-schematic` | Add new schematic… | project | `run_command` `add_document` |
+| `align-bottom` | Align bottom | edit | `run_command` `align` |
 | `align-dialog` | Align… | edit | `move_component` |
-| `align-grid` | Align to Grid | edit | `run_command` `align_to_grid` |
-| `align-hcenter` | Align Horizontal Centers | edit | `run_command` `align` |
-| `align-left` | Align Left | edit | `run_command` `align` |
-| `align-right` | Align Right | edit | `run_command` `align` |
-| `align-top` | Align Top | edit | `run_command` `align` |
-| `align-vcenter` | Align Vertical Centers | edit | `run_command` `align` |
-| `annotate` | Annotate Schematics… | tools | `annotate` |
-| `annotate-force` | Force Annotate All Schematics | tools | `annotate` |
-| `annotate-quiet` | Annotate Schematics Quietly | tools | `annotate` |
-| `annotate-reset` | Reset Schematic Designators | tools | `annotate` |
-| `arrange-board` | Arrange Within Board | tools | `propose_placement` |
-| `arrange-rect` | Arrange Within Rectangle | tools | interactive only: two corner clicks on the canvas; headless placement in a region is propose_placement constraints.region. |
-| `arrange-room` | Arrange Within Room | tools | `run_command` `room` |
-| `autoplace-proposal` | Auto Place (Proposal)… | tools | `propose_placement` |
+| `align-grid` | Align to grid | edit | `run_command` `align_to_grid` |
+| `align-hcenter` | Align horizontal centres | edit | `run_command` `align` |
+| `align-left` | Align left | edit | `run_command` `align` |
+| `align-right` | Align right | edit | `run_command` `align` |
+| `align-top` | Align top | edit | `run_command` `align` |
+| `align-vcenter` | Align vertical centres | edit | `run_command` `align` |
+| `annotate` | Annotate schematics… | tools | `annotate` |
+| `annotate-force` | Force annotate all schematics | tools | `annotate` |
+| `annotate-quiet` | Annotate schematics quietly | tools | `annotate` |
+| `annotate-reset` | Reset schematic designators | tools | `annotate` |
+| `arrange-board` | Arrange within board | tools | `propose_placement` |
+| `arrange-rect` | Arrange within rectangle | tools | interactive only: two corner clicks on the canvas; headless placement in a region is propose_placement constraints.region. |
+| `arrange-room` | Arrange within room | tools | `run_command` `room` |
+| `autoplace-proposal` | Auto place (proposal)… | tools | `propose_placement` |
 | `autoroute-all` | All… | route | `autoroute` |
 | `autoroute-area` | Area… | route | `autoroute` |
 | `autoroute-component` | Component… | route | `autoroute` |
 | `autoroute-connection` | Connection… | route | `route_connection` |
 | `autoroute-net` | Net… | route | `autoroute` |
 | `autoroute-room` | Room… | route | `autoroute` |
-| `blocks` | Layout Blocks… | project | interactive only: layout block library dialog; block placement is scripted with run_script (WaffleAPI). |
-| `board-channel-overrides` | Annotation » Board-Level Channel Designators… | tools | interactive only: edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and edit_components sets designators. |
-| `board-cutout-poly` | Place Polygonal Cutout | design | `set_board_outline` |
-| `board-cutout-rect` | Place Rectangular Cutout | design | `set_board_outline` |
-| `board-cutouts` | Board Cutouts… | design | `set_board_outline` |
-| `board-dimensions` | Edit Dimensions… | design | `set_board_outline` |
-| `board-edit-vertices` | Edit Outline Vertices | design | `set_board_outline` |
+| `blocks` | Layout blocks… | project | interactive only: layout block library dialog; block placement is scripted with run_script (WaffleAPI). |
+| `board-channel-overrides` | Annotation » Board-level channel designators… | tools | interactive only: edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and edit_components sets designators. |
+| `board-cutout-poly` | Place polygonal cutout | design | `set_board_outline` |
+| `board-cutout-rect` | Place rectangular cutout | design | `set_board_outline` |
+| `board-cutouts` | Board cutouts… | design | `set_board_outline` |
+| `board-dimensions` | Edit dimensions… | design | `set_board_outline` |
+| `board-edit-vertices` | Edit outline vertices | design | `set_board_outline` |
 | `board-properties` |  | packages/onboarding-compat/altium-keys.js registerAction | interactive only: opens the Properties panel on a double-clicked object; headless edits use run_command. |
-| `board-shape` | Define from Selected Objects… | design | `set_board_outline` |
-| `board-wizard` | Board Wizard… | design | `set_board_outline` |
-| `bom` | Bill of Materials… | reports | `generate_bom` |
+| `board-shape` | Define from selected objects… | design | `set_board_outline` |
+| `board-wizard` | Board wizard… | design | `set_board_outline` |
+| `bom` | Bill of materials… | reports | `generate_bom` |
 | `bus-neck` | Bus routing: neck down / spread out | packages/pcb-routing/bus-route.js | interactive only: a key inside a live bus-routing session; route_bus neck-down is part of its route. |
 | `bus-reroute` | Re-route bus | packages/pcb-routing/bus-route.js | `route_bus` |
 | `bus-reverse` | Bus routing: reverse the member order | packages/pcb-routing/bus-route.js | interactive only: a key inside a live bus-routing session; route_bus takes order. |
-| `bus-tune-group` | Tune Bus Group | route | `run_command` `length_tune` |
+| `bus-tune-group` | Tune bus group | route | `run_command` `length_tune` |
 | `bus-via-pattern` | Bus routing: cycle via array pattern (in-line, staggered) | packages/pcb-routing/bus-route.js | interactive only: a key inside a live bus-routing session; route_bus takes via_pattern and layer_changes[].pattern. |
 | `calculators` | Calculators | tools, window | `calculate` |
 | `camera-pan-` |  | shell/canvas-host/camera.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
@@ -175,48 +175,48 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `camera-store-7` | Save view 7 | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
 | `camera-store-8` | Save view 8 | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
 | `camera-store-9` | Save view 9 | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
-| `camera-turn-left` | Rotate View Counterclockwise | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `camera-turn-reset` | Reset View Rotation | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `camera-turn-right` | Rotate View Clockwise | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `camera-zoom-selection` | Zoom to Selected Object | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `changes-since-opened` | What Changed Since Last Opened | project | `diff_designs` |
+| `camera-turn-left` | Rotate view anticlockwise | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `camera-turn-reset` | Reset view rotation | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `camera-turn-right` | Rotate view clockwise | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `camera-zoom-selection` | Zoom to selected object | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `changes-since-opened` | What changed since last opened | project | `diff_designs` |
 | `channels:repeat` | Repeat selection as channels… | packages/schematic-authoring/channels.js registerCommand | interactive only: repeats a selection, frame or dragged region as linked channels on one sheet, with a live preview in a dialog. No headless tool makes channel groups; add_items places the copies and edit_components sets their designators. |
 | `channels:toggle-collapse` | Stack or expand channels | packages/schematic-authoring/channels.js registerCommand | interactive only: collapses or expands a channel group's stacked view in the editor; the stack only hides the copies from view and picking, so headless reads see every channel. |
 | `cheatsheet` | Keyboard cheat sheet (overlay) | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The key map is per-user; docs/shortcuts.md lists it. |
-| `check-design` | Check Design | tools | `check` |
-| `check-updates` | Check for Updates… | help | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `check-design` | Check design | tools | `check` |
+| `check-updates` | Check for updates… | help | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `clipboard-panel` | Clipboard | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The clipboard history is per-user editor state, never in the project; headless copies use duplicate. |
-| `clipboard-picker` | Clipboard History… | edit | interactive only: pastes an earlier copy from the per-user clipboard history; covered by duplicate and add_items. |
+| `clipboard-picker` | Clipboard history… | edit | interactive only: pastes an earlier copy from the per-user clipboard history; covered by duplicate and add_items. |
 | `close` |  | packages/insights/insights-ui.js button | interactive only: closes the Insights card open over the canvas (app/packages/insights/insights-ui.js). view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `close-document` | Close Document | window | interactive only: navigation between documents; headless tools take document_id. Closing hides the tab; the document stays in the project. |
-| `close-project` | Close Project | file | interactive only: the server keeps a project bound until open_project switches to another; closing one is an editor action. |
-| `collab-ask` | Ask to Edit Document | project | interactive only: Asks the peer who holds the active document’s lock for permission to edit. |
+| `close-document` | Close document | window | interactive only: navigation between documents; headless tools take document_id. Closing hides the tab; the document stays in the project. |
+| `close-project` | Close project | file | interactive only: the server keeps a project bound until open_project switches to another; closing one is an editor action. |
+| `collab-ask` | Ask to edit document | project | interactive only: Asks the peer who holds the active document’s lock for permission to edit. |
 | `collab-live` | Share project or join a live session | toolbar | interactive only: Opens the editor’s live session dialog. Hosting or joining uses the active editor window, user consent and session credentials. |
-| `collab-release` | Release Document Lock | project | interactive only: Releases the active document’s lock held by this editor session. |
+| `collab-release` | Release document lock | project | interactive only: Releases the active document’s lock held by this editor session. |
 | `collab-status` | Collaboration… | project | interactive only: Shows the active editor session’s collaboration status and peers. |
-| `command-bar` | Coordinate Entry… | edit | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. Typed coordinates (x X Y, ix, iy) are the editor's keyboard cursor; headless tools take coordinates. |
-| `command-palette` | Show all commands (Quick Search) | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `comment-add` | Add Comment | project | `add_comment` |
-| `comment-add-area` | Add Area Comment | project | `add_comment` |
-| `comment-mode` | Annotate Mode | project, toolbar | `add_comment` |
+| `command-bar` | Coordinate entry… | edit | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. Typed coordinates (x X Y, ix, iy) are the editor's keyboard cursor; headless tools take coordinates. |
+| `command-palette` | Show all commands (quick search) | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `comment-add` | Add comment | project | `add_comment` |
+| `comment-add-area` | Add area comment | project | `add_comment` |
+| `comment-mode` | Annotate mode | project, toolbar | `add_comment` |
 | `comments-panel` | Comments | window | `list_comments` |
-| `comments-show` | Comment Pins | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Comment pins are an editor overlay; list_comments returns their locations. |
-| `compare` | Change Table… | project | `compare_git_head` |
-| `compare-branches` | Compare Branches… | project | `diff_designs` |
-| `compile` | Validate Project (ERC) | project, tools | `run_erc` |
+| `comments-show` | Comment pins | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Comment pins are an editor overlay; list_comments returns their locations. |
+| `compare` | Change table… | project | `compare_git_head` |
+| `compare-branches` | Compare branches… | project | `diff_designs` |
+| `compile` | Validate project (ERC) | project, tools | `run_erc` |
 | `component-classes` | Classes… | design | `run_command` `component_classes` |
-| `component-stress` | Component Stress… | tools | `stress_check` |
+| `component-stress` | Component stress… | tools | `stress_check` |
 | `components-panel` | Components | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Component definitions are available through list_library. |
-| `connectivity` | Connectivity Review… | project | `board_connectivity` |
-| `constraints` | Constraint Manager… | design | `constraints` |
+| `connectivity` | Connectivity review… | project | `board_connectivity` |
+| `constraints` | Constraint manager… | design | `constraints` |
 | `context-menu` | Object context menu | shell/navigation/crossprobe.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `copy` | Copy | edit | interactive only: system clipboard; covered by duplicate. |
-| `crash-diagnostics` | Crash Diagnostics… | help | interactive only: reads diagnostics kept in the local editor and desktop host. |
-| `cross-probe` | Cross Probe | tools | interactive only: navigation between documents; headless tools take document_id. |
-| `cross-select` | Cross Select Mode | tools | interactive only: navigation between documents; headless tools take document_id. |
+| `crash-diagnostics` | Crash diagnostics… | help | interactive only: reads diagnostics kept in the local editor and desktop host. |
+| `cross-probe` | Cross probe | tools | interactive only: navigation between documents; headless tools take document_id. |
+| `cross-select` | Cross select mode | tools | interactive only: navigation between documents; headless tools take document_id. |
 | `cursor-step` | Step cursor left | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `customise-active-bar` | Customise Active Bar… | view | interactive only: per-user editor preference stored in the browser; no design change. |
-| `customise-status-bar` | Customise Status Bar… | view | interactive only: per-user editor preference stored in the browser; no design change. |
+| `customise-active-bar` | Customise active bar… | view | interactive only: per-user editor preference stored in the browser; no design change. |
+| `customise-status-bar` | Customise status bar… | view | interactive only: per-user editor preference stored in the browser; no design change. |
 | `customise-waffle` | Customise Waffle | help | interactive only: per-user editor preference stored in the browser; no design change. |
 | `cut` | Cut | edit | interactive only: system clipboard; covered by duplicate and delete_items. |
 | `delete` | Delete | edit | `delete_items` |
@@ -224,18 +224,18 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `delete-pick` | Delete objects by clicking | packages/onboarding-compat/altium-keys.js registerAction | `delete_items` |
 | `deselect` | Deselect all | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `design-query-panel` | Query | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Run Design Query searches, counts, saved groups and rule applicability via run_command butter.query.*. |
-| `designators-follow` | Designators Follow Moved Parts | tools | interactive only: per-user editor preference stored in the browser; no design change. |
-| `designators-place` | Auto-Place Designators | tools | `run_command` `place_designators` |
-| `dfa-live` | Live DFA Spacing Check | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Spacing checks run with run_drc. |
-| `dfm-check` | DFM Check | tools | `dfm_check` |
+| `designators-follow` | Designators follow moved parts | tools | interactive only: per-user editor preference stored in the browser; no design change. |
+| `designators-place` | Auto-place designators | tools | `run_command` `place_designators` |
+| `dfa-live` | Live DFA spacing check | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Spacing checks run with run_drc. |
+| `dfm-check` | DFM check | tools | `dfm_check` |
 | `diff-compare` | Compare… | project | `diff_designs` |
 | `diff-compare-with` | Compare with… | packages/history-diff-merge/diff-view.js registerAction | `diff_designs` |
-| `diffpair-gloss` | Smooth Pair Transitions | route | `run_command` `diffpair_gloss` |
-| `diffpair-retrace` | Retrace Differential Pair… | route | `run_command` `diffpair_retrace` |
-| `discard-import-data` | Discard Import Data… | project | interactive only: prompts for a retained source to discard from the current editor session and its Waffle folder. |
-| `distribute-h` | Distribute Horizontally | edit | `run_command` `distribute` |
-| `distribute-v` | Distribute Vertically | edit | `run_command` `distribute` |
-| `doc-next` | Next Document | window | interactive only: navigation between documents; headless tools take document_id. |
+| `diffpair-gloss` | Smooth pair transitions | route | `run_command` `diffpair_gloss` |
+| `diffpair-retrace` | Retrace differential pair… | route | `run_command` `diffpair_retrace` |
+| `discard-import-data` | Discard import data… | project | interactive only: prompts for a retained source to discard from the current editor session and its Waffle folder. |
+| `distribute-h` | Distribute horizontally | edit | `run_command` `distribute` |
+| `distribute-v` | Distribute vertically | edit | `run_command` `distribute` |
+| `doc-next` | Next document | window | interactive only: navigation between documents; headless tools take document_id. |
 | `doc-prev` | Previous document (quick switcher) | shell/commands-keymap/keymap.js | interactive only: navigation between documents; headless tools take document_id. |
 | `doc-tab-1` | Go to document tab 1 | shell/commands-keymap/keymap-presets.js | interactive only: navigation between documents; headless tools take document_id. |
 | `doc-tab-2` | Go to document tab 2 | shell/commands-keymap/keymap-presets.js | interactive only: navigation between documents; headless tools take document_id. |
@@ -247,226 +247,226 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `doc-tab-8` | Go to document tab 8 | shell/commands-keymap/keymap-presets.js | interactive only: navigation between documents; headless tools take document_id. |
 | `doc-tab-9` | Go to the last document tab | shell/commands-keymap/keymap-presets.js | interactive only: navigation between documents; headless tools take document_id. |
 | `drag-object` | Drag object | packages/onboarding-compat/altium-keys.js registerAction | `move_component` |
-| `drag-reroute-toggle` | Re-Route on Component Drag | route | interactive only: per-user editor preference stored in the browser; no design change. |
-| `drawing-break` | Break Lines | place | `edit_drawing` |
+| `drag-reroute-toggle` | Re-route on component drag | route | interactive only: per-user editor preference stored in the browser; no design change. |
+| `drawing-break` | Break lines | place | `edit_drawing` |
 | `drawing-callout` | Note callout | toolbar, place | `edit_drawing` |
-| `drawing-detail` | Detail View | place | `edit_drawing` |
+| `drawing-detail` | Detail view | place | `edit_drawing` |
 | `drawing-dim-linear` | Dimension | toolbar, place | `edit_drawing` |
-| `drawing-dim-ordinate` | Ordinate Dimension | place | `edit_drawing` |
-| `drawing-dim-radial` | Radial Dimension | place | `edit_drawing` |
+| `drawing-dim-ordinate` | Ordinate dimension | place | `edit_drawing` |
+| `drawing-dim-radial` | Radial dimension | place | `edit_drawing` |
 | `drawing-export-svg` | Drawing SVG… | file | `export_drawing` |
 | `drawing-line` | Line | toolbar, place | `edit_drawing` |
-| `drawing-section` | Section View | place | `edit_drawing` |
-| `drawing-sheet` | Drawing Sheet | place | `edit_drawing` |
+| `drawing-section` | Section view | place | `edit_drawing` |
+| `drawing-sheet` | Drawing sheet | place | `edit_drawing` |
 | `drawing-table` | Table | toolbar, place | `edit_drawing` |
-| `drawing-templates` | Sheet Templates… | place | `edit_drawing` |
+| `drawing-templates` | Sheet templates… | place | `edit_drawing` |
 | `drawing-text` | Text | toolbar, place | `edit_drawing` |
-| `drawing-title-block` | Edit Title Block… | place | `edit_drawing` |
+| `drawing-title-block` | Edit title block… | place | `edit_drawing` |
 | `drawing-view` | Drawing view | toolbar, place | `edit_drawing` |
-| `drc` | Run Design Rule Check | tools | `run_drc` |
-| `drc-check-net` | Run DRC on Net | packages/drc/drc-view.js registerAction | `run_drc` |
+| `drc` | Run design rule check | tools | `run_drc` |
+| `drc-check-net` | Run DRC on net | packages/drc/drc-view.js registerAction | `run_drc` |
 | `drc-clear` | Clear DRC markers | packages/drc/drc-view.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Checks run with run_drc. |
 | `drc-explain` |  | shell/workbench/context-menu.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their measurements come from run_drc. |
 | `drc-fix` |  | shell/workbench/context-menu.js registerAction | interactive only: suggested fixes are reviewed on the canvas; headless fixes are run_command edits after run_drc. |
 | `drc-ignore` |  | shell/workbench/context-menu.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Checks run with run_drc. |
-| `drc-markers` | DRC Markers | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc. |
+| `drc-markers` | DRC markers | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc. |
 | `drc-next` | Next violation | packages/drc/drc-inspector.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc. |
 | `drc-online` | Online DRC | packages/drc/drc-view.js registerAction | interactive only: per-user editor preference stored in the browser; no design change. Checks run with run_drc. |
 | `drc-prev` | Previous violation | packages/drc/drc-inspector.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc. |
 | `drc-waive` |  | shell/workbench/context-menu.js registerAction | `waive` |
 | `drc-waivers` |  | packages/drc/drc-view.js registerAction | `drc_waivers` |
 | `duplicate` | Duplicate | edit | `run_command` `duplicate` |
-| `dynamic-connector` | Dynamic Connector | place | `run_command` `dynamic_symbol` |
-| `dynamic-connector-add-part` | Add Dynamic Connector Part… | design | `run_command` `dynamic_symbol` |
-| `dynamic-connector-finalise` | Finalise Dynamic Connector… | design | `run_command` `dynamic_symbol` |
-| `dynamic-connector-pins` | Dynamic Connector Pins… | design | `run_command` `dynamic_symbol` |
-| `eco` | Update PCB Document… | design | `update_pcb` |
-| `eco-reverse` | Update Schematics from PCB… | design | `update_pcb` |
-| `erc` | Project Options (Error Reporting)… | project | `run_erc` |
+| `dynamic-connector` | Dynamic connector | place | `run_command` `dynamic_symbol` |
+| `dynamic-connector-add-part` | Add dynamic connector part… | design | `run_command` `dynamic_symbol` |
+| `dynamic-connector-finalise` | Finalise dynamic connector… | design | `run_command` `dynamic_symbol` |
+| `dynamic-connector-pins` | Dynamic connector pins… | design | `run_command` `dynamic_symbol` |
+| `eco` | Update PCB document… | design | `update_pcb` |
+| `eco-reverse` | Update schematics from PCB… | design | `update_pcb` |
+| `erc` | Project options (error reporting)… | project | `run_erc` |
 | `escape` | Cancel / end current stage | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `escape-cancel` | Cancel the current command | packages/editor-tools/command-bar.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `escape-done` | Done (end the current command) | packages/editor-tools/command-bar.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `export` | Export Design… | file | `export_kicad` |
-| `export-altium` | Altium Project (ASCII, Preview)… | file | `export_altium` |
+| `export` | Export design… | file | `export_kicad` |
+| `export-altium` | Altium project (ASCII, preview)… | file | `export_altium` |
 | `export-dxf` | DXF… | file | `run_command` `export_dxf` |
 | `export-idf` | IDF 3.0 (.emn, .emp)… | file | `export_idx` |
-| `export-idx-baseline` | IDX Baseline… | file | `export_idx` |
-| `export-idx-changes` | IDX Changes… | file | `export_idx` |
-| `export-idx-response` | IDX Response… | file | `export_idx` |
-| `export-ipc356` | IPC-D-356 Test Netlist… | file | `generate_fabrication` |
-| `export-kicad-mod` | KiCad Footprint Library (.kicad_mod)… | file | `export_design` |
-| `export-kicad-sym` | KiCad Symbol Library (.kicad_sym)… | file | `export_design` |
+| `export-idx-baseline` | IDX baseline… | file | `export_idx` |
+| `export-idx-changes` | IDX changes… | file | `export_idx` |
+| `export-idx-response` | IDX response… | file | `export_idx` |
+| `export-ipc356` | IPC-D-356 test netlist… | file | `generate_fabrication` |
+| `export-kicad-mod` | KiCad footprint library (.kicad_mod)… | file | `export_design` |
+| `export-kicad-sym` | KiCad symbol library (.kicad_sym)… | file | `export_design` |
 | `export-netlist-csv` | Netlist CSV… | file | `export_netlist` |
-| `export-netlist-kicad` | KiCad Netlist… | file | `export_netlist` |
-| `export-netlist-protel` | Protel Netlist… | file | `export_netlist` |
-| `export-pcblib` | Altium PCB Library (.PcbLib)… | file | `export_design` |
+| `export-netlist-kicad` | KiCad netlist… | file | `export_netlist` |
+| `export-netlist-protel` | Protel netlist… | file | `export_netlist` |
+| `export-pcblib` | Altium PCB library (.PcbLib)… | file | `export_design` |
 | `export-pdf` | PDF… | file | `export_pdf` |
-| `export-schlib` | Altium Schematic Library (.SchLib)… | file | `export_design` |
+| `export-schlib` | Altium schematic library (.SchLib)… | file | `export_design` |
 | `export-settings` | Export settings… | shell/prefs-theme-i18n/prefs.js | interactive only: per-user editor preference stored in the browser; no design change. |
 | `extensions` | Extensions… | tools | interactive only: extension manager; extensions run in their own sandboxed host. |
-| `fab` | Fabrication Outputs… | file | `generate_fabrication` |
-| `fab-preset` | Fab Preset… | design | `apply_fab_preset` |
-| `fabProfiles` | Fab Profiles… | design | `run_command` `activate_rule_set` |
+| `fab` | Fabrication outputs… | file | `generate_fabrication` |
+| `fab-preset` | Apply fab profile… | design | `apply_fab_preset` |
+| `fabProfiles` | Fab profiles… | design | `run_command` `activate_rule_set` |
 | `fanout` | Fanout… | route | `fanout` |
 | `fence-area` | Area… | tools | `run_command` `via_fence` |
-| `fence-edge` | Board Edge… | tools | `run_command` `via_fence` |
-| `fence-regenerate` | Regenerate All | tools | `run_command` `via_fence` |
-| `fence-remove` | Remove Fence | tools | `run_command` `via_fence` |
-| `fence-return` | Return Path Vias… | tools | `run_command` `via_fence` |
-| `fence-selected` | Fence Selected… | tools | `run_command` `via_fence` |
-| `file-history` | File History | project | interactive only: lists the commits that changed the project file; headless: git log on the project path (read-only). |
+| `fence-edge` | Board edge… | tools | `run_command` `via_fence` |
+| `fence-regenerate` | Regenerate all | tools | `run_command` `via_fence` |
+| `fence-remove` | Remove fence | tools | `run_command` `via_fence` |
+| `fence-return` | Return path vias… | tools | `run_command` `via_fence` |
+| `fence-selected` | Fence selected… | tools | `run_command` `via_fence` |
+| `file-history` | File history | project | interactive only: lists the commits that changed the project file; headless: git log on the project path (read-only). |
 | `find` | Find… | edit | interactive only: Opens the palette scoped to objects in the open project. For saved designs, use list_components, inspect_component, list_nets and list_notebook. |
-| `find-replace` | Find and Replace Text… | edit | `run_command` `find_replace` |
-| `find-similar` | Find Similar Objects… | edit | `run_command` `find_similar` |
-| `find-text` | Find Text… | edit | `run_command` `find_replace` |
+| `find-replace` | Find and replace text… | edit | `run_command` `find_replace` |
+| `find-similar` | Find similar objects… | edit | `run_command` `find_similar` |
+| `find-text` | Find text… | edit | `run_command` `find_replace` |
 | `fit` | Fit design | toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `fit-document` | Fit Document | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `fit-objects` | Fit All Objects | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `flip-board` | Flip Board | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). render side=bottom draws the flipped board. |
-| `flip-side` | Flip to Other Side | edit | `run_command` `flip_side` |
-| `focus-pane-next` | Focus Next Pane | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `focus-pane-other` | Focus Other Pane | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `focus-pane-prev` | Focus Previous Pane | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `fit-document` | Fit document | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `fit-objects` | Fit all objects | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `flip-board` | Flip board | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). render side=bottom draws the flipped board. |
+| `flip-side` | Flip to other side | edit | `run_command` `flip_side` |
+| `focus-pane-next` | Focus next pane | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `focus-pane-other` | Focus other pane | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `focus-pane-prev` | Focus previous pane | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `focus-part-next` | Focus next part (side bars, panes, bottom panel) | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `focus-part-prev` | Focus previous part | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `focus-projects` | Focus the Projects panel | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `footprint-editor` | New / Edit Footprint… | design | `create_footprint` |
-| `footprint-wizard` | IPC Footprint Wizard… | design, toolbar | `create_footprint` |
-| `frame-monitor` | Frame Monitor | help | interactive only: Measures animation callbacks and canvas draws in the active editor window. |
-| `gate-swap` | Pin/Part Swapping → Interactive Gate Swap | edit | interactive only: interactive two-click gate picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates gate swaps. |
-| `generic-bind` | Bind to Manufacturer Part… | design | `edit_generic_part` |
+| `focus-projects` | Focus the projects panel | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `footprint-editor` | New / edit footprint… | design | `create_footprint` |
+| `footprint-wizard` | IPC footprint wizard… | design, toolbar | `create_footprint` |
+| `frame-monitor` | Frame monitor | help | interactive only: Measures animation callbacks and canvas draws in the active editor window. |
+| `gate-swap` | Pin/part swapping → Interactive gate swap | edit | interactive only: interactive two-click gate picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates gate swaps. |
+| `generic-bind` | Bind to manufacturer part… | design | `edit_generic_part` |
 | `generic-capacitor` | Capacitor | place | `place_generic_part` |
-| `generic-connector` | Connector / Header… | place | `place_generic_part` |
+| `generic-connector` | Connector / header… | place | `place_generic_part` |
 | `generic-crystal` | Crystal | place | `place_generic_part` |
 | `generic-diode` | Diode | place | `place_generic_part` |
-| `generic-electrolytic` | Electrolytic Capacitor | place | `place_generic_part` |
-| `generic-ferrite` | Ferrite Bead | place | `place_generic_part` |
+| `generic-electrolytic` | Electrolytic capacitor | place | `place_generic_part` |
+| `generic-ferrite` | Ferrite bead | place | `place_generic_part` |
 | `generic-fuse` | Fuse | place | `place_generic_part` |
 | `generic-inductor` | Inductor | place | `place_generic_part` |
 | `generic-jumper` | Jumper | place | `place_generic_part` |
 | `generic-led` | LED | place | `place_generic_part` |
-| `generic-part` | Choose Generic Component… | place | `place_generic_part` |
+| `generic-part` | Choose generic component… | place | `place_generic_part` |
 | `generic-placeholder` | Placeholder… | place | `place_generic_part` |
-| `generic-polarised` | Polarised Capacitor | place | `place_generic_part` |
+| `generic-polarised` | Polarised capacitor | place | `place_generic_part` |
 | `generic-resistor` | Resistor | place | `place_generic_part` |
-| `generic-testpoint` | Test Point | place | `place_generic_part` |
+| `generic-testpoint` | Test point | place | `place_generic_part` |
 | `gerber-diff` | Compare Gerbers | project | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Visual Gerber/Excellon diff runs in the interactive viewer; headless comparisons use diff_designs and WaffleGerberParser.compareLayer. |
-| `gerber-overlay` | Gerber Overlay | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Live Gerber-over-PCB overlay is editor viewport state; generate_fabrication produces the matching CAM outputs. |
-| `gerber-viewer` | Gerber Viewer | file, reports | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Displays Gerber/Excellon CAM layers interactively; fabrication packages are generated by generate_fabrication and checked via WaffleGerberParser. |
+| `gerber-overlay` | Gerber overlay | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Live Gerber-over-PCB overlay is editor viewport state; generate_fabrication produces the matching CAM outputs. |
+| `gerber-viewer` | Gerber viewer | file, reports | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Displays Gerber/Excellon CAM layers interactively; fabrication packages are generated by generate_fabrication and checked via WaffleGerberParser. |
 | `git-commit` | Commit… | project | `git_commit` |
-| `git-merge-driver` | Set Up Merge Driver… | project | interactive only: registers the merge driver in this repository at the user's request; headless: native/git_head.py --install-merge-driver <repo>. |
+| `git-merge-driver` | Set up merge driver… | project | interactive only: registers the merge driver in this repository at the user's request; headless: native/git_head.py --install-merge-driver <repo>. |
 | `goto-location` | Jump to location… | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `goto-object` | Jump to object… | shell/commands-keymap/keymap.js | interactive only: navigation between documents; headless tools take document_id. |
-| `grid` | Show Grid | view, grid | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `grid-custom` | Custom Snap Grid… | view | `run_command` `set_grid` |
-| `grid-next` | Next Snap Grid | view | `run_command` `set_grid` |
-| `grid-picker` | Choose Snap Grid… | view, toolbar | `run_command` `set_grid` |
-| `hdi-setup` | HDI Via Setup… | design | `run_command` `hdi_setup` |
+| `grid` | Show grid | view, grid | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `grid-custom` | Custom snap grid… | view | `run_command` `set_grid` |
+| `grid-next` | Next snap grid | view | `run_command` `set_grid` |
+| `grid-picker` | Choose snap grid… | view, toolbar | `run_command` `set_grid` |
+| `hdi-setup` | HDI via setup… | design | `run_command` `hdi_setup` |
 | `highlight-filter-clear` |  | packages/onboarding-compat/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). A filter mask and net highlight are editor view state. |
 | `highlight-net` | Highlight net | shell/workbench/context-menu.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). render highlight draws a net. |
 | `history` | History | packages/history-diff-merge/history-entry.js button | interactive only: Combines the open design, undo steps and local snapshots with Git commits. Headless project_history reads the committed history. |
 | `history-panel` | History | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The undo history and local history are editor session state, never in the project; headless revisions use compare_git_head. |
 | `history-working` |  | packages/history-diff-merge/history-entry.js registerAction | interactive only: Opens the working design and its unsaved edits and undo steps. Headless compare_git_head compares the saved design to Git HEAD. |
-| `hud` | Heads-Up Display | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `import-altium` | Altium Project / Document… | file | `import_design` |
+| `hud` | Heads-up display | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `import-altium` | Altium project / document… | file | `import_design` |
 | `import-dxf` | DXF… | file | `set_board_outline` |
 | `import-enclosure` | Enclosure (STEP)… | file | `mcad_status` |
-| `import-idx` | MCAD Changes (IDX)… | file | `import_mcad_changes` |
+| `import-idx` | MCAD changes (IDX)… | file | `import_mcad_changes` |
 | `import-netlist` | Netlist… | file | `import_netlist` |
-| `import-report` | Import Report | reports | `import_design` |
-| `import-rules` | Altium Design Rules (.RUL)… | file | interactive only: picks an external Altium .RUL file in the editor; headless rule changes use propose_rule_change. |
+| `import-report` | Import report | reports | `import_design` |
+| `import-rules` | Altium design rules (.RUL)… | file | interactive only: picks an external Altium .RUL file in the editor; headless rule changes use propose_rule_change. |
 | `import-settings` | Import settings… | shell/prefs-theme-i18n/prefs.js | interactive only: per-user editor preference stored in the browser; no design change. |
 | `import-spice-model` |  | packages/spice/spice-import-ui.js registerAction | interactive only: imports a vendor SPICE model file and maps its pins to a library part in a visual dialog. No headless tool imports SPICE models. |
-| `import-stackup` | Altium Stackup (.stackup)… | file | interactive only: picks an external Altium .stackup file in the editor; headless stack-up edits use stackup_propose. |
-| `import-step-outline` | Board Outline (STEP)… | file | `import_mcad_changes` |
+| `import-stackup` | Altium stackup (.stackup)… | file | interactive only: picks an external Altium .stackup file in the editor; headless stack-up edits use stackup_propose. |
+| `import-step-outline` | Board outline (STEP)… | file | `import_mcad_changes` |
 | `import-vscode-keybindings` | Import VS Code keybindings… | shell/prefs-theme-i18n/prefs.js | interactive only: per-user editor preference stored in the browser; no design change. |
 | `import-vscode-theme` | Import VS Code theme… | shell/prefs-theme-i18n/prefs.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `input-diagnostics` | Input Diagnostics… | help | interactive only: Shows events from the active editor and desktop host. Sharing them requires copying the diagnostics from the dialog. |
-| `insert-palette` | Insert or Search… | place, toolbar | interactive only: Search at the editor pointer. Headless placement takes a document and coordinates through place_part and the object tools. |
-| `insights-markers` | Design Insights | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). list_insights returns the same insights. |
-| `insights-next` | Next Insight | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Insights and their locations come from list_insights. |
-| `insights-panel` | List Design Insights | tools | `list_insights` |
-| `insights-prev` | Previous Insight | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Insights and their locations come from list_insights. |
-| `jump-alert` | Jump to Last Alert | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
+| `input-diagnostics` | Input diagnostics… | help | interactive only: Shows events from the active editor and desktop host. Sharing them requires copying the diagnostics from the dialog. |
+| `insert-palette` | Insert or search… | place, toolbar | interactive only: Search at the editor pointer. Headless placement takes a document and coordinates through place_part and the object tools. |
+| `insights-markers` | Design insights | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). list_insights returns the same insights. |
+| `insights-next` | Next insight | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Insights and their locations come from list_insights. |
+| `insights-panel` | List design insights | tools | `list_insights` |
+| `insights-prev` | Previous insight | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Insights and their locations come from list_insights. |
+| `jump-alert` | Jump to last alert | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
 | `junction` | Junction | place, toolbar | interactive only: pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port). |
 | `keep-routing` | Keep routing | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
-| `keyboard-shortcuts` | Customize Keyboard Shortcuts… | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `label` | Net Label | place, toolbar | `add_net_label` |
-| `lasso-select` | Lasso Select | edit | `run_command` `select` |
-| `layer-controls` | Layer Controls | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `layer-mode` | Cycle Single-Layer Mode | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `keyboard-shortcuts` | Customise keyboard shortcuts… | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `label` | Net label | place, toolbar | `add_net_label` |
+| `lasso-select` | Lasso select | edit | `run_command` `select` |
+| `layer-controls` | Layer controls | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `layer-mode` | Cycle single-layer mode | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `layer-next` | Next layer | packages/onboarding-compat/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer. |
 | `layer-prev` | Previous layer | packages/onboarding-compat/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer. |
-| `layer-sets` | Layer Sets… | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Layer visibility is view state; render takes layers. |
+| `layer-sets` | Layer sets… | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Layer visibility is view state; render takes layers. |
 | `layer-signal-next` | Next signal layer | packages/onboarding-compat/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer. |
-| `layout-auto` | Switch by Document Kind | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `layout-auto` | Switch by document kind | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `layout-default` | Default | toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `layout-manage` | Manage… | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `layout-pcb` | PCB Routing | toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `layout-pcb` | PCB routing | toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `layout-review` | Review | toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `layout-save` | Save Current… | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `layout-schematic` | Schematic Capture | toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `length` | Length Manager… | route | `matched_length_report` |
+| `layout-save` | Save current… | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `layout-schematic` | Schematic capture | toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `length` | Length manager… | route | `matched_length_report` |
 | `length-key` | Length tuning: amplitude − | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `length-tune` | Interactive Length Tuning | route | `run_command` `length_tune` |
-| `length-tune-pair` | Interactive Diff Pair Length Tuning | route | `run_command` `length_tune` |
-| `length-tune-phase` | Interactive Phase Tuning | route | `run_command` `length_tune` |
-| `length-tune-skew` | Diff Pair Skew Tuning | route | `run_command` `length_tune` |
+| `length-tune` | Interactive length tuning | route | `run_command` `length_tune` |
+| `length-tune-pair` | Interactive diff pair length tuning | route | `run_command` `length_tune` |
+| `length-tune-phase` | Interactive phase tuning | route | `run_command` `length_tune` |
+| `length-tune-skew` | Diff pair skew tuning | route | `run_command` `length_tune` |
 | `library` | Component | place, toolbar | `place_part` |
-| `library-catalogue` | Component Catalogue… | place | `place_part` |
+| `library-catalogue` | Component catalogue… | place | `place_part` |
 | `library-delete` | Library: delete component | lazy.js | interactive only: deletes the unused component focused in the Library list from the project library. No headless tool removes a library definition; list_library reports each definition and its use. |
 | `library-duplicate` | Library: duplicate component | lazy.js | interactive only: copies the component focused in the Library list into a new project-library definition. No headless tool duplicates a definition; create_symbol and create_footprint build one (footprint_def_id copies a footprint). |
 | `library-edit-footprint` | Library: edit footprint | lazy.js | `create_footprint` |
 | `library-edit-symbol` | Library: edit symbol | lazy.js | `create_symbol` |
 | `library-panel` | Library | window | `list_library` |
-| `library-sources` | Library Sources (.atrlib)… | design | `list_library` |
-| `library-workspace` | Library Tab | window | `list_library` |
-| `licenses` | Licenses and Notices… | help | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `library-sources` | Library sources (.atrlib)… | design | `list_library` |
+| `library-workspace` | Library tab | window | `list_library` |
+| `licenses` | Licences and notices… | help | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `lock` | Lock | edit | `run_command` `set_locked` |
-| `logo` | Graphic / Logo from Image… | place | interactive only: needs a picked image file; logos are graphics, so add_items covers the result. |
-| `make-column` | Make Column at Pitch… | edit | `run_command` `make_array` |
-| `make-row` | Make Row at Pitch… | edit | `run_command` `make_array` |
-| `mc-sync` | Update Board from Channels | design | `replicate_layout` |
+| `logo` | Graphic / logo from image… | place | interactive only: needs a picked image file; logos are graphics, so add_items covers the result. |
+| `make-column` | Make column at pitch… | edit | `run_command` `make_array` |
+| `make-row` | Make row at pitch… | edit | `run_command` `make_array` |
+| `mc-sync` | Update board from channels | design | `replicate_layout` |
 | `mcad-panel` | MCAD | window | `mcad_status` |
-| `mcp` | AI Integration… | project | `project_summary` |
-| `measure` | Measure Distance | reports, toolbar | interactive only: pointer measurement; positions come from list_components and select, lengths from net_lengths. |
-| `measure-primitives` | Measure Primitives | reports | interactive only: pointer measurement; clearances come from run_drc. |
-| `measure-selected` | Measure Selected Objects | reports | `net_lengths` |
-| `merge-conflicts` | Resolve Merge Conflicts… | project | interactive only: resolves a conflicted merge in the editor; headless merging is the Git merge driver: native/git_head.py --merge-driver (WaffleMerge3). |
-| `merge-files` | Merge Three Files… | project | interactive only: three-way merge of chosen files in the editor; headless: native/git_head.py --merge-driver base ours theirs. |
+| `mcp` | AI integration… | project | `project_summary` |
+| `measure` | Measure distance | reports, toolbar | interactive only: pointer measurement; positions come from list_components and select, lengths from net_lengths. |
+| `measure-primitives` | Measure primitives | reports | interactive only: pointer measurement; clearances come from run_drc. |
+| `measure-selected` | Measure selected objects | reports | `net_lengths` |
+| `merge-conflicts` | Resolve merge conflicts… | project | interactive only: resolves a conflicted merge in the editor; headless merging is the Git merge driver: native/git_head.py --merge-driver (WaffleMerge3). |
+| `merge-files` | Merge three files… | project | interactive only: three-way merge of chosen files in the editor; headless: native/git_head.py --merge-driver base ours theirs. |
 | `messages` | Messages | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `minimap` | Minimap | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
-| `mirror-x` | Mirror Horizontally | edit | `run_command` `mirror` |
-| `mirror-y` | Mirror Vertically | edit | `run_command` `mirror` |
+| `mirror-x` | Mirror horizontally | edit | `run_command` `mirror` |
+| `mirror-y` | Mirror vertically | edit | `run_command` `mirror` |
 | `move-corner-mode` | Corner mode while moving | packages/schematic-authoring/altium-tools.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `move-object` | Move object | shell/commands-keymap/keymap.js | `move_component` |
-| `move-panel` | Move Panel… | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `move-panel` | Move panel… | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `move-properties` | Properties of the moving object | packages/schematic-authoring/altium-tools.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `move-selection` | Move selection | packages/onboarding-compat/altium-keys.js registerAction | `move_component` |
 | `multichannel` | Multichannel… | project | `replicate_layout` |
 | `navigator-panel` | Navigator | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Navigator: list_nets, list_components and query. |
 | `net-click` |  | packages/onboarding-compat/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). render highlight draws a net. |
-| `net-colours` | Net Colour Override | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `net-colours` | Net colour override | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `net-properties` | Net properties | shell/workbench/context-menu.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Nets: list_nets. |
 | `netlist-view` | Netlist | design | `read_netlist` |
 | `nets-panel` | Nets | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Nets: list_nets. |
-| `new` | New Project… | file | `open_project` |
-| `new-from-template` | New from Template… | file | `open_project` |
-| `next-project` | Next Project | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `new` | New project… | file | `open_project` |
+| `new-from-template` | New from template… | file | `open_project` |
+| `next-project` | Next project | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `nudge` | Nudge selection left | shell/commands-keymap/keymap.js | `move_component` |
-| `object-history` | Show History of This Object | project | interactive only: semantic blame of the selected object from Git history; headless: git log -p on the project file, one object per line. |
+| `object-history` | Show history of this object | project | interactive only: semantic blame of the selected object from Git history; headless: git log -p on the project file, one object per line. |
 | `open` | Open… | file, toolbar | `open_project` |
 | `output-jobs` | Release… | file | `run_output_job` |
 | `pan` | Pan | toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `pan-hold` | Pan while held | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `panelize` | Panelize… | tools | `panelize` |
 | `paste` | Paste | edit | interactive only: system clipboard; covered by duplicate and add_items. |
-| `paste-array` | Paste Array… | edit | `run_command` `duplicate` |
-| `paste-special` | Paste Special… | edit | `run_command` `duplicate` |
-| `pcb-annotate` | Annotation » Positional Re-Annotate PCB… | tools | interactive only: renumbers footprints by board position in a dialog with a change preview and back-annotation. No headless tool renumbers by position; edit_components sets each footprint's designator, and annotate renumbers the schematic and renames linked footprints. |
-| `pcb-arc-3pt` | Arc (Any Angle) | place | `run_command` `add_items` |
-| `pcb-arc-center` | Arc (Center) | place | `run_command` `add_items` |
-| `pcb-arc-edge` | Arc (Edge) | place | `run_command` `add_items` |
+| `paste-array` | Paste array… | edit | `run_command` `duplicate` |
+| `paste-special` | Paste special… | edit | `run_command` `duplicate` |
+| `pcb-annotate` | Annotation » Positional re-annotate PCB… | tools | interactive only: renumbers footprints by board position in a dialog with a change preview and back-annotation. No headless tool renumbers by position; edit_components sets each footprint's designator, and annotate renumbers the schematic and renames linked footprints. |
+| `pcb-arc-3pt` | Arc (any angle) | place | `run_command` `add_items` |
+| `pcb-arc-center` | Arc (centre) | place | `run_command` `add_items` |
+| `pcb-arc-edge` | Arc (edge) | place | `run_command` `add_items` |
 | `pcb-dim-aligned` | Aligned | place | `run_command` `add_items` |
 | `pcb-dim-angular` | Angular | place | `run_command` `add_items` |
 | `pcb-dim-linear` | Linear | place | `run_command` `add_items` |
@@ -474,150 +474,150 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `pcb-fill` | Fill | place | `run_command` `add_items` |
 | `pcb-keepout-arc` | Arc | place | `run_command` `add_items` |
 | `pcb-keepout-fill` | Fill | place | `run_command` `add_items` |
-| `pcb-keepout-region` | Solid Region | place | `run_command` `add_items` |
+| `pcb-keepout-region` | Solid region | place | `run_command` `add_items` |
 | `pcb-keepout-track` | Track | place | `run_command` `add_items` |
 | `pcb-line` | Line | place | `run_command` `add_items` |
 | `pcb-list` | List | window, panels | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Objects: select and list_components. |
 | `pcb-pad` | Pad | place | `run_command` `add_items` |
-| `pcb-pour-cutout` | Polygon Pour Cutout | place | interactive only: pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port). Cutouts are polygons with cutout: true; repour with pour_polygons. |
-| `pcb-region` | Solid Region | place | `run_command` `add_items` |
-| `pdn-analysis` | PDN Analyzer… | tools | `pdn_analyze` |
-| `phase-tune-static` | Static Phase Matching | route | `run_command` `length_tune` |
-| `pin-swap` | Pin/Part Swapping → Interactive Pin Swap | edit | interactive only: interactive two-click pad picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates pin and gate swaps. |
+| `pcb-pour-cutout` | Polygon pour cutout | place | interactive only: pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port). Cutouts are polygons with cutout: true; repour with pour_polygons. |
+| `pcb-region` | Solid region | place | `run_command` `add_items` |
+| `pdn-analysis` | PDN analyser… | tools | `pdn_analyze` |
+| `phase-tune-static` | Static phase matching | route | `run_command` `length_tune` |
+| `pin-swap` | Pin/part swapping → Interactive pin swap | edit | interactive only: interactive two-click pad picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates pin and gate swaps. |
 | `place-at-pointer` | Place at cursor | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `place-decoupling` | Place Decoupling | tools | `place_support_components` |
-| `place-support` | Place Support Components | tools | `place_support_components` |
-| `place-terminations` | Place Terminations | tools | `place_support_components` |
-| `placeholder-resolve` | Resolve Placeholder… | place | `edit_generic_part` |
-| `plan-power-planes` | Plan Power Planes… | tools | `propose_planes` |
-| `polygon-combine` | Combine Selected Polygons | tools | interactive only: interactive selection boolean merge; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons. |
-| `polygon-pour` | Polygon Pour | place, toolbar | interactive only: pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port). Pour with pour_polygons. |
-| `polygon-slice` | Slice Polygon Pour | tools | interactive only: interactive canvas polyline slice tool; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons. |
-| `polygon-subtract` | Subtract Polygons from Selected | tools | interactive only: interactive selection boolean subtraction; headless, replace polygon outlines or add cutouts with delete_items and run_command add_items, then repour with pour_polygons. |
-| `pour-live` | Polygon Pours → Live Pours | tools | interactive only: per-user editor preference stored in the browser; no design change. Headless edits repour with pour_polygons. |
-| `pour-manager` | Polygon Pour Manager | tools, window | `pour_polygons` |
+| `place-decoupling` | Place decoupling | tools | `place_support_components` |
+| `place-support` | Place support components | tools | `place_support_components` |
+| `place-terminations` | Place terminations | tools | `place_support_components` |
+| `placeholder-resolve` | Resolve placeholder… | place | `edit_generic_part` |
+| `plan-power-planes` | Plan power planes… | tools | `propose_planes` |
+| `polygon-combine` | Combine selected polygons | tools | interactive only: interactive selection boolean merge; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons. |
+| `polygon-pour` | Polygon pour | place, toolbar | interactive only: pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port). Pour with pour_polygons. |
+| `polygon-slice` | Slice polygon pour | tools | interactive only: interactive canvas polyline slice tool; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons. |
+| `polygon-subtract` | Subtract polygons from selected | tools | interactive only: interactive selection boolean subtraction; headless, replace polygon outlines or add cutouts with delete_items and run_command add_items, then repour with pour_polygons. |
+| `pour-live` | Polygon pours → Live pours | tools | interactive only: per-user editor preference stored in the browser; no design change. Headless edits repour with pour_polygons. |
+| `pour-manager` | Polygon pour manager | tools, window | `pour_polygons` |
 | `preferences` | Preferences… | file | interactive only: per-user editor preference stored in the browser; no design change. |
 | `preferences-page` |  | shell/prefs-theme-i18n/prefs.js registerAction | interactive only: per-user editor preference stored in the browser; no design change. |
 | `prefix-cancel` |  | shell/workbench/editor.js executeKey | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `prev-project` | Previous Project | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `prev-project` | Previous project | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `print` | Print… | file | `export_pdf` |
-| `project-history` | Project History | project | `project_history` |
+| `project-history` | Project history | project | `project_history` |
 | `query-clear` | Clear filter and net highlight | packages/onboarding-compat/altium-keys.js button | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). A filter mask is editor view state; query returns the matches. |
 | `query-panel` | Filter | window | `run_command` `query` |
 | `quick-open` | Quick open (documents and recent files)… | shell/commands-keymap/keymap.js | interactive only: navigation between documents; headless tools take document_id. Quick open searches documents, recent files and components; headless tools take document_id and list parts (list_components, find_parts). |
-| `quick-place` | Quick Place Component… | place | `place_part` |
+| `quick-place` | Quick place component… | place | `place_part` |
 | `recover` | Recover… | file | interactive only: recovers browser autosave storage, which only exists in the editor. |
 | `redo` | Redo | edit, toolbar | interactive only: headless edits are proposals reviewed before they apply, so there is nothing to redo. |
-| `related-components` | Related Components… | design | `run_command` `related_components` |
-| `rename-document` | Rename Document… | project | `run_command` `rename_document` |
-| `rename-object` | Rename Designator or Net | edit | interactive only: focuses the Designator, label Text or Net field in Properties; headless designators come from annotate and nets from add_net_label. |
-| `reopen-document` | Reopen Closed Document | window | interactive only: navigation between documents; headless tools take document_id. |
-| `repour` | Repour All | tools | `pour_polygons` |
-| `repour-selected` | Polygon Pours → Repour Selected | tools | `pour_polygons` |
-| `return-path-live` | Return Path While Routing | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Return-path voids, splits and layer changes are reported by si_analysis and run_drc. |
+| `related-components` | Related components… | design | `run_command` `related_components` |
+| `rename-document` | Rename document… | project | `run_command` `rename_document` |
+| `rename-object` | Rename designator or net | edit | interactive only: focuses the Designator, label Text or Net field in Properties; headless designators come from annotate and nets from add_net_label. |
+| `reopen-document` | Reopen closed document | window | interactive only: navigation between documents; headless tools take document_id. |
+| `repour` | Repour all | tools | `pour_polygons` |
+| `repour-selected` | Polygon pours → Repour selected | tools | `pour_polygons` |
+| `return-path-live` | Return path while routing | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Return-path voids, splits and layer changes are reported by si_analysis and run_drc. |
 | `return-path-stitch` |  | packages/si/return-path.js registerAction | interactive only: interactive one-click companion stitching via while routing; headless return vias are placed with via_fence (return) or add_items. |
 | `reveal-project` |  | shell/workbench/context-menu.js registerAction | interactive only: shows the project file in the desktop file manager, which only the desktop host has. |
-| `review-changes` | Changes Since Last Save | project | `diff_designs` |
-| `review-notes` | Review Notes | place | interactive only: opens the on-sheet review editor. list_notebook reads its notes and bound checklist entries. |
-| `revision-compare` | Compare with Revision… | project | `run_command` `compare_revisions` |
-| `revision-new` | New Revision From… | project | `run_command` `new_revision` |
-| `revision-release` | Release Revision… | project | `run_command` `release_revision` |
-| `revisions` | Board Revisions… | project | `run_command` `list_revisions` |
-| `room-delete` | Rooms: Delete Room | design | `run_command` `room` |
-| `room-edit-vertices` | Edit Room Vertices | design | `run_command` `room` |
-| `room-move` | Rooms: Move Room | design | `move_component` |
-| `room-poly` | Place Polygonal Room | design | `run_command` `room` |
-| `room-rect` | Place Rectangular Room | design | `run_command` `room` |
-| `room-replicate` | Rooms: Copy Room Formats… | design | `replicate_layout` |
-| `rooms-fit` | Rooms: Fit Rooms to Components | design | `run_command` `rooms_fit` |
-| `rooms-lock` | Rooms: Lock / Unlock Rooms | design | `run_command` `rooms_lock` |
-| `rooms-show` | Rooms: Show Rooms | design | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `rotate` | Rotate Selection | edit | `run_command` `rotate` |
-| `rotate-ccw` | Rotate counterclockwise | shell/commands-keymap/keymap.js | `run_command` `rotate` |
+| `review-changes` | Changes since last save | project | `diff_designs` |
+| `review-notes` | Review notes | place | interactive only: opens the on-sheet review editor. list_notebook reads its notes and bound checklist entries. |
+| `revision-compare` | Compare with a revision… | project | `run_command` `compare_revisions` |
+| `revision-new` | Start a new revision… | project | `run_command` `new_revision` |
+| `revision-release` | Release revision… | project | `run_command` `release_revision` |
+| `revisions` | Board revisions… | project | `run_command` `list_revisions` |
+| `room-delete` | Rooms: Delete room | design | `run_command` `room` |
+| `room-edit-vertices` | Edit room vertices | design | `run_command` `room` |
+| `room-move` | Rooms: Move room | design | `move_component` |
+| `room-poly` | Place polygonal room | design | `run_command` `room` |
+| `room-rect` | Place rectangular room | design | `run_command` `room` |
+| `room-replicate` | Rooms: Copy room formats… | design | `replicate_layout` |
+| `rooms-fit` | Rooms: Fit rooms to components | design | `run_command` `rooms_fit` |
+| `rooms-lock` | Rooms: Lock / unlock rooms | design | `run_command` `rooms_lock` |
+| `rooms-show` | Rooms: Show rooms | design | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `rotate` | Rotate selection | edit | `run_command` `rotate` |
+| `rotate-ccw` | Rotate anticlockwise | shell/commands-keymap/keymap.js | `run_command` `rotate` |
 | `rotate-cw` | Rotate clockwise | shell/commands-keymap/keymap.js | `run_command` `rotate` |
 | `route` | Wire | place, route, toolbar | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-arc` | Larger arc radius | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-autoshrink` | Toggle diff pair auto-shrink | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-back` | Retract last routing click | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-bend` | Turn the next corner | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
-| `route-bus` | Interactive Bus Routing | route | `route_bus` |
+| `route-bus` | Interactive bus routing | route | `route_bus` |
 | `route-conflict` | Cycle routing conflict mode | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
-| `route-corridor` | Route in Corridor | route | `route_connection` |
-| `route-diffpair` | Interactive Differential Pair Routing | route | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
+| `route-corridor` | Route in corridor | route | `route_connection` |
+| `route-diffpair` | Interactive differential pair routing | route | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-follow` | Toggle following the cursor's path while routing | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
-| `route-gloss` | Gloss Selected | route | `run_command` `route_gloss` |
+| `route-gloss` | Gloss selected | route | `run_command` `route_gloss` |
 | `route-gloss-effort` | Cycle gloss effort (weak, strong, off) | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
-| `route-habits` | Routing Habits… | route | interactive only: per-user editor preference stored in the browser; no design change. The learned routing habits stay in the browser's local storage, never in the project. |
+| `route-habits` | Routing habits… | route | interactive only: per-user editor preference stored in the browser; no design change. The learned routing habits stay in the browser's local storage, never in the project. |
 | `route-layer-next` | Next routing layer | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-layer-prev` | Previous routing layer | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-mode` | Cycle 90°, 45° and free-angle modes | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
-| `route-retrace` | Retrace Selected | route | `run_command` `route_retrace` |
+| `route-retrace` | Retrace selected | route | `run_command` `route_retrace` |
 | `route-suggest-accept` | Accept route suggestion | packages/pcb-routing/route-suggest.js registerAction | `suggest_route` |
 | `route-suggest-dismiss` | Dismiss route suggestion | packages/pcb-routing/route-suggest.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `route-suggest-next` | Next route suggestion | packages/pcb-routing/route-suggest.js registerAction | `suggest_route` |
 | `route-suggest-prev` | Previous route suggestion | packages/pcb-routing/route-suggest.js registerAction | `suggest_route` |
-| `route-suggest-toggle` | Route Suggestions | route | interactive only: per-user editor preference stored in the browser; no design change. |
+| `route-suggest-toggle` | Route suggestions | route | interactive only: per-user editor preference stored in the browser; no design change. |
 | `route-suggest-word` | Accept route suggestion to the next bend or via | packages/pcb-routing/route-suggest.js registerAction | `suggest_route` |
-| `route-tabs` | T Tabs | route | `run_command` `route_tabs` |
-| `route-tabs-trapezoid` | Trapezoid Tabs | route | `run_command` `route_tabs` |
-| `route-transition` | Cycle width/gap transitions (mitered, rounded, step) | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
+| `route-tabs` | T tabs | route | `run_command` `route_tabs` |
+| `route-tabs-trapezoid` | Trapezoid tabs | route | `run_command` `route_tabs` |
+| `route-transition` | Cycle width/gap transitions (mitred, rounded, step) | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-via` | Add via while routing | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-via-pick` | Choose via size… | packages/onboarding-compat/altium-keys.js registerAction | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-via-size` | Next via size | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-width` | Next track width | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-width-pick` | Choose track width… | packages/onboarding-compat/altium-keys.js registerAction | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
-| `rubber-stamp` | Rubber Stamp | edit | `run_command` `duplicate` |
-| `rule-sets` | Rule Sets… | design | `run_command` `activate_rule_set` |
+| `rubber-stamp` | Rubber stamp | edit | `run_command` `duplicate` |
+| `rule-sets` | Rule sets… | design | `run_command` `activate_rule_set` |
 | `rules` | Rules… | design | `propose_rule_change` |
-| `rules-current-capacity` | Current Capacity Rules… | design | `current_capacity_check` |
-| `save` | Save Project | file, toolbar | interactive only: headless edits save with mode write (--allow-write), else as reviewable .waffle-ai proposals. |
-| `save-all` | Save All | file | interactive only: publishes pending document edits through the open native folder session. Headless tools write the bound project with --allow-write. |
-| `save-as` | Save As… | file | interactive only: chooses a new project file in the native save panel; headless tools write the bound project (--project). |
+| `rules-current-capacity` | Current capacity rules… | design | `current_capacity_check` |
+| `save` | Save project | file, toolbar | interactive only: headless edits save with mode write (--allow-write), else as reviewable .waffle-ai proposals. |
+| `save-all` | Save all | file | interactive only: publishes pending document edits through the open native folder session. Headless tools write the bound project with --allow-write. |
+| `save-as` | Save as… | file | interactive only: chooses a new project file in the native save panel; headless tools write the bound project (--project). |
 | `save-project-zip` | Save as Zip… | file | interactive only: chooses the saved folder revision and archive destination in the desktop editor. |
 | `sch-arc` | Arc | place | `run_command` `add_items` |
-| `sch-auto-increment` | Auto-Increment Designators and Labels | place | interactive only: per-user editor preference stored in the browser; no design change. |
-| `sch-auto-wire` | Auto-Wire | place | interactive only: a pointer tool that routes a schematic wire between two clicked pins around bodies; headless add_wire draws a wire from pin to pin or through given points. |
+| `sch-auto-increment` | Auto-increment designators and labels | place | interactive only: per-user editor preference stored in the browser; no design change. |
+| `sch-auto-wire` | Auto-wire | place | interactive only: a pointer tool that routes a schematic wire between two clicked pins around bodies; headless add_wire draws a wire from pin to pin or through given points. |
 | `sch-blanket` | Directives » Blanket | place | `run_command` `add_items` |
 | `sch-bus` | Bus | place | `run_command` `add_items` |
-| `sch-bus-entry` | Bus Entry | place | `run_command` `add_items` |
+| `sch-bus-entry` | Bus entry | place | `run_command` `add_items` |
 | `sch-calculation` | Calculation… | place | interactive only: places an authored calculation block on the sheet. calculate evaluates saved blocks and list_notebook reads them. |
-| `sch-clear-cross-refs` | Cross References » Clear Generated Cross References | tools | `run_command` `sheet_cross_refs` |
-| `sch-compile-mask` | Directives » Compile Mask | place | `run_command` `add_items` |
-| `sch-cross-refs` | Port & Off-Sheet Cross References | view | interactive only: per-user editor preference stored in the browser; no design change. Shows live port and off-sheet cross-references; headless sheet_cross_refs writes them into the design. |
-| `sch-directive-diffpair` | Directives » Differential Pair | place | `run_command` `add_items` |
-| `sch-directive-netclass` | Directives » Net Class | place | `run_command` `add_items` |
-| `sch-directive-rule` | Directives » PCB Rule | place | `run_command` `add_items` |
+| `sch-clear-cross-refs` | Cross references » Clear generated cross references | tools | `run_command` `sheet_cross_refs` |
+| `sch-compile-mask` | Directives » Compile mask | place | `run_command` `add_items` |
+| `sch-cross-refs` | Port and off-sheet cross references | view | interactive only: per-user editor preference stored in the browser; no design change. Shows live port and off-sheet cross-references; headless sheet_cross_refs writes them into the design. |
+| `sch-directive-diffpair` | Directives » Differential pair | place | `run_command` `add_items` |
+| `sch-directive-netclass` | Directives » Net class | place | `run_command` `add_items` |
+| `sch-directive-rule` | Directives » PCB rule | place | `run_command` `add_items` |
 | `sch-frame` | Frame | place | `run_command` `add_items` |
-| `sch-harness-connector` | Harness » Harness Connector… | place | `run_command` `add_items` |
-| `sch-harness-entry` | Harness » Harness Entry | place | `run_command` `add_items` |
-| `sch-hierarchy-down` | Down Hierarchy | tools | interactive only: navigation between documents; headless tools take document_id. |
-| `sch-hierarchy-up` | Up Hierarchy | tools | interactive only: navigation between documents; headless tools take document_id. |
-| `sch-hop-overs` | Hop-Over Wire Crossings | view | `run_command` `set_hop_overs` |
-| `sch-image` | Graphic (Image)… | place | `run_command` `add_items` |
+| `sch-harness-connector` | Harness » Harness connector… | place | `run_command` `add_items` |
+| `sch-harness-entry` | Harness » Harness entry | place | `run_command` `add_items` |
+| `sch-hierarchy-down` | Down hierarchy | tools | interactive only: navigation between documents; headless tools take document_id. |
+| `sch-hierarchy-up` | Up hierarchy | tools | interactive only: navigation between documents; headless tools take document_id. |
+| `sch-hop-overs` | Hop-over wire crossings | view | `run_command` `set_hop_overs` |
+| `sch-image` | Graphic (image)… | place | `run_command` `add_items` |
 | `sch-line` | Line | place | `run_command` `add_items` |
-| `sch-move-detach` | Move without Wires | edit | interactive only: drags the schematic selection with the pointer and leaves attached wires where they are; headless edit_components sets each component's x and y. |
-| `sch-noerc` | Generic No ERC | place | `run_command` `add_items` |
-| `sch-noerc-unused` | No ERC on Unused Pins | place | interactive only: Finds unused pins on selected components or the current editor sheet. Headless add_items places No ERC markers at supplied coordinates. |
+| `sch-move-detach` | Move without wires | edit | interactive only: drags the schematic selection with the pointer and leaves attached wires where they are; headless edit_components sets each component's x and y. |
+| `sch-noerc` | Generic no ERC | place | `run_command` `add_items` |
+| `sch-noerc-unused` | No ERC on unused pins | place | interactive only: Finds unused pins on selected components or the current editor sheet. Headless add_items places No ERC markers at supplied coordinates. |
 | `sch-note` | Note | place | `run_command` `add_items` |
-| `sch-offsheet` | Off Sheet Connector | place | `run_command` `add_items` |
-| `sch-parameter-manager` | Parameter Manager… | tools | interactive only: a staged spreadsheet of component, sheet and project parameters with a change preview; headless edit_components sets component parameters. |
+| `sch-offsheet` | Off-sheet connector | place | `run_command` `add_items` |
+| `sch-parameter-manager` | Parameter manager… | tools | interactive only: a staged spreadsheet of component, sheet and project parameters with a change preview; headless edit_components sets component parameters. |
 | `sch-polygon` | Polygon | place | `run_command` `add_items` |
 | `sch-port` | Port | place | `run_command` `add_items` |
 | `sch-power` | GND | place, toolbar | `add_power_port` |
 | `sch-rect` | Rectangle | place | `run_command` `add_items` |
 | `sch-repeat-channels` | Repeat selection as channels… | packages/schematic-authoring/channels.js registerAction | interactive only: repeats a selection, frame or dragged region as linked channels on one sheet, with a live preview in a dialog. No headless tool makes channel groups; add_items places the copies and edit_components sets their designators. |
-| `sch-sheet-entry` | Sheet Entry | place | `run_command` `add_items` |
-| `sch-sheet-symbol` | Sheet Symbol… | place | `run_command` `add_items` |
-| `sch-sheet-template` | Sheet Template… | design | interactive only: applies a saved sheet template (size, orientation, title block, border and zones) to one sheet or all, saves the current sheet as one and edits custom title block fields, in a dialog. Headless sheet_setup sets a sheet's size and orientation; no headless tool applies a template or sets the title block, border or zones, and render draws the sheet with its title block. |
-| `sch-signal-harness` | Harness » Signal Harness | place | `run_command` `add_items` |
-| `sch-smart-paste` | Smart Paste… | edit | interactive only: pastes the clipboard's names as ports, net labels or sheet entries; headless add_items places ports, net labels and sheet symbols with entries. |
-| `sch-sync-entries` | Synchronize Sheet Entries and Ports… | tools | `run_command` `sync_sheet_entries` |
-| `sch-text` | Text String… | place | `run_command` `add_items` |
-| `sch-textframe` | Text Frame | place | `run_command` `add_items` |
+| `sch-sheet-entry` | Sheet entry | place | `run_command` `add_items` |
+| `sch-sheet-symbol` | Sheet symbol… | place | `run_command` `add_items` |
+| `sch-sheet-template` | Sheet template… | design | interactive only: applies a saved sheet template (size, orientation, title block, border and zones) to one sheet or all, saves the current sheet as one and edits custom title block fields, in a dialog. Headless sheet_setup sets a sheet's size and orientation; no headless tool applies a template or sets the title block, border or zones, and render draws the sheet with its title block. |
+| `sch-signal-harness` | Harness » Signal harness | place | `run_command` `add_items` |
+| `sch-smart-paste` | Smart paste… | edit | interactive only: pastes the clipboard's names as ports, net labels or sheet entries; headless add_items places ports, net labels and sheet symbols with entries. |
+| `sch-sync-entries` | Synchronise sheet entries and ports… | tools | `run_command` `sync_sheet_entries` |
+| `sch-text` | Text string… | place | `run_command` `add_items` |
+| `sch-textframe` | Text frame | place | `run_command` `add_items` |
 | `sch-toggle-channel-collapse` |  | packages/schematic-authoring/channels.js registerAction | interactive only: collapses or expands a channel group's stacked view in the editor; the stack only hides the copies from view and picking, so headless reads see every channel. |
-| `sch-update-cross-refs` | Cross References » Update Sheet Cross References | tools | `run_command` `sheet_cross_refs` |
-| `scripting-console` | Scripting Console | window | `run_script` |
-| `search` | Quick Search… | view | interactive only: Opens the editor palette across project content, commands, preferences, help and recent files in the current session. |
+| `sch-update-cross-refs` | Cross references » Update sheet cross references | tools | `run_command` `sheet_cross_refs` |
+| `scripting-console` | Scripting console | window | `run_script` |
+| `search` | Quick search… | view | interactive only: Opens the editor palette across project content, commands, preferences, help and recent files in the current session. |
 | `select` | Select | toolbar | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `select-all` | All | edit | `run_command` `select` |
 | `select-at-pointer` | Select at cursor | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
@@ -626,9 +626,9 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `select-net` | Net | edit | `run_command` `select` |
 | `select-net-pick` |  | packages/onboarding-compat/altium-keys.js registerAction | `run_command` `select` |
 | `select-outside` | Select outside area | packages/onboarding-compat/altium-keys.js registerAction | `run_command` `select` |
-| `select-physical` | Physical Connection | edit | `run_command` `select` |
-| `select-touching` | Touching Line | edit | `run_command` `select` |
-| `selection-memory` | Selection Memory | window | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
+| `select-physical` | Physical connection | edit | `run_command` `select` |
+| `select-touching` | Touching line | edit | `run_command` `select` |
+| `selection-memory` | Selection memory | window | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-add-` |  | packages/editor-tools/selection-memory.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-add-1` | Add selection to memory 1 | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-add-2` | Add selection to memory 2 | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
@@ -659,93 +659,93 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `selmem-store-7` | Store selection in memory 7 | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-store-8` | Store selection in memory 8 | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-store-9` | Store selection in memory 9 | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `sheet-overview` | Sheet Overview | project | interactive only: Read-only diagram of schematic hierarchy and connections. Headless net connections are available through read_netlist. |
-| `shortcuts` | Keyboard Shortcuts | help | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `sheet-overview` | Sheet overview | project | interactive only: Read-only diagram of schematic hierarchy and connections. Headless net connections are available through read_netlist. |
+| `shortcuts` | Keyboard shortcuts | help | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `show-problems` | Open Problems | toolbar | interactive only: Opens the editor’s live Problems view, which includes findings from unsaved edits. Use check for findings on the saved project. |
-| `si-analysis` | Signal Integrity Analysis… | tools | `si_analysis` |
+| `si-analysis` | Signal integrity analysis… | tools | `si_analysis` |
 | `signals-panel` | Signals | window | `signals` |
-| `simulate` | Mixed Sim | design | interactive only: opens the SPICE Simulation extension panel; headless simulation is the extension's own spice.simulate command. |
-| `simulate-ac` | Run AC Analysis | design | interactive only: runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
-| `simulate-dc` | Run DC Sweep | design | interactive only: runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
+| `simulate` | Mixed sim | design | interactive only: opens the SPICE Simulation extension panel; headless simulation is the extension's own spice.simulate command. |
+| `simulate-ac` | Run AC analysis | design | interactive only: runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
+| `simulate-dc` | Run DC sweep | design | interactive only: runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
 | `simulate-noise` |  | packages/spice/sim-menu.js registerAction | interactive only: runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
-| `simulate-op` | Run Operating Point | design | interactive only: runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
-| `simulate-tran` | Run Transient Analysis | design | interactive only: runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
+| `simulate-op` | Run operating point | design | interactive only: runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
+| `simulate-tran` | Run transient analysis | design | interactive only: runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command. |
 | `slides-move-earlier` | Slides: move slide earlier | lazy.js | interactive only: acts on the row focused in the Views panel; headless, with --enable-butter slides, run_command butter.slides.reorder takes the slide ids in their new order. |
 | `slides-move-later` | Slides: move slide later | lazy.js | interactive only: acts on the row focused in the Views panel; headless, with --enable-butter slides, run_command butter.slides.reorder takes the slide ids in their new order. |
 | `slides-present` | Slides: present from this slide | lazy.js | interactive only: presents full screen in the editor window from the focused slide; headless, with --enable-butter slides, run_command butter.slides.start takes the starting index and butter.slides.export-pdf renders the deck. |
 | `slides-remove` | Slides: remove slide | lazy.js | interactive only: acts on the row focused in the Views panel; headless, with --enable-butter slides, run_command butter.slides.remove takes the slide id. |
-| `smart-guides` | Smart Guides | view | interactive only: per-user editor preference stored in the browser; no design change. |
-| `snap-object` | Object Snap | view | interactive only: per-user editor preference stored in the browser; no design change. |
+| `smart-guides` | Smart guides | view | interactive only: per-user editor preference stored in the browser; no design change. |
+| `snap-object` | Object snap | view | interactive only: per-user editor preference stored in the browser; no design change. |
 | `snap-options` | Snap options | toolbar | interactive only: per-user editor preference stored in the browser; no design change. |
-| `spacing-h-less` | Decrease Horizontal Spacing | edit | `move_component` |
-| `spacing-h-more` | Increase Horizontal Spacing | edit | `move_component` |
-| `spacing-v-less` | Decrease Vertical Spacing | edit | `move_component` |
-| `spacing-v-more` | Increase Vertical Spacing | edit | `move_component` |
-| `split-close` | Close Split | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `split-counterpart` | Split with Board | window, toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Cross-probing is headless: list_components and select match parts by link and designator. |
-| `split-down` | Split Down | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `split-follow` | Follow in Other Pane | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `split-region` | Split Region | design | interactive only: pointer drawing of rigid-flex regions; the stack is edited with stackup_propose. |
-| `split-right` | Split Right | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `spacing-h-less` | Decrease horizontal spacing | edit | `move_component` |
+| `spacing-h-more` | Increase horizontal spacing | edit | `move_component` |
+| `spacing-v-less` | Decrease vertical spacing | edit | `move_component` |
+| `spacing-v-more` | Increase vertical spacing | edit | `move_component` |
+| `split-close` | Close split | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `split-counterpart` | Split with board | window, toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Cross-probing is headless: list_components and select match parts by link and designator. |
+| `split-down` | Split down | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `split-follow` | Follow in other pane | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `split-region` | Split region | design | interactive only: pointer drawing of rigid-flex regions; the stack is edited with stackup_propose. |
+| `split-right` | Split right | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `split-toggle` | Split editor right | toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `split-wire` | Split Wire | edit | interactive only: pointer edit of one wire; covered by delete_items and add_wire. |
-| `stackup` | Layer Stack Manager… | design | `stackup_propose` |
-| `start-page` | Start Page | help | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `split-wire` | Split wire | edit | interactive only: pointer edit of one wire; covered by delete_items and add_wire. |
+| `stackup` | Layer stack manager… | design | `stackup_propose` |
+| `start-page` | Start page | help | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `start-wire` | Start wire at cursor | shell/commands-keymap/keymap.js | `add_wire` |
-| `step` | 3D STEP… | file | `export_step` |
-| `swap-components` | Swap Components | edit | `run_command` `swap_components` |
+| `step` | 3D model… | file | `export_step` |
+| `swap-components` | Swap components | edit | `run_command` `swap_components` |
 | `swap-components-origin` | Swap selected components by origin | shell/commands-keymap/keymap.js | `run_command` `swap_components` |
-| `swap-library` | Replace Component… | edit | `run_command` `swap_footprint` |
-| `swap-optimise` | Pin/Part Swapping → Automatic Net/Pin Optimizer… | edit | interactive only: reviewable proposal dialog previewed on the live board; headless pad nets sync with update_pcb in either direction. |
-| `swap-variant` | Next Footprint Size | edit | `run_command` `swap_footprint` |
+| `swap-library` | Replace component… | edit | `run_command` `swap_footprint` |
+| `swap-optimise` | Pin/part swapping → Automatic net/pin optimiser… | edit | interactive only: reviewable proposal dialog previewed on the live board; headless pad nets sync with update_pcb in either direction. |
+| `swap-variant` | Next footprint size | edit | `run_command` `swap_footprint` |
 | `swap-variant-back` | Cycle footprint variant backwards | shell/commands-keymap/keymap.js | `run_command` `swap_footprint` |
-| `swap-variant-pick` | Change Footprint… | edit | `run_command` `swap_footprint` |
-| `symbol-editor` | New / Edit Symbol… | design | `create_symbol` |
-| `symbol-wizard` | Symbol Wizard… | design, toolbar | `create_symbol_from_table` |
-| `symbols` | Symbol Preferences… | project | interactive only: per-user editor preference stored in the browser; no design change. |
-| `sync-settings` | Sync Settings… | design | `update_pcb` |
+| `swap-variant-pick` | Change footprint… | edit | `run_command` `swap_footprint` |
+| `symbol-editor` | New / edit symbol… | design | `create_symbol` |
+| `symbol-wizard` | Symbol wizard… | design, toolbar | `create_symbol_from_table` |
+| `symbols` | Symbol preferences… | project | interactive only: per-user editor preference stored in the browser; no design change. |
+| `sync-settings` | Sync settings… | design | `update_pcb` |
 | `teardrops` | Teardrops… | tools | `run_command` `teardrops` |
-| `testpoint-manager` | Testpoint Manager… | tools | interactive only: reviews testpoint coverage per net and assigns testpoints in a dialog. Headless run_drc checks the testpoint rules, and add_items places pads and vias with fabTestpoint and assyTestpoint. |
-| `theme-classic` | Theme: Classic Grey | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `testpoint-manager` | Testpoint manager… | tools | interactive only: reviews testpoint coverage per net and assigns testpoints in a dialog. Headless run_drc checks the testpoint rules, and add_items places pads and vias with fabTestpoint and assyTestpoint. |
+| `theme-classic` | Theme: Classic grey | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `theme-dark` | Theme: Dark | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `theme-editor` | Customize Theme… | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `theme-follow-system` | Follow System | toolbar, view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `theme-hc` | Theme: High Contrast Dark | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `theme-editor` | Customise theme… | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `theme-follow-system` | Follow system | toolbar, view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `theme-hc` | Theme: High contrast dark | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `theme-light` | Theme: Light | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `theme-picker` | Color Theme… | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `theme-preferences` | Appearance Settings… | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `theme-toggle` | Toggle Light/Dark | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `thermal-current-check` | Current Capacity Check | tools | `current_capacity_check` |
-| `thermal-map` | Temperature Rise Map… | tools | `thermal_map` |
-| `timing-vision` | Timing Vision (Length Colouring) | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Lengths, delays and targets come from the constraints tool and run_drc. |
-| `timing-vision-live` | Timing Vision While Routing | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Lengths, delays and targets come from the constraints tool and run_drc. |
+| `theme-picker` | Colour theme… | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `theme-preferences` | Appearance settings… | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `theme-toggle` | Toggle light/dark | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `thermal-current-check` | Current capacity check | tools | `current_capacity_check` |
+| `thermal-map` | Temperature rise map… | tools | `thermal_map` |
+| `timing-vision` | Timing vision (length colouring) | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Lengths, delays and targets come from the constraints tool and run_drc. |
+| `timing-vision-live` | Timing vision while routing | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Lengths, delays and targets come from the constraints tool and run_drc. |
 | `toggle-left` | Projects | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `toggle-right` | Properties | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `toggle-units` | Switch to mil | grid | `run_command` `set_units` |
 | `tool-properties` | Edit tool properties | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `tutorial` | Your First Board Tutorial | help | interactive only: an interactive walkthrough in the editor UI; each step it teaches is a tool here: place_part, add_wire, add_power_port, annotate, run_erc, update_pcb, set_board_outline, move_component, route, autoroute, pour_polygons, run_drc, generate_fabrication. |
-| `ui-gallery` | UI Gallery | help | interactive only: shows the UI library's component specimens in the editor window; no design change. |
+| `tutorial` | Your first board tutorial | help | interactive only: an interactive walkthrough in the editor UI; each step it teaches is a tool here: place_part, add_wire, add_power_port, annotate, run_erc, update_pcb, set_board_outline, move_component, route, autoroute, pour_polygons, run_drc, generate_fabrication. |
+| `ui-gallery` | UI gallery | help | interactive only: shows the UI library's component specimens in the editor window; no design change. |
 | `undo` | Undo | edit, toolbar | interactive only: Review a proposal before applying it. A committed write records the preceding member bytes in its backup ZIP. |
-| `union-add` | Add Selection to Union | edit | `run_command` `union` |
-| `union-break` | Break Union | edit | `run_command` `union` |
-| `union-create` | Create Union from Selection | edit | `run_command` `union` |
+| `union-add` | Add selection to union | edit | `run_command` `union` |
+| `union-break` | Break union | edit | `run_command` `union` |
+| `union-create` | Create union from selection | edit | `run_command` `union` |
 | `unlock` | Unlock | edit | `run_command` `set_locked` |
 | `unroute-all` | All | route | `delete_items` |
 | `unroute-component` | Component | route | `delete_items` |
 | `unroute-connection` | Connection | route | `delete_items` |
 | `unroute-room` | Room | route | `delete_items` |
-| `unrouted` | Unrouted Connections | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Airwires: board_connectivity section airwires. |
+| `unrouted` | Unrouted connections | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Airwires: board_connectivity section airwires. |
 | `variants` | Variants… | project | `run_command` `set_variant` |
 | `via` | Via | place, toolbar | interactive only: pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port). |
-| `via-fence` | Via Fencing… | place | `run_command` `via_fence` |
-| `via-stubs` | Via Stub Report… | tools | `via_stub_report` |
-| `viaTemplates` | Via Templates… | design | `stackup_propose` |
-| `view-2d` | 2D Layout Mode | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `view-3d` | 3D Layout Mode | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). 3D models export with export_step. |
-| `view-back` | Previous View | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
-| `view-config` | View Configuration… | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `view-forward` | Next View | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
-| `view-planning` | Board Planning Mode | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `via-fence` | Via fencing… | place | `run_command` `via_fence` |
+| `via-stubs` | Via stub report… | tools | `via_stub_report` |
+| `viaTemplates` | Via templates… | design | `stackup_propose` |
+| `view-2d` | 2D layout mode | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `view-3d` | 3D layout mode | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). 3D models export with export_step. |
+| `view-back` | Previous view | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
+| `view-config` | View configuration… | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `view-forward` | Next view | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
+| `view-planning` | Board planning mode | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `view3d-bottom` | 3D: view from bottom | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `view3d-flip` | 3D: flip board | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `view3d-top` | 3D: view from top | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
@@ -753,12 +753,12 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `views-panel` |  | packages/slides-views/views-panel.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Window › Panels › Views (or Slides) opens the Saved views and Slides panel; headless, run_command butter.slides.list and (with --enable-butter savedViews) butter.savedViews.list return their contents. |
 | `views-remove` | Saved views: remove views | lazy.js | interactive only: acts on the row focused in the Views panel; headless, with --enable-butter savedViews, run_command butter.savedViews.remove takes one view id per call. |
 | `views-rename` | Saved views: rename view | lazy.js | interactive only: acts on the row focused in the Views panel; headless, with --enable-butter savedViews, run_command butter.savedViews.rename takes the view id and the new name. |
-| `whats-new` | What’s New | help | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `xsignal-wizard` | xSignals Wizard… | design | `xsignals` |
-| `z-clearance-overlay` | Z-Axis Clearance Overlay | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Z-axis violations are reported by run_drc. |
-| `zen-mode` | Zen Mode | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `whats-new` | What’s new | help | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `xsignal-wizard` | xSignals… | design | `xsignals` |
+| `z-clearance-overlay` | Z-axis clearance overlay | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Z-axis violations are reported by run_drc. |
+| `zen-mode` | Zen mode | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `zoom-at` | Zoom in at cursor | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `zoom-in` | Zoom In | view, toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `zoom-out` | Zoom Out | view, toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `zoom-in` | Zoom in | view, toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `zoom-out` | Zoom out | view, toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 
 Extension commands (`extensions.js`) run extension code in its sandboxed host and are not listed. Commands registered under a module prefix (`library:`, `rooms:`, `multichannel:`) dispatch the actions listed above.

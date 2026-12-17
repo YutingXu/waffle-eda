@@ -6,7 +6,7 @@
 //   E D                   Delete objects by clicking them, until Escape or right-click.
 //   S I / S O             Select the objects inside / outside a two-click area.
 //   Shift+W / Shift+V     While routing: choose a track width / via size preset near the cursor.
-//   Route › Un-Route      All, Net (delete-net-copper), Connection, Component, Room: one undo step each.
+//   Route › Un-route      All, Net (delete-net-copper), Connection, Component, Room: one undo step each.
 //
 // Headless API (pure): WaffleAltiumKeys.unroute(doc, defs, scope, {ids, point}) -> {ids, locked, message}
 //                      WaffleAltiumKeys.maskShapes(doc, defs, net) -> {fills, strokes} in world coordinates.

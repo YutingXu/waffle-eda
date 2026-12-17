@@ -1,5 +1,5 @@
 "use strict";
-// Pours panel (Window › Panels › Pours; Tools › Polygon Pours › Polygon Pour Manager): Altium's
+// Pours panel (Window › Panels › Pours; Tools › Polygon pours › Polygon pour manager): Altium's
 // Polygon Pour Manager as a dock panel, non-modal, beside the board. Lazy: nothing here loads or
 // listens until the panel is first opened, and while it is closed a board edit costs nothing.
 //   List     every pour in pour order: name, net, layer, state (Current, Stale, Failed with its
@@ -179,7 +179,7 @@ globalThis.WafflePourManager = (() => {
     "pours.shelve_all": "Shelve All",
     "pours.restore_all": "Restore All",
     "pours.list": "Polygon pours",
-    "pours.empty": "This board has no polygon pours. Place one with Place › Polygon Pour.",
+    "pours.empty": "This board has no polygon pours. Place one with Place › Polygon pour.",
     "pours.no_board": "Open a board layout to manage its pours.",
     "pours.state.poured": "Current",
     "pours.state.empty": "Empty",

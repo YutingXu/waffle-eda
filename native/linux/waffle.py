@@ -3779,7 +3779,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             menu.append(item)
         if entries:
             menu.append(Gtk.SeparatorMenuItem())
-        clear = Gtk.MenuItem(label="Clear Menu" if entries else "No Recent Projects")
+        clear = Gtk.MenuItem(label="Clear menu" if entries else "No recent projects")
         clear.set_sensitive(bool(entries))
         clear.connect("activate", lambda _item: recent.clear())
         menu.append(clear)

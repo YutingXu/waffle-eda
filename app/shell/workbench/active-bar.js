@@ -3,18 +3,18 @@
 globalThis.WaffleActiveBar = (() => {
   // Rows in each built-in tool group: [action, label, scope?]
   const GROUPS = {
-    select:[["select", "Select"], ["pan", "Pan"], ["move-object", "Move Object"], ["select-all", "Select All"], ["deselect", "Deselect All"]],
-    library:[["library", "Component"], ["via", "Via", "pcb"], ["pcb-pad", "Pad", "pcb"], ["polygon-pour", "Polygon Pour", "pcb"], ["pcb-pour-cutout", "Polygon Pour Cutout", "pcb"], ["label", "String", "pcb"], ["logo", "Graphic / Logo from Image…", "pcb"],
-      ["via-fence", "Via Fencing…", "pcb"], ["junction", "Junction", "schematic"], ["label", "Net Label", "schematic"],
-      ["sch-power", "Power Port", "schematic"], ["sch-port", "Port", "schematic"], ["sch-text", "Text String…", "schematic"]],
-    via:[["via", "Via", "pcb"], ["pcb-pad", "Pad", "pcb"], ["via-fence", "Via Fencing…", "pcb"]],
-    polygon:[["polygon-pour", "Polygon Pour", "pcb"], ["pcb-pour-cutout", "Polygon Pour Cutout", "pcb"], ["pcb-region", "Solid Region", "pcb"], ["pcb-fill", "Fill", "pcb"],
-      ["pcb-keepout-region", "Keepout Region", "pcb"], ["pcb-keepout-track", "Keepout Track", "pcb"],
-      ["board-cutout-poly", "Board Cutout (Polygon)", "pcb"], ["board-cutout-rect", "Board Cutout (Rectangle)", "pcb"]],
-    route:[["route", "Interactive Routing", "pcb"], ["route-diffpair", "Interactive Differential Pair Routing", "pcb"], ["length-tune", "Interactive Length Tuning", "pcb"],
-      ["length-tune-pair", "Interactive Diff Pair Length Tuning", "pcb"], ["length-tune-skew", "Diff Pair Skew Tuning", "pcb"], ["autoroute-net", "Auto Route » Net…", "pcb"],
-      ["fanout", "Auto Route » Fanout…", "pcb"], ["route", "Wire", "schematic"], ["split-wire", "Split Wire", "schematic"]],
-    measure:[["measure", "Measure Distance"], ["goto-location", "Jump to Location…"], ["goto-object", "Jump to Object…"]]
+    select:[["select", "Select"], ["pan", "Pan"], ["move-object", "Move object"], ["select-all", "Select all"], ["deselect", "Deselect all"]],
+    library:[["library", "Component"], ["via", "Via", "pcb"], ["pcb-pad", "Pad", "pcb"], ["polygon-pour", "Polygon pour", "pcb"], ["pcb-pour-cutout", "Polygon pour cutout", "pcb"], ["label", "String", "pcb"], ["logo", "Graphic / logo from image…", "pcb"],
+      ["via-fence", "Via fencing…", "pcb"], ["junction", "Junction", "schematic"], ["label", "Net label", "schematic"],
+      ["sch-power", "Power port", "schematic"], ["sch-port", "Port", "schematic"], ["sch-text", "Text string…", "schematic"]],
+    via:[["via", "Via", "pcb"], ["pcb-pad", "Pad", "pcb"], ["via-fence", "Via fencing…", "pcb"]],
+    polygon:[["polygon-pour", "Polygon pour", "pcb"], ["pcb-pour-cutout", "Polygon pour cutout", "pcb"], ["pcb-region", "Solid region", "pcb"], ["pcb-fill", "Fill", "pcb"],
+      ["pcb-keepout-region", "Keepout region", "pcb"], ["pcb-keepout-track", "Keepout track", "pcb"],
+      ["board-cutout-poly", "Board cutout (polygon)", "pcb"], ["board-cutout-rect", "Board cutout (rectangle)", "pcb"]],
+    route:[["route", "Interactive routing", "pcb"], ["route-diffpair", "Interactive differential pair routing", "pcb"], ["length-tune", "Interactive length tuning", "pcb"],
+      ["length-tune-pair", "Interactive diff pair length tuning", "pcb"], ["length-tune-skew", "Diff pair skew tuning", "pcb"], ["autoroute-net", "Auto route » Net…", "pcb"],
+      ["fanout", "Auto route » Fanout…", "pcb"], ["route", "Wire", "schematic"], ["split-wire", "Split wire", "schematic"]],
+    measure:[["measure", "Measure distance"], ["goto-location", "Jump to location…"], ["goto-object", "Jump to object…"]]
   };
   let want = null, pressTimer = 0, suppress = false;
   const G = globalThis, D = G.document, kind = () => D.body.dataset.kind || "schematic", M = () => G.WaffleActiveBarMenu;

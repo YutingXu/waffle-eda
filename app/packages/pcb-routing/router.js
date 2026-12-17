@@ -4126,8 +4126,8 @@ globalThis.WaffleRouter = (() => {
       return l > 0 ? Math.acos(Math.max(-1, Math.min(1, (x[0] * y[0] + x[1] * y[1]) / l))) : 0; };
     const soft = i => i > 0 && i < p.length - 1 && (t => t > 1e-3 && t < 0.35)(turn(i));
     if (arc || k >= 0 && k < p.length - 1 && dist(p[k], p[k + 1]) < 0.6 && (soft(k) || soft(k + 1))) return "Arc tracks do not slide yet.";
-    if (pairTracks(board, [it.id]).length) return "Differential pair tracks do not slide yet: use Route › Interactive Differential Pair Routing or Route › Differential Pairs › Retrace Differential Pair….";
-    if (meanderTrack(board, it)) return "Length-tuning meanders do not slide: retune them with Route › Interactive Length Tuning.";
+    if (pairTracks(board, [it.id]).length) return "Differential pair tracks do not slide yet: use Route › Interactive differential pair routing or Route › Differential pairs › Retrace differential pair….";
+    if (meanderTrack(board, it)) return "Length-tuning meanders do not slide: retune them with Route › Interactive length tuning.";
     if (!(k >= 0 && k < p.length - 1)) return "Choose a segment of the track to slide.";
     if (dist(p[k], p[k + 1]) < 1e-6) return "This segment has no length.";
     return null;

@@ -3,7 +3,7 @@
 // compatibility notes for this release and for an available one.
 //
 // - Off by default. No network request is made until the user turns on "Check for updates"
-//   (Help › Check for Updates…, preference general.updateCheck), and then at most once a day.
+//   (Help › Check for updates…, preference general.updateCheck), and then at most once a day.
 // - The check reads waffle-release.json and its detached Ed25519 signature (.sig) from the latest
 //   GitHub Release and verifies the signature with PUBLIC_KEY, embedded below. With no key (the
 //   placeholder until the maintainer sets one) nothing is fetched and nothing is trusted; a
@@ -36,7 +36,7 @@ globalThis.WaffleUpdate = (() => {
     "update.other_format": "Waffle {app} saves projects in format {format}. This build uses format {installed}.",
     "update.api_ok": "Extensions using apiVersion {api} still work.",
     "update.api_update": "Extensions using apiVersion {api} need an update for Waffle {app} (it provides apiVersion {apis}\u0029.",
-    "update.available_status": "Waffle {version} is available. Help › Check for Updates…",
+    "update.available_status": "Waffle {version} is available. Help › Check for updates…",
     "update.updated": "Updated from Waffle {from} to {to}.",
     "update.version_notes": "Waffle {version}. {notes}",
     "update.here": "Waffle {version} · project format {format} · extension API {api}",

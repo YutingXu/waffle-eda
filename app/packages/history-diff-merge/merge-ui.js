@@ -1,5 +1,5 @@
 "use strict";
-// The visual three-way merge (Project › Git › Resolve Merge Conflicts…, Merge Three Files…; lazy).
+// The visual three-way merge (Project › Git › Resolve merge conflicts…, Merge Three Files…; lazy).
 // WaffleMerge3 merges Base, Ours and Theirs object by object; this view lists
 // what merged by itself and each true conflict (one object changed on both sides). Per conflict:
 // Take Ours, Take Theirs or Keep Both, with the three versions overlaid on a small drawing and field
@@ -331,7 +331,7 @@ globalThis.WaffleMergeUI = (() => {
     const active = () => bound() && host.folderProject?.() === folder && host.project() === current && host.revision() === revision;
     const st = await GIT.status();
     if (!active()) throw Error("The active project changed. Reopen merge review.");
-    if (!st.conflicted) return explain("This project is not in a merge conflict" + (st.mergeHead ? "." : ": no merge is in progress.") + " With the Waffle merge driver set up (Project › Git › Set Up Merge Driver…), Git merges different objects by itself and leaves only objects changed on both sides for this view.");
+    if (!st.conflicted) return explain("This project is not in a merge conflict" + (st.mergeHead ? "." : ": no merge is in progress.") + " With the Waffle merge driver set up (Project › Git › Set up merge driver…), Git merges different objects by itself and leaves only objects changed on both sides for this view.");
     async function verifyStages() {
       const latest = await GIT.status();
       if (!active() || latest.head !== st.head || latest.mergeHead !== st.mergeHead || latest.indexBlob !== st.indexBlob ||

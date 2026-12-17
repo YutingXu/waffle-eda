@@ -13,7 +13,7 @@
 //     the window is maximised; Maximize turns into Restore;
 //   - full screen hides the controls and the app bar takes its usual padding again;
 //   - every menu-bar menu clears the window controls and fits in the window;
-//   - under a modal dialog (the Start Page at launch) the window still moves and closes from its
+//   - under a modal dialog (the Start page at launch) the window still moves and closes from its
 //     caption, and the dialog stays open;
 //   - without chrome.webview (macOS, Linux, a browser) the script does nothing.
 // Run: node tests/editor/browser-windows-caption.cjs (NODE_PATH for Playwright Core, CHROME for a Chromium binary).
@@ -41,7 +41,7 @@ async function open(browser, viewport, {windows = true} = {}) {
   });
   await page.addInitScript(SCRIPT);
   await page.goto(PAGE);
-  // The launch Start Page is a modal dialog; the backdrop case below reopens it.
+  // The launch Start page is a modal dialog; the backdrop case below reopens it.
   await page.locator("dialog.sp-dialog[open]").waitFor();
   await page.waitForFunction(() => globalThis.WaffleNavHost?.project()?.documents?.length > 0 && globalThis.WaffleNavHost.canvas());
   await page.evaluate(() => { for (const d of document.querySelectorAll("dialog.sp-dialog[open]")) d.close(); });
@@ -140,7 +140,7 @@ async function caption(browser, viewport) {
     // Shown again after the dialog opened: the top layer stacks the later one above.
     await page.evaluate(() => new Promise(requestAnimationFrame));
     // (A hide and show in one task fire a single coalesced toggle event.)
-    assert.deepEqual(await page.evaluate(() => window.__raised), ["open"], where + ": the window controls are raised above the Start Page");
+    assert.deepEqual(await page.evaluate(() => window.__raised), ["open"], where + ": the window controls are raised above the Start page");
     await page.mouse.move(x, y);
     await page.mouse.down(); await page.mouse.up();
     const closeAt = await box(controls.getByRole("button", {name:"Close", exact:true}));

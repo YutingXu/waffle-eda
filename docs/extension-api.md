@@ -1549,7 +1549,7 @@ The bill of materials report.
 
 - **Permission:** read:project
 - **Parameters:**
-  - `settings` (object): BOM view settings: `{columns, groupBy, variant, …}` as in Reports › Bill of Materials.
+  - `settings` (object): BOM view settings: `{columns, groupBy, variant, …}` as in Reports › Bill of materials.
 - **Returns:** `{title, project, source, columns: [{key, label}], rows: [[cell]], totalParts, lineCount, excluded, …}`
 
 ```js

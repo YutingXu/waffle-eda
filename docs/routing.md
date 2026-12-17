@@ -6,7 +6,7 @@ Key sequences such as `P` `T` are pressed one key at a time (Altium-style defaul
 
 ## Interactive routing (`P T`)
 
-Choose **Route › Interactive Routing** (`P` `T`, `Ctrl+W`, or `U` `T`), or pick the track tool on the Active Bar.
+Choose **Route › Interactive routing** (`P` `T`, `Ctrl+W`, or `U` `T`), or pick the track tool on the Active Bar.
 
 1. **Start.** Click any pad, via or existing track to pick up its net and start routing on the active copper layer.
 2. **Anchor.** Click along the board to lock corners as you go.
@@ -22,7 +22,7 @@ Choose **Route › Interactive Routing** (`P` `T`, `Ctrl+W`, or `U` `T`), or pic
 | `Shift+R` | Cycle the conflict mode: **Walkaround**, **Push**, **Hug** (*Hug and push*), **Stop** and **Ignore**. |
 | `Space` / `Shift+Space` | Flip the bend direction (`Space`) or cycle the corner style (`Shift+Space`): **45°**, **45° with arc**, **90°**, **90° with arc**, and **Any angle**. Swap `Space` and `Shift+Space` in **Preferences › Routing › Space cycles corner style**. |
 | `,` / `.` | Decrease or increase the arc radius when routing with rounded corners. |
-| `*` | Switch to the next allowed signal layer (skipping plane layers and layers excluded by Routing Layers rules) and drop a via at the route head. On HDI boards (**Design › HDI Via Setup…**), the router places configured microvia spans and stacked or staggered microvia chains automatically. |
+| `*` | Switch to the next allowed signal layer (skipping plane layers and layers excluded by Routing Layers rules) and drop a via at the route head. On HDI boards (**Design › HDI via setup…**), the router places configured microvia spans and stacked or staggered microvia chains automatically. |
 | `+` / `-` | Step to the next or previous allowed copper layer, dropping a via (using HDI microvia spans and stacks on HDI boards) and skipping excluded and plane layers. |
 | `2` | Drop a through-via at the route head and stay on the current layer. |
 | `3` / `Shift+W` | Cycle track width presets (`3`) or open the width picker (`Shift+W`). |
@@ -48,7 +48,7 @@ Choose **Route › Interactive Routing** (`P` `T`, `Ctrl+W`, or `U` `T`), or pic
 
 ## Dynamic re-route on component drag
 
-When **Route › Re-Route on Component Drag** is on, dragging a placed component, via or pad dynamically re-routes its attached tracks from the new pad positions back to each track's first fixed anchor (the nearest via, branch point or pad, or the configured re-route depth).
+When **Route › Re-route on component drag** is on, dragging a placed component, via or pad dynamically re-routes its attached tracks from the new pad positions back to each track's first fixed anchor (the nearest via, branch point or pad, or the configured re-route depth).
 
 - **Conflict modes and pairs.** Drag re-route uses the router's active conflict mode (including pushing neighbouring unlocked tracks) and routes attached differential pairs as coupled ribbons at their rule gap.
 - **Length feedback.** Dragging parts connected to matched-length nets displays live length Δ beside the moving components.
@@ -82,20 +82,20 @@ Route Suggestions previews rule-checked ghost completions while you hover an unr
 
 ### Routing habits and privacy
 
-Open **Route › Routing Habits…** (or **Preferences › Route Suggestions**) to turn suggestions on or off, choose whether ghosts appear on hover or only after starting a route, configure the **Tab key** policy, and optionally enable **Learn my routing habits**.
+Open **Route › Routing habits…** (or **Preferences › Route Suggestions**) to turn suggestions on or off, choose whether ghosts appear on hover or only after starting a route, configure the **Tab key** policy, and optionally enable **Learn my routing habits**.
 
 - **Rules always win.** Learned habits only weigh legal choices (preferred layer per net class, direction bias, corner style, pad exit, via fanout); they never weaken a clearance, width or corner rule.
 - **Local only.** The profile is stored solely in local storage (for you across projects, or per project). It is never written into the project file unless you choose **Export…**, and **Reset habits** clears it at any time.
 
 ## Interactive differential pair routing (`P I`)
 
-Choose **Route › Interactive Differential Pair Routing** (`P` `I`, or `U` `I`), then click either pad, via or track of a differential pair. Both legs launch together and route as a coupled parallel pair at the width and gap from the active **Differential Pairs Routing** rule (or impedance profile).
+Choose **Route › Interactive differential pair routing** (`P` `I`, or `U` `I`), then click either pad, via or track of a differential pair. Both legs launch together and route as a coupled parallel pair at the width and gap from the active **Differential Pairs Routing** rule (or impedance profile).
 
 ![Live coupled differential pair routing of MIPI DSI pair DSI1_D0 exiting J2 on the TV070WXM Display HAT, with live skew readout and the Declare pair offer in the status bar](images/diffpair-live-route.png)
 
 ### Declared pairs vs name-matched pairs
 
-- **Declared pairs.** Declare differential signals in **Window › Panels › Signals**, via schematic **Signal** / **Polarity** directives, or by right-clicking a net on the board and choosing **Declare Differential Pair**. Declared signals can span series parts (AC-coupling capacitors, termination resistors or common-mode chokes) so one differential signal covers every coupled stage (see [High-speed design › Signals and tags](high-speed.md#signals-and-tags)).
+- **Declared pairs.** Declare differential signals in **Window › Panels › Signals**, via schematic **Signal** / **Polarity** directives, or by right-clicking a net on the board and choosing **Declare differential pair**. Declared signals can span series parts (AC-coupling capacitors, termination resistors or common-mode chokes) so one differential signal covers every coupled stage (see [High-speed design › Signals and tags](high-speed.md#signals-and-tags)).
 - **Name-matched pairs.** Clicking a pair that matches only by net name (such as `DSI1_D0_P` / `DSI1_D0_N`, `USB_D+` / `USB_D-`, `CK_t` / `CK_c`) routes it coupled without silently mutating the project. While routing, the status bar offers a **Declare pair** button so you can promote it to a declared differential signal in one undo step.
 
 ### Coupled routing, live skew HUD and layer transitions
@@ -116,12 +116,12 @@ Choose **Route › Interactive Differential Pair Routing** (`P` `I`, or `U` `I`)
 
 | Command | Menu path | What it does |
 |---|---|---|
-| **Retrace Differential Pair…** | **Route › Differential Pairs › Retrace Differential Pair…** (or right-click a pair track) | Rebuilds selected pair tracks at the rule's `min`, `max`, `preferred` or `current` gap, or a custom gap (for example `0.12mm`), in one undo step. |
-| **Smooth Pair Transitions** | **Route › Differential Pairs › Smooth Pair Transitions** | Glosses stepped width and gap changes along selected pair tracks into mitered or rounded transitions. |
-| **Interactive Diff Pair Length Tuning** (`T I`) | **Route › Interactive Diff Pair Length Tuning** | Adds coupled meanders to match a pair's total length or delay to its group. |
-| **Diff Pair Skew Tuning** | **Route › Diff Pair Skew Tuning** | Adds a local bump on the shorter leg to zero out intra-pair skew. |
-| **Interactive Phase Tuning** / **Static Phase Matching** | **Route › Interactive Phase Tuning** / **Route › Static Phase Matching** | Corrects local dynamic phase skew along a pair or matches pairs across matched-length groups automatically. See [High-speed design › Length tuning](high-speed.md#length-tuning). |
-| **Tabbed Routing** | **Route › Tabbed Routing › T Tabs** / **Trapezoid Tabs** | Adds T or trapezoid impedance-compensation tabs along selected tracks in tight pin fields. |
+| **Retrace differential pair…** | **Route › Differential pairs › Retrace differential pair…** (or right-click a pair track) | Rebuilds selected pair tracks at the rule's `min`, `max`, `preferred` or `current` gap, or a custom gap (for example `0.12mm`), in one undo step. |
+| **Smooth pair transitions** | **Route › Differential pairs › Smooth pair transitions** | Glosses stepped width and gap changes along selected pair tracks into mitered or rounded transitions. |
+| **Interactive diff pair length tuning** (`T I`) | **Route › Interactive diff pair length tuning** | Adds coupled meanders to match a pair's total length or delay to its group. |
+| **Diff pair skew tuning** | **Route › Diff pair skew tuning** | Adds a local bump on the shorter leg to zero out intra-pair skew. |
+| **Interactive phase tuning** / **Static phase matching** | **Route › Interactive phase tuning** / **Route › Static phase matching** | Corrects local dynamic phase skew along a pair or matches pairs across matched-length groups automatically. See [High-speed design › Length tuning](high-speed.md#length-tuning). |
+| **Tabbed routing** | **Route › Tabbed routing › T tabs** / **Trapezoid tabs** | Adds T or trapezoid impedance-compensation tabs along selected tracks in tight pin fields. |
 
 ## MCP
 

@@ -1,5 +1,5 @@
 "use strict";
-// WaffleThemePicker: the colour theme quick pick (Ctrl/⌘+K Ctrl/⌘+T, View › Theme › Color Theme…)
+// WaffleThemePicker: the colour theme quick pick (Ctrl/⌘+K Ctrl/⌘+T, View › Theme › Colour theme…)
 // and the Preferences › Appearance gallery (docs/themes.md). Lazy; needs WaffleThemes.
 //
 // Quick pick, as in VS Code: arrow through the list and each theme previews live; Enter keeps it,

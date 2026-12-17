@@ -1,4 +1,4 @@
-/* Design › Rule Sets… (rule-sets.js, rule-groups.js). Uses shared .ui-split-dialog / .ui-split-manager primitives. */
+/* Design › Rule sets… (rule-sets.js, rule-groups.js). Uses shared .ui-split-dialog / .ui-split-manager primitives. */
 .rset-dialog.ui-dialog {
   --ui-dialog-width:min(860px,calc(100vw - 32px));
   --ui-dialog-max-height:min(84vh,680px);

@@ -80,7 +80,7 @@ module.exports = async function uxConsistency(browser) {
       assert.ok(await row.evaluate(n => n.getBoundingClientRect().width > 250));
       await search.focus(); await search.selectText(); await search.click({button:"right"});
       const textMenu = dlg.getByRole("menu", {name:"Text"});
-      await textMenu.getByRole("menuitem", {name:"Select All"}).click();
+      await textMenu.getByRole("menuitem", {name:"Select all"}).click();
       assert.deepEqual(await search.evaluate(n => [n.selectionStart, n.selectionEnd]), [0,"Repour polygons after each edit".length]);
       // Library search field: the first Escape clears the query, the next closes the dialog.
       await page.keyboard.press("Escape");

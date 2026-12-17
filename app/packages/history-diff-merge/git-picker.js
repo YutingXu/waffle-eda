@@ -773,7 +773,7 @@ globalThis.WaffleGitPicker = (() => {
     remember(st,active);
     conflictNote = st.conflicted ? st : null;
     if (st.conflicted) {
-      const text = "This project has Git merge conflicts" + (st.mergeHead ? " (merging " + GIT.short(st.mergeHead) + ")" : "") + ". Project › Git › Resolve Merge Conflicts… shows Base, Ours and Theirs.";
+      const text = "This project has Git merge conflicts" + (st.mergeHead ? " (merging " + GIT.short(st.mergeHead) + ")" : "") + ". Project › Git › Resolve merge conflicts… shows Base, Ours and Theirs.";
       try { G.WaffleMessages?.update?.("Git", [{class: "Warning", source: "Git", text}]); } catch { /* the toast still says it */ }
       say(text);
     }
@@ -883,7 +883,7 @@ globalThis.WaffleGitPicker = (() => {
   function attach(h) {
     host = h;
     h.registerAction?.("review-changes", run(() => {
-      say("Changes Since Last Save…");
+      say("Changes since last save…");
       return GIT.reviewChanges(h);
     }));
     h.registerAction?.("compare-branches", run(compareBranches));

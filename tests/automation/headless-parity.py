@@ -102,14 +102,14 @@ class Inventory(unittest.TestCase):
         self.assertTrue(actions)
         rows = {r["action"]: r for r in INVENTORY.inventory()}
         self.assertEqual(actions - rows.keys(), set())
-        self.assertIn("No ERC on Unused Pins", rows["sch-noerc-unused"]["labels"])
+        self.assertIn("No ERC on unused pins", rows["sch-noerc-unused"]["labels"])
         self.assertIn("place", rows["sch-noerc-unused"]["menus"])
 
     def test_lazy_collaboration_menu_is_discovered(self):
         rows = {r["action"]: r for r in INVENTORY.inventory()}
         for action, label in (("collab-status", "Collaboration…"),
-                              ("collab-ask", "Ask to Edit Document"),
-                              ("collab-release", "Release Document Lock")):
+                              ("collab-ask", "Ask to edit document"),
+                              ("collab-release", "Release document lock")):
             with self.subTest(action=action):
                 self.assertTrue(action in rows, f"{action} is absent from the action inventory")
                 self.assertIn(label, rows[action]["labels"])

@@ -1,5 +1,5 @@
 "use strict";
-// Fabrication capability profiles and pre-defined rule sets (Design › Fab Profiles…).
+// Fabrication capability profiles and pre-defined rule sets (Design › Fab profiles…).
 //
 // A profile describes what a board house can build: minimum track and space,
 // drill and annular ring, aspect ratio, solder mask and silkscreen limits,
@@ -57,7 +57,7 @@ globalThis.WaffleFabProfiles = (() => {
         edgeClearance:L.edgeClearance, blind:!!L.blind, buried:!!L.buried, microvia:!!L.microvia, viaInPad:!!L.viaInPad, backdrill:!!L.backdrill,
         thickness:x.thickness, copper:x.copper, ...(x.innerCopper ? {innerCopper:x.innerCopper} : {}),
         preset:Object.freeze({id, dataVersion:p.dataVersion, retrieved:p.retrieved, hash:p.hash}), sources:p.sources,
-        notes:[p.summary, "From the " + p.vendor + " fab preset " + id + " (data " + p.dataVersion + ", read " + p.retrieved + "); each value's source is in Design › Fab Preset…."].filter(Boolean)}));
+        notes:[p.summary, "From the " + p.vendor + " fab preset " + id + " (data " + p.dataVersion + ", read " + p.retrieved + "); each value's source is in Design › Apply fab profile…."].filter(Boolean)}));
     }
     return out;
   }
@@ -214,7 +214,7 @@ globalThis.WaffleFabProfiles = (() => {
   const prefix = p => p.short || p.name;
   // Rule records (version 2) the profile stands for; priorities are set by the caller.
   function ruleRecords(p) {
-    // A preset's profile writes the preset's own rules (WaffleFabPresets.ruleRecords), as Design › Fab Preset… does.
+    // A preset's profile writes the preset's own rules (WaffleFabPresets.ruleRecords), as Design › Apply fab profile… does.
     const FP = globalThis.WaffleFabPresets, pr = p.preset && FP?.get?.(p.preset.id);
     if (pr) return FP.ruleRecords(pr);
     const base = (type, label, props) => {
@@ -289,7 +289,7 @@ globalThis.WaffleFabProfiles = (() => {
     }
     const rules = R().normalize({...current, list});
     R().validate(rules);
-    const notes = [APPROX, "Board-outline clearance (" + round(p.edgeClearance || 0) + " mm) is checked by the Board Outline Clearance rule in the starter rule sets (Design › Rule Sets…) and by compare()."];
+    const notes = [APPROX, "Board-outline clearance (" + round(p.edgeClearance || 0) + " mm) is checked by the Board Outline Clearance rule in the starter rule sets (Design › Rule sets…) and by compare()."];
     if (p.silkWidth) notes.push("Silkscreen minimum line " + round(p.silkWidth) + " mm and text height " + round(p.silkHeight || 0) + " mm are reported by compare(), not by the rule check.");
     return {profile:p, mode, rules, templates:o.templates === false ? [] : profileTemplates(p), added:records.map(r => r.type), removed:removed.map(r => r.name), notes};
   }

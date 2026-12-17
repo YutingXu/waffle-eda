@@ -1,5 +1,5 @@
 "use strict";
-// Window › List Windows… and tab tear-out for project windows (butter.windows, task 48).
+// Window › List windows… and tab tear-out for project windows (butter.windows, task 48).
 // Everything here is library markup
 // (docs/ui-library.md): one compact dialog with two sections (open windows as a tree of
 // tabs, saved layouts), one notice for the most severe state, and a status line in the action row.

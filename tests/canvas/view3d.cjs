@@ -763,7 +763,7 @@ async function viewerLifetime(){
     assert.equal(requests[0].name,"Waffle3D");
     requests[0].reject();
     assert.equal(opened,0,"a failed load never opens the scene");
-    assert.match(notes.at(-1),/STEP/,"failure offers STEP export");
+    assert.match(notes.at(-1),/Export → 3D model…/,"failure offers the 3D model export");
     load(()=>opened++);
     assert.equal(requests.length,2,"retry after a failure");
     ready=true;requests[1].resolve();

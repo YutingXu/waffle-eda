@@ -500,7 +500,7 @@ globalThis.WaffleMessages = (() => {
   function columnMenu(th) {
     const {hidden} = columnState();
     const entries = COLUMNS.map(([k, label]) => ({label, checked:!hidden.has(k), enabled:k !== "text", run:() => setColumn(k, hidden.has(k))}));
-    entries.push("-", {label:"Reset Columns", enabled:true, run:() => {colPrefs = {hidden:new Set(), widths:{...WIDTH}}; saveColumns(); layoutColumns(); paintRows(true); fit();}});
+    entries.push("-", {label:"Reset columns", enabled:true, run:() => {colPrefs = {hidden:new Set(), widths:{...WIDTH}}; saveColumns(); layoutColumns(); paintRows(true); fit();}});
     th.setAttribute("aria-label", "Columns");
     globalThis.WaffleLazy?.need?.("WaffleContextMenu").then(menu => {if (th.isConnected) menu.dropdown(th, entries, {host:globalThis.WaffleNavHost || {info:() => {}}}); th.removeAttribute("aria-label");},
       e => state.ctx?.info?.(e.message));
@@ -531,12 +531,12 @@ globalThis.WaffleMessages = (() => {
     add(ui.locateButton); add(ui.rerun); add(ui.options);
     const extra = [...ui.extra.children]; if (extra.length) {entries.push(sep); for (const b of extra) add(b);}
     if (!ui.exportMenu.hidden) entries.push(sep, {label:"Print…", enabled:true, run:() => printReport("print")}, {label:"Export PDF…", enabled:true, run:() => printReport("pdf")},
-      {label:"Export Report (.html)…", enabled:true, run:() => save("html")}, {label:"Export Spreadsheet (.csv)…", enabled:true, run:() => save("csv")});
+      {label:"Export report (.html)…", enabled:true, run:() => save("html")}, {label:"Export spreadsheet (.csv)…", enabled:true, run:() => save("csv")});
     if (!ui.clearButton.hidden) add(ui.clearButton);
     if (panel.classList.contains("msg-list")) {
       const by = COLUMNS.map(([key, label]) => ({label, enabled:true, checked:state.sort.key === key, radio:true,
         run:() => {state.sort = {key, dir:state.sort.key === key ? -state.sort.dir : 1}; render();}}));
-      entries.push(sep, {sub:"Sort By", items:by});
+      entries.push(sep, {sub:"Sort by", items:by});
     }
     globalThis.WaffleLazy?.need?.("WaffleContextMenu").then(menu => {if (trigger.isConnected) menu.dropdown(trigger, entries, {host:globalThis.WaffleNavHost || {info:() => {}}});},
       e => state.ctx?.info?.(e.message));

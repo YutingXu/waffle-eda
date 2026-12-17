@@ -2,7 +2,7 @@
 // WaffleCommandBar: a one-line command line for typed coordinates, as in the Allegro PCB Editor's console
 // (x 10 20, ix 5, iy -2), and Done / Cancel for the current command. Lazy (lazy.js).
 //
-//   command-bar     Edit › Coordinate Entry…; X in the Allegro-like preset, ⌘L while placing in Modern (Mac)
+//   command-bar     Edit › Coordinate entry…; X in the Allegro-like preset, ⌘L while placing in Modern (Mac)
 //   escape-done     Done (Allegro F6): end the current command, keeping what it made, and return to Select
 //   escape-cancel   Cancel (Allegro F8/F9): discard the unfinished route or placement, return to Select
 //
@@ -182,7 +182,7 @@ globalThis.WaffleCommandBar = (() => {
     h.registerAction("escape-cancel", cancel);
     // ix / iy start from the last click on the canvas as well as from the last entry.
     if (typeof document !== "undefined") document.addEventListener("pointerup", e => { const c = host()?.canvas?.(); if (c && e.target === c && e.button === 0) last = host()?.pointer?.() || last; }, true);
-    G.WaffleNavCommon?.menuItem?.("edit", "command-bar", "Coordinate Entry…", {after: "goto-location"});
+    G.WaffleNavCommon?.menuItem?.("edit", "command-bar", "Coordinate entry…", {after: "goto-location"});
   }
   if (typeof document !== "undefined") { if (G.WaffleNavHost) attach(G.WaffleNavHost); else G.WaffleNavCommon?.ready?.(attach); }
   return Object.freeze({parse, parseExpressions, run, done, cancel, show, hide, attach, isOpen: () => !!bar?.open, WORDS});

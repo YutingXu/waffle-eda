@@ -17,7 +17,7 @@
 //                                   branchTolerance.
 //   drc(doc, defs, {R, flag, notes})  rules.js: Routing Topology rules with a checked topology.
 //   Custom order and source per net or xSignal class: board.lengthTuning.topologies =
-//        {key: {source: "U1", order: ["U2", "U3", "R9"]}} (Constraint Manager › Topology, MCP).
+//        {key: {source: "U1", order: ["U2", "U3", "R9"]}} (Constraint manager › Topology, MCP).
 //
 // Graph: track vertices per layer, T-junctions where a track end lands on another segment,
 // vias joining every layer, pads joining the tracks that end inside them. DOM-free.

@@ -7,16 +7,16 @@ globalThis.WaffleWhatsNew = (() => {
     ["Links to Waffle", "Copy a waffle:// link to any saved object and paste it into a note, a commit message or a chat. Opening the link brings you back to that object.", "Properties › Links", null],
     ["Design Query", "Search across schematics and boards with typed physical units, save smart groups, and preview rule scopes.", "Window › Panels › Query", "design-query-panel"],
     ["Context menus for every object", "Right-click a component, track, via, pour, room or DRC marker for its own commands; right-click empty canvas to place or change the view.", "Right-click", null, "context-menu"],
-    ["Signal Integrity", "Impedance, reflections and crosstalk estimates for the selected nets, from the layer stack.", "Tools › Signal Integrity", "si-analysis"],
-    ["Component Stress", "Voltage, current and power derating of each part against its ratings.", "Tools › Component Stress…", "component-stress"],
+    ["Signal Integrity", "Impedance, reflections and crosstalk estimates for the selected nets, from the layer stack.", "Tools › Signal integrity", "si-analysis"],
+    ["Component Stress", "Voltage, current and power derating of each part against its ratings.", "Tools › Component stress…", "component-stress"],
     ["Timing Vision", "Colours constrained tracks short, OK or long while you route and tune.", "View › Overlays", "timing-vision"],
-    ["Constraint Manager", "One grid for net, pair and class constraints, with templates.", "Design › Constraint Manager…", "constraints"],
+    ["Constraint Manager", "One grid for net, pair and class constraints, with templates.", "Design › Constraint manager…", "constraints"],
     ["Rooms and Component Classes", "Group parts into classes and rooms; move, fit and copy room formats.", "Design › Rooms, Design › Classes…", "component-classes"],
-    ["Dynamic Connector", "A connector symbol whose pin count you set when you place it.", "Place › Dynamic Connector", "dynamic-connector"],
-    ["Live Pours", "Pours repour in the background as you edit.", "Tools › Polygon Pours", "pour-live"],
-    ["Via Stitching and Fencing", "Fence tracks, stitch board edges and areas, add return-path vias.", "Tools › Via Stitching", "fence-selected"],
-    ["3D Layout", "Orbit the board in 3D. Switch between planning, 2D and 3D from the View menu.", "View › 3D Layout Mode", "view-3d"],
-    ["Quick Search", "Every command, document, setting and object in one search box.", "View › Quick Search…", "search"]
+    ["Dynamic Connector", "A connector symbol whose pin count you set when you place it.", "Place › Dynamic connector", "dynamic-connector"],
+    ["Live Pours", "Pours repour in the background as you edit.", "Tools › Polygon pours", "pour-live"],
+    ["Via Stitching and Fencing", "Fence tracks, stitch board edges and areas, add return-path vias.", "Tools › Via stitching", "fence-selected"],
+    ["3D Layout", "Orbit the board in 3D. Switch between planning, 2D and 3D from the View menu.", "View › 3D layout mode", "view-3d"],
+    ["Quick Search", "Every command, document, setting and object in one search box.", "View › Quick search…", "search"]
   ];
   function open(host) {
     const NC = globalThis.WaffleNavCommon, S = globalThis.WaffleShell, el = NC.el, KM = globalThis.WaffleKeymap, kind = host?.doc?.()?.kind || "pcb";

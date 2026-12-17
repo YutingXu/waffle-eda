@@ -2755,7 +2755,7 @@ globalThis.WaffleSchChannels = (() => {
   }
   // The menu label of Repeat as channels on these objects: the Edit menu here and the canvas menu (context-menu.js).
   function repeatLabel(doc, defs, ids, {frame = false} = {}) {
-    return managesGroup(doc, defs, ids) ? "Manage Channel Group…" : frame ? "Repeat Frame as Channels…" : "Repeat as Channels…";
+    return managesGroup(doc, defs, ids) ? "Manage channel group…" : frame ? "Repeat frame as channels…" : "Repeat as channels…";
   }
 
   // A longer prefix would crowd the channel labels on the canvas.

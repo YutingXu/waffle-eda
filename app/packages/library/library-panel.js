@@ -1728,7 +1728,7 @@ globalThis.WaffleLibrary = (() => {
         },
         commands: () => [
           ...(actions.commands?.() || []),
-          {key: "cmd:" + kind + ":fit", kind: "command", label: "Fit All Objects", detail: "View", run: () => {stage.fit(); canvas.focus();}}
+          {key: "cmd:" + kind + ":fit", kind: "command", label: "Fit all objects", detail: "View", run: () => {stage.fit(); canvas.focus();}}
         ],
         objects: () => (actions.pins?.() || []).map((p, i) => ({
           key: kind + ":pin:" + i, kind: "pin", label: (kind === "symbol" ? "Pin " : "Pad ") + p.number + (p.name && p.name !== p.number ? " · " + p.name : ""),

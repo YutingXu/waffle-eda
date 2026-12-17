@@ -430,7 +430,7 @@ globalThis.WaffleChecks = (() => {
     return true;
   }
   // After an edit: layers of documents that are gone, and DFM results of a board that changed since its
-  // DFM run (DFM is not re-run live; Check Design or Tools › DFM Check run it again).
+  // DFM run (DFM is not re-run live; Check Design or Tools › DFM check run it again).
   // (Nothing to look at while the document list is the one last looked at (by the journal), no layer came under a new
   // key, and no layer is a DFM run's: a layer published again under its key is of the same document.)
   let prunedAt = null, keysAdded = 0;
@@ -1165,7 +1165,7 @@ globalThis.WaffleChecks = (() => {
     }
     const s = summary(domains.length === 1 ? {domain: domains[0]} : {});
     const text = s.fatal + s.error + " error" + (s.fatal + s.error === 1 ? "" : "s") + " · " + s.warning + " warning" + (s.warning === 1 ? "" : "s") + " · " + s.hint + " hint" + (s.hint === 1 ? "" : "s");
-    h.info?.("Check Design: " + text + " · " + Math.round(now() - t0) + " ms");
+    h.info?.("Check design: " + text + " · " + Math.round(now() - t0) + " ms");
     G.WaffleMessages?.open?.(ctx, {view: "problems", domain: domains.length === 1 ? domains[0] : null, fab: false});
     return s;
   }
@@ -1408,8 +1408,8 @@ globalThis.WaffleChecks = (() => {
           e.stopPropagation(); M.close();
         });
       }
-      // Tools › Check Design, first in its group (before Design Rule Check).
-      const b = G.WaffleNavCommon?.menuItem?.("tools", "check-design", "Check Design", {after: "drc"}), drc = b?.parentElement?.querySelector(':scope > [data-action="drc"]');
+      // Tools › Check design, first in its group (before Design Rule Check).
+      const b = G.WaffleNavCommon?.menuItem?.("tools", "check-design", "Check design", {after: "drc"}), drc = b?.parentElement?.querySelector(':scope > [data-action="drc"]');
       if (b && drc) { drc.before(b); b.title = "Every check: Compile (ERC), design rules (DRC) and the fab's limits (DFM), listed in Messages › Problems"; }
     }
     if (typeof document !== "undefined" && !registerPrefs()) G.WaffleLazy?.need?.("WafflePrefs")?.then?.(registerPrefs, e => h.info?.(e.message));

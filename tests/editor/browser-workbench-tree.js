@@ -195,9 +195,9 @@ async function projectMenus(browser) {
     assert.deepEqual((await state()).targets, [await board.getAttribute("data-doc")]);
     await page.keyboard.press("Escape");
 
-    const file = await page.evaluate(() => Object.fromEntries(["New Project…", "Open…", "Close Project"].map(label =>
+    const file = await page.evaluate(() => Object.fromEntries(["New project…", "Open…", "Close project"].map(label =>
       [label, [...document.querySelectorAll("[data-menu=file] [data-action]")].find(node => node.textContent === label)?.dataset.action])));
-    assert.deepEqual(file, {"New Project…":"new", "Open…":"open", "Close Project":"close-project"});
+    assert.deepEqual(file, {"New project…":"new", "Open…":"open", "Close project":"close-project"});
     await page.evaluate(() => { const host = WaffleNavHost; globalThis.__acts = []; globalThis.__act = host.act; host.act = action => { __acts.push(action); }; });
     const entries = () => menu.evaluate(root => [...root.querySelectorAll(":scope > hr, :scope > .nav-menu-item, :scope > .nav-sub")].map(node =>
       node.tagName === "HR" ? "-" : node.classList.contains("nav-sub")
@@ -296,7 +296,7 @@ async function projectMenuTargets(browser) {
     const addUntitled = page.getByRole("button", {name:"Add to Untitled", exact:true});
     await addUntitled.click();
     const addMenu = page.getByRole("menu", {name:"Add to Untitled", exact:true});
-    assert.equal(await addMenu.getByRole("menuitem", {name:"Close Project", exact:true}).isDisabled(), true);
+    assert.equal(await addMenu.getByRole("menuitem", {name:"Close project", exact:true}).isDisabled(), true);
     await addMenu.locator('[data-menu-action="new"]').press("Enter");
     const newProject = page.getByRole("dialog", {name:"New project", exact:true});
     await newProject.getByRole("button", {name:"Cancel", exact:true}).click();
@@ -323,7 +323,7 @@ async function projectMenuTargets(browser) {
     // Work on the other open project without touching the window that opened it.
     await page.bringToFront();
     await addSecond.press("Enter");
-    await second.getByRole("menuitem", {name:"Add New Schematic…", exact:true}).press("Enter");
+    await second.getByRole("menuitem", {name:"Add new schematic…", exact:true}).press("Enter");
     const sheet = second.getByRole("dialog", {name:"Add schematic sheet", exact:true});
     await sheet.getByRole("textbox").fill("Second project only");
     await sheet.getByRole("button", {name:"Add", exact:true}).click();
@@ -342,7 +342,7 @@ async function projectMenuTargets(browser) {
     assert.ok(edited.docs.includes("Second project only"));
 
     await addSecond.click();
-    await second.getByRole("menuitem", {name:"Close Project", exact:true}).click();
+    await second.getByRole("menuitem", {name:"Close project", exact:true}).click();
     const confirm = second.getByRole("dialog", {name:"Close " + secondName + "?", exact:true});
     await confirm.getByRole("button", {name:"Discard", exact:true}).click();
     await second.locator("dialog.sp-dialog[open]").waitFor();
@@ -373,7 +373,7 @@ async function projectMenuTargets(browser) {
     const addSheet = page.getByRole("dialog", {name:"Add schematic sheet", exact:true});
     const askSheet = async () => {
       await addFirst.click();
-      await page.getByRole("menuitem", {name:"Add New Schematic…", exact:true}).click();
+      await page.getByRole("menuitem", {name:"Add new schematic…", exact:true}).click();
       await addSheet.waitFor();
       assert.equal(await addSheet.count(), 1);
     };

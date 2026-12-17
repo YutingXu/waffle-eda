@@ -14,7 +14,7 @@ buffer models. It runs offline in the extension sandbox, and it ships with Waffl
 ## Quick start
 
 1. Open a board and select a track, via or pad of the net.
-2. Choose **Tools › Signal Integrity: Simulate Net…** (in the menu's extension group), or run it
+2. Choose **Tools › Signal Integrity: Simulate net…** (in the menu's extension group), or run it
    from the command palette.
    - Without a selection, a net picker opens.
 3. The **Signal Integrity** panel opens with the waveforms, the results table, crosstalk and the
@@ -150,7 +150,7 @@ line with ngspice when `ngspice` is on PATH. It skips otherwise.
   - Coupled runs are lossless.
 - **Not modelled:**
   - plane voids and split crossings (the nominal reference planes from the stack-up are used; SI-lite,
-    Tools › Signal Integrity…, checks those);
+    Tools › Signal integrity…, checks those);
   - bends;
   - frequency-dependent loss beyond the knee frequency;
   - differential IBIS models;

@@ -79,9 +79,9 @@ module.exports = async function run(browser) {
     const menuActions = await page.evaluate(() =>
       [...document.querySelectorAll('#sub-design-board-shape [role="menuitem"][data-action]')].map(b => b.dataset.action)
     );
-    assert.ok(menuActions.includes("board-cutouts"), "Board Cutouts… in Design › Board Shape");
-    assert.ok(menuActions.includes("board-cutout-rect"), "Place Rectangular Cutout in Design › Board Shape");
-    assert.ok(menuActions.includes("board-cutout-poly"), "Place Polygonal Cutout in Design › Board Shape");
+    assert.ok(menuActions.includes("board-cutouts"), "Board cutouts… in Design › Board Shape");
+    assert.ok(menuActions.includes("board-cutout-rect"), "Place rectangular cutout in Design › Board Shape");
+    assert.ok(menuActions.includes("board-cutout-poly"), "Place polygonal cutout in Design › Board Shape");
 
     const polyBtn = page.locator('#tools button.tool[data-tool-group="polygon"]');
     await polyBtn.waitFor({state: "visible"});
@@ -89,14 +89,14 @@ module.exports = async function run(browser) {
     const flyout = page.locator("#active-bar-flyout");
     await flyout.waitFor({state: "visible"});
     const flyoutLabels = await flyout.locator('[role="menuitem"] > span:first-child').allTextContents();
-    assert.ok(flyoutLabels.includes("Board Cutout (Polygon)"), "Active Bar flyout includes Board Cutout (Polygon)");
-    assert.ok(flyoutLabels.includes("Board Cutout (Rectangle)"), "Active Bar flyout includes Board Cutout (Rectangle)");
-    await flyout.getByRole("menuitem", {name: "Board Cutout (Rectangle)"}).click();
+    assert.ok(flyoutLabels.includes("Board cutout (polygon)"), "Active Bar flyout includes Board cutout (polygon)");
+    assert.ok(flyoutLabels.includes("Board cutout (rectangle)"), "Active Bar flyout includes Board cutout (rectangle)");
+    await flyout.getByRole("menuitem", {name: "Board cutout (rectangle)"}).click();
     await page.waitForFunction(() => globalThis.WafflePCBDraw?.session?.id === "board-cutout-rect");
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => !globalThis.WafflePCBDraw?.session);
 
-    // 2. Open Board Cutouts… via action: starts in Add mode when 0 cutouts exist.
+    // 2. Open Board cutouts… via action: starts in Add mode when 0 cutouts exist.
     await page.evaluate(() => WaffleNavHost.act("board-cutouts"));
     const surface = page.locator('[data-tool-surface="board-shape"]');
     await surface.waitFor({state: "visible"});

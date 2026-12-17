@@ -1,5 +1,5 @@
 "use strict";
-// PDN Analyzer panel (Tools › PDN Analyzer…): the setup (power net, source, loads, return net,
+// PDN Analyzer panel (Tools › PDN analyser…): the setup (power net, source, loads, return net,
 // limits), the solve in a Web Worker (pdn.js), a heat map overlay of voltage or current density
 // per layer with a legend and a hover readout, a results table and findings in Messages.
 // Non-modal: the board stays live under the overlay. The setup is saved with the board (doc.pdn).

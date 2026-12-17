@@ -1,5 +1,5 @@
 "use strict";
-// Clipboard history: Window › Panels › Clipboard, Edit › Clipboard History… (Mod+Alt+V, a
+// Clipboard history: Window › Panels › Clipboard, Edit › Clipboard history… (Mod+Alt+V, a
 // picker at the cursor like Windows' Win+V). Lazy; selection-clipboard.js records every copy
 // and cut here when the clipboard is used.
 //

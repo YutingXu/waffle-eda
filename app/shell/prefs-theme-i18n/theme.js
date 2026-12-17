@@ -133,10 +133,10 @@ globalThis.WaffleTheme = (() => {
       canvas:{pcb:{},sch:SCH_STANDARD}}),
     light:Object.freeze({id:"light",label:"Light",scheme:"light",family:"light",tokens:Object.freeze(LIGHT),
       canvas:{pcb:{},sch:{workspace:"#cdcdcd",paper:"#ffffff",grid:"#e6e6e6"}}}),
-    hc:Object.freeze({id:"hc",label:"High Contrast Dark",scheme:"dark",family:"dark",tokens:Object.freeze(HC),
+    hc:Object.freeze({id:"hc",label:"High contrast dark",scheme:"dark",family:"dark",tokens:Object.freeze(HC),
       canvas:{pcb:{workspace:"#000000",workspaceGrid:"#1c1c1c",workspaceGridCoarse:"#2e2e2e",edge:"#ffffff",connection:"#e6e6e6"},
         sch:{workspace:"#000000",paper:"#ffffff",grid:"#dcdcdc"}}}),
-    classic:Object.freeze({id:"classic",label:"Classic Grey",scheme:"light",family:"light",tokens:Object.freeze(CLASSIC),
+    classic:Object.freeze({id:"classic",label:"Classic grey",scheme:"light",family:"light",tokens:Object.freeze(CLASSIC),
       canvas:{pcb:{workspace:"#000000",workspaceGrid:"#1c1c1c",workspaceGridCoarse:"#2a2a2a"},
         sch:{workspace:"#b4b4b4",paper:"#fffcf8",grid:"#e6e3dc"}}})
   });
@@ -147,7 +147,7 @@ globalThis.WaffleTheme = (() => {
   // name are cached in CACHE so the saved theme paints before the first frame (no flash).
   const CACHE = "atrium.theme.cache", CACHE_VERSION = 2;
   const LIBRARY = Object.freeze({ember:["dark","Ember"],fjord:["dark","Fjord"],obsidian:["dark","Obsidian"],clearview:["dark","Clearview"],
-    soldermask:["dark","Soldermask"],haze:["light","Haze"],vellum:["light","Vellum"],"hc-light":["light","High Contrast Light"]});
+    soldermask:["dark","Soldermask"],haze:["light","Haze"],vellum:["light","Vellum"],"hc-light":["light","High contrast light"]});
   const OTHER_ID = /^(user|ext):[\w.:/-]{1,120}$/;
   const isThemeId = id => typeof id === "string" && (Object.hasOwn(PRESETS, id) || Object.hasOwn(LIBRARY, id) || OTHER_ID.test(id));
   const ACCENTS = Object.freeze([

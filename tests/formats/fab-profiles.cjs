@@ -29,7 +29,7 @@ const b=board(items),proj={name:"P",library:[],documents:[b]};   // installing w
 let res=F.applyProfile(b,"jlcpcb-2l",{mode:"replace",project:proj});
 R.validate(res.rules);
 const named=t=>res.rules.list.filter(r=>r.type===t);
-// The JLCPCB profiles are the sourced fab presets (app/packages/fab-outputs/presets/jlcpcb.json): the same rules as Design › Fab Preset….
+// The JLCPCB profiles are the sourced fab presets (app/packages/fab-outputs/presets/jlcpcb.json): the same rules as Design › Apply fab profile….
 for(const [type,label] of [["clearance","Clearance"],["width","Width"],["viaStyle","Routing Vias"],["holeSize","Hole Size"],["holeToHole","Hole To Hole"],["boardOutlineClearance","Board Outline Clearance"],["solderMask","Solder Mask Expansion"],["silkToMask","Silk To Mask"]]){
   assert.deepEqual(named(type).map(r=>r.name),["JLCPCB – "+label],type+" is replaced by the preset rule");
   assert.match(named(type)[0].comment,/From fab preset JLCPCB 2-layer \(cheapest\) \(2026\.11\.19\)/);

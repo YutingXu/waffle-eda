@@ -81,7 +81,7 @@ module.exports = async function terminalDrag(browser) {
     assert.deepEqual(rotated.nets, nets);
     assert.deepEqual(rotated.wires[1], initial.wires[1]);
     assert.deepEqual(rotated.dots[1], initial.dots[1]);
-    // Split Wire at a crossing on a pin: the pin already joins both wires, so the split is allowed (#239).
+    // Split wire at a crossing on a pin: the pin already joins both wires, so the split is allowed (#239).
     const pinCross = await page.evaluate(() => {
       const h = WaffleNavHost, doc = h.doc(), p = doc.items.find(i => i.ref === "R1");
       const at = Waffle.pins(p, h.defs().get(p.def), "schematic")[0].at, r = h.canvas().getBoundingClientRect();
@@ -94,7 +94,7 @@ module.exports = async function terminalDrag(browser) {
     });
     await page.evaluate(() => WaffleNavHost.act("split-wire"));
     await page.mouse.click(pinCross.x, pinCross.y);
-    assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "wire").length), pinCross.wires + 1, "Split Wire on a pin crossing splits the wire");
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "wire").length), pinCross.wires + 1, "Split wire on a pin crossing splits the wire");
     await page.keyboard.press("Escape");
     assert.deepEqual(errors, []);
     assert.equal(await page.evaluate(() => WaffleUndoStore.stats().mismatch), 0);
