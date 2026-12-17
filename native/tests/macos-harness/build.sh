@@ -57,7 +57,17 @@ APP=$OUT/WaffleHarness.app/Contents
 mkdir -p $APP/MacOS $APP/Resources/native $APP/Resources/mcp
 bundle_id=org.waffle.editor.harness
 [[ ${HARNESS_GPU_RESTART_BUILD:-0} == 1 ]] && bundle_id+=.gpu-restart
-sed "s|<string>org.waffle.editor</string>|<string>$bundle_id</string>|" $ROOT/native/macos/Info.plist > $APP/Info.plist
+# The test bundle is not Waffle to macOS: it opens no document type or link and has its own name, so
+# Finder never offers it for a project and an access prompt names it (as the benchmark and workspace bundles do).
+python3 -I -B - "$ROOT/native/macos/Info.plist" "$APP/Info.plist" "$bundle_id" <<'PYTHON'
+import plistlib, sys
+info = plistlib.loads(open(sys.argv[1], "rb").read())
+for role in ("CFBundleDocumentTypes", "CFBundleURLTypes"):
+    del info[role]
+assert info["CFBundleIdentifier"] == "org.waffle.editor" and info["CFBundleDisplayName"] == "Waffle EDA"
+info.update(CFBundleIdentifier=sys.argv[3], CFBundleDisplayName="Waffle Harness")
+open(sys.argv[2], "wb").write(plistlib.dumps(info))
+PYTHON
 cp $ROOT/native/bridge.js $APP/Resources/bridge.js
 cp -R $ROOT/app $APP/Resources/app
 python3 -B "$ROOT/scripts/package_payload.py" stage "$APP/Resources"
