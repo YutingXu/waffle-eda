@@ -14,7 +14,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const efficiencyOff = require("../support/efficiency-off.cjs");
-const {textMeasure} = require("../support/field-text-alignment.cjs");
+const {textReaderSource} = require("../support/field-text-alignment.cjs");
 
 const ROOT = path.resolve(__dirname, "../..");
 const argv = process.argv.slice(2);
@@ -366,23 +366,20 @@ async function checkTintedContrast(page, label, failures) {
 // A severity cell's letter sits on the cell's centre by its cap height (#528), within 0.25 CSS px: centring its
 // line box instead leaves the letter about 0.65 px high.
 async function checkSeverityCells(page) {
-  return page.evaluate(source => {
-    const measure = new Function("return " + source)(), mirror = document.createElement("div");
-    mirror.style.cssText = "all:initial;display:block;position:fixed;inset:0 auto auto -100000px;visibility:hidden;pointer-events:none";
-    mirror.cache = new Map(); mirror.attachShadow({mode:"open"});
-    document.body.append(mirror);
+  return page.evaluate(({reader, measure}) => {
+    const texts = new Function("return " + reader)()(document, measure);
     try {
       const cells = [...document.querySelectorAll(".ui-gallery .ui-severity-cell")].filter(cell => cell.textContent.trim());
       if (!cells.length) return ["no lettered severity cell in the gallery"];
       return cells.flatMap(cell => {
         const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
         while (walker.nextNode() && !walker.currentNode.data.trim());
-        const letter = measure(walker.currentNode, mirror), box = cell.getBoundingClientRect();
-        const offset = letter ? letter.baseline - letter.capHeight / 2 - (box.top + box.bottom) / 2 : NaN;
+        const letter = texts.read(walker.currentNode), box = cell.getBoundingClientRect();
+        const offset = letter ? texts.capCentre(letter) - (box.top + box.bottom) / 2 : NaN;
         return Math.abs(offset) <= .25 ? [] : [`severity letter ${cell.textContent.trim()} is ${offset.toFixed(2)} px off its cell's centre`];
       });
-    } finally { mirror.remove(); }
-  }, textMeasure.toString());
+    } finally { texts.done(); }
+  }, textReaderSource());
 }
 
 // The Dialog family shows the shared dialog's states: the busy specimen holds Rename (dimmed like a disabled button)

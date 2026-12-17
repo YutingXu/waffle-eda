@@ -2,8 +2,7 @@
 
 const assert = require("node:assert/strict");
 const {measureFieldText, fieldTextResults, assertFieldTextPerturbations, assertStackedCaptionPerturbation,
-  FIELD_TEXT_CONTROL} = require("./field-text-alignment.cjs");
-const {textMeasure} = require("./field-text-alignment.cjs");
+  FIELD_TEXT_CONTROL, textReaderSource} = require("./field-text-alignment.cjs");
 const FIELD = "input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),select:not([multiple]),[role=combobox]:not(:has(input,select))";
 const TOLERANCE = 0.5;
 
@@ -417,17 +416,15 @@ async function dialogSections(scope) {
 // by its line box instead of its cap height is about 0.3 px off.
 const SECTION_HEAD_TOLERANCE = 0.25;
 
-function measureSectionHeads(root, {source, tolerance}) {
-  const measure = new Function("return " + source)(), doc = root.ownerDocument;
+function measureSectionHeads(root, {reader, measure, tolerance}) {
+  const doc = root.ownerDocument, texts = new Function("return " + reader)()(doc, measure);
   const visible = node => !!node?.getClientRects().length && getComputedStyle(node).visibility === "visible";
   const centre = box => (box.top + box.bottom) / 2;
-  const mirror = doc.createElement("div"), library = doc.createElement("div");
-  mirror.style.cssText = "all:initial;display:block;position:fixed;inset:0 auto auto -100000px;visibility:hidden;pointer-events:none";
-  mirror.inert = true; mirror.cache = new Map(); mirror.attachShadow({mode:"open"});
+  const library = doc.createElement("div");
   library.className = "ui-section-head"; library.style.cssText = "position:fixed;inset:0 auto auto -100000px;visibility:hidden";
   library.append(doc.createElement("h3"));
   library.firstChild.className = "ui-section-title"; library.firstChild.textContent = "Section";
-  doc.body.append(mirror, library);
+  doc.body.append(library);
   const face = node => {
     const style = getComputedStyle(node);
     return {fontSize:parseFloat(style.fontSize), marginTop:parseFloat(style.marginTop), marginBottom:parseFloat(style.marginBottom)};
@@ -438,12 +435,11 @@ function measureSectionHeads(root, {source, tolerance}) {
     while (walker.nextNode()) {
       const run = walker.currentNode, parent = run.parentElement;
       if (!visible(parent) || parent.closest("svg,option,optgroup,[hidden],.sr-only,.visually-hidden")) continue;
-      const result = measure(run, mirror);
+      const result = texts.read(run);
       if (result) return result;
     }
     return null;
   };
-  const capCentre = run => run.baseline - run.capHeight / 2;
   try {
     const expected = face(library.firstChild), result = [];
     for (const head of root.querySelectorAll(".ui-section-head")) {
@@ -455,26 +451,26 @@ function measureSectionHeads(root, {source, tolerance}) {
         metric("title margin top", actual.marginTop, expected.marginTop),
         metric("title margin bottom", actual.marginBottom, expected.marginBottom));
       if (!titleText) continue;
-      const titleCentre = capCentre(titleText);
+      const titleCentre = texts.capCentre(titleText);
       const wrapper = head.querySelector(":scope > .ui-section-actions");
       const actions = [...(wrapper ? wrapper.children : [...head.children].filter(node => node !== title))].filter(visible);
       for (const action of actions) {
         const name = action.getAttribute("aria-label") || action.title || action.textContent.trim() || action.className;
         const icon = [...action.querySelectorAll("svg")].find(visible), own = text(action);
         const centres = [["box", centre(action.getBoundingClientRect())],
-          ...icon ? [["icon", centre(icon.getBoundingClientRect())]] : [], ...own ? [["text", capCentre(own)]] : []];
+          ...icon ? [["icon", centre(icon.getBoundingClientRect())]] : [], ...own ? [["text", texts.capCentre(own)]] : []];
         for (const [part, value] of centres) result.push(metric(`title centred on action ${part}`, titleCentre - value, 0,
           {action:name, tolerance}));
       }
     }
     return result;
   } finally {
-    mirror.remove(); library.remove();
+    texts.done(); library.remove();
   }
 }
 
 async function sectionHeads(scope) {
-  return scope.evaluate(measureSectionHeads, {source:textMeasure.toString(), tolerance:SECTION_HEAD_TOLERANCE});
+  return scope.evaluate(measureSectionHeads, {...textReaderSource(), tolerance:SECTION_HEAD_TOLERANCE});
 }
 
 // The surface's own box lies inside the layout viewport, so a dialog or popover with no fields, sections or key

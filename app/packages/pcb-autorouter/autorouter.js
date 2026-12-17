@@ -2052,14 +2052,20 @@ globalThis.WaffleAutorouter = (() => {
     }
     addInner.hidden = layers.length > 2;
     addInner.title = "Add Mid-Layer 1 and 2 to the layers the router may use (the stackup itself is not changed).";
-    const layerHead = el("div", null, "ui-section-head"), layerActions = el("div", null, "ui-section-actions");
-    layerHead.dataset.quiet = "";
-    layerActions.append(addInner);
-    layerHead.append(el("h3", "Layer directions", "ui-section-title"), layerActions);
-    body.append(layerHead, dirBox);
+    // Each block is a library section under a quiet heading, with its actions on the heading's row.
+    const section = (title, ...actions) => {
+      const sec = el("section", null, "ui-section"), head = el("div", null, "ui-section-head");
+      head.dataset.quiet = "";
+      head.append(el("h3", title, "ui-section-title"));
+      if (actions.length) { const row = el("div", null, "ui-section-actions"); row.append(...actions); head.append(row); }
+      sec.append(head);
+      body.append(sec);
+      return sec;
+    };
+    section("Layer directions", addInner).append(dirBox);
 
     // Strategies.
-    body.append(el("h3", "Strategy"));
+    const strategySec = section("Strategy");
     const list = el("div", null, "ui-list ar-strategies"); // checked library rows in a radio group
     list.setAttribute("role", "radiogroup");
     let strategy = signal.length > 2 ? "multi" : "default2";
@@ -2089,7 +2095,7 @@ globalThis.WaffleAutorouter = (() => {
     engineSel.onchange = () => { try { localStorage.setItem(ENGINE_KEY, engineSel.value); } catch { /* storage optional */ } showStrategy(); };
     passWrap.append(el("span", "Passes", "ar-label"), passes, el("span", "Engine", "ar-label ar-engine-label"), engineSel);
     stratWrap.append(list, passWrap);
-    body.append(stratWrap);
+    strategySec.append(stratWrap);
     showStrategy();
 
     // Options.
@@ -2102,10 +2108,10 @@ globalThis.WaffleAutorouter = (() => {
     const limit = el("input"); limit.type = "number"; limit.dataset.numericUnit = "s"; limit.min = "5"; limit.max = "3600"; limit.value = "120"; limit.className = "ar-num ui-field";
     limitWrap.append(el("span", "Time limit (s)"), limit);
     opts.append(limitWrap);
-    body.append(opts);
+    strategySec.append(opts);
 
     // Scope.
-    body.append(el("h3", "Route"));
+    const routeSec = section("Route");
     const scopeBar = el("div", null, "ar-scope ui-tabs");
     scopeBar.setAttribute("role", "tablist");
     const scopes = [["all", "All"], ["net", "Net"], ["connection", "Connection"], ["component", "Component"], ["area", "Area"]];
@@ -2144,7 +2150,7 @@ globalThis.WaffleAutorouter = (() => {
       if (scope === "area") scopeBody.append(areaRow);
     }
     for (const [id, label] of scopes) { const b = button(label, () => { scope = id; showScope(); }, "ar-tab ui-tab"); b.dataset.id = id; b.setAttribute("role", "tab"); scopeBar.append(b); }
-    body.append(scopeBar, scopeBody);
+    routeSec.append(scopeBar, scopeBody);
     showScope();
 
     // Progress, messages and report.

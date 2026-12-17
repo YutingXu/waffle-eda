@@ -4,7 +4,6 @@
 .ar-head {display:flex;align-items:baseline;justify-content:space-between;gap:12px;}
 .ar-head h2 {margin-bottom:8px;}
 .ar-head small {color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.ar-dialog h3 {color:var(--ink);}
 .ar-rules {border:0;border-top:1px solid var(--line);padding:var(--s-4) 0 0;}
 .ar-rules summary {margin:8px 0;color:var(--ink);}
 .ar-rules dl {margin:0 0 8px;}
