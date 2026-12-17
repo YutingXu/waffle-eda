@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Check that app-owned dialog construction and shared factory use are inventoried."""
+"""Check that app-owned dialog construction and shared factory use are inventoried.
+
+The modal sites that do not go through the shared builder (a hand-built <dialog>, the Library package's ui.dialog)
+are counted per file in dialog-inventory-baseline.json, which may only shrink. --update-baseline lowers the counts
+that fell; it never raises one.
+"""
 from collections import Counter
 from pathlib import Path
 import json
@@ -8,6 +13,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 INVENTORY = ROOT / "docs/dialog-inventory.md"
+BASELINE = Path(__file__).with_name("dialog-inventory-baseline.json")
 # The one definition of a script building its own <dialog>; tests/maintenance/ui-library-lint.py uses it too.
 CONSTRUCTOR = re.compile(r"""(?<![\w$])(?:createElement|el|elWithAttributes|element|mk|node)\(\s*["'`]dialog["'`]""")
 ROLE = re.compile(r"""setAttribute\(\s*["']role["']\s*,\s*["']dialog["']""")
@@ -112,6 +118,27 @@ def field_surfaces():
     return sorted(panels.values(), key=lambda spec: spec["id"])
 
 
+def ratchet(found, update):
+    """Modal sites outside WaffleShell.dialog, per file, against the baseline: the problems, after lowering fallen counts
+    when update is set."""
+    baseline = json.loads(BASELINE.read_text())
+    known, outside = baseline["counts"], Counter()
+    for (source, kind), sites in found.items():
+        if kind in {"element", "library"}:
+            outside[source] += sites
+    problems = [f"{source} builds {sites} modal dialogs outside WaffleShell.dialog (baseline {known.get(source, 0)}). Open a new "
+                "dialog with WaffleShell.dialog (docs/ui-library.md › Dialogs)." for source, sites in sorted(outside.items()) if sites > known.get(source, 0)]
+    fallen = [f"{source} {sites} -> {outside[source]}" for source, sites in sorted(known.items()) if outside[source] < sites]
+    if fallen and update:
+        baseline["counts"] = {source: min(sites, outside[source]) for source, sites in sorted(known.items()) if outside[source]}
+        BASELINE.write_text(json.dumps(baseline, indent=1, ensure_ascii=False) + "\n")
+        print(f"{BASELINE.name}: lowered {len(fallen)} counts")
+    elif fallen:
+        problems.append(f"{len(fallen)} count(s) fell below {BASELINE.relative_to(ROOT)} (dialogs moved to the builder): run "
+                        "python3 -B tests/editor/dialog-inventory.py --update-baseline and commit the smaller baseline.\n" + "\n".join(fallen))
+    return problems
+
+
 def main():
     if sys.argv[1:] == ["--field-surfaces"]:
         print(json.dumps(field_surfaces(), ensure_ascii=False))
@@ -166,6 +193,7 @@ def main():
     for (source, kind, line), count in sorted(by_line.items()):
         if count > 1:
             missing.append(f"{source}:{line} has {count} {kind} sites. Use distinct lines so browser coverage can distinguish them.")
+    missing.extend(ratchet(found, "--update-baseline" in sys.argv[1:]))
     if missing:
         raise SystemExit("\n".join(missing))
     if sys.argv[1:] == ["--json"]:

@@ -617,6 +617,26 @@ dialog[data-ui-covered]::backdrop {background:transparent}
 :where(.statusbar .work-menu > .menu-items:dir(rtl)) {transform-origin:bottom right}
 :where(.ui-popover[data-anchor=bottom]) {transform-origin:bottom left}
 :where(.ui-sheet,.message-dialog) {--ui-dialog-width:min(470px,calc(100vw - 40px));--ui-dialog-max-height:75vh}
+/* Dialog sizes (WaffleShell.dialog size): small is .ui-sheet, medium the default above, large 880 px, workspace the safe area. */
+:where(dialog.ui-dialog[data-size=large]) {--ui-dialog-width:min(880px,calc(100vw - 40px))}
+:where(dialog.ui-dialog[data-size=workspace]) {--ui-dialog-width:var(--dialog-avail-w);--ui-dialog-max-height:var(--dialog-avail-h);block-size:var(--dialog-avail-h)}
+/* The caption column of a dialog's property rows (labelWidth: 96, 120 or 160 px); captions wrap between words. A dialog
+   without labelWidth keeps the rows' own 42 % column. */
+.shell-dialog[data-label-width] {--ui-prop-label:var(--ui-dialog-label,120px)}
+.shell-dialog[data-label-width="96"] {--ui-dialog-label:96px}
+.shell-dialog[data-label-width="160"] {--ui-dialog-label:160px}
+.shell-dialog[data-label-width] .ui-prop-row > :first-child {overflow-wrap:break-word}
+/* A plain dialog's head row, for state badges or the × of a dialog without a footer. */
+.shell-dialog > .ui-dialog-head {display:flex;align-items:center;justify-content:space-between;gap:var(--s-12);margin-block-end:var(--s-12)}
+.shell-dialog > .ui-dialog-head .ui-dialog-title {margin:0}
+/* The builder's footer, in both frames: a start group (utilities, then the status line) and an end group (alternatives,
+   the dismiss, Back, the primary) at the end. It never wraps: the status line gives way first and ends in an ellipsis. */
+:where(.shell-dialog > .ui-dialog-actions) {flex-wrap:nowrap}
+:where(.shell-dialog > .ui-dialog-actions > .ui-split-foot-start) {flex:1 1 0}
+:where(.shell-dialog > .ui-dialog-actions > .ui-split-foot-end) {flex:none}
+.shell-dialog > .ui-dialog-actions > .ui-split-foot-end {margin-inline-start:auto}
+:where(.shell-dialog > .ui-dialog-actions > * > .ui-button) {flex:none;white-space:nowrap}
+:where(.shell-dialog > .ui-dialog-actions > .ui-split-foot-start > .ui-dialog-status) {min-inline-size:0}
 .ui-dialog-title,:where(.work-dialog,.message-dialog) h2 {
   margin:0 0 var(--s-12);
   font-size:var(--fs-14);

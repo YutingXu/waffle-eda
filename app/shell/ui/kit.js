@@ -30,6 +30,12 @@ globalThis.WaffleUIKit = (() => {
     return svg;
   }
   const put = (node, child) => { if (child != null && child !== false) node.append(child); return node; };
+  // The dialog builder (eager, shell/ui/dialog.js) owns the parts it draws a dialog with: the close button,
+  // badge, spinner and status line.
+  const closeButton = (run, label) => G.WaffleUI.closeButton(run, label);
+  const badge = (text, toneName) => G.WaffleUI.badge(text, toneName);
+  const spinner = options => G.WaffleUI.spinner(options);
+  const statusLine = (text, options) => G.WaffleUI.statusLine(text, options);
   const tone = (node, value) => { if (value) node.dataset.tone = value; else delete node.dataset.tone; return node; };
 
   /** A text button. variant: "secondary" (default), "primary", "quiet" or "danger"; size "sm", "md" or "lg". */
@@ -59,13 +65,6 @@ globalThis.WaffleUIKit = (() => {
     if (run) b.addEventListener("click", () => run(b));
     return b;
   }
-  /** The dialog and panel close button: the shared close icon, "Close" for assistive technology. */
-  function closeButton(run, label = "Close") {
-    const b = /** @type {HTMLButtonElement} */ (el("button", "ui-close", "×"));
-    b.type = "button"; b.setAttribute("aria-label", label); b.title = label;
-    if (run) b.addEventListener("click", run);
-    return b;
-  }
   /** A chip. With onToggle it is a toggle (aria-pressed); with onRemove it gets a remove button. */
   function chip(label, {pressed, onToggle, onRemove, title, invalid} = {}) {
     const c = el(onToggle ? "button" : "span", "ui-chip");
@@ -90,8 +89,6 @@ globalThis.WaffleUIKit = (() => {
   }
   /** A wrapping row of chips. */
   const chips = (items, label) => { const n = el("div", "ui-chips"); if (label) { n.setAttribute("role", "group"); n.setAttribute("aria-label", label); } n.append(...items); return n; };
-  /** A state label. tone: info, success, warning, danger, accent or none (neutral). */
-  const badge = (text, toneName) => tone(el("span", "ui-badge", text), toneName);
   /** A number beside a label. {strong:true} with tone "danger" gives the solid red count. */
   function count(n, {tone: toneName, strong, label} = {}) {
     const c = tone(el("span", "ui-count", String(n)), toneName);
@@ -584,20 +581,6 @@ globalThis.WaffleUIKit = (() => {
     set(value, detail);
     wrap.append(name, out, bar);
     return Object.assign(wrap, {set});
-  }
-  /** A spinner for a short wait with no measurable progress. */
-  function spinner({label = "Working", size} = {}) {
-    const s = el("span", "ui-spinner"); s.setAttribute("role", "status"); s.setAttribute("aria-label", label);
-    if (size) s.dataset.size = size;
-    return s;
-  }
-  /** One muted line of state. */
-  function statusLine(text, {tone: toneName, busy} = {}) {
-    const s = tone(el("div", "ui-status-line"), toneName);
-    if (busy) s.append(spinner({size: "sm", label: text}));
-    s.append(el("span", "ui-status-text", text));
-    s.setAttribute("role", "status");
-    return s;
   }
   /** A thumbnail tile. state: pending, failed or none; art: an <img>, <canvas> or nothing yet. */
   function thumb({label, art, current, state, run} = {}) {

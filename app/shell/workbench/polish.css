@@ -8,7 +8,7 @@
 .shell-dialog > p,.shell-dialog > form > p {margin:0 0 8px}
 .shell-dialog > form > input,.shell-dialog > input {display:block;width:100%}
 /* A busy dialog holds its running actions (WaffleUI.dialog): they look as a disabled button does (controls.css). */
-.ui-dialog-actions[aria-busy=true] > button[inert] {opacity:.45;cursor:default}
+.ui-dialog-actions[aria-busy=true] button[inert] {opacity:.45;cursor:default}
 
 /* ---- Numbers use the UI font with tabular figures (#4, #13) ------------------------ */
 .polygon-pour-dialog .pp-status,.via-fence-panel .vf-stats,

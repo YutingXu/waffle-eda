@@ -259,6 +259,7 @@ module.exports = async function uiKit(browser) {
     assert.deepEqual(await page.evaluate(() => [window.kit.returnValue,window.formDisposed]), ["submitted",true]);
   } finally { await page.close(); }
   await ownerDialog(browser);
+  for (const platform of ["MacIntel", "Win32"]) await builderFrames(browser, platform);
   console.log("PASS shared UI kit in Chromium · button themes and sizes, primary-last order, safe defaults, forms, keyboard selection and nested modal focus");
 };
 
@@ -289,7 +290,8 @@ async function ownerDialog(browser) {
         }}
       ]});
       window.kit.done.then(value => { window.result = value; });
-      return [...window.kit.querySelector(".work-actions").children].map(n => n.className.includes("ui-dialog-status") ? ["status", n.getAttribute("role")] : [n.textContent, n.disabled]);
+      // The row's start group holds the status line, its end group the actions.
+      return [...window.kit.querySelectorAll(".work-actions > :is(.ui-split-foot-start,.ui-split-foot-end) > *")].map(n => n.className.includes("ui-dialog-status") ? ["status", n.getAttribute("role")] : [n.textContent, n.disabled]);
     });
     const take = () => page.evaluate(() => { const settle = window.settle; window.settle = null; return settle; });
     // What reaches the shell's status line (WaffleNavHost.info), the app's place for results outside a dialog.
@@ -475,6 +477,188 @@ async function ownerDialog(browser) {
     });
     assert.deepEqual(scoped, {listeners:2, keptOpen:true, project:[false, null, true], app:true, left:0},
       "a project dialog closes on a project switch and an app dialog stays; no listener is left");
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
+
+// WaffleShell.dialog's frames, sizes and action roles (docs/ui-library.md › Dialogs): plain and banded, badges, tabs,
+// a toolbar, the footer's two groups in one order on every platform, Escape running the dismiss, a destructive
+// primary, refusals, update() and the blocking hold.
+async function builderFrames(browser, platform) {
+  const page = await browser.newPage({viewport:{width:1200, height:800}, reducedMotion:"reduce"});
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.addInitScript(platform => {
+    Object.defineProperty(navigator, "platform", {value:platform});
+    Object.defineProperty(navigator, "userAgentData", {value:undefined});
+  }, platform);
+  const done = () => page.evaluate(() => window.kit.done);
+  const isOpen = () => page.evaluate(() => window.kit.open);
+  try {
+    await page.goto(appURL, {waitUntil:"domcontentloaded"});
+    await page.waitForFunction(() => document.querySelector("dialog.sp-dialog[open]"));
+    await page.evaluate(async () => { document.querySelector("dialog.sp-dialog[open]").close(); await WaffleLazy.need("WaffleUIKit"); });
+
+    // Sizes: small and medium draw the plain frame, large and workspace the banded one.
+    const sizes = await page.evaluate(() => Object.fromEntries(["small", "medium", "large", "workspace"].map(size => {
+      const d = WaffleShell.dialog({title:"Size " + size, size, body:[WaffleUIKit.el("p", null, "Body")]});
+      const width = d.getBoundingClientRect().width, avail = parseFloat(getComputedStyle(d).maxInlineSize);
+      d.close();
+      return [size, [size === "workspace" ? width === avail : Math.round(width), d.classList.contains("ui-split-dialog") ? "banded" : "plain"]];
+    })));
+    assert.deepEqual(sizes, {small:[470, "plain"], medium:[560, "plain"], large:[880, "banded"], workspace:[true, "banded"]}, platform + " sizes");
+
+    // Plain frame with a state badge: the title and badge share a head row; a lone Close (the dismiss) is the primary,
+    // and Escape runs it, resolving its value.
+    const plain = await page.evaluate(() => {
+      const K = WaffleUIKit;
+      window.kit = WaffleShell.dialog({title:"Release · Sensor board", badges:[["Ready", "success"]], status:"12 files",
+        body:[K.el("p", null, "The release is ready.")], actions:[{label:"Export CSV…", role:"utility"}, {label:"Close", role:"dismiss", value:"closed"}]});
+      const d = window.kit, head = d.querySelector(":scope > .ui-dialog-head");
+      return {head:[...head.querySelectorAll(":scope > .ui-split-head-main > *")].map(n => [n.tagName, n.textContent, n.dataset.tone || null]),
+        close:!!d.querySelector(".ui-close"), close2:d.querySelector(".ui-split-foot-end > button").dataset.variant,
+        focus:document.activeElement.textContent};
+    });
+    assert.deepEqual(plain, {head:[["H2", "Release · Sensor board", null], ["SPAN", "Ready", "success"]], close:false, close2:"primary", focus:"Export CSV…"},
+      platform + " plain head with a badge; a lone Close beside a utility is the primary");
+    await page.keyboard.press("Escape");
+    assert.equal(await done(), "closed", platform + " Escape runs the dismiss and resolves its value");
+
+    // Banded frame: head (title, badge, meta, head action), strip tabs, toolbar, one body region, foot; a fixed height
+    // keeps the frame when a tab changes the body.
+    await page.evaluate(() => {
+      const K = WaffleUIKit, row = name => K.propRow(name, K.field({value:name, label:name}));
+      window.kit = WaffleShell.dialog({title:"Layer stack manager", size:"large", height:480, labelWidth:96,
+        badges:[["Modified", "warning"]], meta:"6 layers", headActions:[K.button("Import…", {variant:"quiet"})],
+        tabs:{items:[["layers", "Layers", 6], ["vias", "Vias"]], onChange:value => window.kit.update({body:[row(value === "vias" ? "Drill" : "Name")]})},
+        toolbar:[K.button("Add", {variant:"quiet"}), "|", K.button("Delete", {variant:"quiet"}), "->", K.search({label:"Filter"})],
+        body:[row("Name")], status:"1.6 mm", actions:[{label:"Save", role:"primary"}, {label:"Cancel", role:"dismiss"}]});
+    });
+    const banded = () => page.evaluate(() => {
+      const d = window.kit, region = d.querySelector(":scope > .ui-dialog-body"), caption = region.querySelector(".ui-prop-row > :first-child");
+      return {parts:[...d.children].map(n => n.tagName.toLowerCase() + "." + n.classList[0]),
+        head:[...d.querySelectorAll(".ui-split-head-main > *, .ui-split-head-actions > *")].map(n => n.textContent),
+        tabs:[...d.querySelectorAll(".ui-tabs[data-strip] > [role=tab]")].map(t => [t.textContent, t.getAttribute("aria-selected")]),
+        panel:region.getAttribute("role") === "tabpanel" && d.querySelector("[aria-selected=true]").getAttribute("aria-controls") === region.id,
+        toolbar:[...d.querySelector(".ui-sheet-toolbar[role=toolbar]").children].map(n => n.textContent || n.className),
+        caption:[caption.textContent, Math.round(caption.getBoundingClientRect().width)],
+        height:d.getBoundingClientRect().height, close:!!d.querySelector(".ui-close")};
+    });
+    const first = await banded();
+    assert.deepEqual(first.parts, ["header.ui-split-head", "div.ui-tabs", "div.ui-sheet-toolbar", "div.ui-dialog-body", "footer.ui-split-foot"]);
+    assert.deepEqual(first.head, ["Layer stack manager", "Modified", "6 layers", "Import…"], platform + " banded head");
+    assert.deepEqual(first.tabs, [["Layers 6", "true"], ["Vias", "false"]]);
+    assert.equal(first.panel, true, "the body region is the tab strip's panel");
+    assert.deepEqual(first.toolbar.map(text => text.split(" ")[0]), ["Add", "ui-toolbar-sep", "Delete", "ui-toolbar-spacer", "ui-search"]);
+    assert.deepEqual([first.caption, first.height, first.close], [["Name", 96], 480, false], platform + " labelWidth and height; no × beside a footer");
+    await page.getByRole("tab", {name:"Vias"}).click();
+    const second = await banded();
+    assert.deepEqual([second.caption[0], second.height, second.tabs[1][1]], ["Drill", 480, "true"], platform + " a tab changes the body, not the frame");
+    await page.keyboard.press("Escape");
+    assert.equal(await done(), "Cancel");
+
+    // The footer's groups and order are the same on every platform: utilities and the status at the start;
+    // alternatives, the dismiss, Back and the primary at the end, the primary at the far right.
+    const footer = await page.evaluate(() => {
+      window.kit = WaffleShell.dialog({title:"New board", status:"Step 2 of 3", actions:[{label:"Next", role:"primary"}, {label:"Skip", role:"utility"},
+        {label:"Back", role:"back"}, {label:"Cancel", role:"dismiss"}, {label:"Use template", role:"alternative"}, {label:"Reset", role:"utility"}]});
+      const d = window.kit, text = selector => [...d.querySelectorAll(selector)].map(n => n.textContent);
+      const right = [...d.querySelectorAll(".ui-dialog-actions button")].sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right)[0];
+      return {start:text(".ui-split-foot-start > *"), end:text(".ui-split-foot-end > *"), right:right.textContent};
+    });
+    assert.deepEqual(footer, {start:["Skip", "Reset", "Step 2 of 3"], end:["Use template", "Cancel", "Back", "Next"], right:"Next"}, platform + " footer order");
+    await page.keyboard.press("Escape");
+    assert.equal(await done(), "Cancel");
+
+    // A dismiss with a run: Escape runs it as its button would.
+    await page.evaluate(() => {
+      window.ran = 0;
+      window.kit = WaffleShell.dialog({title:"Pending changes", body:[WaffleUIKit.el("p", null, "Three edits are pending.")],
+        actions:[{label:"Keep pending", role:"dismiss", value:"kept", run:() => { window.ran++; }}, {label:"Apply", role:"primary"}]});
+    });
+    await page.keyboard.press("Escape");
+    assert.deepEqual([await done(), await page.evaluate(() => window.ran)], ["kept", 1], platform + " Escape runs the dismiss's run");
+
+    // A destructive primary is not the Enter default, and focus starts on the dismiss.
+    await page.evaluate(() => {
+      const name = WaffleUIKit.field({value:"Widen tracks", label:"Rule"});
+      window.kit = WaffleShell.dialog({title:"Delete Widen tracks?", body:[name],
+        actions:[{label:"Delete", role:"primary", variant:"danger"}, {label:"Cancel", role:"dismiss"}]});
+    });
+    assert.ok(await focused(page.getByRole("button", {name:"Cancel"})), platform + " focus starts on the dismiss beside a destructive primary");
+    await page.getByRole("textbox", {name:"Rule"}).press("Enter");
+    assert.equal(await isOpen(), true, platform + " Enter does not press a destructive primary");
+    await page.keyboard.press("Escape");
+    assert.equal(await done(), "Cancel");
+
+    // What the standard forbids is refused, naming the dialog.
+    const refused = await page.evaluate(() => [
+      {actions:[{label:"Save", role:"primary"}, {label:"Apply", primary:true}]},
+      {close:true, actions:[{label:"Cancel", role:"dismiss"}]},
+      {meta:"6 layers"},
+      {headActions:[WaffleUIKit.button("Import…")]},
+    ].map(options => { try { WaffleShell.dialog({title:"Refused", ...options}); return "opened"; } catch (error) { return error.message; } })
+      .concat(document.querySelectorAll("dialog[open]").length));
+    assert.deepEqual(refused, ['Dialog "Refused": it has two primary actions.', 'Dialog "Refused": a × and a dismiss action both close it.',
+      'Dialog "Refused": meta, head actions, tabs and a toolbar need the banded frame.',
+      'Dialog "Refused": meta, head actions, tabs and a toolbar need the banded frame.', 0]);
+
+    // update(): progress and its result share one frame. A Cancel that stops work is secondary; when the result
+    // replaces it, focus moves to the new Close.
+    const progress = await page.evaluate(() => {
+      const K = WaffleUIKit;
+      window.kit = WaffleShell.dialog({title:"Export Gerbers", body:[K.progress({value:0.4, label:"Writing layers"})],
+        actions:[{label:"Cancel", role:"dismiss", variant:"secondary"}]});
+      return [document.activeElement.textContent, document.activeElement.dataset.variant, window.kit.getBoundingClientRect().width];
+    });
+    assert.deepEqual(progress, ["Cancel", "secondary", 560]);
+    const result = await page.evaluate(() => {
+      const d = window.kit;
+      d.update({body:[WaffleUIKit.el("p", null, "12 files written.")], status:"Done in 2.1 s", actions:[{label:"Close", role:"dismiss"}]});
+      return {same:d === window.kit && d.open, body:[...d.querySelectorAll(".ui-dialog-body")].map(n => n.textContent),
+        status:d.querySelector(".ui-split-foot-start .ui-status-text").textContent, focus:[document.activeElement.textContent, document.activeElement.dataset.variant],
+        width:d.getBoundingClientRect().width};
+    });
+    assert.deepEqual(result, {same:true, body:["12 files written."], status:"Done in 2.1 s", focus:["Close", "primary"], width:560}, platform + " update()");
+    await page.keyboard.press("Escape");
+    assert.equal(await done(), "Close");
+
+    // A blocking hold has no footer and no ×, and Escape does nothing; it ends when its owner updates or closes it.
+    const hold = await page.evaluate(() => {
+      window.kit = WaffleShell.dialog({title:"Waiting for the board", body:[WaffleUIKit.el("p", null, "Waiting for the routing worker.")], actions:[], close:false});
+      return [!!window.kit.querySelector(".ui-dialog-actions"), !!window.kit.querySelector(".ui-close")];
+    });
+    assert.deepEqual(hold, [false, false], platform + " a hold has no footer and no ×");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    assert.equal(await isOpen(), true, platform + " Escape does not end a hold");
+    await page.evaluate(() => window.kit.update({actions:[{label:"Close", role:"dismiss"}]}));
+    await page.keyboard.press("Escape");
+    assert.equal(await done(), "Close");
+
+    // Without a footer the dialog has a × in its head, in both frames; it closes the dialog, resolving null.
+    for (const size of ["medium", "large"]) {
+      await page.evaluate(size => {
+        window.kit = WaffleShell.dialog({title:"Pin report", size, body:[WaffleUIKit.el("p", null, "No pins swapped.")], actions:[]});
+      }, size);
+      assert.equal(await page.locator(size === "large" ? ".ui-split-head-actions > .ui-close" : ".ui-dialog-head > .ui-close").count(), 1, size + " ×");
+      await page.getByRole("button", {name:"Close"}).click();
+      assert.equal(await done(), null);
+    }
+
+    // A footer never wraps: at 470 px a long status line ends in an ellipsis and the buttons keep one line.
+    const narrow = await page.evaluate(() => {
+      window.kit = WaffleShell.dialog({title:"Re-annotate", size:"small",
+        status:"Checked 1,284 nets on 14 sheets; 37 designators change and 12 keep their place on the board",
+        actions:[{label:"Cancel", role:"dismiss"}, {label:"Re-annotate 37 parts", role:"primary"}]});
+      const d = window.kit, status = d.querySelector(".ui-dialog-status"), text = status.querySelector(".ui-status-text"), buttons = [...d.querySelectorAll(".ui-dialog-actions button")];
+      const tops = new Set([status, ...buttons].map(n => Math.round(n.getBoundingClientRect().top + n.getBoundingClientRect().height / 2)));
+      return {width:d.getBoundingClientRect().width, rows:tops.size, cut:text.scrollWidth > text.clientWidth,
+        inside:buttons.every(b => b.getBoundingClientRect().right <= d.getBoundingClientRect().right), oneLine:buttons.every(b => b.getClientRects().length === 1 && b.scrollWidth <= b.clientWidth)};
+    });
+    assert.deepEqual(narrow, {width:470, rows:1, cut:true, inside:true, oneLine:true}, platform + " a long status at 470 px");
+    await page.keyboard.press("Escape");
+    assert.equal(await done(), "Cancel");
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }

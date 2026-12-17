@@ -81,7 +81,7 @@ globalThis.WaffleImportSaveView = (() => {
     if (content?.getAttribute("role") === "region") content.setAttribute("aria-labelledby",dialog.getAttribute("aria-labelledby"));
     const description = totals || content;
     if (description?.id) dialog.setAttribute("aria-describedby",description.id);
-    const footer = dialog.querySelector(".ui-dialog-actions"), desktopOrder = [...footer.children];
+    const footer = dialog.querySelector(".ui-split-foot-end"), desktopOrder = [...footer.children];
     const narrowOrder = actions.map(action => action.button).reverse();
     const viewport = globalThis.visualViewport;
     function fit() {
