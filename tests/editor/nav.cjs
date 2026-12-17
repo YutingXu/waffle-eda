@@ -184,7 +184,10 @@ if(KM.describeWhen){
   assert.equal(KM.describeWhen("canvas && !placing && cursorAt && tool == select"),"Canvas focused, not placing, keyboard cursor shown, with the Select tool");
   assert.equal(KM.describeWhen("selection && !pcb"),"Not on boards, something selected");
   assert.equal(KM.describeWhen(""),"");
-  assert.equal(KM.describeWhen("(a || b) && c"),"(a || b) && c");
+  assert.equal(KM.describeWhen("(placing || dragging) && schematic"),"On schematics, while placing or while dragging");
+  assert.equal(KM.describeWhen("pcb && !(view3d && selection) && !sticky"),"On boards, unless in 3D view and something selected, no objects following the pointer");
+  assert.equal(KM.contextOf("pcb","pcb && !placing"),"pcb && !placing","the command's scope is named once");
+  assert.equal(KM.contextOf("pcb || schematic","selection"),"(pcb || schematic) && selection","an alternative scope keeps its brackets");
   const pcbState={kind:"pcb",tool:"select",canvas:true},schState={kind:"schematic",tool:"select",canvas:true};
   assert.equal(KM.resolve("Mod+Shift+P",pcbState),"command-palette");assert.equal(KM.resolve("F1",schState),"command-palette");
   assert.equal(KM.resolve("Shift+F1",schState),"shortcuts");assert.equal(KM.resolve("J C",pcbState),"goto-object");

@@ -228,6 +228,33 @@ assert.equal(labelProblems.length, 0, `${labelProblems.length} shortcut label mi
 assert.equal(problems.length, 0, `${problems.length} shortcut mismatches\n${[...new Set(problems)].slice(0, 30).join("\n")}`);
 console.log(`PASS all ${presets.length} profiles (${counts.join(", ")}), ${labels} visual/spoken labels, ${variants} physical bindings and ${trials} dispatches across three platforms and ${states.length} editor states.`);
 
+// Keyboard Shortcuts and docs/shortcuts.md show each binding's context as contextOf(command scope,
+// binding context) in describeWhen's words. Every chip names each clause once, in words only, and the
+// combined context runs exactly as the key does.
+const contextProblems = [];
+let contexts = 0;
+const clauses = words => words.toLowerCase().split(/, | or | and |unless /).filter(Boolean);
+for (const preset of presets) {
+  keymap.setPreset(preset.id);
+  const byCommand = keymap.table().byCommand;
+  for (const command of keymap.commands()) {
+    const records = byCommand.get(command.id) || [];
+    for (const record of records.length ? records : [{when: "", test: null}]) {
+      const expression = records.length ? keymap.contextOf(command.when, record.when) : command.when;
+      const words = keymap.describeWhen(expression), where = `${preset.id} ${command.id} “${words}” (${expression})`;
+      contexts++;
+      if (/&&|\|\||[()!=<>]/.test(words)) contextProblems.push(`${where}: raw syntax`);
+      if (new Set(clauses(words)).size !== clauses(words).length) contextProblems.push(`${where}: a repeated clause`);
+      if (keymap.contextOf(expression, "") !== expression) contextProblems.push(`${where}: does not print back the same`);
+      const combined = keymap.compileWhen(expression);
+      if (record.test && states.some(state => (combined ? combined(state, state.canvas) : true) !== record.test(state, state.canvas)))
+        contextProblems.push(`${where}: does not match when the key runs`);
+    }
+  }
+}
+assert.equal(contextProblems.length, 0, `${contextProblems.length} shortcut contexts read wrong\n${contextProblems.slice(0, 30).join("\n")}`);
+console.log(`PASS ${contexts} shortcut contexts in ${presets.length} profiles name each clause once, in words, as the key runs.`);
+
 keymap.setPreset("altium");
 const board = states.find(s => s.kind === "pcb" && s.tool === "select" && s.canvas);
 const sheet = states.find(s => s.kind === "schematic" && s.tool === "select" && s.canvas);

@@ -6,34 +6,7 @@
 // dialog opens populated; searching automatically widens across all commands. Click a key chip
 // to record a chord or sequence (Enter or a pause finishes, Esc cancels).
 globalThis.WaffleKeymapEditor = (() => {
-  const WHEN_WORDS={pcb:"on boards","!pcb":"not on boards",schematic:"on schematics","!schematic":"not on schematics",
-    routing:"while routing","!routing":"not routing",placing:"while placing","!placing":"not placing",interactive:"while a tool is active","!interactive":"no tool active",
-    moving:"while moving","!moving":"not moving",selection:"something selected","!selection":"nothing selected",canvas:"canvas focused","!canvas":"outside the canvas",
-    rotatable:"selection can rotate","!rotatable":"nothing to rotate",tuning:"while length tuning","!tuning":"not tuning",canProperties:"tool has properties",
-    suggestion:"route ghost shown",suggestTab:"route ghost shown, Tab accepts",busRouting:"while routing a bus",cursorAt:"keyboard cursor shown","!cursorAt":"no keyboard cursor",dragging:"while dragging","!dragging":"not dragging",true:"always",false:"never"};
-  const TOOL_WORDS={select:"Select",route:"Route",via:"Via",place:"Place",pan:"Pan",label:"Label",measure:"Measure","move-object":"Move"};
-  // Lists that run their own keymap commands (registerCommand `focus`).
-  const FOCUS_WORDS={library:"in the Library list",views:"in the Saved views list",slides:"in the Slides strip"};
   const RAIL_MIN=148,RAIL_MAX=300,RAIL_DEFAULT=184,RAIL_KEY="atrium-km-rail-w";
-  function describeTerm(t){
-    t=t.trim();if(WHEN_WORDS[t])return WHEN_WORDS[t];
-    let m=/^tool\s*(==|!=)\s*['"]?([\w-]+)['"]?$/.exec(t);
-    if(m)return (m[1]==="=="?"with the ":"not with the ")+(TOOL_WORDS[m[2]]||m[2])+" tool";
-    m=/^focus\s*==\s*['"]?([\w-]+)['"]?$/.exec(t);
-    if(m)return FOCUS_WORDS[m[1]]||"in the "+m[1]+" list";
-    m=/^selection\.count\s*(>=|<=|==|>|<)\s*(\d+)$/.exec(t);
-    if(m)return ({">":"more than ","<":"fewer than ",">=":"at least ","<=":"at most ","==":"exactly "})[m[1]]+m[2]+" selected";
-    return t;
-  }
-  // "pcb && !placing" → "On boards, not placing". Grouped expressions are returned as written.
-  function describeWhen(src){
-    src=String(src??"").trim();if(!src)return "";
-    if(src.includes("(")||src.includes(")"))return src;
-    const alts=src.split("||").map(a=>{const terms=a.split("&&").map(s=>s.trim()).filter(Boolean);
-      const ctx=terms.filter(x=>/^!?(pcb|schematic)$/.test(x)),rest=terms.filter(x=>!/^!?(pcb|schematic)$/.test(x));
-      return [...ctx,...rest].map(describeTerm).join(", ");});
-    const text=alts.join(" or ");return text.charAt(0).toUpperCase()+text.slice(1);
-  }
   function loadRailWidth(){
     try{const v=Number(globalThis.localStorage?.getItem(RAIL_KEY));return Number.isFinite(v)&&v>=RAIL_MIN&&v<=RAIL_MAX?v:RAIL_DEFAULT;}catch{return RAIL_DEFAULT;}
   }
@@ -259,7 +232,7 @@ globalThis.WaffleKeymapEditor = (() => {
       name.append(nameWrap);
       const keyCell=el("td",null,"km-key"),chips=el("div",null,"km-chips");
       recs.forEach((rec,n)=>{
-        const expr=[cmd.when,rec.when].filter(Boolean).join(" && "),words=api.describeWhen(expr);
+        const expr=api.contextOf(cmd.when,rec.when),words=api.describeWhen(expr);
         const chip=el("span",null,"ui-chip ui-shortcut-chip"),keys=el("button",null,"ui-shortcut-edit");keys.type="button";
         keys.dataset.binding=String(rec.index);
         const spoken=api.display(rec.key,true);
@@ -280,7 +253,7 @@ globalThis.WaffleKeymapEditor = (() => {
         whenWrap.append(base?el("span",base,"km-ctx-static"):el("span","—","km-dash"));
       }
       for(const [w,rec] of contexts){
-        const expr=[cmd.when,w].filter(Boolean).join(" && "),words=api.describeWhen(expr);
+        const expr=api.contextOf(cmd.when,w),words=api.describeWhen(expr);
         const label=words||"Always";
         const cls=words?"ui-chip km-ctx":"ui-button km-ctx km-ctx-global";
         const b=button(null,()=>editWhen(whenCell,cmd,rec),cls,"Edit the context of "+api.display(rec.key,true)+": "+(expr||"always"));
@@ -375,5 +348,5 @@ globalThis.WaffleKeymapEditor = (() => {
     render();doc.body.append(d);d.showModal?.();
     return d;
   }
-  return Object.freeze({open,describeWhen});
+  return Object.freeze({open});
 })();
