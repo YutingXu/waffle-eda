@@ -188,11 +188,27 @@ globalThis.WaffleUIGallery = (() => {
       return p;
     };
 
+    // A button with a leading icon paints at its size, as every button does.
+    const iconLabel = (label, name, size) => { const n = b(label, {variant: "quiet", size}); n.prepend(k.icon(name)); return n; };
+    const menuEntries = [{label: "Gerber", run: () => {}}, {label: "ODB++", run: () => {}}];
+    const fixedList = k.list([
+      k.row({title: "AP2112K-3.3", detail: "LDO regulator · SOT-23-5", selected: true}),
+      ...["R1", "R2", "R3", "C1", "C2", "C3", "U2", "J1", "J2"].map(title => k.row({title, meta: "0402"}))], {label: "Parts", fixed: true});
+    const actionTable = () => {
+      const t = table(), del = name => { const a = k.el("span", "ui-row-actions"); a.dataset.reveal = ""; a.append(k.iconButton("delete", "Remove " + name, {size: "sm"})); return a; };
+      for (const tr of t.tBodies[0].rows) { const td = k.el("td", "is-number"); td.append(del(tr.cells[0].textContent)); tr.append(td); }
+      t.tHead.rows[0].append(k.el("th", "is-number"));
+      return t;
+    };
+    const well = (face, empty) => { const w = k.el("div", "ui-cad-well"); if (face) w.dataset.face = face; w.append(empty); return w; };
+    const parts = () => k.list([k.row({title: "R12", detail: "10 kΩ", meta: "0402"}), k.row({title: "C4", detail: "100 nF", meta: "0603"})], {label: "Rows"});
+
     return [
       family("button", "Buttons", "One face per variant: soft-fill secondary, primary, quiet and danger. Sizes sm, md (default) and lg.",
         specimen("Variants", b("Secondary"), b("Primary", {variant: "primary"}), b("Quiet", {variant: "quiet"}), b("Delete", {variant: "danger"})),
         specimen("Sizes", b("Small", {size: "sm"}), b("Medium"), b("Large", {size: "lg"})),
-        specimen("States", b("Pressed", {pressed: true}), b("Disabled", {disabled: true}), b("Primary disabled", {variant: "primary", disabled: true}), focusDemo(b("Keyboard focus")))),
+        specimen("States", b("Pressed", {pressed: true}), b("Disabled", {disabled: true}), b("Primary disabled", {variant: "primary", disabled: true}), focusDemo(b("Keyboard focus"))),
+        specimen("With an icon", iconLabel("Show history", "history", "sm"), iconLabel("Locate", "locate"), k.menuButton("Export", menuEntries))),
       family("icon-button", "Icon buttons", "A square button around one icon; its label is the tooltip and accessible name.",
         specimen("Sizes", k.iconButton("search", "Search", {size: "sm"}), k.iconButton("settings", "Settings"), k.iconButton("layers", "Layers", {size: "lg"})),
         specimen("States", k.iconButton("grid", "Grid", {pressed: true}), k.iconButton("delete", "Delete", {disabled: true}), focusDemo(k.iconButton("plus", "Add"))),
@@ -203,7 +219,10 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Text", k.field({value: "Sensor board", label: "Name"}), k.field({placeholder: "Placeholder", label: "Empty"})),
         specimen("Number with unit", k.field({type: "number", value: "0.15", unit: "mm", label: "Clearance"}), k.field({type: "number", value: "25", unit: "°C", label: "Ambient"})),
         specimen("States", k.field({value: "1.2.3", invalid: true, label: "Invalid"}), k.field({value: "Disabled", disabled: true, label: "Disabled"}), k.field({value: "U3 · SOT-23-5", readOnly: true, label: "Read only"}), focusDemo(k.field({value: "Focused", label: "Focused"})), WaffleNavCommon.elWithAttributes("input", null, "ui-field", {value: "Invalid length", "aria-label": "Rejected edit", "data-edit-rejected": "ink"})),
-        specimen("Multiline", textarea())),
+        specimen("Multiline", textarea()),
+        specimen("With a button", k.fieldWith(k.field({value: "Sensor board", label: "Project"}), k.iconButton("locate", "Show on board")),
+          k.fieldWith(k.field({placeholder: "New set", label: "New set"}), b("New", {size: "sm"}))),
+        specimen("Short", k.field({value: "B", short: true, label: "Revision"}))),
       family("stepper", "Steppers", "28 px numeric well with an optional inline unit and centred − / + icon buttons.",
         specimen("Default", k.stepper({value: "20", min: 1, max: 100, step: 1, label: "Recent files"}), k.stepper({value: "5", min: 1, max: 60, step: 1, unit: "min", label: "Autosave interval"})),
         specimen("With unit", k.stepper({value: "0.15", min: 0.05, max: 10, step: 0.05, unit: "mm", label: "Grid"}), k.stepper({value: "64", min: 8, max: 512, step: 8, unit: "MB", label: "Cache size"})),
@@ -231,15 +250,21 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Disabled", k.switchRow("Unavailable", {disabled: true}), k.switchRow("Unavailable on", {checked: true, disabled: true})),
         specimen("Locked", k.switchRow("Snap to board grid", {checked: true, locked: "Set by the board's design rules"}), k.switchRow("Auto-save", {locked: "Turned off by your organisation"}))),
       family("checkbox", "Checkboxes", "A choice that applies with the form, or one of several.",
-        specimen("States", k.checkbox("Unchecked"), k.checkbox("Checked", {checked: true}), k.checkbox("Mixed", {indeterminate: true}), k.checkbox("Disabled", {disabled: true}), k.checkbox("Disabled on", {checked: true, disabled: true}))),
+        specimen("States", k.checkbox("Unchecked"), k.checkbox("Checked", {checked: true}), k.checkbox("Mixed", {indeterminate: true}), k.checkbox("Disabled", {disabled: true}), k.checkbox("Disabled on", {checked: true, disabled: true})),
+        specimen("With a sentence", k.checkbox("Include assembly drawings", {checked: true, detail: "Adds the top and bottom assembly pages to the package.", meta: k.badge("PDF")}))),
       family("radio", "Radio buttons", "One of a few exclusive options, all visible.",
         specimen("Group", k.radioGroup([["top", "Top side"], ["bottom", "Bottom side"], ["both", "Both sides", true]], {value: "top", label: "Side"})),
+        specimen("Nothing chosen", k.radioGroup([["keep", "Keep project copy"], ["update", "Update from library"]], {label: "Source"})),
+        specimen("With a sentence", k.radioGroup([{value: "merge", label: "Merge", detail: "Keeps both histories; the board shows each change once."},
+          {value: "replace", label: "Replace", detail: "Takes the incoming board as it is."}], {value: "merge", label: "Combine"})),
         specimen("Canvas choices", marks, modifier),
         specimen("Checked row", Object.assign(k.radioGroup([["saved", "Saved snapshot"]], {value: "saved"}).firstElementChild, {className: "ui-radio-row ui-choice ui-choice-tinted"}))),
       family("slider", "Sliders", "4 px track with a 14 px primary thumb; 44 px touch hit height.",
-        specimen("Default", k.slider({value: 65, min: 0, max: 100, label: "Opacity"}), k.slider({value: 25, min: 0, max: 100, disabled: true, label: "Disabled"}), focusDemo(k.slider({value: 50, min: 0, max: 100, label: "Focused"})))),
+        specimen("Default", k.slider({value: 65, min: 0, max: 100, label: "Opacity"}), k.slider({value: 25, min: 0, max: 100, disabled: true, label: "Disabled"}), focusDemo(k.slider({value: 50, min: 0, max: 100, label: "Focused"}))),
+        specimen("With its value", k.slider({value: 65, min: 0, max: 100, label: "Opacity", output: value => value + " %"}))),
       family("color-well", "Color wells", "Compact 28 px swatch picker matching field height and control radius.",
-        specimen("Default", k.colorWell({value: "#2563eb", label: "Copper"}), k.colorWell({value: "#16a34a", label: "Solder mask"}), k.colorWell({value: "#94a3b8", disabled: true, label: "Disabled"}), focusDemo(k.colorWell({value: "#d97706", label: "Focused"})))),
+        specimen("Default", k.colorWell({value: "#2563eb", label: "Copper"}), k.colorWell({value: "#16a34a", label: "Solder mask"}), k.colorWell({value: "#94a3b8", disabled: true, label: "Disabled"}), focusDemo(k.colorWell({value: "#d97706", label: "Focused"}))),
+        specimen("No colour", k.colorWell({empty: true, label: "Fill"}))),
       family("segmented", "Segmented controls", "Two to five exclusive modes in a soft track; the chosen segment is raised and may carry a status tone.",
         specimen("Default", k.segmented([["2d", "2D"], ["3d", "3D"], ["split", "Split"]], {value: "2d", label: "View"})),
         specimen("Small", k.segmented([["a", "All"], ["e", "Errors"], ["w", "Warnings"]], {value: "e", label: "Filter", size: "sm"})),
@@ -286,7 +311,9 @@ globalThis.WaffleUIGallery = (() => {
       family("section", "Section headers", "A heading with its actions on the same row and a hairline under it; no boxes.",
         specimen("With actions", k.section("Net Classes", {actions: [k.iconButton("plus", "Add class", {size: "sm"}), k.iconButton("settings", "Class options", {size: "sm"})]}, k.el("p", "ui-gallery-filler", "Content follows the hairline."))),
         specimen("With note", k.section("Clearance", {note: "Applies to every copper object on the board."})),
-        specimen("Disclosure marker", k.el("div", "ui-section-head ui-disclosure-marker", "Clearance"))),
+        specimen("Disclosure marker", k.el("div", "ui-section-head ui-disclosure-marker", "Clearance")),
+        specimen("Collapsible", k.section("Advanced", {collapsible: true}, k.el("p", "ui-gallery-filler", "Shown while the section is open.")), k.section("Output options", {collapsible: true, open: false})),
+        specimen("Actions under a list", k.section("Parts", {foot: [b("Remove", {size: "sm"}), b("Move up", {size: "sm"})]}, parts()))),
       family("prop-row", "Property rows", "Caption and value side by side; Properties, inspectors and settings.",
         specimen("Rows", k.propRow("Designator", k.field({value: "U3", label: "Designator"})), k.propRow("Width", k.field({type: "number", value: "0.2", unit: "mm", label: "Width"})),
           k.propRow("Locked", k.switchRow("", {checked: true})), k.propRow("Package", "SOT-23-5"), k.propRow("Value", WaffleNavCommon.elWithAttributes("input", null, "ui-field", {value:"1k2k", "aria-label":"Value", "data-edit-rejected":""}), {error: "Not a resistance"})),
@@ -298,18 +325,28 @@ globalThis.WaffleUIGallery = (() => {
           const row = k.switchRow("Show " + caption.toLowerCase(), {checked, hideLabel: true});
           return k.propRow(caption, row);
         })),
-        specimen("Truncated value", k.propRow("Library", "Waffle standard parts · passive components · thick-film chip resistors, 0402", {clip: true}))),
+        specimen("Truncated value", k.propRow("Library", "Waffle standard parts · passive components · thick-film chip resistors, 0402", {clip: true})),
+        specimen("Help", k.propRow("Prefix", k.field({value: "TP", short: true, label: "Prefix"}), {help: "Added before each test point's number."}),
+          k.propRow("Clearance", k.field({value: "0", unit: "mm", label: "Clearance"}), {error: "Must be more than 0 mm"})),
+        specimen("Stacked value", k.propRow("Name", (() => { const v = k.el("div"); v.append(k.field({value: "VREF", label: "Name"}), k.checkbox("Rename its net labels too", {checked: true})); return v; })(), {top: true})),
+        specimen("Headline and code", k.propRow("Impedance", "50.2 Ω", {headline: true}), k.propRow("Query", "InNet('GND') and OnLayer('Top')", {code: true}))),
       family("settings-row", "Settings rows", "Hairline-separated setting rows with caption, help, trailing control, modified dot and hover Reset.",
-        specimen("Group", k.settingGroup("Electrical checks", {action: k.button("Reset checks", {variant: "quiet", size: "sm"})},
+        specimen("Group", k.settingGroup("Electrical checks", {actions: [k.button("Reset checks", {variant: "quiet", size: "sm"})]},
           k.settingRow("Duplicate part designators", k.segmented([["off", "Off", "off"], ["warn", "Warn", "warning"], ["err", "Error", "danger"], ["fatal", "Fatal", {tone: "danger", strong: true}]], {value: "fatal", label: "Duplicate part designators", size: "sm"}), {help: "Two or more schematic components use the same designator.", modified: true, onReset: () => {}}),
           k.settingRow("Autosave interval", k.stepper({value: "5", min: 1, max: 60, unit: "min", label: "Autosave interval"}), {help: "Time between recovery drafts after the first draft."}),
-          k.settingRow("Net identifier scope", k.select(["Global", "Automatic", "Flat", "Hierarchical"], {value: "Global", label: "Net identifier scope"}), {help: "Controls how net labels, ports and sheet entries connect across sheets."})))),
+          k.settingRow("Net identifier scope", k.select(["Global", "Automatic", "Flat", "Hierarchical"], {value: "Global", label: "Net identifier scope"}), {help: "Controls how net labels, ports and sheet entries connect across sheets."}))),
+        specimen("Slots", k.settingGroup("Updates", {actions: [k.button("Check now", {variant: "quiet", size: "sm"}), k.button("Open log", {variant: "quiet", size: "sm"})]},
+          k.settingRow("Check for updates", k.switchRow("Check for updates", {checked: true, hideLabel: true}), {help: "Looks once a day.", badge: ["Beta", "info"]}),
+          k.settingRow("Include previews", k.switchRow("Include previews", {hideLabel: true}), {depends: true}),
+          k.settingRow("Update server", [k.field({value: "https://updates.example", label: "Update server"}), b("Test", {size: "sm"})], {stack: true})))),
       family("row", "List and tree rows", "One row shape for lists and trees: icon, title, detail, meta, actions on hover.",
         specimen("List", k.list([
           k.row({title: "Sensor board", icon: "board", detail: "PCB · Saved 2 min ago", meta: "v12"}),
           k.row({title: "Power", icon: "schematic", detail: "Sheet 2", selected: true, actions: [k.iconButton("delete", "Remove", {size: "sm"})], reveal: false}),
           k.row({title: "Removed view", icon: "dview", state: "broken", detail: "Target deleted"}),
           k.row({title: "Loading revision…", icon: "open", state: "pending", meta: k.spinner({size: "sm", label: "Loading"})})], {label: "Documents"})),
+        specimen("Pressable rows", k.list([k.row({title: "Open the board", icon: "board", press: true, run: () => {}}), k.row({title: "Board.PcbDoc", detail: "Opened 2 min ago", icon: "board"})], {label: "Start"})),
+        specimen("Fixed height", fixedList),
         specimen("Flush list", flushList),
         specimen("Clipboard cards", clipList),
         specimen("Stacked list", stackedList),
@@ -325,6 +362,7 @@ globalThis.WaffleUIGallery = (() => {
           k.row({title: "Fanout first", detail: "Escape BGAs, then route", checked: false})], {role: "radiogroup", label: "Strategy"}))),
       family("table", "Tables", "Sticky muted header, 24 px rows, tabular numbers; errors mark the cell.",
         specimen("Data table", table()),
+        specimen("Row actions", actionTable()),
         specimen("Cell editor", gridEditor),
         specimen("Severity cell", severityCell),
         specimen("Analysis results", k.analysisTable(["Net", "Status"], [["VREF", "OK"]], cells => {
@@ -338,6 +376,8 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Wrapping", (() => { const t = k.toolbar([k.segmented([["sch", "Schematic"], ["pcb", "PCB"], ["drawing", "Drawing"]], {value: "sch", label: "Document kind", size: "sm"}), "->",
           k.el("span", null, "13 of 24 buttons"), k.button("Add Separator", {variant: "quiet", size: "sm"}), k.button("Reset", {variant: "quiet", size: "sm"})], {label: "Specimen wrapping", wrap: true});
           t.style.maxInlineSize = "320px"; return t; })()),
+        specimen("Captioned field", k.toolbar([k.toolbarField("Before", k.select(["Working design", "Rev B"], {value: "Rev B", label: "Before"})), k.button("Swap", {variant: "quiet", size: "sm"}),
+          k.toolbarField("After", k.select(["Working design", "Rev B"], {value: "Working design", label: "After"}))], {label: "Compare"})),
         specimen("Table header", tableToolbar), specimen("Table actions", reportActions),
         specimen("Current copper layer", copperLayer),
         specimen("Floating", (() => { const t = k.toolbar([k.pager({index: 2, count: 12, unit: "slide"}), k.el("span", "ui-toolbar-title", "Power stage"), "|", k.button("Notes", {variant: "quiet", size: "sm", pressed: false}), k.button("End", {variant: "quiet", size: "sm"})], {label: "Specimen presentation", floating: true}); t.classList.add("ui-gallery-floating"); return t; })()),
@@ -348,7 +388,11 @@ globalThis.WaffleUIGallery = (() => {
         })()), specimen("Command picks", (() => { const group = k.el("details", "ui-menu-picks"); group.open = true; group.append(WaffleNavCommon.elWithAttributes("summary", "Resistors", "ui-chrome-action ui-chrome-action-compact", {"data-fill": "soft"}), k.el("button", "selected", "10 kΩ, 0402")); return group; })())),
       family("popover", "Popovers, tooltips and hover cards", "Tooltips and hover cards are WaffleTooltip: small, never in the way, gone on camera moves.",
         specimen("Tooltip", tooltip(false)), specimen("Hover card", tooltip(true)), specimen("Problem card", problemCard()),
-        specimen("Popover", (() => { const p = k.el("div", "ui-popover ui-gallery-static ui-gallery-popover"); p.append(k.propRow("Grid", k.field({type: "number", value: "0.1", unit: "mm", label: "Grid"}))); return p; })())),
+        specimen("Popover", (() => { const p = k.el("div", "ui-popover ui-gallery-static ui-gallery-popover"); p.append(k.propRow("Grid", k.field({type: "number", value: "0.1", unit: "mm", label: "Grid"}))); return p; })()),
+        specimen("With its head", k.popover({title: "Snap", onClose: () => {}, body: [k.checkbox("Snap to grid", {checked: true}), k.checkbox("Snap to objects")]})),
+        specimen("That commits", (() => { const p = k.popover({title: "Rename net", onClose: () => {}, body: [k.field({value: "VREF", label: "Name"})], status: "Used on 3 sheets",
+          actions: [b("Rename", {variant: "primary"})]}); p.style.inlineSize = "300px"; return p; })()),
+        specimen("Table", k.popover({title: "Clearances", table: true, onClose: () => {}, body: [table()]}))),
       family("dialog", "Dialogs and sheets", "WaffleShell.dialog: compact, title, body, one action row; centred in the window's safe area.",
         specimen("Dialog", staticDialog()), specimen("Busy", staticDialog(true)), specimen("Open one", b("Open Dialog…", {run: liveDialog}))),
       family("toast", "Toasts and status lines", "WaffleToast.show for a brief notice; a status line for state inside a surface.",
@@ -361,13 +405,15 @@ globalThis.WaffleUIGallery = (() => {
         onArtwork("Floating", k.notice({tone: "warning", floating: true, title: "Rev B", text: "Released · read-only.", actions: [b("New Revision", {size: "sm", variant: "primary"}), b("Revisions…", {size: "sm"})]}))),
       family("empty", "Empty states", "Say what is missing and offer the one action that fills it.",
         specimen("In a list", k.empty({title: "No saved views", text: "Save the current camera, layers and filter to come back to it.", actions: [b("Save View")]})),
-        specimen("Plain", k.empty({text: "No matches for “net:VREF”."}))),
+        specimen("Plain", k.empty({text: "No matches for “net:VREF”."})),
+        specimen("In a preview well", well(null, k.empty({title: "No preview", text: "Pick a footprint to see it here.", centred: true})),
+          well("paper", k.empty({title: "No symbol", text: "Pick a part to see its symbol.", centred: true})))),
       family("progress", "Progress and spinners", "A bar when progress is measurable, a spinner for a short unmeasured wait.",
         specimen("Determinate", k.progress({value: .4, label: "Exporting ODB++"})), specimen("Indeterminate", k.progress({label: "Reading datasheet"})),
         specimen("Spinners", k.spinner(), k.spinner({size: "sm"})), specimen("Placeholder", (() => { const s = k.el("div", "ui-skeleton ui-gallery-skeleton"); return s; })())),
       family("thumb", "Thumbnails", "Pages, slides, history steps and views; current has the accent ring.",
         specimen("Tiles", k.el("div", "ui-thumbs ui-gallery-thumbs")),
-        specimen("Printed pages", pageArt, pageZoom),
+        specimen("Printed pages", pageArt, pageZoom, k.thumb({label: "Sheet 1", face: "print", art: art("1.414 / 1")})),
         specimen("Strip", (() => { const t = k.el("div", "ui-thumbs ui-gallery-strip"); t.dataset.strip = "row"; return t; })())),
       family("pager", "Pagers", "One way to step pages, slides, views, matches and history: previous, position, next.",
         specimen("Pages", k.pager({index: 2, count: 48})), specimen("Editable", k.pager({index: 2, count: 300, editable: true})),
@@ -380,7 +426,9 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Replay", k.steps([{title: "Select net GND", state: "done", result: "12 objects"}, {title: "Set width 0.3 mm", state: "running", result: "Applying"},
           {title: "Run DRC", state: "skipped", result: "Condition false"}, {title: "Export Gerber", state: "failed", result: "No outline"}, {title: "Save"}]))),
       family("diff", "Before and after", "Proposed and previewed changes.",
-        specimen("Values", k.diff("0.15 mm", "0.20 mm"), k.diff("10 kΩ", "12 kΩ")), specimen("Error span", (() => { const p = k.el("span", "ui-code"); p.append("width > ", k.el("span", "ui-error-span", "3 apples")); return p; })())),
+        specimen("Values", k.diff("0.15 mm", "0.20 mm"), k.diff("10 kΩ", "12 kΩ")),
+        specimen("Code and logs", k.codeBlock(["DRC 3 errors, 1 warning", "  Clearance  R12.1 ↔ Track GND  0.186 mm < 0.2 mm", "  Unrouted   VREF (2 pins)"])),
+        specimen("Error span", (() => { const p = k.el("span", "ui-code"); p.append("width > ", k.el("span", "ui-error-span", "3 apples")); return p; })())),
       family("mention", "Mentions", "Inline @reference jump chips and plain collaborator handles.",
         specimen("Design target", (() => {
           const b = k.el("button", "ui-mention", "@R1");
@@ -427,6 +475,15 @@ globalThis.WaffleUIGallery = (() => {
           main.append(bar, wrap);
           split.append(side, main);
           return split;
+        })()),
+        specimen("Side list with a new item being named", (() => {
+          // The + appends a row and names it in place (K.nameRow); this specimen shows the field before it is focused.
+          const side = k.el("div", "ui-manager-side ui-gallery-side"), naming = k.row({title: ""});
+          const list = k.list([k.row({title: "Base design", meta: k.badge("Active"), selected: true}), k.row({title: "Low cost", meta: "5 fitted"}), naming], {label: "Variants"});
+          list.classList.add("ui-manager-side-list");
+          side.append(k.section("Variants", {quiet: true, actions: [k.iconButton("plus", "New variant", {size: "sm"})]}, list));
+          k.nameRow(naming, {value: "Variant 4", label: "New variant name"});
+          return side;
         })()),
         specimen("Live PCB workspace", (() => {
           const split = k.el("div", "ui-split-workspace ui-gallery-split-demo");

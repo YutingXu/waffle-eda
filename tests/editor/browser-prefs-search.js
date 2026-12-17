@@ -100,13 +100,13 @@ module.exports = async function prefsSearch(browser) {
     assert.equal(await page.evaluate(async () => { await WaffleBars.loadIcons(); return WaffleBars.loadIcons(); }), null, "the bar reports its icons loaded");
     await page.evaluate(() => WafflePrefs.close());
 
-    // A page built afresh puts its sections after its own rows and before its footer.
+    // A page built afresh puts its sections after its own rows, under its title row.
     await page.evaluate(() => WafflePrefs.open("general"));
     await search.fill("");
     const order = await page.evaluate(() => [...document.querySelector(".prf-page-body").children]
-      .map(n => n.classList.contains("prf-content-head") ? "head" : n.dataset.prfSection ? "section" : n.classList.contains("prf-page-footer") ? "footer" : "rows")
+      .map(n => n.classList.contains("prf-content-head") ? "head" : n.dataset.prfSection ? "section" : "rows")
       .filter((kind, i, all) => kind !== all[i - 1]).join(","));
-    assert.equal(order, "head,rows,section,footer", "General's Clipboard and History sections sit before its footer");
+    assert.equal(order, "head,rows,section", "General's Clipboard and History sections follow its own rows");
 
     // A page registered, and a section added to a parent page, while Preferences is open are found at once;
     // a section cleans up with each body it is discarded with, and when it is disposed while shown.

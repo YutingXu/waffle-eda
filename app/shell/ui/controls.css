@@ -13,6 +13,8 @@
   --button-face-pressed:color-mix(in srgb, var(--ink) 19%, transparent);
   --button-face-line:transparent;
 }
+/* A button that holds an icon centres it and its label on the button's centre line, 4 px apart. */
+:where(.ui-button:is(button,a):has(> .icon):not(.ui-stepper-button)) {display:inline-flex;gap:var(--s-4)}
 /* Adopted buttons share a face with ordinary controls in older dialogs. A tool surface adopts its
    plain buttons the same way, but leaves the library controls that carry their own face (icon button,
    close, row, chip) alone; the older dialogs keep the rule they always had. */
@@ -149,6 +151,8 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 #inspector input:not([type="checkbox"],[type="range"],[type="color"]):focus,#inspector select:focus {border-color:var(--focus);outline:none}
 .ui-field[data-field-face=paper] {min-height:36px;max-width:100%;color:var(--ink);background:var(--sheet);border:1px solid var(--line)}
 :where(.ui-field)::placeholder {color:var(--muted)}
+/* A dialog, popover or tool sizes its text boxes; none has a resize grip. */
+:is(.ui-dialog,.work-dialog,.ui-popover,.ui-tool-surface) textarea {resize:none}
 /* Disabled fields read as unavailable: a hairline instead of the field line, a muted well and muted text.
    Read-only fields hold a value to read or copy: no box line, ink text on a quiet well. Both outrank the
    shared face above (same :is() specificity plus the state). */
@@ -311,6 +315,12 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   :where(.ui-button,.ui-segment,.ui-tab) {text-box:trim-both cap alphabetic}
   :where(.ui-button):is(button,a) {padding-block:calc(var(--s-2) + (1lh - 1cap) / 2)}
   :where(.ui-button,.ui-segment,.ui-layer-action) > :where(span) {text-box:trim-both cap alphabetic}
+  /* A dialog title beside its badges or × sits on their centre line by its capitals, as a section title does. */
+  :is(.ui-split-head-main) > :is(.ui-dialog-title) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
+  /* A button that holds an icon (a leading glyph, a menu button's chevron) lays its label out as a flex item with a
+     full line box, so the cap-height padding above would make it 26 or 28 px tall: it paints at its size instead,
+     its label and icon centred, like every other button. */
+  .ui-button:is(button,a):has(> .icon):not(.ui-stepper-button) {padding-block:0}
   /* The severity letter sits on its cell's centre by its cap height. A grid would centre an anonymous, untrimmed
      line box, so the cell is a block whose padding leaves exactly one cap height inside its 1 px border. */
   .ui-severity-cell[data-severity] {display:inline-block;text-align:center;text-box:trim-both cap alphabetic;padding-block:calc((var(--ctl-h) - 2px - 1cap) / 2)}
@@ -320,14 +330,17 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
    the tick is a background glyph (--glyph-check) and the radio dot a gradient; both grow in over
    --motion-fast and appear at once with Reduced motion. Growing them with background-size is the motion
    contract's one input-glyph exception (docs/motion.md; tests/support/motion-css.cjs names this selector).
-   Full-cell grid checkboxes keep their own face. */
+   Full-cell grid checkboxes keep their own face. Beside text (a table cell, running text) the box centres on the
+   capitals and digits it is read with, not on the x-height that middle uses; it takes the text's font only so that
+   1cap and 1lh measure that text. */
 :where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input),.ui-radio) {
-  --ui-check-time:calc(var(--motion-fast) * var(--motion-move));
-  appearance:none;-webkit-appearance:none;flex:none;box-sizing:border-box;display:inline-block;vertical-align:middle;
-  inline-size:14px;block-size:14px;margin:0;border:1px solid var(--input-line);
+  --ui-check-time:calc(var(--motion-fast) * var(--motion-move));--ui-check-size:14px;
+  appearance:none;-webkit-appearance:none;flex:none;box-sizing:border-box;display:inline-block;font:inherit;vertical-align:middle;
+  inline-size:var(--ui-check-size);block-size:var(--ui-check-size);margin:0;border:1px solid var(--input-line);
   background:center/0 0 no-repeat var(--field);cursor:default;
   transition:background-color var(--ui-check-time) var(--ease-decelerate),border-color var(--ui-check-time) var(--ease-decelerate),
     background-size var(--ui-check-time) var(--ease-decelerate);
+  @supports (vertical-align:1cap) {vertical-align:calc((1cap - var(--ui-check-size)) / 2)}
 }
 :where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input)) {border-radius:var(--r-md);background-image:var(--glyph-check)}
 :where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input)):checked {background-size:10px 10px}
@@ -335,11 +348,14 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   background-image:linear-gradient(var(--on-primary),var(--on-primary));background-size:8px 2px}
 :where(.ui-radio,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input)) {border-radius:var(--r-pill);background-image:radial-gradient(circle,var(--on-primary) 0 2.5px,transparent 3px)}
 :where(.ui-radio,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input)):checked {background-size:12px 12px}
-:where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input),.ui-radio,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input)):is(:checked,:indeterminate) {
+/* A radio group with nothing chosen leaves every radio :indeterminate, so only a checkbox paints that state as on. */
+:where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input)):is(:checked,:indeterminate),
+:where(.ui-radio,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input)):checked {
   border-color:var(--primary);background-color:var(--primary)}
 :where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input),.ui-radio,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input)):disabled {
   border-color:var(--line);background-color:color-mix(in srgb,var(--field) 55%,var(--soft))}
-:where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input),.ui-radio,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input)):disabled:is(:checked,:indeterminate) {
+:where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input)):disabled:is(:checked,:indeterminate),
+:where(.ui-radio,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input)):disabled:checked {
   border-color:transparent;background-color:color-mix(in srgb,var(--primary) 45%,var(--field))}
 :where(.ui-checkbox-row,.ui-radio-row):has(> :disabled) {color:var(--muted)}
 @media (forced-colors:active) {
@@ -402,6 +418,10 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   border:1px solid var(--swatch-edge);border-radius:var(--r-sm);
 }
 :where(.ui-color-well,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=color]:not([aria-hidden=true],[tabindex="-1"])):disabled {opacity:.45}
+/* "No colour" (K.colorWell({empty})): the well keeps its shape, with no fill and a dashed edge. */
+.ui-color-well[data-empty] {border-style:dashed;background:transparent}
+.ui-color-well[data-empty]::-webkit-color-swatch {visibility:hidden}
+.ui-color-well[data-empty]::-moz-color-swatch {visibility:hidden}
 :where(.ui-color-well,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=color]:not([aria-hidden=true],[tabindex="-1"])):focus-visible {
   outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w));
 }
@@ -457,6 +477,8 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   font-size:var(--fs-12);
 }
 :where(.ui-button,.ui-tab)[data-size=sm] {font-size:var(--fs-11)}
+/* A labelled menu button's chevron (K.menuButton) points down, small and muted, after its label. */
+.ui-button[data-menu-indicator=custom][aria-haspopup=menu] > .icon:last-child {inline-size:var(--s-12);block-size:var(--s-12);color:var(--muted);rotate:90deg}
 :where(.ui-tab):is(:hover,:focus-visible):not(:disabled) {color:var(--tab-hover-ink)}
 :where(.ui-tab):is([aria-selected=true],[aria-pressed=true]) {color:var(--ink)}
 :where(.ui-tab-wrap:has(> .ui-tab:is([aria-selected=true],[aria-pressed=true])),.ui-tab:is([aria-selected=true],[aria-pressed=true]):not(.ui-tab-wrap > .ui-tab))::after {
@@ -629,17 +651,17 @@ dialog[data-ui-covered]::backdrop {background:transparent}
 /* A plain dialog's head row, for state badges or the × of a dialog without a footer. */
 .shell-dialog > .ui-dialog-head {display:flex;align-items:center;justify-content:space-between;gap:var(--s-12);margin-block-end:var(--s-12)}
 .shell-dialog > .ui-dialog-head .ui-dialog-title {margin:0}
-/* The builder's footer, in both frames: a start group (footStart, utilities, then the status line) and an end group
-   (alternatives, the dismiss, Back, the primary) at the end. The status line gives way first, down to nothing (its
-   contained width does not hold the row open); the utilities and the end group keep their width. Only when the end
-   group alone does not fit (long translated labels in a small dialog) does it wrap, so no action is ever cut. These
-   rules outrank the general action row and status rules below, which are :where() rules. */
-.shell-dialog > .ui-dialog-actions {flex-wrap:nowrap}
-.shell-dialog > .ui-dialog-actions > .ui-split-foot-start {flex:1 1 0}
-.shell-dialog > .ui-dialog-actions > .ui-split-foot-start > :not(.ui-dialog-status) {flex:none}
-.shell-dialog > .ui-dialog-actions > .ui-split-foot-start > .ui-dialog-status {flex:1 1 0;min-inline-size:0;contain:inline-size}
-.shell-dialog > .ui-dialog-actions > .ui-split-foot-end {flex:0 1 auto;flex-wrap:wrap;justify-content:flex-end;margin-inline-start:auto}
-.shell-dialog > .ui-dialog-actions > * > .ui-button {flex:none;white-space:nowrap}
+/* Every footer keeps one row (a dialog's action row in either frame, a tool's foot, a popover's foot): a start group
+   (footStart, utilities, then the status line) and an end group (alternatives, the dismiss, Back, the primary) at the
+   end. The start group takes only the room the end group leaves, so a long status line never pushes the end group
+   down: the status gives way first, down to nothing (its contained width does not hold the row open). Buttons,
+   checkboxes and selects keep their width and one line. Only an end group that cannot fit by itself (long translated
+   labels in a small dialog) wraps, so no action is ever cut. A row without groups keeps one line the same way. */
+:is(.ui-dialog-actions,.work-actions,.ui-split-foot,.ui-tool-foot) > .ui-split-foot-start {flex:1 1 0;min-inline-size:auto}
+:is(.ui-dialog-actions,.work-actions,.ui-split-foot,.ui-tool-foot) > .ui-split-foot-start > :is(.ui-dialog-status,.ui-status-line) {flex:1 1 0;min-inline-size:0;contain:inline-size}
+:is(.ui-dialog-actions,.work-actions,.ui-split-foot,.ui-tool-foot) > .ui-split-foot-end {flex:0 1 auto;flex-wrap:wrap;justify-content:flex-end;margin-inline-start:auto}
+:is(.ui-dialog-actions,.work-actions,.ui-split-foot,.ui-tool-foot) > :is(.ui-split-foot-start,.ui-split-foot-end) > :is(button,.ui-checkbox-row,select),
+:is(.ui-dialog-actions,.work-actions,.ui-split-foot,.ui-tool-foot) > button {flex:none;white-space:nowrap}
 .ui-dialog-title,:where(.work-dialog,.message-dialog) h2 {
   margin:0 0 var(--s-12);
   font-size:var(--fs-14);
@@ -655,7 +677,6 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
   display:flex;
   align-items:center;
   justify-content:flex-end;
-  flex-wrap:wrap;
   gap:var(--s-8);
   margin-block-start:var(--s-16);
 }
@@ -664,7 +685,7 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
 /* A status line leading the action row: one line, cut with an ellipsis, full text as the tooltip (tooltip.js). */
 :where(.ui-dialog-status) {
   flex:1 1 0;
-  min-inline-size:min(12em,100%);
+  min-inline-size:0;
   margin-inline-end:auto;
   overflow:hidden;
   text-overflow:ellipsis;
@@ -717,6 +738,13 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
   border-radius:var(--r-lg);
   box-shadow:var(--elev-2);
 }
+/* The popover frame (K.popover): its head (the title and ×, in the section head's face) sits on the popover's edges,
+   8 px above and 12 px at the sides and foot; it is 340 px wide at most, 480 px when its body is a table. A popover
+   that commits ends in the footer groups, 12 px under the body. A popover built by hand keeps its own inset. */
+.ui-popover:has(> .ui-popover-head) {box-sizing:border-box;max-inline-size:min(340px,calc(100vw - 2 * var(--s-8)));padding:var(--s-8) var(--s-12) var(--s-12)}
+.ui-popover[data-table]:has(> .ui-popover-head) {max-inline-size:min(480px,calc(100vw - 2 * var(--s-8)))}
+.ui-popover > .ui-popover-head {margin-block-end:var(--s-8)}
+.ui-popover > .ui-dialog-actions {margin-block-start:var(--s-12)}
 
 /* One face per component, everywhere (2026-11-22 beta pass). The high-contrast themes keep their
    outlined faces; these rules only soften the ordinary themes. */

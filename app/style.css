@@ -40,6 +40,10 @@
   --r-sm:2px;--r-md:4px;--r-lg:6px;--r-card:10px;--r-pill:999px;--r-note-tool:5px;--r-note-palette:9px;
   --elev-1:0 2px 8px var(--shadow-sm);--elev-2:0 6px 18px var(--shadow-md);--elev-3:0 18px 60px var(--shadow-lg);
   --elev-canvas-tools:0 1px 3px var(--shadow-sm);--elev-workspace-drawer:0 3px 12px var(--shadow-drawer);--elev-sheet-drawer:-8px 0 24px var(--shadow-side);--elev-note-formatting:0 6px 20px var(--shadow-sm);
+  /* Ink for text drawn on the CAD canvas (an empty state in a preview well) and on the schematic sheet (a paper well):
+     white or black, whichever reads on that surface in this theme, mixed 72 % into it so it reads as muted text. */
+  --canvas-ink:color-mix(in srgb,oklch(from var(--canvas-bg) clamp(0,(.6 - l) * 1000,1) 0 0) 72%,var(--canvas-bg));
+  --sheet-ink:color-mix(in srgb,oklch(from var(--sheet) clamp(0,(.6 - l) * 1000,1) 0 0) 72%,var(--sheet));
   --printed-paper:#fff;--elev-print-tile:0 1px 4px rgba(0,0,0,.28);--elev-print-zoom:0 2px 10px rgba(0,0,0,.35);
   --z-sticky:1;--z-float:30;--z-toast:35;--z-popover:40;--z-alert:60;--z-top:1000;
   --ctl-h-sm:calc(20px + var(--d-row));--ctl-h:calc(24px + var(--d-row));--ctl-h-lg:calc(28px + var(--d-row));--ctl-h-touch:44px;--ctl-px:8px;--status-min:min(9rem,16vw);--search-w:200px;

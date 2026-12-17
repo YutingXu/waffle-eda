@@ -42,6 +42,14 @@ globalThis.WaffleUIKit = (() => {
   function button(label, {variant = "secondary", size, run, title, pressed, disabled} = {}) {
     return globalThis.WaffleUI.nativeButton(label, null, null, title, {variant, size, run, pressed, disabled});
   }
+  /** A labelled button that opens a menu: a quiet small button with a down chevron. commands are the menu's entries
+   *  (or a function that returns them), opened through WaffleNavCommon.actionMenu like every menu button. */
+  function menuButton(label, commands, {variant = "quiet", size = "sm", title} = {}) {
+    const b = button("", {variant, size, title});
+    b.dataset.menuIndicator = "custom"; // the chevron is its indicator, not the action menu's caret
+    b.append(el("span", null, label), icon("chevron"));
+    return G.WaffleNavCommon.actionMenu(b, commands);
+  }
   /** A square icon-only button. The label is its accessible name and tooltip. */
   function iconButton(name, label, {size, run, pressed, disabled, doc: targetDoc = doc} = {}) {
     const d = targetDoc || doc;
@@ -117,11 +125,13 @@ globalThis.WaffleUIKit = (() => {
   }
   /** A short label over artwork; put it inside the positioned artwork box. */
   const overlayLabel = text => el("span", "ui-overlay-label", text);
-  /** A text field. type "number" gets the number width; unit adds the unit after it. */
-  function field({type = "text", value = "", placeholder, label, unit, invalid, disabled, readOnly, onInput, doc: targetDoc = doc} = {}) {
+  /** A text field. type "number" gets the number width; unit adds the unit after it. short keeps a code of four
+   *  characters or fewer (a revision letter, a prefix) in a short field instead of filling its column. */
+  function field({type = "text", value = "", placeholder, label, unit, invalid, disabled, readOnly, short, onInput, doc: targetDoc = doc} = {}) {
     const d = targetDoc || doc;
     const input = /** @type {HTMLInputElement} */ (el("input", "ui-field", null, d));
     input.type = type; input.value = String(value);
+    if (short) input.dataset.short = "";
     if (placeholder) input.placeholder = placeholder;
     if (label) input.setAttribute("aria-label", label);
     if (invalid) input.setAttribute("aria-invalid", "true");
@@ -132,6 +142,13 @@ globalThis.WaffleUIKit = (() => {
     const row = el("span", "ui-field-measure", null, d);
     row.append(input, el("span", "ui-field-unit", unit, d));
     return row;
+  }
+  /** A field with one trailing control (an icon button, a button or a compact select) on the field's centre line:
+   *  the field fills, the control keeps its width. */
+  function fieldWith(fieldNode, control) {
+    const w = el("div", "ui-field-with");
+    w.append(fieldNode, control);
+    return w;
   }
   let stepperUnits = 0;
   function stepNumeric(input, direction) {
@@ -286,29 +303,50 @@ globalThis.WaffleUIKit = (() => {
     if (hideLabel) { input.setAttribute("aria-label", label); row.append(input); } else row.append(el("span", null, label), input);
     return row;
   }
-  /** label.ui-checkbox-row > input.ui-checkbox + text. */
-  function checkbox(label, {checked, indeterminate, onChange, disabled} = {}) {
+  // A checkbox or radio option's text. With a detail (a sentence under the label) or a meta (a badge or swatch at the
+  // row's end) the label and its detail share .ui-option-text, and the box sits on the label's line.
+  function optionText(row, label, detail, meta) {
+    if (detail == null && meta == null) { row.append(el("span", null, String(label))); return; }
+    const text = el("span", "ui-option-text");
+    text.append(el("span", null, String(label)));
+    if (detail != null) { text.append(el("span", "ui-row-detail", detail)); row.dataset.detail = ""; }
+    row.append(text);
+    if (meta != null) row.append(typeof meta === "string" ? el("span", "ui-row-meta", meta) : meta);
+  }
+  /** label.ui-checkbox-row > input.ui-checkbox + text; detail adds a muted sentence under the label, meta a badge or
+   *  swatch at the row's end. */
+  function checkbox(label, {checked, indeterminate, onChange, disabled, detail, meta} = {}) {
     const row = el("label", "ui-checkbox-row"), input = /** @type {HTMLInputElement} */ (el("input", "ui-checkbox"));
     input.type = "checkbox"; input.checked = !!checked; input.indeterminate = !!indeterminate;
     if (disabled) input.disabled = true;
     if (onChange) input.addEventListener("change", () => onChange(input.checked, input));
-    row.append(input, el("span", null, label));
+    row.append(input);
+    optionText(row, label, detail, meta);
     return row;
   }
-  /** A range slider: input.ui-slider[type=range] with a 4 px track and 14 px primary thumb. */
-  function slider({value = 0, min = 0, max = 100, step = 1, label, disabled, onInput, onChange} = {}) {
+  /** A range slider: input.ui-slider[type=range] with a 4 px track and 14 px primary thumb. output shows its value
+   *  beside it (true, or a function that formats the number): the node is then .ui-slider-row, with .input. */
+  function slider({value = 0, min = 0, max = 100, step = 1, label, disabled, output, onInput, onChange} = {}) {
     const input = /** @type {HTMLInputElement} */ (el("input", "ui-slider"));
     input.type = "range"; input.min = String(min); input.max = String(max); input.step = String(step); input.value = String(value);
     if (label) input.setAttribute("aria-label", label);
     if (disabled) input.disabled = true;
     if (onInput) input.addEventListener("input", () => onInput(Number(input.value), input));
     if (onChange) input.addEventListener("change", () => onChange(Number(input.value), input));
-    return input;
+    if (!output) return input;
+    const row = el("div", "ui-slider-row"), out = /** @type {HTMLOutputElement} */ (el("output"));
+    const show = () => { out.value = typeof output === "function" ? output(Number(input.value)) : input.value; };
+    input.addEventListener("input", show);
+    show();
+    row.append(input, out);
+    return Object.assign(row, {input});
   }
-  /** A compact color picker well matching field height and control radius. */
-  function colorWell({value = "#2563eb", label, disabled, onInput, onChange} = {}) {
+  /** A compact color picker well matching field height and control radius. empty draws "No colour": the well with no
+   *  fill and a dashed edge, until a colour is picked. */
+  function colorWell({value = "#2563eb", label, disabled, empty, onInput, onChange} = {}) {
     const input = /** @type {HTMLInputElement} */ (el("input", "ui-color-well"));
     input.type = "color"; input.value = String(value);
+    if (empty) { input.dataset.empty = ""; input.addEventListener("input", () => delete input.dataset.empty, {once: true}); }
     if (label) input.setAttribute("aria-label", label);
     if (disabled) input.disabled = true;
     if (onInput) input.addEventListener("input", () => onInput(input.value, input));
@@ -316,17 +354,21 @@ globalThis.WaffleUIKit = (() => {
     return input;
   }
   let groups = 0;
-  /** A radio group: fieldset.ui-radio-group of label.ui-radio-row > input.ui-radio. */
+  /** A radio group: fieldset.ui-radio-group of label.ui-radio-row > input.ui-radio. Each option is a value,
+   *  [value, label, disabled], or {value, label, detail, meta, disabled} for an option that needs a sentence. */
   function radioGroup(options, {value, label, onChange, name = "ui-radio-" + ++groups} = {}) {
     const g = el("fieldset", "ui-radio-group");
     if (label) g.append(el("legend", "visually-hidden", label));
     for (const o of options) {
-      const [v, text, disabled] = Array.isArray(o) ? o : [o, o];
+      const {value: v, label: text = v, detail, meta, disabled} = Array.isArray(o) ? {value: o[0], label: o[1], disabled: o[2]}
+        : o && typeof o === "object" ? o : {value: o};
       const row = el("label", "ui-radio-row"), input = /** @type {HTMLInputElement} */ (el("input", "ui-radio"));
       input.type = "radio"; input.name = name; input.value = String(v); input.checked = String(v) === String(value);
       if (disabled) input.disabled = true;
       if (onChange) input.addEventListener("change", () => input.checked && onChange(input.value, input));
-      row.append(input, el("span", null, String(text))); g.append(row);
+      row.append(input);
+      optionText(row, text, detail, meta);
+      g.append(row);
     }
     return g;
   }
@@ -421,35 +463,47 @@ globalThis.WaffleUIKit = (() => {
     input.addEventListener("keydown", event => { if (event.key === "Escape" && input.value) { event.stopPropagation(); event.preventDefault(); clear.click(); } });
     return Object.assign(wrap, {input, setCount});
   }
-  /** A section: heading row with its actions, hairline, then the content. */
-  function section(title, {actions = [], note, quiet, level = 3} = {}, ...content) {
-    const s = el("section", "ui-section"), head = el("div", "ui-section-head"), h = el("h" + level, "ui-section-title", title);
+  /** A section: heading row with its actions, hairline, then the content. collapsible makes the head a disclosure
+   *  (details.ui-section, open unless open:false); foot holds small buttons that act on the selected rows of the list
+   *  or table above them (.ui-section-foot). */
+  function section(title, {actions = [], note, quiet, level = 3, collapsible, open = true, foot = []} = {}, ...content) {
+    const s = el(collapsible ? "details" : "section", "ui-section");
+    const head = el(collapsible ? "summary" : "div", "ui-section-head" + (collapsible ? " ui-disclosure-marker" : "")), h = el("h" + level, "ui-section-title", title);
+    if (collapsible) /** @type {HTMLDetailsElement} */ (s).open = open;
     if (quiet) head.dataset.quiet = "";
     head.append(h);
     if (actions.length) { const a = el("div", "ui-section-actions"); a.append(...actions); head.append(a); }
     s.append(head);
     if (note) s.append(el("p", "ui-section-note", note));
     s.append(...content);
+    if (foot.length) { const f = el("div", "ui-section-foot"); f.append(...foot); s.append(f); }
     return s;
   }
   /** A property row: caption and value or control. A string value is read-only text (one line with clip; cut short,
-   *  its full text is the tooltip, tooltip.js). A field (with or without its unit) makes the row its label. */
-  function propRow(caption, value, {error, stacked, clip} = {}) {
+   *  its full text is the tooltip, tooltip.js). A field (with or without its unit) makes the row its label.
+   *  help is one sentence about the field, under it in the value column (an error takes its place); top keeps the
+   *  caption on the first line of a value that stacks several; headline and code are faces of a read-only value. */
+  function propRow(caption, value, {error, help, stacked, clip, top, headline, code} = {}) {
     const control = typeof value === "string" ? el("span", "ui-prop-value ui-selectable", value) : value;
     const row = el(isEl(control) && control.matches("input,select,textarea,.ui-field-measure") ? "label" : "div", "ui-prop-row");
     if (stacked) row.dataset.stacked = "";
     if (clip) row.dataset.clip = "";
+    if (top) row.dataset.top = "";
+    if (typeof value === "string" && headline) control.dataset.headline = "";
+    if (typeof value === "string" && code) control.dataset.code = "";
     row.append(el("span", null, caption), control);
     if (error) { const e = el("span", "ui-prop-error", error); row.append(e); control.setAttribute?.("aria-invalid", "true"); }
+    else if (help) row.append(el("span", "ui-prop-help", help));
     return row;
   }
-  /** A hairline-separated settings group with a heading, optional trailing control/action and intro note. */
-  function settingGroup(title, {action, note, level = 3} = {}, ...rows) {
+  /** A hairline-separated settings group with a heading, optional quiet buttons on its heading row and intro note. */
+  function settingGroup(title, {actions = [], note, level = 3} = {}, ...rows) {
     const sec = el("section", "ui-settings-group");
     const h = el("h" + level, "ui-settings-group-title", title);
-    if (action) {
-      const head = el("div", "ui-settings-group-head");
-      head.append(h, action);
+    if (actions.length) {
+      const head = el("div", "ui-settings-group-head"), box = el("div", "ui-section-actions");
+      box.append(...actions);
+      head.append(h, box);
       sec.append(head);
     } else sec.append(h);
     if (note) sec.append(el("p", "ui-settings-note", note));
@@ -457,17 +511,24 @@ globalThis.WaffleUIKit = (() => {
     return sec;
   }
   /** A settings row: caption + optional help on the start side, trailing control on the end side,
-   *  optional modified dot and hover-revealed quiet Reset button. */
-  function settingRow(caption, control, {id, help, modified, onReset} = {}) {
+   *  optional modified dot and hover-revealed quiet Reset button. badge puts a state badge after the caption ([text,
+   *  tone] or a node); the control column fits a lone switch, checkbox or button, and any control with fit; depends
+   *  indents a row that applies only when the row above is on; stack puts a field and its button (control: [field,
+   *  button]) under each other. */
+  function settingRow(caption, control, {id, help, modified, onReset, badge: mark, fit, depends, stack} = {}) {
     const row = el("div", "ui-settings-row");
     if (modified) row.dataset.modified = "";
+    if (fit ?? (isEl(control) && control.matches(".ui-switch-row,.ui-checkbox,.ui-checkbox-row,.ui-button"))) row.dataset.fit = "";
+    if (depends) row.dataset.depends = "";
     const label = el(id ? "label" : "span", "ui-settings-label", caption);
     if (id) label.setAttribute("for", id);
+    if (mark) label.append(Array.isArray(mark) ? badge(mark[0], mark[1]) : mark);
     row.append(label);
     if (help) row.append(el("span", "ui-settings-help", help));
     if (control) {
       const slot = el("div", "ui-settings-control");
-      slot.append(control);
+      if (stack) slot.dataset.stack = "";
+      slot.append(...[].concat(control));
       row.append(slot);
     } else row.dataset.note = "";
     if (onReset) {
@@ -486,11 +547,13 @@ globalThis.WaffleUIKit = (() => {
     return row;
   }
   /** A list row. Pass selected for the selection fill, checked for a radio-like choice (role "radio",
-   *  aria-checked), depth/expanded for a tree row. */
-  function row({title, detail, icon: iconName, meta, actions = [], selected, checked, current, depth, expanded, state, role = "option", reveal = true, run} = {}) {
+   *  aria-checked), depth/expanded for a tree row. press marks a row whose run is a command (its title in the
+   *  accent ink), not a choice. */
+  function row({title, detail, icon: iconName, meta, actions = [], selected, checked, current, depth, expanded, state, role = "option", reveal = true, run, press} = {}) {
     const tree = depth != null || expanded != null;
     const r = el(run ? "button" : "div", "ui-row" + (tree ? " ui-tree-row" : ""));
     if (run) { /** @type {HTMLButtonElement} */ (r).type = "button"; r.addEventListener("click", run); }
+    if (press) r.dataset.press = "";
     else if (role) r.setAttribute("role", tree ? "treeitem" : role);
     if (depth) r.style.setProperty("--ui-depth", String(depth));
     if (expanded != null) r.setAttribute("aria-expanded", String(!!expanded));
@@ -508,9 +571,52 @@ globalThis.WaffleUIKit = (() => {
     if (actions.length) { const a = el("span", "ui-row-actions"); if (reveal) a.dataset.reveal = ""; a.append(...actions); r.append(a); }
     return r;
   }
-  /** A list container for rows (listbox or tree). */
-  function list(rows, {label, role = "listbox"} = {}) {
+  /** Edit a list row's name in place: its title becomes a field holding value (the title by default), its text
+   *  selected. Enter, or leaving the field, commits a name; Escape, or an empty name, cancels. validate(name) returns
+   *  why a name is refused (taken, too long): Enter then keeps the field open, invalid, with the reason as its tooltip
+   *  and description, and leaving it cancels. Resolves with the name, or null on cancel; the row gets its title back
+   *  (the name, or the old title) and the focus. New item: append a K.row for it, name it, remove it on null. */
+  function nameRow(row, {value, label, validate} = {}) {
+    const title = row.querySelector(":scope > .ui-row-text > .ui-row-title"), before = title.textContent;
+    const input = /** @type {HTMLInputElement} */ (field({value: value ?? before, label, doc: docOf(row) || doc}));
+    row.dataset.editing = "";
+    title.replaceWith(input);
+    input.focus(); input.select();
+    return new Promise(resolve => {
+      let open = true;
+      const close = name => {
+        if (!open) return;
+        open = false;
+        title.textContent = name ?? before;
+        input.replaceWith(title);
+        delete row.dataset.editing;
+        row.focus?.({preventScroll: true});
+        resolve(name);
+      };
+      const refuse = why => { input.setAttribute("aria-invalid", "true"); input.dataset.tooltip = why; input.setAttribute("aria-description", why); };
+      const commit = keepOpen => {
+        const name = input.value.trim(), why = name && validate?.(name);
+        if (!name || !why) close(name || null);
+        else if (keepOpen) refuse(why);
+        else close(null);
+      };
+      input.addEventListener("input", () => { for (const a of ["aria-invalid", "data-tooltip", "aria-description"]) input.removeAttribute(a); });
+      // Keys and presses stay in the field: the list's own keys (arrows, type-ahead) and the row's selection wait.
+      input.addEventListener("keydown", event => {
+        event.stopPropagation();
+        if ((event.key !== "Enter" && event.key !== "Escape") || event.isComposing) return;
+        event.preventDefault(); // neither the dialog's default action nor its dismiss
+        if (event.key === "Enter") commit(true); else close(null);
+      });
+      for (const type of ["click", "pointerdown", "dblclick"]) input.addEventListener(type, event => event.stopPropagation());
+      input.addEventListener("blur", () => commit(false));
+    });
+  }
+  /** A list container for rows (listbox or tree). fixed gives a picker's list its fixed height of eight rows, which
+   *  scrolls inside the dialog's body. */
+  function list(rows, {label, role = "listbox", fixed} = {}) {
     const l = el("div", "ui-list"); l.setAttribute("role", role); if (label) l.setAttribute("aria-label", label);
+    if (fixed) l.dataset.fixed = "";
     l.append(...rows); return l;
   }
   /** Engineering result table. renderRow returns each data row. An empty list is one cell spanning
@@ -532,6 +638,12 @@ globalThis.WaffleUIKit = (() => {
       for (const row of rows) body.append(renderRow(row));
     }
     return host;
+  }
+  /** A field with its caption in a toolbar or toolbar band: label.ui-toolbar-field > caption + field. */
+  function toolbarField(caption, control) {
+    const l = el("label", "ui-toolbar-field");
+    l.append(el("span", null, caption), control);
+    return l;
   }
   /** A toolbar. Pass "|" for a separator and "->" for a flexible spacer. */
   function toolbar(items, {label, floating, wrap} = {}) {
@@ -582,12 +694,14 @@ globalThis.WaffleUIKit = (() => {
     wrap.append(name, out, bar);
     return Object.assign(wrap, {set});
   }
-  /** A thumbnail tile. state: pending, failed or none; art: an <img>, <canvas> or nothing yet. */
-  function thumb({label, art, current, state, run} = {}) {
+  /** A thumbnail tile. state: pending, failed or none; art: an <img>, <canvas> or nothing yet. face "print" is a
+   *  printed page, white paper in every theme. */
+  function thumb({label, art, current, state, face, run} = {}) {
     const t = el(run ? "button" : "div", "ui-thumb"), box = el("span", "ui-thumb-art");
     if (run) { /** @type {HTMLButtonElement} */ (t).type = "button"; t.addEventListener("click", run); }
     if (current) t.setAttribute("aria-current", "true");
     if (state) t.dataset.state = state;
+    if (face) t.dataset.face = face;
     if (art) box.append(art);
     t.append(box, el("span", "ui-thumb-label", label));
     return t;
@@ -678,6 +792,12 @@ globalThis.WaffleUIKit = (() => {
       ol.append(li);
     }
     return ol;
+  }
+  /** Code or a log: a scrolling block in one soft well, 11 px mono; the surface sets its height. wrap breaks long lines. */
+  function codeBlock(text, {wrap} = {}) {
+    const pre = el("pre", "ui-code-block ui-selectable", [].concat(text).join("\n"));
+    if (wrap) pre.dataset.wrap = "";
+    return pre;
   }
   /** A before → after value pair. */
   function diff(before, after) {
@@ -807,6 +927,35 @@ globalThis.WaffleUIKit = (() => {
     r.append(dot("danger", {pulse: true, size}), el("span", null, text));
     return r;
   }
+  let popovers = 0;
+  /** A popover: the head with its title and × (onClose, which removes the popover unless given, runs on the × and on
+   *  Escape inside it; an outside press is the feature's), the body, and for a popover that commits, the footer
+   *  groups: status at the start, actions (its buttons, never a Cancel) at the end. table lets a popover whose body is
+   *  a table grow from 340 to 480 px. The feature places it. */
+  function popover({title, body = [], headActions = [], actions = [], status, table, onClose} = {}) {
+    const p = el("div", "ui-popover"), head = el("div", "ui-section-head ui-popover-head"), h = el("h2", "ui-section-title", title);
+    const close = onClose || (() => p.remove());
+    p.setAttribute("role", "dialog");
+    p.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault(); event.stopPropagation(); close(event);
+    });
+    h.id = "ui-popover-" + ++popovers;
+    p.setAttribute("aria-labelledby", h.id);
+    if (table) p.dataset.table = "";
+    const tail = el("div", "ui-section-actions");
+    tail.append(...headActions, closeButton(close, "Close " + title));
+    head.append(h, tail);
+    p.append(head, ...body);
+    if (actions.length || status) {
+      const foot = el("div", "ui-dialog-actions"), start = el("div", "ui-split-foot-start"), end = el("div", "ui-split-foot-end");
+      if (status) start.append(typeof status === "string" ? statusLine(status) : status);
+      end.append(...actions);
+      foot.append(...[start, end].filter(group => group.childNodes.length));
+      p.append(foot);
+    }
+    return p;
+  }
   /** A panel: heading (title + actions), scrolling body and optional footer. */
   function panel({title, actions = [], body = [], foot} = {}) {
     const p = el("section", "ui-panel"), head = el("header", "ui-panel-head"), b = el("div", "ui-panel-body");
@@ -882,8 +1031,8 @@ globalThis.WaffleUIKit = (() => {
   });
   G.WaffleLazy?.need?.("WaffleMotionUI")?.catch?.(e => G.WaffleNavHost.info(e.message));
 
-  return {el, icon, button, iconButton, overflowButton, closeButton, chip, chips, badge, count, dot, field, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, slider, colorWell, radioGroup,
-    segmented, tabs, search, adoptSearch, section, propRow, settingGroup, settingRow, row, list, analysisTable, toolbar, notice, empty, progress, spinner, statusLine, thumb, pager, steps, diff,
+  return {el, icon, button, menuButton, iconButton, overflowButton, closeButton, chip, chips, badge, count, dot, field, fieldWith, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, slider, colorWell, radioGroup,
+    segmented, tabs, search, adoptSearch, section, propRow, settingGroup, settingRow, row, list, analysisTable, toolbar, toolbarField, notice, empty, progress, spinner, statusLine, thumb, pager, steps, codeBlock, diff,
     avatar, overlayLabel,
-    splitter, dragHandle, dropState, reorderable, turn, cite, recording, panel};
+    splitter, dragHandle, dropState, reorderable, nameRow, turn, cite, recording, popover, panel};
 })();
