@@ -230,8 +230,7 @@ globalThis.WaffleGit = (() => {
         } catch (error) {
           if (!current()) break;
           if (!G.WaffleShell?.dialog) throw error;
-          const message = G.WaffleNavCommon.el("p", error.message);
-          message.setAttribute("role", "alert");
+          const message = G.WaffleNavCommon.elWithAttributes("p", error.message, null, {role: "alert"});
           request.notice = G.WaffleShell.dialog({
             title: "Could not open comparison",
             body: [message, G.WaffleNavCommon.el("p", "Retry to open the same comparison.")],
