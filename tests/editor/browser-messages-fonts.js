@@ -8,6 +8,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {closeTab} = require("../support/window-panels.cjs");
 
 const APP = path.join(__dirname, "../../app");
 const logs = [
@@ -111,7 +112,7 @@ module.exports = async function messagesFonts(browser) {
     await logTab.click();
     checkLog((await sample()).rows);
     assert.equal(await report.count(), 0, "the general Log does not retain DRC report controls");
-    await close.click();
+    await closeTab(page, "messages");
     await messages.waitFor({state:"hidden"});
     assert.deepEqual(errors, [], "no page errors");
     console.log("messages fonts: ok");
