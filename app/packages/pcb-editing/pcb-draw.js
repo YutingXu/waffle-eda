@@ -978,32 +978,32 @@ globalThis.WafflePCBDraw = (() => {
   const CORNERS = ["45", "any", "90"], CORNER_NAMES = {"45": "45° snap", any: "Any angle", "90": "90° snap"};
   // Tool table: kind is the click sequence; group picks the preference set.
   const TOOLS = {
-    "pcb-pad": {kind: "point", group: "pad", title: "Place Pad"},
-    "pcb-fill": {kind: "rect", group: "copper", title: "Place Fill"},
-    "pcb-region": {kind: "poly", group: "copper", title: "Place Solid Region"},
-    "pcb-polygon": {kind: "poly", group: "pour", title: "Place Polygon Pour"},
-    "pcb-pour-cutout": {kind: "poly", group: "cutout", title: "Place Polygon Pour Cutout"},
-    "polygon-slice": {kind: "line", group: "polygon-slice", title: "Slice Polygon Pour"},
-    "pcb-keepout-track": {kind: "line", group: "keepout", shape: "track", title: "Place Keepout Track"},
-    "pcb-keepout-arc": {kind: "arc-center", group: "keepout", shape: "arc", title: "Place Keepout Arc"},
-    "pcb-keepout-fill": {kind: "rect", group: "keepout", shape: "fill", title: "Place Keepout Fill"},
-    "pcb-keepout-region": {kind: "poly", group: "keepout", shape: "region", title: "Place Keepout Region"},
-    "pcb-line": {kind: "line", group: "line", title: "Place Line"},
-    "pcb-arc-center": {kind: "arc-center", group: "line", title: "Place Arc (Center)"},
-    "pcb-arc-edge": {kind: "arc-edge", group: "line", title: "Place Arc (Edge)"},
-    "pcb-arc-3pt": {kind: "arc-3pt", group: "line", title: "Place Arc (3 Points)"},
-    "pcb-dim-linear": {kind: "dim", dim: "linear", group: "dimension", title: "Place Linear Dimension"},
-    "pcb-dim-aligned": {kind: "dim", dim: "aligned", group: "dimension", title: "Place Aligned Dimension"},
-    "pcb-dim-radial": {kind: "dim", dim: "radial", group: "dimension", title: "Place Radial Dimension"},
-    "pcb-dim-angular": {kind: "dim", dim: "angular", group: "dimension", title: "Place Angular Dimension"},
-    "measure-primitives": {kind: "measure", title: "Measure Primitives"},
-    "board-edit-vertices": {kind: "board", title: "Edit Board Shape"},
-    "board-cutout-rect": {kind: "rect", group: "board-cutout", title: "Place Rectangular Board Cutout"},
-    "board-cutout-poly": {kind: "poly", group: "board-cutout", title: "Place Polygonal Board Cutout"},
+    "pcb-pad": {kind: "point", group: "pad", title: "Place pad"},
+    "pcb-fill": {kind: "rect", group: "copper", title: "Place fill"},
+    "pcb-region": {kind: "poly", group: "copper", title: "Place solid region"},
+    "pcb-polygon": {kind: "poly", group: "pour", title: "Place polygon pour"},
+    "pcb-pour-cutout": {kind: "poly", group: "cutout", title: "Place polygon pour cutout"},
+    "polygon-slice": {kind: "line", group: "polygon-slice", title: "Slice polygon pour"},
+    "pcb-keepout-track": {kind: "line", group: "keepout", shape: "track", title: "Place keepout track"},
+    "pcb-keepout-arc": {kind: "arc-center", group: "keepout", shape: "arc", title: "Place keepout arc"},
+    "pcb-keepout-fill": {kind: "rect", group: "keepout", shape: "fill", title: "Place keepout fill"},
+    "pcb-keepout-region": {kind: "poly", group: "keepout", shape: "region", title: "Place keepout region"},
+    "pcb-line": {kind: "line", group: "line", title: "Place line"},
+    "pcb-arc-center": {kind: "arc-center", group: "line", title: "Place arc (centre)"},
+    "pcb-arc-edge": {kind: "arc-edge", group: "line", title: "Place arc (edge)"},
+    "pcb-arc-3pt": {kind: "arc-3pt", group: "line", title: "Place arc (3 points)"},
+    "pcb-dim-linear": {kind: "dim", dim: "linear", group: "dimension", title: "Place linear dimension"},
+    "pcb-dim-aligned": {kind: "dim", dim: "aligned", group: "dimension", title: "Place aligned dimension"},
+    "pcb-dim-radial": {kind: "dim", dim: "radial", group: "dimension", title: "Place radial dimension"},
+    "pcb-dim-angular": {kind: "dim", dim: "angular", group: "dimension", title: "Place angular dimension"},
+    "measure-primitives": {kind: "measure", title: "Measure primitives"},
+    "board-edit-vertices": {kind: "board", title: "Edit board shape"},
+    "board-cutout-rect": {kind: "rect", group: "board-cutout", title: "Place rectangular board cutout"},
+    "board-cutout-poly": {kind: "poly", group: "board-cutout", title: "Place polygonal board cutout"},
     // Rooms (WaffleRooms): drawn like a fill or region, reshaped like the board outline.
-    "room-rect": {kind: "rect", group: "room", title: "Place Rectangular Room"},
-    "room-poly": {kind: "poly", group: "room", title: "Place Polygonal Room"},
-    "room-edit-vertices": {kind: "room", title: "Edit Room Shape"}
+    "room-rect": {kind: "rect", group: "room", title: "Place rectangular room"},
+    "room-poly": {kind: "poly", group: "room", title: "Place polygonal room"},
+    "room-edit-vertices": {kind: "room", title: "Edit room shape"}
   };
   const ACTIONS = [...Object.keys(TOOLS), "measure-selected", "polygon-pour", "polygon-combine", "polygon-subtract"];
 
@@ -1080,7 +1080,7 @@ globalThis.WafflePCBDraw = (() => {
     const def = TOOLS[id];
     if (def.kind === "board" || def.group === "board-cutout") {
       const S = globalThis.WaffleBoardShape;
-      if (!S || !S.current(H.doc())) { H.info("Set the board shape first (Design → Board Shape)."); return; }
+      if (!S || !S.current(H.doc())) { H.info("Set the board shape first (Design → Board shape)."); return; }
     }
     if (def.group === "polygon-slice") {
       const d = H.doc(), sel = H.selection?.() || [];
@@ -1091,7 +1091,7 @@ globalThis.WafflePCBDraw = (() => {
     if (def.group === "room" || def.kind === "room") {
       const R = globalThis.WaffleRooms;
       if (!R) { H.info("Rooms are unavailable in this build."); return; }
-      if (def.kind === "room" && !R.list(H.doc()).length) { H.info("This board has no rooms. Place one with Design › Rooms › Place Rectangular Room."); return; }
+      if (def.kind === "room" && !R.list(H.doc()).length) { H.info("This board has no rooms. Place one with Design › Rooms › Place rectangular room."); return; }
       // The components selected when the tool starts become the new rooms' members.
       if (def.group === "room") { const sel = new Set(H.selection?.() || []); extra = {members: H.doc().items.filter(i => i.kind === "part" && sel.has(i.id)).map(i => i.id), ...extra}; }
     }
@@ -1102,7 +1102,7 @@ globalThis.WafflePCBDraw = (() => {
     H.redraw();
   }
   function stop() { session = null; vdrag = null; hover = null; clearHandleCursor(); dialog?.close?.(); if (H.tool() === "pcb-draw") H.setTool("select"); H.redraw(); }
-  // Polygon Pour by vertices (Place → Polygon Pour with nothing selected).
+  // Polygon Pour by vertices (Place → Polygon pour with nothing selected).
   function drawPour(base) { if (!H) return false; start("pcb-polygon", {pourBase: base}); return !!session; }
 
   // ---------- snapping
@@ -1224,7 +1224,7 @@ globalThis.WafflePCBDraw = (() => {
   function placeBoardCutout(s, pts) {
     const S = globalThis.WaffleBoardShape, E = globalThis.WaffleBoardShapeEditing, d = H.doc();
     const shape = S?.current(d);
-    if (!shape || !E?.cutoutProblem) { H.info("Set the board shape first (Design → Board Shape)."); return false; }
+    if (!shape || !E?.cutoutProblem) { H.info("Set the board shape first (Design → Board shape)."); return false; }
     const contour = S.fromPolygon(pts).contour;
     const problem = E.cutoutProblem(shape, contour);
     if (problem) { H.info(problem); return false; }
@@ -2361,10 +2361,10 @@ globalThis.WafflePCBDraw = (() => {
     if (!ensureBoard()) return;
     const R = globalThis.WaffleRooms, d = H.doc();
     if (!R) { H.info("Rooms are unavailable in this build."); return; }
-    if (!R.list(d).length) { H.info("This board has no rooms. Place one with Design › Rooms › Place Rectangular Room."); return; }
+    if (!R.list(d).length) { H.info("This board has no rooms. Place one with Design › Rooms › Place rectangular room."); return; }
     let room = R.roomFor(d, {selection: H.selection?.() || []});
     if (!room) {
-      const p = await H.pickPoint("Edit Room Vertices: click inside a room. Escape cancels.");
+      const p = await H.pickPoint("Edit room vertices: click inside a room. Escape cancels.");
       if (!p || H.doc() !== d) return;
       room = R.roomFor(d, {point: H.pointer?.() || p});
       if (!room) { H.info("No room there."); return; }

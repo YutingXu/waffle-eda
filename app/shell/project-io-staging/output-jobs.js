@@ -19,7 +19,7 @@
 // "vendor" packages lay Gerber (zipped), BOM, pick-and-place and order notes out flat as the board
 // house's upload form expects; it fills in only options and folders a set leaves unset.
 // Template fields: {project} {board} {rev} {date} (YYYY-MM-DD) {time} (HHMM) {job} {folder}, and
-// {stem}: the fabrication file stem, as File › Fabrication Outputs names files (the project name
+// {stem}: the fabrication file stem, as File › Fabrication outputs names files (the project name
 // slugified, plus the board name when the project has several boards: "Sensor-interface").
 // Gerber, drill, readme, pick-and-place and assembly files start with {stem}; vendor layouts use it too.
 //

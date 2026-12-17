@@ -16,7 +16,7 @@
     "commands": [
       {
         "command": "si.simulateNet",
-        "title": "Signal Integrity: Simulate Net…",
+        "title": "Signal Integrity: Simulate net…",
         "when": "pcb",
         "description": "Open the Signal Integrity panel and simulate a routed PCB net.",
         "argsSchema": {
@@ -35,10 +35,10 @@
         }
       },
       {"command": "si.show", "title": "Signal Integrity", "description": "Open the Signal Integrity panel in the editor."},
-      {"command": "si.importIbis", "title": "Signal Integrity: Import IBIS Model…", "description": "Open a file picker to import an IBIS model into the project."},
+      {"command": "si.importIbis", "title": "Signal Integrity: Import IBIS model…", "description": "Open a file picker to import an IBIS model into the project."},
       {
         "command": "si.assignModel",
-        "title": "Signal Integrity: Assign IBIS Model to Part…",
+        "title": "Signal Integrity: Assign IBIS model to part…",
         "when": "pcb",
         "description": "Assign an imported IBIS model to a PCB component.",
         "argsSchema": {
@@ -52,7 +52,7 @@
       },
       {
         "command": "si.simulate",
-        "title": "Simulate Net (Signal Integrity, programmatic)",
+        "title": "Simulate net (Signal Integrity, programmatic)",
         "description": "Run programmatic IBIS reflection and crosstalk simulation for a routed PCB net.",
         "argsSchema": {
           "type": "array",

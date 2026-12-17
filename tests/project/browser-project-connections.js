@@ -35,7 +35,7 @@ module.exports = async function projectConnections(browser) {
     await add.press("Enter");
     const addMenu = page.getByRole("menu", {name:"Add to Sensor interface", exact:true});
     assert.equal(await addMenu.getByRole("menuitem", {name:/^Connections: /}).count(), 0);
-    await addMenu.getByRole("menuitem", {name:"Add New Schematic…", exact:true}).press("Enter");
+    await addMenu.getByRole("menuitem", {name:"Add new schematic…", exact:true}).press("Enter");
     const newSheet = page.getByRole("dialog", {name:"Add schematic sheet", exact:true});
     await newSheet.locator("input").fill("Projects row test");
     await newSheet.getByRole("button", {name:"Add", exact:true}).click();

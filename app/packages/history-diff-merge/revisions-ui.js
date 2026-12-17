@@ -126,7 +126,7 @@ globalThis.WaffleRevisionsUI = (() => {
         const empty = el("div", null, "ui-empty revisions-empty");
         empty.append(el("strong", "No revisions yet"),
           el("p", "A revision is a named, frozen copy of the board (A, B, C…). Start Rev A, edit as usual, then Release: Waffle runs the DRC and ERC, " +
-            "writes the outputs to " + R.outputsFolder(p, "A") + "/ and freezes the design. Released revisions are read-only; New Revision From… starts the next one."));
+            "writes the outputs to " + R.outputsFolder(p, "A") + "/ and freezes the design. Released revisions are read-only; New revision from… starts the next one."));
         const letter = el("input", null, "revisions-letter ui-field", {"aria-label": "First revision", maxlength: "8", value: R.nextLetter(p)});
         const go = btn("Start Rev " + R.nextLetter(p), () => run(q => R.start(q, {letter: letter.value}), "Start revision " + letter.value, r => "Rev " + r.letter + " started as a draft.", REVISION), "primary");
         letter.oninput = () => { go.textContent = "Start Rev " + (letter.value.trim().toUpperCase() || "?"); };
@@ -348,7 +348,7 @@ globalThis.WaffleRevisionsUI = (() => {
     const body = el("div");
     let d, actions, initialFocus;
     if (!revs.length && !(withWorking && w)) {
-      body.append(el("p", "No frozen revisions yet. Release the working revision first (Project › Release Revision…).", "revisions-hint"));
+      body.append(el("p", "No frozen revisions yet. Release the working revision first (Project › Release revision…).", "revisions-hint"));
       actions = [{label: "Board Revisions…", size: "lg", run: () => { d.close(); open(ctx); }}, {label: "Close", primary: true, size: "lg", focus: true}];
     } else {
       body.append(el("p", prompt + ":", "revisions-hint"));

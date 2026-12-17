@@ -47,10 +47,10 @@ globalThis.WafflePCBLayerBar = (() => {
     "pcb_layers.outer": "Top and Bottom",
     "pcb_layers.sets": "Visibility sets",
     "pcb_layers.save_set": "Save Current Set…",
-    "pcb_layers.manage_sets": "Manage Layer Sets…",
+    "pcb_layers.manage_sets": "Manage layer sets…",
     "pcb_layers.select_layer": "Select layer",
     "pcb_layers.copper_tabs": "Copper tabs",
-    "pcb_layers.controls": "Layer Controls",
+    "pcb_layers.controls": "Layer controls",
     "pcb_layers.make_current": "Make Current Layer",
     "pcb_layers.show_layer": "Show {layer}",
     "pcb_layers.hide_layer": "Hide {layer}"

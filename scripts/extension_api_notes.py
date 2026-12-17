@@ -313,7 +313,7 @@ NOTES = {
     # --------------------------------------------------------------- features
     "features": dict(summary="Which feature calls this build offers.", params=[], returns='`["bom", "drc", "erc", …]`',
         example='if ((await api.features()).includes("length")) rows = await api.length();'),
-    "bom": dict(summary="The bill of materials report.", params=[("settings", "object", "BOM view settings: `{columns, groupBy, variant, …}` as in Reports › Bill of Materials.")],
+    "bom": dict(summary="The bill of materials report.", params=[("settings", "object", "BOM view settings: `{columns, groupBy, variant, …}` as in Reports › Bill of materials.")],
         returns="`{title, project, source, columns: [{key, label}], rows: [[cell]], totalParts, lineCount, excluded, …}`",
         example='const bom = await api.bom();\nconsole.log(bom.lineCount + " lines");'),
     "drc": dict(summary="Run design rule checks on a board.", params=[("options", "object", "`{doc, types, limit, rules}`.")],

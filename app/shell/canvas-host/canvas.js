@@ -1269,7 +1269,7 @@ globalThis.WaffleCanvas = (() => {
     }
     const openedBoards=new WeakSet();
     let writePending=false, waitForSave=false, heldPourDoc=null;
-    // View → Flip Board: the camera mirrors X (viewed from the bottom); the model is untouched.
+    // View → Flip board: the camera mirrors X (viewed from the bottom); the model is untouched.
     let flipped=false,rotation=null;
     // The spatial index and every content cache are keyed on the document, its item array and the
     // library revision. An edit that keeps those (a fresh defs map from the same library) is found

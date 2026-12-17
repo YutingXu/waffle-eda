@@ -533,7 +533,7 @@ globalThis.WaffleProjectWindowClient = (() => {
   function install() {
     if (installed || !G.WaffleHost?.workspaceWindow) return;
     installed = true;
-    const actions = [["list-windows","List Windows"], ["move-tab-to-new-window","Move Tab to New Window"], ["merge-all-windows","Merge All Windows"]];
+    const actions = [["list-windows","List windows"], ["move-tab-to-new-window","Move tab to new window"], ["merge-all-windows","Merge all windows"]];
     const buttons = [];
     for (const [command,label] of actions) {
       const action = "butter.windows." + command;

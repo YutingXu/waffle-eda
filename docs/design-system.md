@@ -11,7 +11,7 @@ these tokens. `tests/maintenance/css-tokens.py` checks authored stylesheets and 
   in `app/shell/prefs-theme-i18n/theme.css`. `tests/editor/theme.cjs` checks that the three files agree.
   `app/vscode-theme.js` maps VS Code workbench colours onto the same tokens (its `MAP`,
   `derived()` and `TEXT` tables). The other built-in themes (Ember, Fjord, Obsidian,
-  Clearview, Soldermask, Haze, Vellum, High Contrast Light), user themes and extension
+  Clearview, Soldermask, Haze, Vellum, High contrast light), user themes and extension
   themes are `atrium-theme` documents in `app/theme-library.js`. They are applied as inline
   custom properties over the nearest CSS block; see `docs/themes.md`. A new token must
   also get a rule in `WaffleThemes.derive()`.

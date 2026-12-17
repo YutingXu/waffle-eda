@@ -1,5 +1,5 @@
 "use strict";
-// Autorouter engine v2 (Route › Auto Route with Engine: v2, MCP autoroute/fanout engine "v2").
+// Autorouter engine v2 (Route › Auto route with Engine: v2, MCP autoroute/fanout engine "v2").
 // Lazy: loads with WaffleAutorouter (app/lazy.js). Shares the routing core (WaffleRouteCore in
 // autorouter.js, which runs in a Worker) with engine v1 and adds, around it:
 //

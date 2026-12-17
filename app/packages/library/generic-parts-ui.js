@@ -1,5 +1,5 @@
 "use strict";
-// Generic parts in the editor (lazy, WaffleGenericPartsUI): Place › Generic Part, the palette's
+// Generic parts in the editor (lazy, WaffleGenericPartsUI): Place › Generic part, the palette's
 // "Place resistor" and friends, the Generic Part and Connector / Header dialogs with live previews,
 // the Generic section of the Properties panel (value with engineering notation and E-series hints,
 // ratings, package, symbol style), Bind to Manufacturer Part, and the dynamic connector's Finalise
@@ -373,14 +373,14 @@ globalThis.WaffleGenericPartsUI = (() => {
   }
   function bindDialog(host, part) {
     part ||= selectedGeneric(host);
-    if (!part) { host.info("Select a generic component (placed from Place › Generic Component) first."); return null; }
+    if (!part) { host.info("Select a generic component (placed from Place › Generic component) first."); return null; }
     ensureCss();
     const ui = L().ui, d = ui.dialog("Bind " + part.ref + " to a Manufacturer Part", "lib-small gp-bind");
     let list = [];
     try { list = GP().candidates(host.project(), part); } catch (e) { host.info(e.message); return null; }
     const box = el("div", null, "gp-bind-body");
     box.append(el("p", "Parts from the project library and your library sources with a manufacturer part number, the same package" + (GP().UNIT[GP().make && host.project().library.find(x => x.id === part.def)?.generic?.family] ? " and value (" + part.value + ")" : "") + ". The part stays generic; its Manufacturer and MPN fields are copied from the part you choose.", "gp-note"));
-    if (!list.length) box.append(el("p", "No library part matches. Add one with an MPN (Library panel or a library source), or assign part numbers from Reports › Bill of Materials › Optimise › Suppliers.", "ui-empty"));
+    if (!list.length) box.append(el("p", "No library part matches. Add one with an MPN (Library panel or a library source), or assign part numbers from Reports › Bill of materials › Optimise › Suppliers.", "ui-empty"));
     const table = el("div", null, "ui-list gp-candidates"); table.setAttribute("role", "listbox"); table.setAttribute("aria-label", "Matching parts");
     for (const c of list) {
       const b = button(null, () => {

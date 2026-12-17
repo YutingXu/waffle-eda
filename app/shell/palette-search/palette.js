@@ -11,10 +11,10 @@ globalThis.WafflePalette = (() => {
     "palette.calculating":"Calculating…",
     "palette.no_answer":"No calculation result",
     "palette.answer_unavailable":"Calculation unavailable",
-    "palette.copy_result":"Copy Result",
-    "palette.insert_calculation":"Insert Calculation",
-    "palette.apply_calculation":"Set Selected Part Value…",
-    "palette.copy_name":"Copy Name",
+    "palette.copy_result":"Copy result",
+    "palette.insert_calculation":"Insert calculation",
+    "palette.apply_calculation":"Set selected part value…",
+    "palette.copy_name":"Copy name",
     "palette.edit_options":"Options…",
     "palette.insert_item":"Insert {name}",
     "palette.run_item":"Run {name}",
@@ -45,8 +45,8 @@ globalThis.WafflePalette = (() => {
     "palette.meta_nets":"Nets",
     "palette.meta_source":"Source",
     "palette.goto_item":"Go to {name}",
-    "palette.show_in_schematic":"Show in Schematic",
-    "palette.show_on_board":"Show on Board",
+    "palette.show_in_schematic":"Show in schematic",
+    "palette.show_on_board":"Show on board",
     "palette.place":"Place"
   }) || (k => k);
   const RECENT_KEY = "atrium-palette-recent", RECENT_MAX = 12, LIMIT = 60;
@@ -309,7 +309,7 @@ globalThis.WafflePalette = (() => {
   }
   globalThis.WaffleKeymap?.onChange?.(invalidateCommands);
   function kind() {return host?.doc()?.kind || globalThis.document?.body?.dataset.kind || "schematic";}
-  // Menu path of each data-action in the menu bar: "Tools › Design Rule Check…".
+  // Menu path of each data-action in the menu bar: "Tools › Design rule check…".
   function menuActions() {
     const out = new Map();
     if (typeof document === "undefined") return out;
@@ -321,14 +321,14 @@ globalThis.WafflePalette = (() => {
         const hidden = b.hidden || b.disabled || !!b.closest(".submenu[hidden]");
         if (out.has(a) && !out.get(a).hidden) continue;
         const icon = b.querySelector("svg use")?.getAttribute("href")?.replace(/^#/, "");
-        // Submenu items read "Polygon Pours: Repour All", their path "Tools › Polygon Pours".
+        // Submenu items read "Polygon pours: Repour all", their path "Tools › Polygon pours".
         const subs = [];
         for (let n = b.parentElement?.closest(".submenu"); n && menu.contains(n); n = n.parentElement?.closest(".submenu")) {
           if (!submenuNames.has(n)) submenuNames.set(n,n.querySelector(":scope > .submenu-trigger")?.textContent.trim() || "");
           subs.unshift(submenuNames.get(n));
         }
         const own = C.menuLabel(b);
-        // Place › Power Port › GND/VCC…: the action is "Power Port"; each net gets its own entry.
+        // Place › Power port › GND/VCC…: the action is "Power port"; each net gets its own entry.
         if (b.dataset.powerNet != null && subs.length) {out.set(a, {label:subs.at(-1), own:subs.at(-1), path:[name, ...subs.slice(0, -1)].join(" › "), node:b, hidden, icon, category:menu.dataset.menu}); continue;}
         // "Compare › Compare…" reads "Compare…", not "Compare: Compare…".
         const sub = subs.at(-1) || "", pre = sub && !own.toLowerCase().startsWith(sub.toLowerCase()) ? sub + ": " : "";
@@ -350,8 +350,8 @@ globalThis.WafflePalette = (() => {
       const recs = KM.table?.().byCommand.get(cmd.id) || [];
       if (!m && recs.length && recs.every(r => /\b(routing|tuning)\b/.test(r.when) && !/!\s*(routing|tuning)\b/.test(r.when))) continue;
       if (m?.hidden && m.node?.dataset.scope && m.node.dataset.scope !== k) continue;
-      // The menu's wording (Title Case, "…" for dialogs) when the command is on a menu.
-      const title = m && !m.hidden ? m.label : cmd.builtin ? titleCase(cmd.titles?.[k] || cmd.title) : cmd.titles?.[k] || cmd.title;
+      // The menu's wording ("…" for dialogs) when the command is on a menu.
+      const title = m && !m.hidden ? m.label : cmd.titles?.[k] || cmd.title;
       seen.add(cmd.action); seen.add(cmd.id);
       out.push({key:"cmd:" + cmd.id, kind:"command", label:title, detail:m ? m.path + " › " + m.own : cmd.category, alias:cmd.id + " " + cmd.category,
         previewText:m && (m.node.dataset.tooltipLabel || m.node.title), icon:m?.icon, category:m?.category || cmd.category, action:cmd.action, keywords:KEYWORDS[cmd.action] || KEYWORDS[cmd.id] || "", hint:KM.hintKey(cmd.id, k), run:() => runCommand(cmd)});
@@ -360,25 +360,14 @@ globalThis.WafflePalette = (() => {
       if (seen.has(a) || m.hidden) continue;
       out.push({key:"menu:" + a, kind:"command", label:m.label, detail:m.path, alias:a, previewText:m.node.dataset.tooltipLabel || m.node.title, icon:m.icon, category:m.category, action:a, keywords:KEYWORDS[a] || "", hint:KM?.menuHintKey?.(m.node,k) || "", run:() => m.node.click()});
     }
-    // Place › Power Port › GND, VCC…: one entry per net, so "vcc" or "gnd" finds them.
+    // Place › Power port › GND, VCC…: one entry per net, so "vcc" or "gnd" finds them.
     for (const n of k === "schematic" && typeof document !== "undefined" ? document.querySelectorAll('.menubar [data-power-net]:not([data-power-net=""])') : []) {
       const net = n.dataset.powerNet;
-      out.push({key:"power:" + net, kind:"command", label:"Place Power Port: " + net, detail:"Place › Power Port › " + net, alias:"sch-power power port " + net,
+      out.push({key:"power:" + net, kind:"command", label:"Place power port: " + net, detail:"Place › Power port › " + net, alias:"sch-power power port " + net,
         category:"place", icon:"label", keywords:KEYWORDS["sch-power"], hint:KM?.menuHintKey?.(n,k) || "", run:() => n.click()});
     }
     commandCache = {kind:k, list:out};
     return out;
-  }
-  // "Toggle visible grid" -> "Toggle Visible Grid"; short words stay lower case, mm/mil and (…) stay as written.
-  const SMALL = new Set(["a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "of", "on", "or", "the", "to", "vs", "with", "within", "per", "via"]);
-  function titleCase(text) {
-    let depth = 0, first = true;
-    return String(text).replace(/\(|\)|[A-Za-z][\w'’]*/g, w => {
-      if (w === "(") {depth++; return w;} if (w === ")") {depth = Math.max(0, depth - 1); return w;}
-      const keep = depth || /^(mm|mils?|ps|x\d+|[a-z]+[A-Z]\w*)$/.test(w) || (!first && SMALL.has(w));
-      first = false;
-      return keep ? w : w[0].toUpperCase() + w.slice(1);
-    });
   }
   function runCommand(cmd) {
     if (cmd.run) cmd.run(cmd.param);
@@ -389,8 +378,8 @@ globalThis.WafflePalette = (() => {
     const out = [], T = globalThis.WaffleTheme, d = host?.doc(), U = globalThis.Waffle?.units;
     const add = (key, label, run, detail = "Settings") => out.push({key:"set:" + key, kind:"setting", label, detail, run});
     if (T) {
-      for (const id of T.PRESET_IDS) add("theme-" + id, "Preferences: Color Theme: " + T.PRESETS[id].label, () => T.setPreset(id));
-      add("theme-follow", "Preferences: Color Theme: Follow System", () => T.set({followSystem:true}));
+      for (const id of T.PRESET_IDS) add("theme-" + id, "Preferences: Colour theme: " + T.PRESETS[id].label, () => T.setPreset(id));
+      add("theme-follow", "Preferences: Colour theme: Follow system", () => T.set({followSystem:true}));
       add("theme-open", "Preferences: Appearance…", () => T.open());
     }
     if (host) {
@@ -399,7 +388,7 @@ globalThis.WafflePalette = (() => {
       add("units-mil", "Preferences: Units: Mils" + (unit === "mil" ? " (current)" : ""), () => {if (host.units() !== "mil") host.act("toggle-units");});
       if (d && U) for (const g of U.presets(unit, d.kind)) {
         const text = U.format(g, unit);
-        add("grid-" + d.kind + "-" + text, "Preferences: Snap Grid: " + text + (Math.abs(g - d.grid) < 1e-9 ? " (current)" : ""), () => host.edit(() => {host.doc().grid = g;}, undefined, [{doc: host.doc(), items: [], fields: ["grid"]}]), "Settings · " + d.name);
+        add("grid-" + d.kind + "-" + text, "Preferences: Snap grid: " + text + (Math.abs(g - d.grid) < 1e-9 ? " (current)" : ""), () => host.edit(() => {host.doc().grid = g;}, undefined, [{doc: host.doc(), items: [], fields: ["grid"]}]), "Settings · " + d.name);
       }
     }
     return out;
@@ -1256,7 +1245,7 @@ globalThis.WafflePalette = (() => {
           const target = {type,docId:documentId,id,ownerId,net,pad:pin,padIndex,padId,instanceId};
           const key = "query:" + JSON.stringify([documentId,instanceId,id]);
           const label = pin != null ? [fields.designator || ownerId,pin].join(".") :
-            fields.designator || fields.name || fields.text || (net ? kind === "net" ? net : titleCase(kind) + " · " + net : id);
+            fields.designator || fields.name || fields.text || (net ? kind === "net" ? net : kind[0].toUpperCase() + kind.slice(1) + " · " + net : id);
           return {key,kind:type,label,detail:[docs.get(documentId),fields.layer].filter(Boolean).join(" · "),target,
             async run() {
               return gotoObject(target, () => host.project() === project && host.revision?.() === revision);
@@ -1733,7 +1722,7 @@ globalThis.WafflePalette = (() => {
   }
   C?.ready(attach);
   if (typeof window !== "undefined") queueMicrotask(() => globalThis.dispatchEvent(new CustomEvent("waffle-palette-ready")));
-  return {parse, parseLocation, search, titleCase, objectEntries, open, openLibrary, resume, close, isOpen:() => !!dialog?.open, registerProvider,invalidateProvider,invalidateCommands,toolGroup,
+  return {parse, parseLocation, search, objectEntries, open, openLibrary, resume, close, isOpen:() => !!dialog?.open, registerProvider,invalidateProvider,invalidateCommands,toolGroup,
     actions, scope:setScope, present:(model,callbacks) => dialog?.open && view?.present?.(model,callbacks),context:() => session,
     entries:mode => sources(mode || "", ""), recent:() => recent.slice(), remember, attach, registerAdaptive,
     searchAll(q,mode="") {

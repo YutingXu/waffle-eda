@@ -1,5 +1,5 @@
 "use strict";
-// File › Import › Altium Project / Document… (action "import-altium"). Lazy: app/lazy.js loads
+// File › Import › Altium project / document… (action "import-altium"). Lazy: app/lazy.js loads
 // this file on the first use of the action, and the editor's lazy gate runs the action once it
 // has registered.
 //

@@ -4,7 +4,7 @@
 //  - every dock panel header's trailing buttons, and their icons, sit on the title row's centre line;
 //  - scrolling never changes layout width: no native scrollbar takes space or paints a track (overlay
 //    thumbs, shell/ui/overlay-scroll.js), checked with Chrome's classic scrollbars turned on;
-//  - Properties shows only properties: an imported design's report lives in Reports › Import Report and the
+//  - Properties shows only properties: an imported design's report lives in Reports › Import report and the
 //    project's ⋯ menu, not in a Properties section;
 //  - a dock panel's list never scrolls sideways: its rows fit its width (issue 528).
 // Run standalone or with integration-browser.cjs --panel-chrome-only.
@@ -416,7 +416,7 @@ async function importReport(browser) {
     assert.ok(!headings.some(h => /import/i.test(h)), "Properties has no import section: " + headings.join(", "));
     // The project's ⋯ menu leads to the report.
     await page.locator('[data-project-menu="more"]').click();
-    const item = page.locator(".nav-menu [role=menuitem]", {hasText:"Import Report"});
+    const item = page.locator(".nav-menu [role=menuitem]", {hasText:"Import report"});
     await item.waitFor();
     await item.click();
     const sheet = page.locator("dialog[open]", {hasText:"Import details"});

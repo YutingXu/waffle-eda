@@ -22,7 +22,7 @@
    "action": "add-bend-line",
    "commands": [],
    "labels": [
-    "Add Bend Line"
+    "Add bend line"
    ],
    "menus": [
     "design"
@@ -37,7 +37,7 @@
    "action": "add-drawing",
    "commands": [],
    "labels": [
-    "Add New Drawing\u2026"
+    "Add drawing\u2026"
    ],
    "menus": [
     "project"
@@ -55,7 +55,7 @@
     "add-existing"
    ],
    "labels": [
-    "Add Existing to Project\u2026",
+    "Add existing to project\u2026",
     "Add existing document to project\u2026"
    ],
    "menus": [
@@ -75,7 +75,7 @@
     "add-pcb"
    ],
    "labels": [
-    "Add New PCB\u2026",
+    "Add new PCB\u2026",
     "Add PCB layout\u2026"
    ],
    "menus": [
@@ -94,7 +94,7 @@
     "add-schematic"
    ],
    "labels": [
-    "Add New Schematic\u2026",
+    "Add new schematic\u2026",
     "Add schematic sheet\u2026"
    ],
    "menus": [
@@ -113,7 +113,6 @@
     "align-bottom"
    ],
    "labels": [
-    "Align Bottom",
     "Align bottom"
    ],
    "menus": [
@@ -152,7 +151,6 @@
     "align-grid"
    ],
    "labels": [
-    "Align to Grid",
     "Align to grid"
    ],
    "menus": [
@@ -171,8 +169,7 @@
     "align-hcenter"
    ],
    "labels": [
-    "Align Horizontal Centers",
-    "Align horizontal centers"
+    "Align horizontal centres"
    ],
    "menus": [
     "edit"
@@ -190,7 +187,6 @@
     "align-left"
    ],
    "labels": [
-    "Align Left",
     "Align left"
    ],
    "menus": [
@@ -209,7 +205,6 @@
     "align-right"
    ],
    "labels": [
-    "Align Right",
     "Align right"
    ],
    "menus": [
@@ -228,7 +223,6 @@
     "align-top"
    ],
    "labels": [
-    "Align Top",
     "Align top"
    ],
    "menus": [
@@ -247,8 +241,7 @@
     "align-vcenter"
    ],
    "labels": [
-    "Align Vertical Centers",
-    "Align vertical centers"
+    "Align vertical centres"
    ],
    "menus": [
     "edit"
@@ -266,7 +259,6 @@
     "annotate"
    ],
    "labels": [
-    "Annotate Schematics\u2026",
     "Annotate schematics\u2026"
    ],
    "menus": [
@@ -285,7 +277,6 @@
     "annotate-force"
    ],
    "labels": [
-    "Force Annotate All Schematics",
     "Force annotate all schematics"
    ],
    "menus": [
@@ -304,7 +295,6 @@
     "annotate-quiet"
    ],
    "labels": [
-    "Annotate Schematics Quietly",
     "Annotate schematics quietly"
    ],
    "menus": [
@@ -323,7 +313,6 @@
     "annotate-reset"
    ],
    "labels": [
-    "Reset Schematic Designators",
     "Reset schematic designators"
    ],
    "menus": [
@@ -340,7 +329,7 @@
    "action": "arrange-board",
    "commands": [],
    "labels": [
-    "Arrange Within Board"
+    "Arrange within board"
    ],
    "menus": [
     "tools"
@@ -355,7 +344,7 @@
    "action": "arrange-rect",
    "commands": [],
    "labels": [
-    "Arrange Within Rectangle"
+    "Arrange within rectangle"
    ],
    "menus": [
     "tools"
@@ -370,7 +359,7 @@
    "action": "arrange-room",
    "commands": [],
    "labels": [
-    "Arrange Within Room"
+    "Arrange within room"
    ],
    "menus": [
     "tools"
@@ -387,7 +376,6 @@
     "autoplace-proposal"
    ],
    "labels": [
-    "Auto Place (Proposal)\u2026",
     "Auto place (proposal)\u2026"
    ],
    "menus": [
@@ -522,7 +510,6 @@
     "blocks"
    ],
    "labels": [
-    "Layout Blocks\u2026",
     "Layout blocks\u2026"
    ],
    "menus": [
@@ -541,7 +528,7 @@
     "board-channel-overrides"
    ],
    "labels": [
-    "Annotation \u00bb Board-Level Channel Designators\u2026",
+    "Annotation \u00bb Board-level channel designators\u2026",
     "Board-level channel designators\u2026"
    ],
    "menus": [
@@ -561,7 +548,7 @@
     "board-cutout-poly"
    ],
    "labels": [
-    "Place Polygonal Cutout",
+    "Place polygonal cutout",
     "Place polygonal board cutout"
    ],
    "menus": [
@@ -580,7 +567,7 @@
     "board-cutout-rect"
    ],
    "labels": [
-    "Place Rectangular Cutout",
+    "Place rectangular cutout",
     "Place rectangular board cutout"
    ],
    "menus": [
@@ -599,7 +586,6 @@
     "board-cutouts"
    ],
    "labels": [
-    "Board Cutouts\u2026",
     "Board cutouts\u2026"
    ],
    "menus": [
@@ -616,7 +602,7 @@
    "action": "board-dimensions",
    "commands": [],
    "labels": [
-    "Edit Dimensions\u2026"
+    "Edit dimensions\u2026"
    ],
    "menus": [
     "design"
@@ -633,7 +619,7 @@
     "board-edit-vertices"
    ],
    "labels": [
-    "Edit Outline Vertices",
+    "Edit outline vertices",
     "Edit board shape vertices"
    ],
    "menus": [
@@ -661,7 +647,7 @@
    "action": "board-shape",
    "commands": [],
    "labels": [
-    "Define from Selected Objects\u2026"
+    "Define from selected objects\u2026"
    ],
    "menus": [
     "design"
@@ -676,7 +662,7 @@
    "action": "board-wizard",
    "commands": [],
    "labels": [
-    "Board Wizard\u2026"
+    "Board wizard\u2026"
    ],
    "menus": [
     "design"
@@ -693,7 +679,6 @@
     "bom"
    ],
    "labels": [
-    "Bill of Materials\u2026",
     "Bill of materials\u2026"
    ],
    "menus": [
@@ -757,7 +742,6 @@
     "bus:tune-group"
    ],
    "labels": [
-    "Tune Bus Group",
     "Tune bus group"
    ],
    "menus": [
@@ -1234,7 +1218,7 @@
    "action": "camera-turn-left",
    "commands": [],
    "labels": [
-    "Rotate View Counterclockwise"
+    "Rotate view counterclockwise"
    ],
    "menus": [
     "view"
@@ -1249,7 +1233,7 @@
    "action": "camera-turn-reset",
    "commands": [],
    "labels": [
-    "Reset View Rotation"
+    "Reset view rotation"
    ],
    "menus": [
     "view"
@@ -1264,7 +1248,7 @@
    "action": "camera-turn-right",
    "commands": [],
    "labels": [
-    "Rotate View Clockwise"
+    "Rotate view clockwise"
    ],
    "menus": [
     "view"
@@ -1279,7 +1263,7 @@
    "action": "camera-zoom-selection",
    "commands": [],
    "labels": [
-    "Zoom to Selected Object"
+    "Zoom to selected object"
    ],
    "menus": [
     "view"
@@ -1296,7 +1280,7 @@
     "changes-since-opened"
    ],
    "labels": [
-    "What Changed Since Last Opened",
+    "What changed since last opened",
     "What changed since I last opened"
    ],
    "menus": [
@@ -1359,7 +1343,7 @@
    "action": "check-design",
    "commands": [],
    "labels": [
-    "Check Design"
+    "Check design"
    ],
    "menus": [
     "tools"
@@ -1375,7 +1359,7 @@
    "action": "check-updates",
    "commands": [],
    "labels": [
-    "Check for Updates\u2026"
+    "Check for updates\u2026"
    ],
    "menus": [
     "help"
@@ -1413,7 +1397,7 @@
     "clipboard-picker"
    ],
    "labels": [
-    "Clipboard History\u2026",
+    "Clipboard history\u2026",
     "Clipboard history (paste an earlier copy)\u2026"
    ],
    "menus": [
@@ -1444,7 +1428,7 @@
     "close-document"
    ],
    "labels": [
-    "Close Document",
+    "Close document",
     "Close document tab"
    ],
    "menus": [
@@ -1463,7 +1447,6 @@
     "close-project"
    ],
    "labels": [
-    "Close Project",
     "Close project"
    ],
    "menus": [
@@ -1481,7 +1464,7 @@
    "action": "collab-ask",
    "commands": [],
    "labels": [
-    "Ask to Edit Document"
+    "Ask to edit document"
    ],
    "menus": [
     "project"
@@ -1511,7 +1494,7 @@
    "action": "collab-release",
    "commands": [],
    "labels": [
-    "Release Document Lock"
+    "Release document lock"
    ],
    "menus": [
     "project"
@@ -1543,7 +1526,7 @@
     "command-bar"
    ],
    "labels": [
-    "Coordinate Entry\u2026",
+    "Coordinate entry\u2026",
     "Coordinate entry (x X Y, ix, iy)\u2026"
    ],
    "menus": [
@@ -1564,7 +1547,7 @@
     "command-palette"
    ],
    "labels": [
-    "Show all commands (Quick Search)"
+    "Show all commands (quick search)"
    ],
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
@@ -1579,7 +1562,6 @@
     "comment-add"
    ],
    "labels": [
-    "Add Comment",
     "Add comment"
    ],
    "menus": [
@@ -1599,7 +1581,6 @@
     "comment-add-area"
    ],
    "labels": [
-    "Add Area Comment",
     "Add area comment"
    ],
    "menus": [
@@ -1619,7 +1600,7 @@
     "comment-mode"
    ],
    "labels": [
-    "Annotate Mode",
+    "Annotate mode",
     "Annotate",
     "Annotate mode (comment on objects and areas)"
    ],
@@ -1661,7 +1642,7 @@
     "comments-show"
    ],
    "labels": [
-    "Comment Pins",
+    "Comment pins",
     "Comments",
     "Show comment pins"
    ],
@@ -1682,7 +1663,6 @@
     "compare"
    ],
    "labels": [
-    "Change Table\u2026",
     "Change table\u2026"
    ],
    "menus": [
@@ -1701,7 +1681,6 @@
     "compare-branches"
    ],
    "labels": [
-    "Compare Branches\u2026",
     "Compare branches\u2026"
    ],
    "menus": [
@@ -1721,7 +1700,7 @@
     "compile"
    ],
    "labels": [
-    "Validate Project (ERC)",
+    "Validate project (ERC)",
     "Validate project (compile)"
    ],
    "menus": [
@@ -1759,7 +1738,7 @@
    "action": "component-stress",
    "commands": [],
    "labels": [
-    "Component Stress\u2026"
+    "Component stress\u2026"
    ],
    "menus": [
     "tools"
@@ -1797,7 +1776,6 @@
     "connectivity"
    ],
    "labels": [
-    "Connectivity Review\u2026",
     "Connectivity review\u2026"
    ],
    "menus": [
@@ -1814,7 +1792,7 @@
    "action": "constraints",
    "commands": [],
    "labels": [
-    "Constraint Manager\u2026"
+    "Constraint manager\u2026"
    ],
    "menus": [
     "design"
@@ -1864,7 +1842,7 @@
    "action": "crash-diagnostics",
    "commands": [],
    "labels": [
-    "Crash Diagnostics\u2026"
+    "Crash diagnostics\u2026"
    ],
    "menus": [
     "help"
@@ -1882,7 +1860,7 @@
     "cross-probe"
    ],
    "labels": [
-    "Cross Probe",
+    "Cross probe",
     "Cross probe to the other document"
    ],
    "menus": [
@@ -1902,7 +1880,6 @@
     "cross-select"
    ],
    "labels": [
-    "Cross Select Mode",
     "Cross select mode"
    ],
    "menus": [
@@ -1952,7 +1929,7 @@
     "customise-active-bar"
    ],
    "labels": [
-    "Customise Active Bar\u2026"
+    "Customise active bar\u2026"
    ],
    "menus": [
     "view"
@@ -1971,7 +1948,7 @@
     "customise-status-bar"
    ],
    "labels": [
-    "Customise Status Bar\u2026"
+    "Customise status bar\u2026"
    ],
    "menus": [
     "view"
@@ -2115,7 +2092,6 @@
     "designators-follow"
    ],
    "labels": [
-    "Designators Follow Moved Parts",
     "Designators follow moved parts"
    ],
    "menus": [
@@ -2134,7 +2110,6 @@
     "designators-place"
    ],
    "labels": [
-    "Auto-Place Designators",
     "Auto-place designators"
    ],
    "menus": [
@@ -2151,7 +2126,7 @@
    "action": "dfa-live",
    "commands": [],
    "labels": [
-    "Live DFA Spacing Check"
+    "Live DFA spacing check"
    ],
    "menus": [
     "tools"
@@ -2167,7 +2142,7 @@
    "action": "dfm-check",
    "commands": [],
    "labels": [
-    "DFM Check"
+    "DFM check"
    ],
    "menus": [
     "tools"
@@ -2220,7 +2195,7 @@
     "diffpair-gloss"
    ],
    "labels": [
-    "Smooth Pair Transitions",
+    "Smooth pair transitions",
     "Smooth pair width and gap transitions"
    ],
    "menus": [
@@ -2239,7 +2214,6 @@
     "diffpair-retrace"
    ],
    "labels": [
-    "Retrace Differential Pair\u2026",
     "Retrace differential pair\u2026"
    ],
    "menus": [
@@ -2256,7 +2230,7 @@
    "action": "discard-import-data",
    "commands": [],
    "labels": [
-    "Discard Import Data\u2026"
+    "Discard import data\u2026"
    ],
    "menus": [
     "project"
@@ -2273,7 +2247,6 @@
     "distribute-h"
    ],
    "labels": [
-    "Distribute Horizontally",
     "Distribute horizontally"
    ],
    "menus": [
@@ -2292,7 +2265,6 @@
     "distribute-v"
    ],
    "labels": [
-    "Distribute Vertically",
     "Distribute vertically"
    ],
    "menus": [
@@ -2311,7 +2283,7 @@
     "doc-next"
    ],
    "labels": [
-    "Next Document",
+    "Next document",
     "Next document (quick switcher)"
    ],
    "menus": [
@@ -2496,7 +2468,7 @@
     "drag-reroute-toggle"
    ],
    "labels": [
-    "Re-Route on Component Drag",
+    "Re-route on component drag",
     "Toggle re-route on component drag"
    ],
    "menus": [
@@ -2513,7 +2485,7 @@
    "action": "drawing-break",
    "commands": [],
    "labels": [
-    "Break Lines"
+    "Break lines"
    ],
    "menus": [
     "place"
@@ -2528,8 +2500,7 @@
    "action": "drawing-callout",
    "commands": [],
    "labels": [
-    "Note callout",
-    "Note Callout"
+    "Note callout"
    ],
    "menus": [
     "toolbar",
@@ -2546,7 +2517,7 @@
    "action": "drawing-detail",
    "commands": [],
    "labels": [
-    "Detail View"
+    "Detail view"
    ],
    "menus": [
     "place"
@@ -2562,7 +2533,7 @@
    "commands": [],
    "labels": [
     "Dimension",
-    "Linear Dimension"
+    "Linear dimension"
    ],
    "menus": [
     "toolbar",
@@ -2579,7 +2550,7 @@
    "action": "drawing-dim-ordinate",
    "commands": [],
    "labels": [
-    "Ordinate Dimension"
+    "Ordinate dimension"
    ],
    "menus": [
     "place"
@@ -2594,7 +2565,7 @@
    "action": "drawing-dim-radial",
    "commands": [],
    "labels": [
-    "Radial Dimension"
+    "Radial dimension"
    ],
    "menus": [
     "place"
@@ -2642,7 +2613,7 @@
    "action": "drawing-section",
    "commands": [],
    "labels": [
-    "Section View"
+    "Section view"
    ],
    "menus": [
     "place"
@@ -2657,7 +2628,7 @@
    "action": "drawing-sheet",
    "commands": [],
    "labels": [
-    "Drawing Sheet"
+    "Drawing sheet"
    ],
    "menus": [
     "place"
@@ -2692,7 +2663,7 @@
    "action": "drawing-templates",
    "commands": [],
    "labels": [
-    "Sheet Templates\u2026"
+    "Sheet templates\u2026"
    ],
    "menus": [
     "place"
@@ -2725,7 +2696,7 @@
    "action": "drawing-title-block",
    "commands": [],
    "labels": [
-    "Edit Title Block\u2026"
+    "Edit title block\u2026"
    ],
    "menus": [
     "place"
@@ -2742,7 +2713,7 @@
    "commands": [],
    "labels": [
     "Drawing view",
-    "Drawing View\u2026"
+    "Drawing view\u2026"
    ],
    "menus": [
     "toolbar",
@@ -2762,7 +2733,7 @@
     "drc"
    ],
    "labels": [
-    "Run Design Rule Check",
+    "Run design rule check",
     "Design rule check\u2026"
    ],
    "menus": [
@@ -2781,7 +2752,7 @@
     "drc-check-net"
    ],
    "labels": [
-    "Run DRC on Net"
+    "Run DRC on net"
    ],
    "menus": [],
    "sources": [
@@ -2844,7 +2815,7 @@
    "action": "drc-markers",
    "commands": [],
    "labels": [
-    "DRC Markers"
+    "DRC markers"
    ],
    "menus": [
     "view"
@@ -2948,7 +2919,7 @@
    "action": "dynamic-connector",
    "commands": [],
    "labels": [
-    "Dynamic Connector"
+    "Dynamic connector"
    ],
    "menus": [
     "place"
@@ -2964,7 +2935,7 @@
    "action": "dynamic-connector-add-part",
    "commands": [],
    "labels": [
-    "Add Dynamic Connector Part\u2026"
+    "Add dynamic connector part\u2026"
    ],
    "menus": [
     "design"
@@ -2980,7 +2951,7 @@
    "action": "dynamic-connector-finalise",
    "commands": [],
    "labels": [
-    "Finalise Dynamic Connector\u2026"
+    "Finalise dynamic connector\u2026"
    ],
    "menus": [
     "design"
@@ -2996,7 +2967,7 @@
    "action": "dynamic-connector-pins",
    "commands": [],
    "labels": [
-    "Dynamic Connector Pins\u2026"
+    "Dynamic connector pins\u2026"
    ],
    "menus": [
     "design"
@@ -3014,7 +2985,7 @@
     "eco"
    ],
    "labels": [
-    "Update PCB Document\u2026",
+    "Update PCB document\u2026",
     "Update PCB document (ECO)\u2026"
    ],
    "menus": [
@@ -3033,7 +3004,6 @@
     "eco-reverse"
    ],
    "labels": [
-    "Update Schematics from PCB\u2026",
     "Update schematics from PCB\u2026"
    ],
    "menus": [
@@ -3052,7 +3022,7 @@
     "erc"
    ],
    "labels": [
-    "Project Options (Error Reporting)\u2026",
+    "Project options (error reporting)\u2026",
     "Error reporting options\u2026"
    ],
    "menus": [
@@ -3119,7 +3089,6 @@
     "export"
    ],
    "labels": [
-    "Export Design\u2026",
     "Export design\u2026"
    ],
    "menus": [
@@ -3138,7 +3107,7 @@
     "export-altium"
    ],
    "labels": [
-    "Altium Project (ASCII, Preview)\u2026",
+    "Altium project (ASCII, preview)\u2026",
     "Export Altium project (ASCII, preview)\u2026"
    ],
    "menus": [
@@ -3187,7 +3156,7 @@
    "action": "export-idx-baseline",
    "commands": [],
    "labels": [
-    "IDX Baseline\u2026"
+    "IDX baseline\u2026"
    ],
    "menus": [
     "file"
@@ -3202,7 +3171,7 @@
    "action": "export-idx-changes",
    "commands": [],
    "labels": [
-    "IDX Changes\u2026"
+    "IDX changes\u2026"
    ],
    "menus": [
     "file"
@@ -3217,7 +3186,7 @@
    "action": "export-idx-response",
    "commands": [],
    "labels": [
-    "IDX Response\u2026"
+    "IDX response\u2026"
    ],
    "menus": [
     "file"
@@ -3232,7 +3201,7 @@
    "action": "export-ipc356",
    "commands": [],
    "labels": [
-    "IPC-D-356 Test Netlist\u2026"
+    "IPC-D-356 test netlist\u2026"
    ],
    "menus": [
     "file"
@@ -3250,7 +3219,7 @@
     "export-kicad-mod"
    ],
    "labels": [
-    "KiCad Footprint Library (.kicad_mod)\u2026",
+    "KiCad footprint library (.kicad_mod)\u2026",
     "Export KiCad footprint library (.kicad_mod)\u2026"
    ],
    "menus": [
@@ -3270,7 +3239,7 @@
     "export-kicad-sym"
    ],
    "labels": [
-    "KiCad Symbol Library (.kicad_sym)\u2026",
+    "KiCad symbol library (.kicad_sym)\u2026",
     "Export KiCad symbol library (.kicad_sym)\u2026"
    ],
    "menus": [
@@ -3304,7 +3273,7 @@
    "action": "export-netlist-kicad",
    "commands": [],
    "labels": [
-    "KiCad Netlist\u2026"
+    "KiCad netlist\u2026"
    ],
    "menus": [
     "file"
@@ -3320,7 +3289,7 @@
    "action": "export-netlist-protel",
    "commands": [],
    "labels": [
-    "Protel Netlist\u2026"
+    "Protel netlist\u2026"
    ],
    "menus": [
     "file"
@@ -3338,7 +3307,7 @@
     "export-pcblib"
    ],
    "labels": [
-    "Altium PCB Library (.PcbLib)\u2026",
+    "Altium PCB library (.PcbLib)\u2026",
     "Export Altium footprint library (.PcbLib)\u2026"
    ],
    "menus": [
@@ -3377,7 +3346,7 @@
     "export-schlib"
    ],
    "labels": [
-    "Altium Schematic Library (.SchLib)\u2026",
+    "Altium schematic library (.SchLib)\u2026",
     "Export Altium symbol library (.SchLib)\u2026"
    ],
    "menus": [
@@ -3431,7 +3400,6 @@
     "fab"
    ],
    "labels": [
-    "Fabrication Outputs\u2026",
     "Fabrication outputs\u2026"
    ],
    "menus": [
@@ -3448,7 +3416,7 @@
    "action": "fab-preset",
    "commands": [],
    "labels": [
-    "Fab Preset\u2026"
+    "Apply fab profile\u2026"
    ],
    "menus": [
     "design"
@@ -3464,7 +3432,7 @@
    "action": "fabProfiles",
    "commands": [],
    "labels": [
-    "Fab Profiles\u2026"
+    "Fab profiles\u2026"
    ],
    "menus": [
     "design"
@@ -3512,7 +3480,7 @@
    "action": "fence-edge",
    "commands": [],
    "labels": [
-    "Board Edge\u2026"
+    "Board edge\u2026"
    ],
    "menus": [
     "tools"
@@ -3527,7 +3495,7 @@
    "action": "fence-regenerate",
    "commands": [],
    "labels": [
-    "Regenerate All"
+    "Regenerate all"
    ],
    "menus": [
     "tools"
@@ -3542,7 +3510,7 @@
    "action": "fence-remove",
    "commands": [],
    "labels": [
-    "Remove Fence"
+    "Remove fence"
    ],
    "menus": [
     "tools"
@@ -3557,7 +3525,7 @@
    "action": "fence-return",
    "commands": [],
    "labels": [
-    "Return Path Vias\u2026"
+    "Return path vias\u2026"
    ],
    "menus": [
     "tools"
@@ -3572,7 +3540,7 @@
    "action": "fence-selected",
    "commands": [],
    "labels": [
-    "Fence Selected\u2026"
+    "Fence selected\u2026"
    ],
    "menus": [
     "tools"
@@ -3589,7 +3557,6 @@
     "file-history"
    ],
    "labels": [
-    "File History",
     "File history"
    ],
    "menus": [
@@ -3628,7 +3595,6 @@
     "find-replace"
    ],
    "labels": [
-    "Find and Replace Text\u2026",
     "Find and replace text\u2026"
    ],
    "menus": [
@@ -3648,7 +3614,6 @@
     "find-similar"
    ],
    "labels": [
-    "Find Similar Objects\u2026",
     "Find similar objects\u2026"
    ],
    "menus": [
@@ -3667,7 +3632,6 @@
     "find-text"
    ],
    "labels": [
-    "Find Text\u2026",
     "Find text\u2026"
    ],
    "menus": [
@@ -3705,7 +3669,7 @@
     "fit-document"
    ],
    "labels": [
-    "Fit Document"
+    "Fit document"
    ],
    "menus": [
     "view"
@@ -3724,7 +3688,7 @@
     "fit-objects"
    ],
    "labels": [
-    "Fit All Objects",
+    "Fit all objects",
     "Fit objects"
    ],
    "menus": [
@@ -3744,7 +3708,7 @@
     "flip-board"
    ],
    "labels": [
-    "Flip Board",
+    "Flip board",
     "Flip board view"
    ],
    "menus": [
@@ -3763,7 +3727,7 @@
     "flip-side"
    ],
    "labels": [
-    "Flip to Other Side",
+    "Flip to other side",
     "Flip component to other side"
    ],
    "menus": [
@@ -3782,7 +3746,6 @@
     "focus-pane-next"
    ],
    "labels": [
-    "Focus Next Pane",
     "Focus next pane"
    ],
    "menus": [
@@ -3802,7 +3765,7 @@
     "focus-pane-other"
    ],
    "labels": [
-    "Focus Other Pane",
+    "Focus other pane",
     "Focus other pane (cycle)"
    ],
    "menus": [
@@ -3822,7 +3785,6 @@
     "focus-pane-prev"
    ],
    "labels": [
-    "Focus Previous Pane",
     "Focus previous pane"
    ],
    "menus": [
@@ -3887,7 +3849,7 @@
     "library:footprint-editor"
    ],
    "labels": [
-    "New / Edit Footprint\u2026",
+    "New / edit footprint\u2026",
     "New footprint / edit selected footprint\u2026"
    ],
    "menus": [
@@ -3906,9 +3868,8 @@
     "library:footprint-wizard"
    ],
    "labels": [
-    "IPC Footprint Wizard\u2026",
-    "IPC-7351B footprint wizard",
-    "IPC footprint wizard\u2026"
+    "IPC footprint wizard\u2026",
+    "IPC-7351B footprint wizard"
    ],
    "menus": [
     "design",
@@ -3925,7 +3886,7 @@
    "action": "frame-monitor",
    "commands": [],
    "labels": [
-    "Frame Monitor"
+    "Frame monitor"
    ],
    "menus": [
     "help"
@@ -3943,7 +3904,7 @@
     "gate-swap"
    ],
    "labels": [
-    "Pin/Part Swapping \u2192 Interactive Gate Swap",
+    "Pin/part swapping \u2192 Interactive gate swap",
     "Interactive gate (part) swap"
    ],
    "menus": [
@@ -3961,7 +3922,7 @@
    "action": "generic-bind",
    "commands": [],
    "labels": [
-    "Bind to Manufacturer Part\u2026"
+    "Bind to manufacturer part\u2026"
    ],
    "menus": [
     "design"
@@ -3992,7 +3953,7 @@
    "action": "generic-connector",
    "commands": [],
    "labels": [
-    "Connector / Header\u2026"
+    "Connector / header\u2026"
    ],
    "menus": [
     "place"
@@ -4038,7 +3999,7 @@
    "action": "generic-electrolytic",
    "commands": [],
    "labels": [
-    "Electrolytic Capacitor"
+    "Electrolytic capacitor"
    ],
    "menus": [
     "place"
@@ -4053,7 +4014,7 @@
    "action": "generic-ferrite",
    "commands": [],
    "labels": [
-    "Ferrite Bead"
+    "Ferrite bead"
    ],
    "menus": [
     "place"
@@ -4128,7 +4089,7 @@
    "action": "generic-part",
    "commands": [],
    "labels": [
-    "Choose Generic Component\u2026"
+    "Choose generic component\u2026"
    ],
    "menus": [
     "place"
@@ -4160,7 +4121,7 @@
    "action": "generic-polarised",
    "commands": [],
    "labels": [
-    "Polarised Capacitor"
+    "Polarised capacitor"
    ],
    "menus": [
     "place"
@@ -4190,7 +4151,7 @@
    "action": "generic-testpoint",
    "commands": [],
    "labels": [
-    "Test Point"
+    "Test point"
    ],
    "menus": [
     "place"
@@ -4225,7 +4186,6 @@
     "gerber-overlay"
    ],
    "labels": [
-    "Gerber Overlay",
     "Gerber overlay"
    ],
    "menus": [
@@ -4245,7 +4205,6 @@
     "gerber-viewer"
    ],
    "labels": [
-    "Gerber Viewer",
     "Gerber viewer"
    ],
    "menus": [
@@ -4281,7 +4240,7 @@
     "git-merge-driver"
    ],
    "labels": [
-    "Set Up Merge Driver\u2026",
+    "Set up merge driver\u2026",
     "Set up Git merge driver\u2026"
    ],
    "menus": [
@@ -4331,7 +4290,7 @@
     "grid"
    ],
    "labels": [
-    "Show Grid",
+    "Show grid",
     "Toggle visible grid"
    ],
    "menus": [
@@ -4351,7 +4310,7 @@
     "grid-custom"
    ],
    "labels": [
-    "Custom Snap Grid\u2026",
+    "Custom snap grid\u2026",
     "Set custom snap spacing\u2026"
    ],
    "menus": [
@@ -4372,7 +4331,7 @@
     "grid-prev"
    ],
    "labels": [
-    "Next Snap Grid",
+    "Next snap grid",
     "Next snap spacing",
     "Previous snap spacing"
    ],
@@ -4393,7 +4352,7 @@
     "grid-picker"
    ],
    "labels": [
-    "Choose Snap Grid\u2026",
+    "Choose snap grid\u2026",
     "Schematic snap grid",
     "Choose snap spacing\u2026"
    ],
@@ -4413,7 +4372,7 @@
    "action": "hdi-setup",
    "commands": [],
    "labels": [
-    "HDI Via Setup\u2026"
+    "HDI via setup\u2026"
    ],
    "menus": [
     "design"
@@ -4506,7 +4465,7 @@
     "hud"
    ],
    "labels": [
-    "Heads-Up Display",
+    "Heads-up display",
     "Toggle heads-up display"
    ],
    "menus": [
@@ -4525,7 +4484,7 @@
     "import-altium"
    ],
    "labels": [
-    "Altium Project / Document\u2026",
+    "Altium project / document\u2026",
     "Import Altium project or document\u2026"
    ],
    "menus": [
@@ -4573,7 +4532,7 @@
    "action": "import-idx",
    "commands": [],
    "labels": [
-    "MCAD Changes (IDX)\u2026"
+    "MCAD changes (IDX)\u2026"
    ],
    "menus": [
     "file"
@@ -4606,7 +4565,6 @@
     "import-report"
    ],
    "labels": [
-    "Import Report",
     "Import report"
    ],
    "menus": [
@@ -4624,7 +4582,7 @@
    "action": "import-rules",
    "commands": [],
    "labels": [
-    "Altium Design Rules (.RUL)\u2026"
+    "Altium design rules (.RUL)\u2026"
    ],
    "menus": [
     "file"
@@ -4665,7 +4623,7 @@
    "action": "import-stackup",
    "commands": [],
    "labels": [
-    "Altium Stackup (.stackup)\u2026"
+    "Altium stackup (.stackup)\u2026"
    ],
    "menus": [
     "file"
@@ -4680,7 +4638,7 @@
    "action": "import-step-outline",
    "commands": [],
    "labels": [
-    "Board Outline (STEP)\u2026"
+    "Board outline (STEP)\u2026"
    ],
    "menus": [
     "file"
@@ -4725,7 +4683,7 @@
    "action": "input-diagnostics",
    "commands": [],
    "labels": [
-    "Input Diagnostics\u2026"
+    "Input diagnostics\u2026"
    ],
    "menus": [
     "help"
@@ -4743,7 +4701,7 @@
     "insert-palette"
    ],
    "labels": [
-    "Insert or Search\u2026",
+    "Insert or search\u2026",
     "Widgets"
    ],
    "menus": [
@@ -4763,7 +4721,7 @@
     "insights-markers"
    ],
    "labels": [
-    "Design Insights",
+    "Design insights",
     "Show design insights"
    ],
    "menus": [
@@ -4783,7 +4741,7 @@
     "insights-next"
    ],
    "labels": [
-    "Next Insight",
+    "Next insight",
     "Next design insight"
    ],
    "menus": [
@@ -4803,7 +4761,6 @@
     "insights-panel"
    ],
    "labels": [
-    "List Design Insights",
     "List design insights"
    ],
    "menus": [
@@ -4823,7 +4780,7 @@
     "insights-prev"
    ],
    "labels": [
-    "Previous Insight",
+    "Previous insight",
     "Previous design insight"
    ],
    "menus": [
@@ -4843,7 +4800,6 @@
     "jump-alert"
    ],
    "labels": [
-    "Jump to Last Alert",
     "Jump to last alert"
    ],
    "menus": [
@@ -4900,7 +4856,7 @@
     "keyboard-shortcuts"
    ],
    "labels": [
-    "Customize Keyboard Shortcuts\u2026",
+    "Customise keyboard shortcuts\u2026",
     "Keyboard shortcuts\u2026"
    ],
    "menus": [
@@ -4919,9 +4875,8 @@
     "label"
    ],
    "labels": [
-    "Net Label",
-    "String",
     "Net label",
+    "String",
     "Place label"
    ],
    "menus": [
@@ -4942,7 +4897,6 @@
     "lasso-select"
    ],
    "labels": [
-    "Lasso Select",
     "Lasso select"
    ],
    "menus": [
@@ -4962,7 +4916,6 @@
     "layer-controls"
    ],
    "labels": [
-    "Layer Controls",
     "Layer controls"
    ],
    "menus": [
@@ -4982,7 +4935,7 @@
     "layer-mode"
    ],
    "labels": [
-    "Cycle Single-Layer Mode",
+    "Cycle single-layer mode",
     "Cycle single-layer view"
    ],
    "menus": [
@@ -5035,7 +4988,6 @@
     "layer-sets"
    ],
    "labels": [
-    "Layer Sets\u2026",
     "Layer sets\u2026"
    ],
    "menus": [
@@ -5071,7 +5023,7 @@
     "layout-auto"
    ],
    "labels": [
-    "Switch by Document Kind",
+    "Switch by document kind",
     "Switch layout by document kind"
    ],
    "menus": [
@@ -5128,8 +5080,8 @@
     "layout-pcb"
    ],
    "labels": [
-    "PCB Routing",
-    "Layout: PCB Routing"
+    "PCB routing",
+    "Layout: PCB routing"
    ],
    "menus": [
     "toolbar"
@@ -5166,7 +5118,7 @@
     "layout-save"
    ],
    "labels": [
-    "Save Current\u2026",
+    "Save current\u2026",
     "Save current layout\u2026"
    ],
    "menus": [
@@ -5185,8 +5137,8 @@
     "layout-schematic"
    ],
    "labels": [
-    "Schematic Capture",
-    "Layout: Schematic Capture"
+    "Schematic capture",
+    "Layout: Schematic capture"
    ],
    "menus": [
     "toolbar"
@@ -5204,7 +5156,6 @@
     "length"
    ],
    "labels": [
-    "Length Manager\u2026",
     "Length manager\u2026"
    ],
    "menus": [
@@ -5235,8 +5186,8 @@
     "Length tuning: amplitude +",
     "Length tuning: gap \u2212",
     "Length tuning: gap +",
-    "Length tuning: miter \u2212",
-    "Length tuning: miter +",
+    "Length tuning: mitre \u2212",
+    "Length tuning: mitre +",
     "Length tuning: properties",
     "Length tuning: sawtooth rounding \u2212",
     "Length tuning: sawtooth rounding +"
@@ -5255,7 +5206,6 @@
     "length-tune"
    ],
    "labels": [
-    "Interactive Length Tuning",
     "Interactive length tuning"
    ],
    "menus": [
@@ -5274,7 +5224,6 @@
     "length-tune-pair"
    ],
    "labels": [
-    "Interactive Diff Pair Length Tuning",
     "Interactive diff pair length tuning"
    ],
    "menus": [
@@ -5293,7 +5242,6 @@
     "length-tune-phase"
    ],
    "labels": [
-    "Interactive Phase Tuning",
     "Interactive phase tuning"
    ],
    "menus": [
@@ -5312,7 +5260,6 @@
     "length-tune-skew"
    ],
    "labels": [
-    "Diff Pair Skew Tuning",
     "Diff pair skew tuning"
    ],
    "menus": [
@@ -5351,7 +5298,6 @@
     "library-catalogue"
    ],
    "labels": [
-    "Component Catalogue\u2026",
     "Component catalogue\u2026"
    ],
    "menus": [
@@ -5449,7 +5395,7 @@
     "library:library-sources"
    ],
    "labels": [
-    "Library Sources (.atrlib)\u2026",
+    "Library sources (.atrlib)\u2026",
     "Library sources (.atrlib files)\u2026"
    ],
    "menus": [
@@ -5468,7 +5414,7 @@
     "library:library-workspace"
    ],
    "labels": [
-    "Library Tab",
+    "Library tab",
     "Library workspace tab"
    ],
    "menus": [
@@ -5489,7 +5435,7 @@
     "licenses"
    ],
    "labels": [
-    "Licenses and Notices\u2026",
+    "Licences and notices\u2026",
     "Licences"
    ],
    "menus": [
@@ -5525,7 +5471,7 @@
    "action": "logo",
    "commands": [],
    "labels": [
-    "Graphic / Logo from Image\u2026"
+    "Graphic / logo from image\u2026"
    ],
    "menus": [
     "place"
@@ -5542,7 +5488,6 @@
     "make-column"
    ],
    "labels": [
-    "Make Column at Pitch\u2026",
     "Make column at pitch\u2026"
    ],
    "menus": [
@@ -5561,7 +5506,6 @@
     "make-row"
    ],
    "labels": [
-    "Make Row at Pitch\u2026",
     "Make row at pitch\u2026"
    ],
    "menus": [
@@ -5580,7 +5524,6 @@
     "multichannel:mc-sync"
    ],
    "labels": [
-    "Update Board from Channels",
     "Update board from channels"
    ],
    "menus": [
@@ -5615,7 +5558,6 @@
     "mcp"
    ],
    "labels": [
-    "AI Integration\u2026",
     "AI integration\u2026"
    ],
    "menus": [
@@ -5634,7 +5576,6 @@
     "measure"
    ],
    "labels": [
-    "Measure Distance",
     "Measure distance"
    ],
    "menus": [
@@ -5655,7 +5596,7 @@
     "measure-primitives"
    ],
    "labels": [
-    "Measure Primitives",
+    "Measure primitives",
     "Measure primitives (edge-to-edge clearance)"
    ],
    "menus": [
@@ -5674,7 +5615,6 @@
     "measure-selected"
    ],
    "labels": [
-    "Measure Selected Objects",
     "Measure selected objects"
    ],
    "menus": [
@@ -5693,7 +5633,6 @@
     "merge-conflicts"
    ],
    "labels": [
-    "Resolve Merge Conflicts\u2026",
     "Resolve merge conflicts\u2026"
    ],
    "menus": [
@@ -5713,7 +5652,6 @@
     "merge-files"
    ],
    "labels": [
-    "Merge Three Files\u2026",
     "Merge three files\u2026"
    ],
    "menus": [
@@ -5771,7 +5709,7 @@
     "mirror-x"
    ],
    "labels": [
-    "Mirror Horizontally",
+    "Mirror horizontally",
     "Mirror horizontally (X)"
    ],
    "menus": [
@@ -5790,7 +5728,7 @@
     "mirror-y"
    ],
    "labels": [
-    "Mirror Vertically",
+    "Mirror vertically",
     "Mirror vertically (Y)"
    ],
    "menus": [
@@ -5840,7 +5778,6 @@
     "move-panel"
    ],
    "labels": [
-    "Move Panel\u2026",
     "Move panel\u2026"
    ],
    "menus": [
@@ -5940,7 +5877,6 @@
     "net-colours"
    ],
    "labels": [
-    "Net Colour Override",
     "Net colour override"
    ],
    "menus": [
@@ -6012,7 +5948,6 @@
     "new"
    ],
    "labels": [
-    "New Project\u2026",
     "New project\u2026"
    ],
    "menus": [
@@ -6031,7 +5966,7 @@
     "new-from-template"
    ],
    "labels": [
-    "New from Template\u2026",
+    "New from template\u2026",
     "New project from template\u2026"
    ],
    "menus": [
@@ -6050,7 +5985,6 @@
     "next-project"
    ],
    "labels": [
-    "Next Project",
     "Next project"
    ],
    "menus": [
@@ -6100,7 +6034,6 @@
     "history-object"
    ],
    "labels": [
-    "Show History of This Object",
     "Show history of this object",
     "History of selected object"
    ],
@@ -6229,7 +6162,6 @@
     "paste-array"
    ],
    "labels": [
-    "Paste Array\u2026",
     "Paste array\u2026"
    ],
    "menus": [
@@ -6249,7 +6181,6 @@
     "paste-special"
    ],
    "labels": [
-    "Paste Special\u2026",
     "Paste special\u2026"
    ],
    "menus": [
@@ -6269,7 +6200,7 @@
     "pcb-annotate"
    ],
    "labels": [
-    "Annotation \u00bb Positional Re-Annotate PCB\u2026",
+    "Annotation \u00bb Positional re-annotate PCB\u2026",
     "Positional re-annotate PCB\u2026"
    ],
    "menus": [
@@ -6289,7 +6220,7 @@
     "pcb-arc-3pt"
    ],
    "labels": [
-    "Arc (Any Angle)",
+    "Arc (any angle)",
     "Place arc (3 points)"
    ],
    "menus": [
@@ -6308,8 +6239,8 @@
     "pcb-arc-center"
    ],
    "labels": [
-    "Arc (Center)",
-    "Place arc (center)"
+    "Arc (centre)",
+    "Place arc (centre)"
    ],
    "menus": [
     "place"
@@ -6327,7 +6258,7 @@
     "pcb-arc-edge"
    ],
    "labels": [
-    "Arc (Edge)",
+    "Arc (edge)",
     "Place arc (edge)"
    ],
    "menus": [
@@ -6479,7 +6410,7 @@
     "pcb-keepout-region"
    ],
    "labels": [
-    "Solid Region",
+    "Solid region",
     "Place keepout region"
    ],
    "menus": [
@@ -6537,7 +6468,7 @@
    ],
    "labels": [
     "List",
-    "List panel (SCH List / PCB List)"
+    "List panel (SCH list / PCB list)"
    ],
    "menus": [
     "window",
@@ -6577,7 +6508,7 @@
     "pcb-pour-cutout"
    ],
    "labels": [
-    "Polygon Pour Cutout",
+    "Polygon pour cutout",
     "Place polygon pour cutout"
    ],
    "menus": [
@@ -6596,7 +6527,7 @@
     "pcb-region"
    ],
    "labels": [
-    "Solid Region",
+    "Solid region",
     "Place solid region"
    ],
    "menus": [
@@ -6615,8 +6546,8 @@
     "pdn-analysis"
    ],
    "labels": [
-    "PDN Analyzer\u2026",
-    "PDN analyzer (DC voltage drop, current density)\u2026"
+    "PDN analyser\u2026",
+    "PDN analyser (DC voltage drop, current density)\u2026"
    ],
    "menus": [
     "tools"
@@ -6635,7 +6566,7 @@
     "phase-tune-static"
    ],
    "labels": [
-    "Static Phase Matching",
+    "Static phase matching",
     "Static phase matching (pairs in matched-length groups)"
    ],
    "menus": [
@@ -6654,7 +6585,7 @@
     "pin-swap"
    ],
    "labels": [
-    "Pin/Part Swapping \u2192 Interactive Pin Swap",
+    "Pin/part swapping \u2192 Interactive pin swap",
     "Interactive pin/gate swap"
    ],
    "menus": [
@@ -6688,7 +6619,7 @@
    "action": "place-decoupling",
    "commands": [],
    "labels": [
-    "Place Decoupling"
+    "Place decoupling"
    ],
    "menus": [
     "tools"
@@ -6704,7 +6635,7 @@
    "action": "place-support",
    "commands": [],
    "labels": [
-    "Place Support Components"
+    "Place support components"
    ],
    "menus": [
     "tools"
@@ -6720,7 +6651,7 @@
    "action": "place-terminations",
    "commands": [],
    "labels": [
-    "Place Terminations"
+    "Place terminations"
    ],
    "menus": [
     "tools"
@@ -6736,7 +6667,7 @@
    "action": "placeholder-resolve",
    "commands": [],
    "labels": [
-    "Resolve Placeholder\u2026"
+    "Resolve placeholder\u2026"
    ],
    "menus": [
     "place"
@@ -6754,7 +6685,6 @@
     "plan-power-planes"
    ],
    "labels": [
-    "Plan Power Planes\u2026",
     "Plan power planes\u2026"
    ],
    "menus": [
@@ -6774,7 +6704,6 @@
     "polygon-combine"
    ],
    "labels": [
-    "Combine Selected Polygons",
     "Combine selected polygons"
    ],
    "menus": [
@@ -6793,7 +6722,7 @@
     "polygon-pour"
    ],
    "labels": [
-    "Polygon Pour",
+    "Polygon pour",
     "Place polygon pour\u2026"
    ],
    "menus": [
@@ -6813,7 +6742,6 @@
     "polygon-slice"
    ],
    "labels": [
-    "Slice Polygon Pour",
     "Slice polygon pour"
    ],
    "menus": [
@@ -6832,7 +6760,6 @@
     "polygon-subtract"
    ],
    "labels": [
-    "Subtract Polygons from Selected",
     "Subtract polygons from selected"
    ],
    "menus": [
@@ -6849,7 +6776,7 @@
    "action": "pour-live",
    "commands": [],
    "labels": [
-    "Polygon Pours \u2192 Live Pours"
+    "Polygon pours \u2192 Live pours"
    ],
    "menus": [
     "tools"
@@ -6867,7 +6794,7 @@
     "pour-manager"
    ],
    "labels": [
-    "Polygon Pour Manager",
+    "Polygon pour manager",
     "Pours",
     "Polygon pour manager (Pours panel)"
    ],
@@ -6930,7 +6857,6 @@
     "prev-project"
    ],
    "labels": [
-    "Previous Project",
     "Previous project"
    ],
    "menus": [
@@ -6967,7 +6893,6 @@
     "project-history"
    ],
    "labels": [
-    "Project History",
     "Project history"
    ],
    "menus": [
@@ -7038,7 +6963,6 @@
     "quick-place"
    ],
    "labels": [
-    "Quick Place Component\u2026",
     "Quick place component\u2026"
    ],
    "menus": [
@@ -7090,7 +7014,7 @@
    "action": "related-components",
    "commands": [],
    "labels": [
-    "Related Components\u2026"
+    "Related components\u2026"
    ],
    "menus": [
     "design"
@@ -7108,7 +7032,6 @@
     "rename-document"
    ],
    "labels": [
-    "Rename Document\u2026",
     "Rename document\u2026"
    ],
    "menus": [
@@ -7127,7 +7050,6 @@
     "rename-object"
    ],
    "labels": [
-    "Rename Designator or Net",
     "Rename designator or net"
    ],
    "menus": [
@@ -7146,7 +7068,7 @@
     "reopen-document"
    ],
    "labels": [
-    "Reopen Closed Document",
+    "Reopen closed document",
     "Reopen closed document tab"
    ],
    "menus": [
@@ -7165,7 +7087,7 @@
     "repour"
    ],
    "labels": [
-    "Repour All",
+    "Repour all",
     "Repour all polygons"
    ],
    "menus": [
@@ -7182,7 +7104,7 @@
    "action": "repour-selected",
    "commands": [],
    "labels": [
-    "Polygon Pours \u2192 Repour Selected"
+    "Polygon pours \u2192 Repour selected"
    ],
    "menus": [
     "tools"
@@ -7198,7 +7120,7 @@
    "action": "return-path-live",
    "commands": [],
    "labels": [
-    "Return Path While Routing"
+    "Return path while routing"
    ],
    "menus": [
     "view"
@@ -7238,7 +7160,6 @@
     "review-changes"
    ],
    "labels": [
-    "Changes Since Last Save",
     "Changes since last save"
    ],
    "menus": [
@@ -7256,7 +7177,7 @@
    "action": "review-notes",
    "commands": [],
    "labels": [
-    "Review Notes"
+    "Review notes"
    ],
    "menus": [
     "place"
@@ -7274,7 +7195,6 @@
     "revision-compare"
    ],
    "labels": [
-    "Compare with Revision\u2026",
     "Compare with revision\u2026"
    ],
    "menus": [
@@ -7294,7 +7214,6 @@
     "revision-new"
    ],
    "labels": [
-    "New Revision From\u2026",
     "New revision from\u2026"
    ],
    "menus": [
@@ -7314,7 +7233,6 @@
     "revision-release"
    ],
    "labels": [
-    "Release Revision\u2026",
     "Release revision\u2026"
    ],
    "menus": [
@@ -7334,7 +7252,6 @@
     "revisions"
    ],
    "labels": [
-    "Board Revisions\u2026",
     "Board revisions\u2026"
    ],
    "menus": [
@@ -7354,7 +7271,7 @@
     "rooms:room-delete"
    ],
    "labels": [
-    "Rooms: Delete Room",
+    "Rooms: Delete room",
     "Delete room"
    ],
    "menus": [
@@ -7373,7 +7290,7 @@
     "room-edit-vertices"
    ],
    "labels": [
-    "Edit Room Vertices",
+    "Edit room vertices",
     "Edit room shape vertices"
    ],
    "menus": [
@@ -7392,7 +7309,7 @@
     "rooms:room-move"
    ],
    "labels": [
-    "Rooms: Move Room",
+    "Rooms: Move room",
     "Move room"
    ],
    "menus": [
@@ -7411,7 +7328,6 @@
     "room-poly"
    ],
    "labels": [
-    "Place Polygonal Room",
     "Place polygonal room"
    ],
    "menus": [
@@ -7430,7 +7346,6 @@
     "room-rect"
    ],
    "labels": [
-    "Place Rectangular Room",
     "Place rectangular room"
    ],
    "menus": [
@@ -7449,7 +7364,7 @@
     "multichannel:room-replicate"
    ],
    "labels": [
-    "Rooms: Copy Room Formats\u2026",
+    "Rooms: Copy room formats\u2026",
     "Copy room formats (replicate layout)\u2026"
    ],
    "menus": [
@@ -7468,7 +7383,7 @@
     "rooms:rooms-fit"
    ],
    "labels": [
-    "Rooms: Fit Rooms to Components",
+    "Rooms: Fit rooms to components",
     "Fit rooms to components"
    ],
    "menus": [
@@ -7487,7 +7402,7 @@
     "rooms:rooms-lock"
    ],
    "labels": [
-    "Rooms: Lock / Unlock Rooms",
+    "Rooms: Lock / unlock rooms",
     "Lock or unlock rooms"
    ],
    "menus": [
@@ -7506,7 +7421,7 @@
     "rooms:rooms-show"
    ],
    "labels": [
-    "Rooms: Show Rooms",
+    "Rooms: Show rooms",
     "Show rooms"
    ],
    "menus": [
@@ -7525,7 +7440,6 @@
     "rotate"
    ],
    "labels": [
-    "Rotate Selection",
     "Rotate selection"
    ],
    "menus": [
@@ -7578,7 +7492,7 @@
    "labels": [
     "Wire",
     "Track",
-    "Interactive Routing",
+    "Interactive routing",
     "Route track",
     "Route"
    ],
@@ -7667,7 +7581,6 @@
     "bus:route-bus"
    ],
    "labels": [
-    "Interactive Bus Routing",
     "Interactive bus routing"
    ],
    "menus": [
@@ -7703,7 +7616,7 @@
     "route-corridor"
    ],
    "labels": [
-    "Route in Corridor",
+    "Route in corridor",
     "Toggle routing inside a room or closed shape"
    ],
    "menus": [
@@ -7722,7 +7635,6 @@
     "route-diffpair"
    ],
    "labels": [
-    "Interactive Differential Pair Routing",
     "Interactive differential pair routing"
    ],
    "menus": [
@@ -7757,7 +7669,7 @@
     "route-gloss"
    ],
    "labels": [
-    "Gloss Selected",
+    "Gloss selected",
     "Gloss selected tracks"
    ],
    "menus": [
@@ -7792,7 +7704,6 @@
     "route-habits"
    ],
    "labels": [
-    "Routing Habits\u2026",
     "Routing habits\u2026"
    ],
    "menus": [
@@ -7861,7 +7772,7 @@
     "route-retrace"
    ],
    "labels": [
-    "Retrace Selected",
+    "Retrace selected",
     "Retrace selected tracks"
    ],
    "menus": [
@@ -7948,7 +7859,7 @@
     "route-suggest-toggle"
    ],
    "labels": [
-    "Route Suggestions",
+    "Route suggestions",
     "Toggle route suggestions"
    ],
    "menus": [
@@ -7986,7 +7897,7 @@
     "route-tabs"
    ],
    "labels": [
-    "T Tabs",
+    "T tabs",
     "Add T tabs (tabbed routing)"
    ],
    "menus": [
@@ -8005,7 +7916,7 @@
     "route-tabs-trapezoid"
    ],
    "labels": [
-    "Trapezoid Tabs",
+    "Trapezoid tabs",
     "Add trapezoid tabs (tabbed routing)"
    ],
    "menus": [
@@ -8024,7 +7935,7 @@
     "route-transition"
    ],
    "labels": [
-    "Cycle width/gap transitions (mitered, rounded, step)"
+    "Cycle width/gap transitions (mitred, rounded, step)"
    ],
    "menus": [],
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
@@ -8124,7 +8035,7 @@
     "rubber-stamp"
    ],
    "labels": [
-    "Rubber Stamp",
+    "Rubber stamp",
     "Rubber stamp (paste until Escape)"
    ],
    "menus": [
@@ -8142,7 +8053,7 @@
    "action": "rule-sets",
    "commands": [],
    "labels": [
-    "Rule Sets\u2026"
+    "Rule sets\u2026"
    ],
    "menus": [
     "design"
@@ -8176,7 +8087,7 @@
    "action": "rules-current-capacity",
    "commands": [],
    "labels": [
-    "Current Capacity Rules\u2026"
+    "Current capacity rules\u2026"
    ],
    "menus": [
     "design"
@@ -8194,9 +8105,8 @@
     "save"
    ],
    "labels": [
-    "Save Project",
-    "Save",
-    "Save project"
+    "Save project",
+    "Save"
    ],
    "menus": [
     "file",
@@ -8213,7 +8123,7 @@
    "action": "save-all",
    "commands": [],
    "labels": [
-    "Save All"
+    "Save all"
    ],
    "menus": [
     "file"
@@ -8230,7 +8140,6 @@
     "save-as"
    ],
    "labels": [
-    "Save As\u2026",
     "Save as\u2026"
    ],
    "menus": [
@@ -8284,7 +8193,7 @@
     "sch-auto-increment"
    ],
    "labels": [
-    "Auto-Increment Designators and Labels",
+    "Auto-increment designators and labels",
     "Toggle auto-increment on placement"
    ],
    "menus": [
@@ -8302,7 +8211,7 @@
    "action": "sch-auto-wire",
    "commands": [],
    "labels": [
-    "Auto-Wire"
+    "Auto-wire"
    ],
    "menus": [
     "place"
@@ -8354,7 +8263,7 @@
     "sch-bus-entry"
    ],
    "labels": [
-    "Bus Entry",
+    "Bus entry",
     "Place bus entry"
    ],
    "menus": [
@@ -8390,7 +8299,7 @@
    "action": "sch-clear-cross-refs",
    "commands": [],
    "labels": [
-    "Cross References \u00bb Clear Generated Cross References"
+    "Cross references \u00bb Clear generated cross references"
    ],
    "menus": [
     "tools"
@@ -8405,7 +8314,7 @@
    "action": "sch-compile-mask",
    "commands": [],
    "labels": [
-    "Directives \u00bb Compile Mask"
+    "Directives \u00bb Compile mask"
    ],
    "menus": [
     "place"
@@ -8420,7 +8329,7 @@
    "action": "sch-cross-refs",
    "commands": [],
    "labels": [
-    "Port & Off-Sheet Cross References"
+    "Port and off-sheet cross references"
    ],
    "menus": [
     "view"
@@ -8435,7 +8344,7 @@
    "action": "sch-directive-diffpair",
    "commands": [],
    "labels": [
-    "Directives \u00bb Differential Pair"
+    "Directives \u00bb Differential pair"
    ],
    "menus": [
     "place"
@@ -8450,7 +8359,7 @@
    "action": "sch-directive-netclass",
    "commands": [],
    "labels": [
-    "Directives \u00bb Net Class"
+    "Directives \u00bb Net class"
    ],
    "menus": [
     "place"
@@ -8465,7 +8374,7 @@
    "action": "sch-directive-rule",
    "commands": [],
    "labels": [
-    "Directives \u00bb PCB Rule"
+    "Directives \u00bb PCB rule"
    ],
    "menus": [
     "place"
@@ -8499,7 +8408,7 @@
    "action": "sch-harness-connector",
    "commands": [],
    "labels": [
-    "Harness \u00bb Harness Connector\u2026"
+    "Harness \u00bb Harness connector\u2026"
    ],
    "menus": [
     "place"
@@ -8514,7 +8423,7 @@
    "action": "sch-harness-entry",
    "commands": [],
    "labels": [
-    "Harness \u00bb Harness Entry"
+    "Harness \u00bb Harness entry"
    ],
    "menus": [
     "place"
@@ -8531,7 +8440,7 @@
     "sch-hierarchy-down"
    ],
    "labels": [
-    "Down Hierarchy",
+    "Down hierarchy",
     "Down hierarchy (child sheet)"
    ],
    "menus": [
@@ -8550,7 +8459,7 @@
     "sch-hierarchy-up"
    ],
    "labels": [
-    "Up Hierarchy",
+    "Up hierarchy",
     "Up hierarchy (parent sheet)"
    ],
    "menus": [
@@ -8569,7 +8478,7 @@
     "sch-hop-overs"
    ],
    "labels": [
-    "Hop-Over Wire Crossings",
+    "Hop-over wire crossings",
     "Toggle hop-over wire crossings"
    ],
    "menus": [
@@ -8588,7 +8497,7 @@
     "sch-image"
    ],
    "labels": [
-    "Graphic (Image)\u2026",
+    "Graphic (image)\u2026",
     "Place image\u2026"
    ],
    "menus": [
@@ -8624,7 +8533,7 @@
    "action": "sch-move-detach",
    "commands": [],
    "labels": [
-    "Move without Wires"
+    "Move without wires"
    ],
    "menus": [
     "edit"
@@ -8642,8 +8551,8 @@
     "sch-noerc"
    ],
    "labels": [
-    "Generic No ERC",
-    "Place Generic No ERC"
+    "Generic no ERC",
+    "Place generic no ERC"
    ],
    "menus": [
     "place"
@@ -8659,7 +8568,7 @@
    "action": "sch-noerc-unused",
    "commands": [],
    "labels": [
-    "No ERC on Unused Pins"
+    "No ERC on unused pins"
    ],
    "menus": [
     "place"
@@ -8695,7 +8604,7 @@
     "sch-offsheet"
    ],
    "labels": [
-    "Off Sheet Connector",
+    "Off sheet connector",
     "Place off sheet connector\u2026"
    ],
    "menus": [
@@ -8712,7 +8621,7 @@
    "action": "sch-parameter-manager",
    "commands": [],
    "labels": [
-    "Parameter Manager\u2026"
+    "Parameter manager\u2026"
    ],
    "menus": [
     "tools"
@@ -8830,7 +8739,7 @@
     "sch-sheet-entry"
    ],
    "labels": [
-    "Sheet Entry",
+    "Sheet entry",
     "Place sheet entry"
    ],
    "menus": [
@@ -8849,7 +8758,7 @@
     "sch-sheet-symbol"
    ],
    "labels": [
-    "Sheet Symbol\u2026",
+    "Sheet symbol\u2026",
     "Place sheet symbol\u2026"
    ],
    "menus": [
@@ -8866,7 +8775,7 @@
    "action": "sch-sheet-template",
    "commands": [],
    "labels": [
-    "Sheet Template\u2026"
+    "Sheet template\u2026"
    ],
    "menus": [
     "design"
@@ -8882,7 +8791,7 @@
    "action": "sch-signal-harness",
    "commands": [],
    "labels": [
-    "Harness \u00bb Signal Harness"
+    "Harness \u00bb Signal harness"
    ],
    "menus": [
     "place"
@@ -8897,7 +8806,7 @@
    "action": "sch-smart-paste",
    "commands": [],
    "labels": [
-    "Smart Paste\u2026"
+    "Smart paste\u2026"
    ],
    "menus": [
     "edit"
@@ -8915,8 +8824,8 @@
     "sch-sync-entries"
    ],
    "labels": [
-    "Synchronize Sheet Entries and Ports\u2026",
-    "Synchronize sheet entries and ports"
+    "Synchronise sheet entries and ports\u2026",
+    "Synchronise sheet entries and ports"
    ],
    "menus": [
     "tools"
@@ -8934,7 +8843,7 @@
     "sch-text"
    ],
    "labels": [
-    "Text String\u2026",
+    "Text string\u2026",
     "Place text string\u2026"
    ],
    "menus": [
@@ -8953,7 +8862,7 @@
     "sch-textframe"
    ],
    "labels": [
-    "Text Frame",
+    "Text frame",
     "Place text frame"
    ],
    "menus": [
@@ -8981,7 +8890,7 @@
    "action": "sch-update-cross-refs",
    "commands": [],
    "labels": [
-    "Cross References \u00bb Update Sheet Cross References"
+    "Cross references \u00bb Update sheet cross references"
    ],
    "menus": [
     "tools"
@@ -8998,7 +8907,7 @@
     "toggle-console"
    ],
    "labels": [
-    "Scripting Console",
+    "Scripting console",
     "Toggle the scripting console"
    ],
    "menus": [
@@ -9017,7 +8926,7 @@
     "search"
    ],
    "labels": [
-    "Quick Search\u2026"
+    "Quick search\u2026"
    ],
    "menus": [
     "view"
@@ -9172,7 +9081,7 @@
     "select-physical"
    ],
    "labels": [
-    "Physical Connection",
+    "Physical connection",
     "Select physical connection"
    ],
    "menus": [
@@ -9192,7 +9101,7 @@
     "select-touching"
    ],
    "labels": [
-    "Touching Line",
+    "Touching line",
     "Select touching line"
    ],
    "menus": [
@@ -9212,7 +9121,7 @@
     "selection-memory"
    ],
    "labels": [
-    "Selection Memory",
+    "Selection memory",
     "Selection memory panel"
    ],
    "menus": [
@@ -9670,7 +9579,7 @@
     "sheet-overview"
    ],
    "labels": [
-    "Sheet Overview"
+    "Sheet overview"
    ],
    "menus": [
     "project"
@@ -9688,7 +9597,7 @@
     "shortcuts"
    ],
    "labels": [
-    "Keyboard Shortcuts",
+    "Keyboard shortcuts",
     "Keyboard shortcut cheat sheet"
    ],
    "menus": [
@@ -9721,7 +9630,7 @@
    "action": "si-analysis",
    "commands": [],
    "labels": [
-    "Signal Integrity Analysis\u2026"
+    "Signal integrity analysis\u2026"
    ],
    "menus": [
     "tools"
@@ -9759,7 +9668,7 @@
     "simulate"
    ],
    "labels": [
-    "Mixed Sim",
+    "Mixed sim",
     "Mixed sim (SPICE simulation panel)"
    ],
    "menus": [
@@ -9779,7 +9688,7 @@
     "simulate-ac"
    ],
    "labels": [
-    "Run AC Analysis",
+    "Run AC analysis",
     "Simulate: AC analysis"
    ],
    "menus": [
@@ -9799,7 +9708,7 @@
     "simulate-dc"
    ],
    "labels": [
-    "Run DC Sweep",
+    "Run DC sweep",
     "Simulate: DC sweep"
    ],
    "menus": [
@@ -9830,7 +9739,7 @@
     "simulate-op"
    ],
    "labels": [
-    "Run Operating Point",
+    "Run operating point",
     "Simulate: operating point"
    ],
    "menus": [
@@ -9850,7 +9759,7 @@
     "simulate-tran"
    ],
    "labels": [
-    "Run Transient Analysis",
+    "Run transient analysis",
     "Simulate: transient analysis"
    ],
    "menus": [
@@ -9930,7 +9839,7 @@
     "smart-guides"
    ],
    "labels": [
-    "Smart Guides",
+    "Smart guides",
     "Toggle smart guides"
    ],
    "menus": [
@@ -9949,7 +9858,7 @@
     "snap-object"
    ],
    "labels": [
-    "Object Snap",
+    "Object snap",
     "Toggle object snap"
    ],
    "menus": [
@@ -9987,7 +9896,6 @@
     "spacing-h-less"
    ],
    "labels": [
-    "Decrease Horizontal Spacing",
     "Decrease horizontal spacing"
    ],
    "menus": [
@@ -10007,7 +9915,6 @@
     "spacing-h-more"
    ],
    "labels": [
-    "Increase Horizontal Spacing",
     "Increase horizontal spacing"
    ],
    "menus": [
@@ -10027,7 +9934,6 @@
     "spacing-v-less"
    ],
    "labels": [
-    "Decrease Vertical Spacing",
     "Decrease vertical spacing"
    ],
    "menus": [
@@ -10047,7 +9953,6 @@
     "spacing-v-more"
    ],
    "labels": [
-    "Increase Vertical Spacing",
     "Increase vertical spacing"
    ],
    "menus": [
@@ -10067,7 +9972,6 @@
     "split-close"
    ],
    "labels": [
-    "Close Split",
     "Close split"
    ],
    "menus": [
@@ -10086,8 +9990,8 @@
     "split-counterpart"
    ],
    "labels": [
-    "Split with Board",
-    "Split with Schematic",
+    "Split with board",
+    "Split with schematic",
     "Split with counterpart (board or schematic)"
    ],
    "menus": [
@@ -10108,7 +10012,6 @@
     "split-down"
    ],
    "labels": [
-    "Split Down",
     "Split down"
    ],
    "menus": [
@@ -10127,7 +10030,7 @@
     "split-follow"
    ],
    "labels": [
-    "Follow in Other Pane",
+    "Follow in other pane",
     "Follow selection in the other pane"
    ],
    "menus": [
@@ -10146,7 +10049,7 @@
    "action": "split-region",
    "commands": [],
    "labels": [
-    "Split Region"
+    "Split region"
    ],
    "menus": [
     "design"
@@ -10163,7 +10066,6 @@
     "split-right"
    ],
    "labels": [
-    "Split Right",
     "Split right"
    ],
    "menus": [
@@ -10201,7 +10103,6 @@
     "split-wire"
    ],
    "labels": [
-    "Split Wire",
     "Split wire"
    ],
    "menus": [
@@ -10220,7 +10121,6 @@
     "stackup"
    ],
    "labels": [
-    "Layer Stack Manager\u2026",
     "Layer stack manager\u2026"
    ],
    "menus": [
@@ -10239,7 +10139,7 @@
     "start-page"
    ],
    "labels": [
-    "Start Page"
+    "Start page"
    ],
    "menus": [
     "help"
@@ -10270,7 +10170,7 @@
    "action": "step",
    "commands": [],
    "labels": [
-    "3D STEP\u2026"
+    "3D model\u2026"
    ],
    "menus": [
     "file"
@@ -10287,7 +10187,7 @@
     "swap-components"
    ],
    "labels": [
-    "Swap Components",
+    "Swap components",
     "Swap selected components"
    ],
    "menus": [
@@ -10321,7 +10221,7 @@
     "swap-library"
    ],
    "labels": [
-    "Replace Component\u2026",
+    "Replace component\u2026",
     "Replace with library part\u2026"
    ],
    "menus": [
@@ -10340,8 +10240,8 @@
     "swap-optimise"
    ],
    "labels": [
-    "Pin/Part Swapping \u2192 Automatic Net/Pin Optimizer\u2026",
-    "Automatic net/pin optimizer\u2026"
+    "Pin/part swapping \u2192 Automatic net/pin optimiser\u2026",
+    "Automatic net/pin optimiser\u2026"
    ],
    "menus": [
     "edit"
@@ -10360,7 +10260,7 @@
     "swap-variant"
    ],
    "labels": [
-    "Next Footprint Size",
+    "Next footprint size",
     "Cycle footprint variant"
    ],
    "menus": [
@@ -10394,7 +10294,7 @@
     "swap-variant-pick"
    ],
    "labels": [
-    "Change Footprint\u2026",
+    "Change footprint\u2026",
     "Choose footprint variant\u2026"
    ],
    "menus": [
@@ -10413,7 +10313,7 @@
     "library:symbol-editor"
    ],
    "labels": [
-    "New / Edit Symbol\u2026",
+    "New / edit symbol\u2026",
     "New symbol / edit selected symbol\u2026"
    ],
    "menus": [
@@ -10432,7 +10332,7 @@
     "symbol-wizard"
    ],
    "labels": [
-    "Symbol Wizard\u2026",
+    "Symbol wizard\u2026",
     "Symbol from a datasheet pin table",
     "Symbol wizard (from a pin table)\u2026"
    ],
@@ -10453,7 +10353,6 @@
     "symbols"
    ],
    "labels": [
-    "Symbol Preferences\u2026",
     "Symbol preferences\u2026"
    ],
    "menus": [
@@ -10470,7 +10369,7 @@
    "action": "sync-settings",
    "commands": [],
    "labels": [
-    "Sync Settings\u2026"
+    "Sync settings\u2026"
    ],
    "menus": [
     "design"
@@ -10504,7 +10403,7 @@
    "action": "testpoint-manager",
    "commands": [],
    "labels": [
-    "Testpoint Manager\u2026"
+    "Testpoint manager\u2026"
    ],
    "menus": [
     "tools"
@@ -10520,7 +10419,7 @@
    "action": "theme-classic",
    "commands": [],
    "labels": [
-    "Theme: Classic Grey"
+    "Theme: Classic grey"
    ],
    "menus": [
     "view"
@@ -10552,8 +10451,7 @@
     "theme-editor"
    ],
    "labels": [
-    "Customize Theme\u2026",
-    "Customize theme\u2026"
+    "Customise theme\u2026"
    ],
    "menus": [
     "view"
@@ -10570,7 +10468,7 @@
    "action": "theme-follow-system",
    "commands": [],
    "labels": [
-    "Follow System",
+    "Follow system",
     "Theme: Follow system"
    ],
    "menus": [
@@ -10588,7 +10486,7 @@
    "action": "theme-hc",
    "commands": [],
    "labels": [
-    "Theme: High Contrast Dark"
+    "Theme: High contrast dark"
    ],
    "menus": [
     "view"
@@ -10620,8 +10518,7 @@
     "theme-picker"
    ],
    "labels": [
-    "Color Theme\u2026",
-    "Color theme\u2026"
+    "Colour theme\u2026"
    ],
    "menus": [
     "view"
@@ -10640,7 +10537,7 @@
     "theme-preferences"
    ],
    "labels": [
-    "Appearance Settings\u2026",
+    "Appearance settings\u2026",
     "Appearance preferences\u2026"
    ],
    "menus": [
@@ -10659,7 +10556,7 @@
     "theme-toggle"
    ],
    "labels": [
-    "Toggle Light/Dark",
+    "Toggle light/dark",
     "Toggle light/dark theme"
    ],
    "menus": [
@@ -10677,7 +10574,7 @@
    "action": "thermal-current-check",
    "commands": [],
    "labels": [
-    "Current Capacity Check"
+    "Current capacity check"
    ],
    "menus": [
     "tools"
@@ -10693,7 +10590,7 @@
    "action": "thermal-map",
    "commands": [],
    "labels": [
-    "Temperature Rise Map\u2026"
+    "Temperature rise map\u2026"
    ],
    "menus": [
     "tools"
@@ -10709,7 +10606,7 @@
    "action": "timing-vision",
    "commands": [],
    "labels": [
-    "Timing Vision (Length Colouring)"
+    "Timing vision (length colouring)"
    ],
    "menus": [
     "view"
@@ -10725,7 +10622,7 @@
    "action": "timing-vision-live",
    "commands": [],
    "labels": [
-    "Timing Vision While Routing"
+    "Timing vision while routing"
    ],
    "menus": [
     "view"
@@ -10816,7 +10713,6 @@
     "tutorial"
    ],
    "labels": [
-    "Your First Board Tutorial",
     "Your first board tutorial"
    ],
    "menus": [
@@ -10834,7 +10730,7 @@
    "action": "ui-gallery",
    "commands": [],
    "labels": [
-    "UI Gallery"
+    "UI gallery"
    ],
    "menus": [
     "help"
@@ -10871,7 +10767,6 @@
     "union-add"
    ],
    "labels": [
-    "Add Selection to Union",
     "Add selection to union"
    ],
    "menus": [
@@ -10890,7 +10785,6 @@
     "union-break"
    ],
    "labels": [
-    "Break Union",
     "Break union"
    ],
    "menus": [
@@ -10909,7 +10803,6 @@
     "union-create"
    ],
    "labels": [
-    "Create Union from Selection",
     "Create union from selection"
    ],
    "menus": [
@@ -11027,7 +10920,7 @@
     "unrouted"
    ],
    "labels": [
-    "Unrouted Connections",
+    "Unrouted connections",
     "Show unrouted connections"
    ],
    "menus": [
@@ -11081,7 +10974,7 @@
    "action": "via-fence",
    "commands": [],
    "labels": [
-    "Via Fencing\u2026"
+    "Via fencing\u2026"
    ],
    "menus": [
     "place"
@@ -11096,7 +10989,7 @@
    "action": "via-stubs",
    "commands": [],
    "labels": [
-    "Via Stub Report\u2026"
+    "Via stub report\u2026"
    ],
    "menus": [
     "tools"
@@ -11111,7 +11004,7 @@
    "action": "viaTemplates",
    "commands": [],
    "labels": [
-    "Via Templates\u2026"
+    "Via templates\u2026"
    ],
    "menus": [
     "design"
@@ -11128,7 +11021,6 @@
     "view-2d"
    ],
    "labels": [
-    "2D Layout Mode",
     "2D layout mode"
    ],
    "menus": [
@@ -11148,7 +11040,6 @@
     "view-3d"
    ],
    "labels": [
-    "3D Layout Mode",
     "3D layout mode"
    ],
    "menus": [
@@ -11168,7 +11059,6 @@
     "view-back"
    ],
    "labels": [
-    "Previous View",
     "Previous view"
    ],
    "menus": [
@@ -11188,7 +11078,6 @@
     "view-config"
    ],
    "labels": [
-    "View Configuration\u2026",
     "View configuration\u2026"
    ],
    "menus": [
@@ -11208,7 +11097,6 @@
     "view-forward"
    ],
    "labels": [
-    "Next View",
     "Next view"
    ],
    "menus": [
@@ -11228,7 +11116,6 @@
     "view-planning"
    ],
    "labels": [
-    "Board Planning Mode",
     "Board planning mode"
    ],
    "menus": [
@@ -11350,7 +11237,7 @@
     "whats-new"
    ],
    "labels": [
-    "What\u2019s New",
+    "What\u2019s new",
     "What's new"
    ],
    "menus": [
@@ -11368,7 +11255,7 @@
    "action": "xsignal-wizard",
    "commands": [],
    "labels": [
-    "xSignals Wizard\u2026"
+    "xSignals wizard\u2026"
    ],
    "menus": [
     "design"
@@ -11384,7 +11271,7 @@
    "action": "z-clearance-overlay",
    "commands": [],
    "labels": [
-    "Z-Axis Clearance Overlay"
+    "Z-axis clearance overlay"
    ],
    "menus": [
     "view"
@@ -11402,7 +11289,7 @@
     "zen-mode"
    ],
    "labels": [
-    "Zen Mode",
+    "Zen mode",
     "Zen mode (maximise the canvas)"
    ],
    "menus": [
@@ -11443,7 +11330,6 @@
     "zoom-in"
    ],
    "labels": [
-    "Zoom In",
     "Zoom in"
    ],
    "menus": [
@@ -11463,7 +11349,6 @@
     "zoom-out"
    ],
    "labels": [
-    "Zoom Out",
     "Zoom out"
    ],
    "menus": [

@@ -294,7 +294,7 @@ globalThis.WaffleToolbarsPage = (() => {
       }
       for (const n of D.querySelectorAll(".menubar [data-power-net]:not([data-power-net=''])")) {
         const id = "power:" + n.dataset.powerNet, label = B().info(id, kind).label;
-        if (!want || label.toLowerCase().includes(want)) keep(id, label, "Place › Power Port");
+        if (!want || label.toLowerCase().includes(want)) keep(id, label, "Place › Power port");
       }
       for (const c of G.WaffleKeymap?.commands() || []) {
         const label = c.titles?.[kind] || c.title;

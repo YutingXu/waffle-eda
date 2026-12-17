@@ -10,11 +10,11 @@
 // Nets match by name: board nets come from the schematic's net names. `hierarchy` is the compiled project the nets
 // come from: in the editor the design worker's (withHierarchy), never a compile on the UI thread; omitted, it compiles.
 //
-// UI: Ctrl/Cmd+double-click probes the object under the pointer; Tools → Cross Probe (T C,
+// UI: Ctrl/Cmd+double-click probes the object under the pointer; Tools → Cross probe (T C,
 // selection) and the context menu probe the selection. Alt+click (without dragging) highlights
 // the net under the pointer in place, as in Altium: it no longer leaves the sheet.
 // With the split view open the other pane eases to the object (split-follow.js) without taking
-// focus; otherwise the editor switches to the other document. Tools → Cross Select Mode
+// focus; otherwise the editor switches to the other document. Tools → Cross select mode
 // mirrors every selection change into the other document, live in a split view.
 globalThis.WaffleCrossProbe = (() => {
   const C = globalThis.WaffleNavCommon;
@@ -664,7 +664,7 @@ globalThis.WaffleCrossProbe = (() => {
     try {globalThis.localStorage?.setItem("atrium-cross-select", crossSelect ? "1" : "0");} catch {}
     C.setChecked("cross-select", crossSelect);
     if (!crossSelect) {overrides.clear(); host?.invalidate();} else selectionChanged();
-    host?.info(crossSelect ? "Cross Select Mode on: selections mirror between schematic and board." : "Cross Select Mode off.");
+    host?.info(crossSelect ? "Cross select mode on: selections mirror between schematic and board." : "Cross select mode off.");
   }
   function selectionChanged() {
     if (!host || applying) return;
@@ -711,9 +711,9 @@ globalThis.WaffleCrossProbe = (() => {
     const add = (label, run, {hint = "", disabled = false} = {}) => entries.push({label, run, hint, disabled});
     const sep = () => entries.push(null);
     const K = globalThis.WaffleKeymap, hint = id => K?.hintKey(id, d.kind) || "";
-    add(d.kind === "pcb" ? "Show in Schematic" : "Show on Board", () => probe(target), {hint:hint("cross-probe"), disabled:!target});
+    add(d.kind === "pcb" ? "Show in schematic" : "Show on board", () => probe(target), {hint:hint("cross-probe"), disabled:!target});
     if (net) {
-      add("Highlight Net " + net, () => host.setHighlight(net));
+      add("Highlight net " + net, () => host.setHighlight(net));
       if (globalThis.WaffleNetsPanel) add("Show Net in Nets Panel", () => WaffleNetsPanel.reveal(net));
     }
     if (host.highlight()) add("Clear Net Highlight", () => host.setHighlight(""));
@@ -722,7 +722,7 @@ globalThis.WaffleCrossProbe = (() => {
     for (const [id, label] of [["copy", "Copy"], ["cut", "Cut"], ["duplicate", "Duplicate"], ["rotate", "Rotate"], ["delete", "Delete"]])
       add(label, () => host.act(id), {hint:hint(id), disabled:!sel.length});
     sep();
-    add("Cross Select Mode", () => setCrossSelect(!crossSelect), {hint:crossSelect ? "On" : "Off"});
+    add("Cross select mode", () => setCrossSelect(!crossSelect), {hint:crossSelect ? "On" : "Off"});
     add("Properties", () => {globalThis.WaffleWorkbench?.revealPanel?.("properties");}, {hint:hint("toggle-right")});
     menu = C.el("div", null, "nav-menu"); globalThis.WaffleWorkbench?.wholePixels(menu); menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", "Object actions");
     const items = [];

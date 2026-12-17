@@ -1,5 +1,5 @@
 "use strict";
-// Design Rule Check panel (Tools › Design Rule Check). The rule engine lives in
+// Design Rule Check panel (Tools › Design rule check). The rule engine lives in
 // rules.js (WaffleRules.drc) so the MCP runner can use it without the UI. This
 // panel lists violations grouped by rule, like Altium's Messages panel, locates
 // them on the board and exports an HTML report.

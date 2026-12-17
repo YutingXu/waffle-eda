@@ -1,6 +1,6 @@
 # Scripting
 
-The **Scripting Console** (Tools › Scripting Console) runs short JavaScript against the open design with the same API extensions use, [WaffleAPI v1](extension-api.md). Use it for one-off jobs: renumbering, selecting, measuring, exporting, bulk edits. When a script becomes something you run every day, turn it into an extension ([extensions.md](extensions.md)).
+The **Scripting console** (Tools › Scripting console) runs short JavaScript against the open design with the same API extensions use, [WaffleAPI v1](extension-api.md). Use it for one-off jobs: renumbering, selecting, measuring, exporting, bulk edits. When a script becomes something you run every day, turn it into an extension ([extensions.md](extensions.md)).
 
 ## The console
 

@@ -1,5 +1,5 @@
 "use strict";
-// HDI Via Setup (Design › HDI Via Setup…): the board's sequential build-up and the
+// HDI Via Setup (Design › HDI via setup…): the board's sequential build-up and the
 // drill pairs, microvia and rules that follow from it. The model, the checks and the
 // router's via choice live in viastack.js (WaffleViaStack.hdi); this file is the dialog.
 //
@@ -257,7 +257,7 @@ globalThis.WaffleHDI = (() => {
     return d;
   }
 
-  // Design › HDI Via Setup… (registered with the editor host; lazy.js loads this file).
+  // Design › HDI via setup… (registered with the editor host; lazy.js loads this file).
   function attach(host) {
     host.registerAction("hdi-setup", () => open({project:host.project(), doc:host.doc(), defs:host.defs(), edit:host.edit, info:host.info, refresh:() => host.invalidate?.()}));
   }

@@ -216,7 +216,7 @@ module.exports = async function frameMonitor(browser, screenshot) {
 
     await page.evaluate(() => WaffleI18n.setLocale("en-XA"));
     await openMenu();
-    assert.notEqual(await toggle.textContent(), "Frame Monitor", "the Help command is translated");
+    assert.notEqual(await toggle.textContent(), "Frame monitor", "the Help command is translated");
     await page.keyboard.press("Enter");
     await hud.waitFor();
     assert.notEqual(await hud.locator("h2").textContent(), "Frame Monitor", "the HUD is translated");

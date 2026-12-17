@@ -112,7 +112,7 @@ async function verifyProfile(browser, profileName) {
     await palette.waitFor();
     const searchInput = palette.locator('[role="combobox"]').first();
     await searchInput.fill(">PowerPoint");
-    await palette.getByText(/Export Slides as PowerPoint/).first().waitFor();
+    await palette.getByText(/Export slides as PowerPoint/).first().waitFor();
     await page.keyboard.press("Escape");
     await palette.waitFor({state: "hidden"});
     assert.equal(await page.evaluate(() => WaffleExtensions.workers.some(w => w.members.includes("waffle.pptx"))), false);

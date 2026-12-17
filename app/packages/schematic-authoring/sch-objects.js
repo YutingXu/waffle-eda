@@ -1200,10 +1200,10 @@ globalThis.WaffleSchObjects = (() => {
     "sch-power":"Power port", "sch-port":"Port", "sch-offsheet":"Off sheet connector", "sch-sheet-symbol":"Sheet symbol",
     "sch-sheet-entry":"Sheet entry", "sch-bus":"Bus", "sch-bus-entry":"Bus entry",
     "sch-harness-connector":"Harness connector", "sch-harness-entry":"Harness entry", "sch-signal-harness":"Signal harness",
-    "sch-noerc":"Generic No ERC", "sch-directive-netclass":"Net class directive", "sch-directive-diffpair":"Differential pair directive", "sch-directive-rule":"PCB rule directive",
+    "sch-noerc":"Generic no ERC", "sch-directive-netclass":"Net class directive", "sch-directive-diffpair":"Differential pair directive", "sch-directive-rule":"PCB rule directive",
     "sch-compile-mask":"Compile mask", "sch-blanket":"Blanket", "sch-text":"Text string",
     "sch-frame":"Frame", "sch-textframe":"Text frame", "sch-note":"Note", "sch-line":"Line", "sch-rect":"Rectangle", "sch-arc":"Arc", "sch-polygon":"Polygon",
-    "sch-image":"Image", "sch-hierarchy-up":"Up hierarchy", "sch-hierarchy-down":"Down hierarchy", "sch-sync-entries":"Synchronize sheet entries and ports",
+    "sch-image":"Image", "sch-hierarchy-up":"Up hierarchy", "sch-hierarchy-down":"Down hierarchy", "sch-sync-entries":"Synchronise sheet entries and ports",
     "sch-hop-overs":"Hop-over wire crossings"
   };
   const handles = a => Object.hasOwn(COMMANDS, a);
@@ -1276,20 +1276,20 @@ globalThis.WaffleSchObjects = (() => {
 })();
 globalThis.document && addEventListener("DOMContentLoaded", () => {
   const N = globalThis.WaffleNavCommon, id = "sch-noerc-unused", opt = after => ({...(after ? {after} : {}), scope:"schematic"});
-  N?.menuItem("place", id, "Directives » No ERC on Unused Pins", opt("sch-noerc"));
-  N?.menuItem("place", "sch-directive-netclass", "Directives » Net Class", opt(id));
-  N?.menuItem("place", "sch-directive-diffpair", "Directives » Differential Pair", opt("sch-directive-netclass"));
-  N?.menuItem("place", "sch-directive-rule", "Directives » PCB Rule", opt("sch-directive-diffpair"));
-  N?.menuItem("place", "sch-compile-mask", "Directives » Compile Mask", opt("sch-directive-rule"));
+  N?.menuItem("place", id, "Directives » No ERC on unused pins", opt("sch-noerc"));
+  N?.menuItem("place", "sch-directive-netclass", "Directives » Net class", opt(id));
+  N?.menuItem("place", "sch-directive-diffpair", "Directives » Differential pair", opt("sch-directive-netclass"));
+  N?.menuItem("place", "sch-directive-rule", "Directives » PCB rule", opt("sch-directive-diffpair"));
+  N?.menuItem("place", "sch-compile-mask", "Directives » Compile mask", opt("sch-directive-rule"));
   N?.menuItem("place", "sch-blanket", "Directives » Blanket", opt("sch-compile-mask"));
-  N?.menuItem("place", "sch-harness-connector", "Harness » Harness Connector…", opt("sch-sheet-entry"));
-  N?.menuItem("place", "sch-harness-entry", "Harness » Harness Entry", opt("sch-harness-connector"));
-  N?.menuItem("place", "sch-signal-harness", "Harness » Signal Harness", opt("sch-harness-entry"));
-  N?.menuItem("place", "sch-auto-wire", "Auto-Wire", opt("wire"));
-  N?.menuItem("edit", "sch-smart-paste", "Smart Paste…", opt("paste-array"));
-  N?.menuItem("edit", "sch-move-detach", "Move without Wires", opt("split-wire"));
-  N?.menuItem("tools", "sch-parameter-manager", "Parameter Manager…", opt());
-  N?.menuItem("design", "sch-sheet-template", "Sheet Template…", opt());
+  N?.menuItem("place", "sch-harness-connector", "Harness » Harness connector…", opt("sch-sheet-entry"));
+  N?.menuItem("place", "sch-harness-entry", "Harness » Harness entry", opt("sch-harness-connector"));
+  N?.menuItem("place", "sch-signal-harness", "Harness » Signal harness", opt("sch-harness-entry"));
+  N?.menuItem("place", "sch-auto-wire", "Auto-wire", opt("wire"));
+  N?.menuItem("edit", "sch-smart-paste", "Smart paste…", opt("paste-array"));
+  N?.menuItem("edit", "sch-move-detach", "Move without wires", opt("split-wire"));
+  N?.menuItem("tools", "sch-parameter-manager", "Parameter manager…", opt());
+  N?.menuItem("design", "sch-sheet-template", "Sheet template…", opt());
   try {
     const K = globalThis.WaffleKeymap;
     for (const [cmd, category, title] of [

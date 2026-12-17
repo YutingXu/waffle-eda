@@ -74,7 +74,7 @@ const boardStatus = ["status.region_split_assign_substacks_in_layer_stack_man", 
 for (const k of ["menu.file", "menu.new_project_more", "cmd.new", "cmd.history-object", "status.ready",
   "common.cancel", "prefs.general", "start.blank_project", "prefs.language", ...boardStatus])
   assert.ok(k in en, "en.json has " + k);
-assert.equal(en["menu.new_project_more"], "New Project…");
+assert.equal(en["menu.new_project_more"], "New project…");
 assert.deepEqual(Object.keys(xa).filter(k => k[0] !== "@").sort(), keys.slice().sort(), "the pseudo-locale has every key");
 const placeholders = s => (s.match(/\{\s*\w+/g) || []).map(x => x.replace(/[{\s]/g, "")).sort().join();
 for (const k of keys) {
@@ -82,6 +82,16 @@ for (const k of keys) {
   assert.ok(x.startsWith("[") && x.endsWith("]"), k + " is bracketed");
   assert.equal(placeholders(x), placeholders(e), k + " keeps its placeholders");
   if (e.length >= 12 && !e.includes("{")) assert.ok(x.length - 2 >= Math.floor(e.length * 1.3), k + " is about 35% longer");
+}
+// Menu entries and command titles are sentence case, British and use "and" (docs/translating.md, glossary rule 6). After the
+// first word of each path segment a capital is kept only by acronyms and formats (two capitals or a digit), single letters,
+// and these names. Tooltips (more than eight words) are sentences and are not checked here.
+const PROPER = new Set(["Altium", "Draftsman", "Escape", "Excellon", "Finder", "Gerber", "Gerbers", "Git", "Messages", "Pours", "Projects", "Protel", "Waffle", "Zip"]);
+const capitalOk = w => !/^[A-Z]/.test(w) || /\d|^[A-Z][^-]*[A-Z]/.test(w) || /^[A-Z](-|$)/.test(w) || PROPER.has(w);
+for (const k of keys.filter(k => /^(menu|cmd)\./.test(k) && en[k].split(/\s+/).length <= 8)) {
+  for (const segment of en[k].split(/ › | » | → |: /))
+    for (const w of (segment.match(/[A-Za-z][\w’'®+-]*/g) || []).slice(1)) assert.ok(capitalOk(w), k + " is sentence case: “" + en[k] + "”");
+  assert.doesNotMatch(en[k], /&|\b(colors?|centers?|gray|analyz|optimiz|customiz|synchroniz|finaliz|behavior|miter)/i, k + " uses British spelling and “and”");
 }
 // The generated loaders define the same messages.
 require("../../app/locales/en.js"); require("../../app/locales/en-XA.js");
@@ -108,7 +118,7 @@ require("../support/async-suite.cjs")(async () => {
   require("../../app/shell/prefs-theme-i18n/i18n-dom.js");
   const D = WaffleI18nDOM;
   D.apply("en", "en-XA");
-  assert.equal(D.translate("New Project…", ["menu"]), xa["menu.new_project_more"], "menu label");
+  assert.equal(D.translate("New project…", ["menu"]), xa["menu.new_project_more"], "menu label");
   assert.equal(D.translate("  Ready ", ["status"]), "  " + xa["status.ready"] + " ", "surrounding space is kept");
   for (const key of boardStatus) assert.equal(D.translate(en[key], ["status"]), xa[key], key);
   assert.equal(D.translate("Cancel", ["prefs"]), xa["common.cancel"], "every scope has the common buttons");
@@ -125,7 +135,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(await I.setLocale("en"), "en");
   assert.equal(I.plural(1, "object"), "1 object"); assert.equal(I.plural(1200, "box", "boxes"), "1,200 boxes");
   D.apply("en-XA", "en");
-  assert.equal(D.translate(xa["menu.new_project_more"], ["menu"]), "New Project…");
+  assert.equal(D.translate(xa["menu.new_project_more"], ["menu"]), "New project…");
   assert.equal(I.text("Ready", "status"), "Ready");
   assert.deepEqual(seen, ["en>en-XA", "en-XA>en"]);
   off();

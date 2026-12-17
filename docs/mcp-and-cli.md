@@ -222,7 +222,7 @@ The job set name must match a saved set or a preset (`--cli run_output_job --arg
 
 ## The in-app AI Assistant
 
-**Tools → AI Assistant** is a built-in extension that chats about the open design with Claude, ChatGPT or a local OpenAI-compatible server, using the same tool names as the MCP server.
+**Tools → AI assistant** is a built-in extension that chats about the open design with Claude, ChatGPT or a local OpenAI-compatible server, using the same tool names as the MCP server.
 
 - Its network permissions (`api.anthropic.com`, `api.openai.com`, `localhost`) are off until you turn them on in **Tools → Extensions…**.
 - Keys stay in the extension's own storage on your computer. They are never saved in the project or a log.

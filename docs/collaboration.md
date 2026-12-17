@@ -18,7 +18,7 @@ Waffle supports shared-folder collaboration and live co-editing. Both work witho
 - **Ask to Edit.** The owner sees "Bob asks to edit Sensor board" with **Hand Over** (saves first if needed, then releases the lock) and **Keep Editing**. When it is handed over, your window takes the lock and reloads.
 - **Take Over.** A lock whose owner's Waffle stopped updating it for 45 seconds (a crash, a sleeping laptop, a lost network share) is shown as stale. Take Over, after a warning, takes it. If the owner was still editing, their next save stops with a conflict instead of overwriting you.
 - **Presence.** The document tabs and the Projects tree show a small initial for who edits (ringed) or views each document.
-- **Release.** A document you have not looked at for two minutes and have not changed is released automatically. Project › Release Document Lock releases the current one; closing the project or window releases everything.
+- **Release.** A document you have not looked at for two minutes and have not changed is released automatically. Project › Release document lock releases the current one; closing the project or window releases everything.
 
 **Saving.** The project stays one `.waffle` file; each document is a *merge region*. When you save and someone else saved first, Waffle merges three ways, region by region: each document, each library part, each review comment and each other project setting.
 
@@ -38,7 +38,7 @@ Waffle supports shared-folder collaboration and live co-editing. Both work witho
 
 ## Live sessions (prototype)
 
-Use **Share** at the top right of the editor to start or join a session. **Project › Live Session…** opens the same controls.
+Use **Share** at the top right of the editor to start or join a session. **Project › Live session…** opens the same controls.
 
 A session shares the project you chose. Opening another project, creating one, or restoring a separate copy leaves the session in that window. Canceling the switch keeps the session open.
 

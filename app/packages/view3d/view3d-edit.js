@@ -1813,7 +1813,7 @@ globalThis.WaffleView3DEdit = (() => {
         {label: "Rotate 90° CCW", action: "rotate-ccw", enabled: editable && hasSel, run: () => doRotate(-90)},
         {label: "Rotate 90° CW", action: "rotate-cw", enabled: editable && hasSel, run: () => doRotate(90)},
         {label: "Rotate " + customAngle + "°", enabled: editable && hasSel, run: () => doRotate(customAngle)},
-        {label: "Flip to Other Side", action: "flip-side", enabled: editable && hasSel, run: () => doFlip()}
+        {label: "Flip to other side", action: "flip-side", enabled: editable && hasSel, run: () => doFlip()}
       ];
       if (standoff != null && Math.abs(standoff) > 1e-6) {
         entries.push("-", {

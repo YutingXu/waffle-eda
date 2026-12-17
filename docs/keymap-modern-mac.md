@@ -25,10 +25,10 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+P` | Print… | Always | macOS: Print stays standard. Quick open moves to ⇧⌘O. |
 | `Mod+W` | Close document tab | Always | Tabbed Mac apps (Safari, Xcode): ⌘W closes the tab, in every context (a placement is cancelled first), so it never reaches the window's Close and quits. |
 | `Mod+Shift+T` | Reopen closed document tab | Always | Safari and browsers: reopen the closed tab. |
-| `Mod+K` | Show all commands (Quick Search) | Always | Linear, Raycast, Figma, Slack: ⌘K is Quick Search. It opens at once; the next ⌘ key runs a ⌘K chord (VS Code style). (Lead of the ⌘K chords.) |
-| `Mod+Shift+P` | Show all commands (Quick Search) | Always | VS Code alias for Quick Search. |
-| `F1` | Show all commands (Quick Search) | Always | Open Quick Search. |
-| `/` | Quick Search… | Always | Search everything (commands, objects, documents). |
+| `Mod+K` | Show all commands (quick search) | Always | Linear, Raycast, Figma, Slack: ⌘K is Quick Search. It opens at once; the next ⌘ key runs a ⌘K chord (VS Code style). (Lead of the ⌘K chords.) |
+| `Mod+Shift+P` | Show all commands (quick search) | Always | VS Code alias for Quick Search. |
+| `F1` | Show all commands (quick search) | Always | Open Quick Search. |
+| `/` | Quick search… | Always | Search everything (commands, objects, documents). |
 | `Mod+Shift+O` | Quick open (documents and recent files)… | Always | Xcode: Open Quickly. |
 | `Mod+Z` | Undo | Always | macOS: Undo. |
 | `Mod+Shift+Z` | Redo | Always | macOS: Redo. |
@@ -61,8 +61,8 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Alt+D` | Align right | Something selected | Figma: align right. |
 | `Alt+W` | Align top | Something selected | Figma: align top. |
 | `Alt+S` | Align bottom | Something selected | Figma: align bottom. |
-| `Alt+H` | Align horizontal centers | Something selected | Figma: align horizontal centres. |
-| `Alt+V` | Align vertical centers | Something selected | Figma: align vertical centres. |
+| `Alt+H` | Align horizontal centres | Something selected | Figma: align horizontal centres. |
+| `Alt+V` | Align vertical centres | Something selected | Figma: align vertical centres. |
 | `Alt+Shift+H` | Distribute horizontally | Something selected | Distribute horizontally (Figma's ⌃⌥H would be AltGr on European PC layouts). |
 | `Alt+Shift+V` | Distribute vertically | Something selected | Distribute vertically. |
 | `Alt+G` | Align to grid | Something selected | Align to grid. |
@@ -101,7 +101,7 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+=` | Zoom in | Always | macOS: Zoom In. |
 | `Mod++` | Zoom in | Always | As ⌘=. |
 | `Mod+-` | Zoom out | Always | macOS: Zoom Out. |
-| `Mod+0` | Fit Document | Always | The native View › Fit Document shortcut. |
+| `Mod+0` | Fit document | Always | The native View › Fit document shortcut. |
 | `+` | Zoom in | Always | Figma: + zooms in. |
 | `-` | Zoom out | Always | Figma: − zooms out. |
 | `PageUp` | Zoom in at cursor | Always | Zoom in at the cursor. |
@@ -146,7 +146,7 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+'` | Next violation | On boards | Xcode: ⌘' next issue (next DRC violation). |
 | `Mod+"` | Previous violation | On boards | Xcode: ⌘" previous issue. |
 | `Mod+Shift+'` | Previous violation | On boards | As ⌘". |
-| `Mod+K` `Mod+T` | Color theme… | Always | VS Code: color theme. |
+| `Mod+K` `Mod+T` | Colour theme… | Always | VS Code: color theme. |
 | `Mod+K` `Mod+S` | Keyboard shortcuts… | Always | VS Code: keyboard shortcuts. |
 | `Mod+K` `Mod+Z` | Zen mode (maximise the canvas) | Always | Zen mode (VS Code uses ⌘K Z; here every second key takes ⌘). |
 | `Mod+K` `Mod+U` | Toggle units (mil / mm) | Always | Units (mm / mil). |
@@ -180,8 +180,8 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `2` | Length tuning: amplitude + | While length tuning | 2D layout. While routing, add a via (Altium 2). |
 | `3` | Length tuning: gap − | While length tuning | 3D view. While routing, next track width. |
 | `4` | Length tuning: gap + | While length tuning | While routing, next via size. |
-| `,` | Length tuning: miter − | While length tuning | Smaller arc radius while routing; miter while tuning. |
-| `.` | Length tuning: miter + | While length tuning | Larger arc radius while routing; miter while tuning. |
+| `,` | Length tuning: mitre − | While length tuning | Smaller arc radius while routing; miter while tuning. |
+| `.` | Length tuning: mitre + | While length tuning | Larger arc radius while routing; miter while tuning. |
 | `Tab` | Length tuning: properties | While length tuning | Properties of the active tool or the object being placed (routing width, via, component, net label, port); while length tuning, tuning properties. |
 | `[` | Length tuning: sawtooth rounding − | While length tuning | Previous copper layer. |
 | `]` | Length tuning: sawtooth rounding + | While length tuning | Figma: ] and [ move through layers. Next copper layer (also while routing). |
@@ -217,7 +217,7 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Shift+F10` | Object context menu | Canvas focused | Context menu (Windows convention). |
 | `ContextMenu` | Object context menu | Canvas focused | Context menu key. |
 
-Module commands keep their own keys, except that Interactive Bus Routing moves from `P` `M` to `Shift+B` and the room sequences (`D` `M` …) and the library editors' `T` … sequences are cleared, and the Library panel moves to `Mod+Alt+P`; all stay on their menus. Preferences… keeps ⌘,. Ask AI about Selection uses `Mod+Alt+Shift+I` so the Properties panel keeps `Mod+Alt+I`.
+Module commands keep their own keys, except that Interactive bus routing moves from `P` `M` to `Shift+B` and the room sequences (`D` `M` …) and the library editors' `T` … sequences are cleared, and the Library panel moves to `Mod+Alt+P`; all stay on their menus. Preferences… keeps ⌘,. Ask AI about selection uses `Mod+Alt+Shift+I` so the Properties panel keeps `Mod+Alt+I`.
 
 ## Left off on purpose
 
@@ -229,13 +229,13 @@ Module commands keep their own keys, except that Interactive Bus Routing moves f
 | ⌘⇥, ⌘` | App and window cycling. |
 | ⌘Space, ⌃⌘Space, ⌥⌘Space | Spotlight, the emoji viewer, Finder search. |
 | ⌃⌘F | Full screen (the native View menu). |
-| ⌥⌘⎋, ⇧⌘⎋ | Force Quit; Waffle's Pause All Extensions kill switch. |
+| ⌥⌘⎋, ⇧⌘⎋ | Force Quit; Waffle's Pause all extensions kill switch. |
 | ⇧⌘3, ⇧⌘4, ⇧⌘5 | Screenshots. |
 | ⌥⌘D | Show or hide the Dock. |
 | ⌃←, ⌃→, ⌃↑, ⌃↓ | Mission Control and Spaces. (So nothing uses ⌘ arrows either: on a PC they would be Ctrl arrows.) |
 | F-keys | Mac keyboards make them media keys; the Allegro-like preset is the function-key profile. |
 | Two-key Altium sequences (P W, T D …) | The point of this preset; rare commands are ⌘K chords or the palette instead. |
-| ⌘1…⌘9 selection memory, J 1…9 saved views | ⌘1…⌘9 are document tabs here. Selection memory and saved views stay on Window › Selection Memory and the palette. |
+| ⌘1…⌘9 selection memory, J 1…9 saved views | ⌘1…⌘9 are document tabs here. Selection memory and saved views stay on Window › Selection memory and the palette. |
 | ⌘G Find Next | Waffle's find opens a list; there is no incremental find to repeat, so ⌘G groups as in Figma. |
 | ⇧⌘1 / ⇧1 zoom to fit (Figma) | Shift+digit types a different character on each layout; ⌘0 fits. |
 | F2 rename | Return renames, as in Finder. |

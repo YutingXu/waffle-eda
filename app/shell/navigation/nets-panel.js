@@ -1,5 +1,5 @@
 "use strict";
-// Nets panel and net colours (Panels → Nets, View → Net Colour Override F5).
+// Nets panel and net colours (Panels → Nets, View → Net colour override F5).
 // The dock lists nets on the active board or schematic occurrence. Schematic node
 // counts use the compiled membership across sheets. Click a net to highlight
 // it, double-click (or Shift+Enter) to zoom to it. The swatch assigns a net colour that

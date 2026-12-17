@@ -22,7 +22,7 @@ signals and tags, and the Altium keywords keep working.
 - **Polarity, no naming rule.** Each leg of a differential signal is + or −, set when you declare
   it and flipped with one click. Names only produce suggestions (USB_DP/USB_DM, CANH/CANL,
   CK_t/CK_c, TXP0/TXN0 …): accept or decline them in the Signals panel, on the board's right-click
-  menu (**Declare Differential Pair**), or while routing one with the differential pair router: the
+  menu (**Declare differential pair**), or while routing one with the differential pair router: the
   status bar offers **Declare pair**. Routing a name match as a pair never declares it.
 - **Common-mode chokes.** A 4-pin choke (L, FL, T, CMC) with one pin on each leg of a declared
   differential signal is offered a pin map in the Signals panel's suggestions when its other two nets
@@ -31,9 +31,9 @@ signals and tags, and the Altium keywords keep working.
 - **Window › Panels › Signals** lists signals with their legs, nets and the series parts each one
   crosses, tags, suggestions and issues (span conflicts, a stage that does not pair, an assumed
   polarity). New, Make differential, Flip, Tag, Rename, Split at a part, Merge, Remove; each is
-  one undo step. On the board, right-click a net: **Show Signal …** opens the panel on its signal,
+  one undo step. On the board, right-click a net: **Show signal …** opens the panel on its signal,
   **Declare Signal from …** declares one.
-- **Design › Constraint Manager** has **Signals** and **Tags** sheets: each row's nets, failing nets
+- **Design › Constraint manager** has **Signals** and **Tags** sheets: each row's nets, failing nets
   and length spread, and width, length, match tolerance, clearance and impedance profile constraints
   that edit rules scoped `InSignal('…')` / `HasTag('…')`.
 - **Schematic directives.** On a net label, port, power port, off-sheet connector or wire, set
@@ -62,7 +62,7 @@ its delay includes that part.
 - **Part length.** By default the part counts as its pad-to-pad distance at the outer-layer
   delay. To override it, set `seriesLength` (mm) or `seriesDelay` (ps) on the part. Setting
   `lengthTuning.seriesModel` to `"none"` ignores the part.
-- **Design › xSignals Wizard…** builds xSignals between a controller and its loads from the
+- **Design › xSignals wizard…** builds xSignals between a controller and its loads from the
   netlist, so it works before routing.
   - **Presets:** DDR3, DDR4, DDR5, LPDDR4 and Generic bus.
   - **Classes:** DDR presets group the paths into byte lanes (DQ, the DQS pair, DM/DBI),
@@ -104,7 +104,7 @@ commit:
 - **On-canvas grips.** Selecting any track of a placed meander draws its tuning envelope and three
   drag handles: start/end window grips (`ew-resize`) and an amplitude/side grip (`ns-resize`).
 - **Properties & context menu.** Edit Pattern, Sides, Amplitude, Gap, Miter, Rounding or Target
-  directly in Properties, or choose **Retune Meander**, **Regenerate Meander** or **Remove Meander**
+  directly in Properties, or choose **Retune meander**, **Regenerate meander** or **Remove meander**
   from Properties, the track context menu, or the Length Manager's Placed Meanders list.
 
 ## Stackup material library and dual-side backdrilling
@@ -152,7 +152,7 @@ The Return Path rule checks the reference plane under every track in its scope. 
   stitching via must lie within the distance. When it changes net, a stitching capacitor must
   lie within the capacitor distance.
 
-**Live return-path feedback while routing.** Toggle **View › Return Path While Routing** (or
+**Live return-path feedback while routing.** Toggle **View › Return path while routing** (or
 **Preferences › Routing › Live return-path feedback**) to highlight reference voids (with live Z0
 discontinuity estimates), plane-split crossings and missing layer-change return vias directly on
 the in-progress route preview, with a one-click status-bar action to place a suggested companion
@@ -168,7 +168,7 @@ via of the reference net.
 The Parallel Segment rule is a crosstalk screen, not a simulation. Tracks of two scopes may run
 parallel, at or below the parallel gap, for at most the parallel limit. The check covers the
 same layer, broadside on adjacent layers, or both. It counts each segment pair separately, or
-sums the runs per net pair. Tools › Signal Integrity estimates the coupled noise.
+sums the runs per net pair. Tools › Signal integrity estimates the coupled noise.
 
 ## Field solver
 

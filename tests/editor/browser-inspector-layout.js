@@ -228,7 +228,7 @@ module.exports = async function inspectorLayout(browser) {
         clipped:n.scrollWidth > n.clientWidth + 1 || getComputedStyle(n).textOverflow === "ellipsis" && n.scrollWidth > n.clientWidth
       })));
       assert.ok(names.some(n => n.text === "Manufacturer Part Number") && names.every(n => !n.clipped), theme + ": schematic parameter names wrap instead of hiding behind an ellipsis " + JSON.stringify(names));
-      await page.evaluate(() => WaffleNavHost.act("library-catalogue")); // Place › Component Catalogue… (Place › Component opens the Library dock)
+      await page.evaluate(() => WaffleNavHost.act("library-catalogue")); // Place › Component catalogue… (Place › Component opens the Library dock)
       await page.locator("#library-dialog[open] #new-library-component").waitFor();
       await buttons("the component library");
       const heading = await page.evaluate(() => [...document.querySelectorAll("#library-dialog .dialog-heading button:not(.ui-icon-button)")].map(b => {

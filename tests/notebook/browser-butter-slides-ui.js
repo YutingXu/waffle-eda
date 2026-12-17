@@ -28,8 +28,8 @@ module.exports = async function slidesUI(browser) {
       const specs = WaffleButterCatalog.slides.commands, needsArgs = spec => !!WaffleButter.argumentSchema(spec).required?.length;
       return {zeroArg: specs.filter(spec => !needsArgs(spec)).map(spec => spec.title), withArgs: specs.filter(needsArgs).map(spec => spec.title)};
     });
-    assert.ok(slideTitles.zeroArg.includes("List Slides") && slideTitles.zeroArg.includes("Start Slide Presentation"));
-    assert.ok(slideTitles.withArgs.includes("Add Slide") && slideTitles.withArgs.includes("Go to Slide"));
+    assert.ok(slideTitles.zeroArg.includes("List slides") && slideTitles.zeroArg.includes("Start slide presentation"));
+    assert.ok(slideTitles.withArgs.includes("Add slide") && slideTitles.withArgs.includes("Go to slide"));
     await paletteInput.fill(">butter.slides.");
     // Wait for the filtered results, not just the list: every zero-argument command is offered.
     await page.waitForFunction(titles => {

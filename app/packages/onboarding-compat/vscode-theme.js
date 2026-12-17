@@ -944,7 +944,7 @@ globalThis.WaffleVSCode = (() => {
     }
     ui.actions.append(btn("Apply", () => {
       if (!current) { preview(); if (!current) return; }
-      importAsTheme(area.value, {canvas:canvasBox.checked}).then(r => ui.status("Saved and applied " + r.report.name + " as one of your themes (View › Theme › Color Theme… lists it; Customize Theme… edits it)."),
+      importAsTheme(area.value, {canvas:canvasBox.checked}).then(r => ui.status("Saved and applied " + r.report.name + " as one of your themes (View › Theme › Colour theme… lists it; Customise theme… edits it)."),
         e => ui.status(e.message, true));
     }), btn("Undo", () => { try { Th.set(before); ui.status("Restored the previous appearance."); } catch (e) { ui.status(e.message, true); } }), btn("Close", () => ui.d.close()));
     const apply = ui.actions.querySelector("button");

@@ -199,7 +199,7 @@ assert.equal(
   "open-cam",
   "multi-file fabrication drop routes to open-cam"
 );
-assert.match(D.unsupportedReason("top.gbr"), /Reports › Gerber Viewer/);
+assert.match(D.unsupportedReason("top.gbr"), /Reports › Gerber viewer/);
 assert.doesNotMatch(D.unsupportedReason("top.gbr"), /Gerber Overlay/i);
 
 // 5. Gerber Diff multi-pass pairing: unmatched Board.GM1 never steals Board.GTL

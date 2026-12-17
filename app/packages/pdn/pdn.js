@@ -4,7 +4,7 @@ if (!globalThis.WaffleLandContours && typeof require === "function") require("..
 if (!globalThis.WaffleBoardShape && typeof require === "function") require("../../kernel/geometry/board-shape-core.js");
 if (!globalThis.WaffleWorkerPool && typeof require === "function") require("../../shell/loader-workers/worker-pool.js");
 if (!globalThis.WaffleVariants && typeof require === "function") require("../../packages/editor-tools/variants.js");
-// PDN Analyzer (Tools › PDN Analyzer…): DC voltage drop and current density on power nets.
+// PDN Analyzer (Tools › PDN analyser…): DC voltage drop and current density on power nets.
 //
 // Model (a 2D sheet model; read "Accuracy" before trusting a number)
 //  * Each copper layer of the net is a resistive sheet, R□ = ρ(T)/t, with t the layer's copper

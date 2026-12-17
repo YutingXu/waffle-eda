@@ -1104,7 +1104,7 @@ globalThis.WaffleHeadless = (() => {
       const all = p.documents.filter(d => d.kind === "drawing");
       const want = Array.isArray(a.drawings) && a.drawings.length ? a.drawings : null;
       const docs = want ? want.map(r => DR.drawingOf(p, r)) : all;
-      if (!docs.length) throw Error("The project has no drawings. Add one with Project › Add New Drawing….");
+      if (!docs.length) throw Error("The project has no drawings. Add one with Project › Add drawing….");
       const notes = [], sheets = [];
       for (const d of docs) {
         const res = DR.svgPages(p, d, o);

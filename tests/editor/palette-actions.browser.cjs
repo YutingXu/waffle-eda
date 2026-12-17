@@ -129,15 +129,15 @@ async function check(browser, root) {
     await setDoc("schematic");
     await open("",[20,0]);
     await wait(() => globalThis.WafflePalette?.context()?.dangling === true);
-    assert.ok(["Port","Power Port","Net Label","Off-Sheet Connector"].includes(await active()));
+    assert.ok(["Port","Power port","Net label","Off-sheet connector"].includes(await active()));
     await input.press("Escape");
     await open("",[44,12]); await wait(() => globalThis.WafflePalette?.context()?.notebook);
-    assert.ok(["Text","Note","Frame","Rich Text","Heading","Checklist","Equation","Calculation"].includes(await active()));
+    assert.ok(["Text","Note","Frame","Rich text","Heading","Checklist","Equation","Calculation"].includes(await active()));
     await input.press("Escape");
     const endpoint = [20,0], selected = ({item, selected}) => assert.ok(selected.includes(item.id));
     for (const [text, title, kind, value] of [
-      ["Port","Port","port","CLK"], ["Net Label","Net Label","netlabel","SYNC"], ["Power Port","Power Port","power","+3V3"],
-      ["Off-Sheet Connector","Off-Sheet Connector","offsheet","OUT"], ["Note","Note","textframe","Pin map"]
+      ["Port","Port","port","CLK"], ["Net label","Net label","netlabel","SYNC"], ["Power port","Power port","power","+3V3"],
+      ["Off-sheet connector","Off-sheet connector","offsheet","OUT"], ["Note","Note","textframe","Pin map"]
     ]) {
       const field = kind === "power" ? "Power net" : kind === "textframe" ? "Text" : "Name";
       await insert(text,title,endpoint,state => {
@@ -151,7 +151,7 @@ async function check(browser, root) {
         assert.deepEqual([item.x,item.y,item.w,item.h],[20,0,60,40]); assert.ok(selected.includes(item.id));
       }, {Title:"Power stage","Width (mm)":"60","Height (mm)":"40"});
     }
-    await insert("Sheet Symbol","Sheet Symbol",endpoint,state => {
+    await insert("Sheet symbol","Sheet symbol",endpoint,state => {
       selected(state); assert.equal(state.item.kind,"sheetsymbol");
       assert.ok(state.project.documents.some(d => d.id === state.item.sheet));
     });
@@ -192,18 +192,18 @@ async function check(browser, root) {
       await palette.waitFor({state:"hidden"});
     }
     const placeFromResult = await model(), oldHistory = await editCount();
-    await secondary("@R1","R1","Place Component","Controller sheet");
+    await secondary("@R1","R1","Place component","Controller sheet");
     await wait(() => WaffleNavHost.doc().items.some(i => i.ref === "R2"));
     const duplicate = await page.evaluate(() => WaffleNavHost.doc().items.at(-1));
     assert.equal(duplicate.parameters.MPN,"R-1002"); await undo(placeFromResult,oldHistory);
     await open("@C1"); await choose("C1","Controller sheet"); await input.press("Control+k");
     await palette.getByRole("menuitem",{name:"Show in Library",exact:true}).waitFor();
-    assert.equal(await palette.getByRole("menuitem",{name:"Open Datasheet",exact:true}).count(),0);
+    assert.equal(await palette.getByRole("menuitem",{name:"Open datasheet",exact:true}).count(),0);
     await page.keyboard.press("Escape"); await input.press("Escape");
     // Route an external datasheet to an isolated new page, without leaving this browser.
     await page.context().route("https://datasheets.example.invalid/**", route => route.fulfill({status:200,contentType:"text/plain",body:"Test datasheet"}));
     const popup = page.context().waitForEvent("page");
-    await secondary("@R1","R1","Open Datasheet","Controller sheet");
+    await secondary("@R1","R1","Open datasheet","Controller sheet");
     const sheetPage = await popup;
     await sheetPage.waitForURL("https://datasheets.example.invalid/resistor.pdf");
     await sheetPage.close();
@@ -217,37 +217,37 @@ async function check(browser, root) {
     await secondary("@R1","R1","Show in Library","Controller sheet");
     await wait(() => document.body.classList.contains("library-panel-open") &&
       [...document.querySelectorAll(".panel-library input")].some(x => x.value === "Resistor"));
-    await secondary("@R1","R1","Show on Board","Controller sheet");
+    await secondary("@R1","R1","Show on board","Controller sheet");
     await wait(() => WaffleNavHost.doc().kind === "pcb" && WaffleNavHost.doc().items.some(i => i.ref === "R1" && WaffleNavHost.selection().includes(i.id)));
     assert.equal(await model(),beforeJumps);
 
     const boardAnchor = [10,5];
     await open("",boardAnchor);
     await wait(() => globalThis.WafflePalette?.context()?.net === "CLK");
-    assert.ok(["Route Track","Edit Net Class","Tune Track Length"].includes(await active()));
+    assert.ok(["Route track","Edit net class","Tune track length"].includes(await active()));
     await input.press("Escape");
     await insert("Via","Via",boardAnchor,state => {
       selected(state); assert.equal(state.item.kind,"via"); assert.equal(state.item.net,"CLK"); assert.deepEqual([state.item.x,state.item.y],boardAnchor);
     });
-    await insert("Board Text","Board Text",boardAnchor,state => {
+    await insert("Board text","Board text",boardAnchor,state => {
       selected(state); assert.equal(state.item.text,"TOP SIDE"); assert.deepEqual([state.item.x,state.item.y],boardAnchor);
     }, {Text:"TOP SIDE"});
     await insert("/res 4k7","Resistor · 4.7 kΩ",boardAnchor,state => {
       selected(state); assert.equal(state.item.kind,"part"); assert.equal(state.item.value,"4.7 kΩ");
     });
     const beforeBoardNavigation = await model();
-    for (const action of ["Highlight Net", "Select All on Net", "Show Routed Length", "Edit Net Class"]) {
+    for (const action of ["Highlight net", "Select all on net", "Show routed length", "Edit net class"]) {
       await secondary("@CLK","CLK",action);
-      if (action === "Highlight Net") await wait(() => WaffleNavHost.highlight() === "CLK");
-      if (action === "Select All on Net") await wait(() => WaffleNavHost.selection().includes("clock-track"));
-      if (action === "Show Routed Length") await wait(() => /CLK.*35.*routed/.test(document.getElementById("status").textContent));
-      if (action === "Edit Net Class") await wait(() => globalThis.WaffleSignalsPanel?.isOpen());
+      if (action === "Highlight net") await wait(() => WaffleNavHost.highlight() === "CLK");
+      if (action === "Select all on net") await wait(() => WaffleNavHost.selection().includes("clock-track"));
+      if (action === "Show routed length") await wait(() => /CLK.*35.*routed/.test(document.getElementById("status").textContent));
+      if (action === "Edit net class") await wait(() => globalThis.WaffleSignalsPanel?.isOpen());
     }
     await open("@R1-1",boardAnchor); await choose("R1.1","Controller board"); await input.press("Enter");
     assert.equal(await model(),beforeBoardNavigation);
     console.log("  Designator, pad, coordinate, PCB cross-probe and net actions");
 
-    for (const [title,id] of [["Polygon Pour","pcb-polygon"],["Polygon Pour Cutout","pcb-pour-cutout"],["Keepout Region","pcb-keepout-region"],["Linear Dimension","pcb-dim-linear"]]) {
+    for (const [title,id] of [["Polygon pour","pcb-polygon"],["Polygon pour cutout","pcb-pour-cutout"],["Keepout region","pcb-keepout-region"],["Linear dimension","pcb-dim-linear"]]) {
       const before = await model(), n = await editCount();
       await open(title,boardAnchor); await commit(title);
       await wait(id => globalThis.WafflePCBDraw?.session?.id === id,id);
@@ -264,9 +264,9 @@ async function check(browser, root) {
       await page.keyboard.press("Escape"); await page.keyboard.press("Escape"); await undo(before,n);
       console.log("  " + title);
     }
-    await open("Route Track",boardAnchor); await commit("Route Track");
+    await open("Route track",boardAnchor); await commit("Route track");
     await wait(() => !!WaffleNavHost.liveRoute()); await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
-    await open(">Tune Track Length",boardAnchor); await choose("Tune Track Length");
+    await open(">Tune track length",boardAnchor); await choose("Tune track length");
     await palette.getByRole("button",{name:"Run",exact:true}).click();
     await wait(() => !!WaffleNavHost.liveTune()); await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
     assert.equal(await model(),beforeBoardNavigation);
@@ -274,16 +274,16 @@ async function check(browser, root) {
     for (const entrance of ["menu","F1","/"]) {
       if (entrance === "menu") {await page.locator('.work-menu[data-menu="view"] > summary').click(); await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();}
       else {await pointAt(boardAnchor); await page.keyboard.press(entrance);}
-      await input.fill("r"); await choose("Run Design Rule Check");
+      await input.fill("r"); await choose("Run design rule check");
       const tools = palette.getByRole("group",{name:"Tools",exact:true});
-      assert.equal(await tools.getByRole("option",{name:/Run Design Rule Check/,selected:true}).count(),1);
+      assert.equal(await tools.getByRole("option",{name:/Run design rule check/,selected:true}).count(),1);
       assert.equal(await palette.getByRole("option",{selected:true}).count(),1);
       assert.equal(await palette.getByRole("button",{name:"Run",exact:true}).count(),1);
       await input.press("Escape");
     }
     assert.deepEqual(await page.evaluate(() => ["drc","rules","fab-outputs","footprint-wizard"].filter(id => WafflePalette.index().has("insert:"+id))),[]);
-    const workflows = [["DRC","Run Design Rule Check","drc"],["add rule","Rules…","rules",".rules-editor"],
-      ["Gerber drill","Fabrication Outputs…","fab",".fab-dialog"],["IPC-7351","Library: IPC Footprint Wizard…","footprint-wizard",".fw-dialog"]];
+    const workflows = [["DRC","Run design rule check","drc"],["add rule","Rules…","rules",".rules-editor"],
+      ["Gerber drill","Fabrication outputs…","fab",".fab-dialog"],["IPC-7351","Library: IPC footprint wizard…","footprint-wizard",".fw-dialog"]];
     await page.evaluate(() => {
       const h = WaffleNavHost, execute = h.executeKey;
       globalThis.pcbCommandLog = [];
@@ -307,27 +307,27 @@ async function check(browser, root) {
     console.log("  DRC, rules, fabrication and IPC wizard use one menu command and Run in both query modes");
 
     await setDoc("drawing");
-    for (const [title,field] of [["Drawing Text","texts"], ["Board Fabrication View","views"], ["Assembly View","views"], ["Bill of Materials Table","views"]]) {
+    for (const [title,field] of [["Drawing text","texts"], ["Board fabrication view","views"], ["Assembly view","views"], ["Bill of materials table","views"]]) {
       await insert(title, title, [10,10], ({doc}) => {
         const items = doc.drawing[field]; assert.ok(items.length > 0);
         assert.equal(items.at(-1).sheet,doc.drawing.sheets[0].id);
         assert.deepEqual([items.at(-1).x,items.at(-1).y], [22.7,22.7]);
-      }, title === "Drawing Text" ? {Text:"Assembly instructions"} : null);
+      }, title === "Drawing text" ? {Text:"Assembly instructions"} : null);
     }
     const drawingBefore = await model(), drawingHistory = await editCount();
-    await open("Drawing Line",[10,10]); await commit("Drawing Line");
+    await open("Drawing line",[10,10]); await commit("Drawing line");
     await clickWorld([22,15]); await page.keyboard.press("Enter");
     await wait(n => WaffleNavHost.undoSteps().history.length > n,drawingHistory);
     const drawingLine = await page.evaluate(() => WaffleNavHost.doc().drawing.lines.at(-1));
     assert.deepEqual(drawingLine.points[0],[22.5,22.5]); // Drawing lines snap to the half-mm drawing grid.
     await page.keyboard.press("Escape"); await undo(drawingBefore,drawingHistory);
     const sheets = await page.evaluate(() => WaffleNavHost.doc().drawing.sheets.length);
-    await insert("Drawing Sheet","Drawing Sheet",[10,10], ({doc}) => assert.equal(doc.drawing.sheets.length,sheets+1));
+    await insert("Drawing sheet","Drawing sheet",[10,10], ({doc}) => assert.equal(doc.drawing.sheets.length,sheets+1));
     await setDoc("panel");
     await open(">edit panel",[10,10]); await choose("Panelize…");
     assert.ok(await palette.getByRole("button",{name:"Run",exact:true}).isVisible());
     await input.press("Escape");
-    for (const [title,field] of [["Add Board Row","rows"],["Add Board Column","cols"]]) {
+    for (const [title,field] of [["Add board row","rows"],["Add board column","cols"]]) {
       const n = await page.evaluate(field => WaffleNavHost.doc().panel[field],field);
       await insert(title,title,[10,10], ({doc}) => assert.equal(doc.panel[field],n+1));
     }

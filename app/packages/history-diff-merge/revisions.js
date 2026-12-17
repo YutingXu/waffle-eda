@@ -379,7 +379,7 @@ globalThis.WaffleRevisions = (() => {
   function allow(fn) { allowing++; try { return fn(); } finally { allowing--; } }
   function message(p) {
     const w = working(p);
-    return "Rev " + w.letter + " is " + statusLabel(w.status).toLowerCase() + " and read-only. Project › New Revision From… starts Rev " + nextLetter(p) + ".";
+    return "Rev " + w.letter + " is " + statusLabel(w.status).toLowerCase() + " and read-only. Project › New revision from… starts Rev " + nextLetter(p) + ".";
   }
   // true: refuse this edit (the working revision is frozen). Notifies at most every 1.5 s (quiet: never).
   function guard(p, quiet) {

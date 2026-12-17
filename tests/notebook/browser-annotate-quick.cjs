@@ -49,13 +49,13 @@ module.exports = async function run(browser) {
     assert.equal(schSub.hidden, false, "Tools › Annotation submenu is visible on Schematic");
     assert.equal(schSub.trigger, "Annotation");
     assert.deepEqual(schSub.items, [
-      { action: "annotate", label: "Annotate Schematics…" },
-      { action: "annotate-quiet", label: "Annotate Schematics Quietly" },
-      { action: "annotate-force", label: "Force Annotate All Schematics" },
-      { action: "annotate-reset", label: "Reset Schematic Designators" }
+      { action: "annotate", label: "Annotate schematics…" },
+      { action: "annotate-quiet", label: "Annotate schematics quietly" },
+      { action: "annotate-force", label: "Force annotate all schematics" },
+      { action: "annotate-reset", label: "Reset schematic designators" }
     ]);
 
-    // 2. Menu click: Reset Schematic Designators leaves PCB untouched, shows toast, and single Undo reverts.
+    // 2. Menu click: Reset schematic designators leaves PCB untouched, shows toast, and single Undo reverts.
     const boardBeforeReset = await page.evaluate(() =>
       WaffleNavHost.project().documents.find(d => d.kind === "pcb").items.filter(i => i.kind === "part").map(i => [i.id, i.ref])
     );

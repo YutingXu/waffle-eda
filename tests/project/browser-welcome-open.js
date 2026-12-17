@@ -9,7 +9,7 @@ module.exports=async function welcomeOpen(browser){
   const errors=[];page.on("pageerror",e=>errors.push(e.message));
   const welcome=()=>page.evaluate(()=>!!document.querySelector("dialog.sp-dialog[open]"));
   const action=name=>page.locator(`dialog.sp-dialog[open] [data-start-action="${name}"]`);
-  // Surface motion holds a dialog's close event until its exit animation ends, and the Start Page
+  // Surface motion holds a dialog's close event until its exit animation ends, and the Start page
   // and Help walkthrough tear down in their close handlers. Checks that depend on a close wait for
   // that event; checks that expect no close wait for every dialog's motion to finish.
   const armClose=dialog=>dialog.evaluate(d=>{globalThis.__dialogClosed=false;d.addEventListener("close",()=>{globalThis.__dialogClosed=true;},{once:true});});
@@ -109,20 +109,20 @@ module.exports=async function welcomeOpen(browser){
     const startSetup = page.locator("dialog.sp-dialog[open] .wl-panel");
     await startSetup.waitFor({timeout:3000});
     await closed();
-    assert.equal(await page.locator(".wl-panel").count(), 1, "closing the Help walkthrough keeps the Start Page panel");
-    assert.equal(await startSetup.locator(".wl-head:focus").count(), 1, "setup focus follows the Start Page");
+    assert.equal(await page.locator(".wl-panel").count(), 1, "closing the Help walkthrough keeps the Start page panel");
+    assert.equal(await startSetup.locator(".wl-head:focus").count(), 1, "setup focus follows the Start page");
     await startSetup.getByRole("button", {name:"Finish setup",exact:true}).click();
     await startSetup.waitFor({state:"detached"});
-    assert.equal(await page.evaluate(() => WaffleWelcome.isMounted()), false, "Finish setup unmounts the Start Page walkthrough");
+    assert.equal(await page.evaluate(() => WaffleWelcome.isMounted()), false, "Finish setup unmounts the Start page walkthrough");
 
-    // Overlap order 2: Start Page walkthrough open -> Help / native menu bar Customise Waffle.
+    // Overlap order 2: Start page walkthrough open -> Help / native menu bar Customise Waffle.
     await action("customise").click();
     await startSetup.waitFor({timeout:3000});
     await armClose(page.locator("dialog.sp-dialog[open]"));
     await page.evaluate(() => WaffleNavHost.act("customise-waffle"));
     await setup.waitFor({state:"visible", timeout:3000});
     await closed();
-    assert.equal(await welcome(), false, "opening Customise Waffle from Help closes Start Page");
+    assert.equal(await welcome(), false, "opening Customise Waffle from Help closes Start page");
     assert.equal(await page.locator("dialog[open]").count(), 1, "only the Help walkthrough dialog stays open");
     assert.equal(await page.locator(".wl-panel").count(), 1, "only one walkthrough panel stays mounted");
     assert.equal(await setup.locator(".wl-head:focus").count(), 1, "focus moves to the Help walkthrough after Start closes");
@@ -146,7 +146,7 @@ module.exports=async function welcomeOpen(browser){
     assert.equal(await welcome(),false,"closing setup returns to the project");
     assert.equal(await page.evaluate(() => WaffleNavHost.currentId()), documentId);
 
-    // Recent rows on a fresh launch Start Page: clicking immediately shows a spinner and Opening…,
+    // Recent rows on a fresh launch Start page: clicking immediately shows a spinner and Opening…,
     // disables other rows, ignores a second click while opening is in flight, recovers cleanly on
     // error, and closes on atrium-opening so the status-bar progress is immediately visible.
     // The page stands in for a native host (WaffleHost below), so it is served as a host serves the app: a host's
@@ -182,7 +182,7 @@ module.exports=async function welcomeOpen(browser){
       await recentRows.first().focus();
       await recentRows.first().click();
       await recentRows.first().click({force: true});
-      // Competing Start Page actions (e.g. Try the Demo) are ignored while a recent open is in flight.
+      // Competing Start page actions (e.g. Try the Demo) are ignored while a recent open is in flight.
       await recentPage.locator('dialog.sp-dialog[open] [data-start-action="demo"]').click();
       const busyState = await recentPage.evaluate(() => {
         const [first, second] = document.querySelectorAll("dialog.sp-dialog[open] .sp-recent-item");
@@ -222,7 +222,7 @@ module.exports=async function welcomeOpen(browser){
         statusText: "Opening PCB-PiDP11IOExpander…",
         stillStarter: true,
       }, "clicking a recent row immediately shows busy feedback, blocks competing actions, and ignores a second click");
-      // Error from openRecent leaves the Start Page open, reports the error, restores the rows,
+      // Error from openRecent leaves the Start page open, reports the error, restores the rows,
       // and preserves keyboard focus on the activated row.
       await recentRows.first().focus();
       await recentPage.evaluate(() => globalThis.__recentResolvers.shift().reject(new Error("Project file moved")));
@@ -255,11 +255,11 @@ module.exports=async function welcomeOpen(browser){
         const [first, second] = document.querySelectorAll("dialog.sp-dialog[open] .sp-recent-item");
         return {ariaBusy: first.getAttribute("aria-busy"), secondDisabled: second.disabled};
       });
-      assert.deepEqual(reopenState, {ariaBusy: null, secondDisabled: false}, "reopening Start Page shows no stale busy row");
-      // Resolve the cancelled open from before reopen: it must not hijack the new Start Page session.
+      assert.deepEqual(reopenState, {ariaBusy: null, secondDisabled: false}, "reopening Start page shows no stale busy row");
+      // Resolve the cancelled open from before reopen: it must not hijack the new Start page session.
       await recentPage.evaluate(() => globalThis.__recentResolvers.shift().resolve([]));
       await recentPage.waitForTimeout(50);
-      assert.equal(await recentPage.evaluate(() => WaffleStartPage.isOpen()), true, "a stale cancelled recent open does not close a reopened Start Page");
+      assert.equal(await recentPage.evaluate(() => WaffleStartPage.isOpen()), true, "a stale cancelled recent open does not close a reopened Start page");
       const fixturePayload = fixtureNames.map(n => ({name:n, bytes:[...fs.readFileSync(path.join(directory,n))]}));
       await recentRows.first().click();
       const closedOnOpening = await recentPage.evaluate(payload => new Promise(resolve => {
@@ -271,7 +271,7 @@ module.exports=async function welcomeOpen(browser){
         globalThis.__recentResolvers.shift().resolve(files);
       }), fixturePayload);
       assert.deepEqual(closedOnOpening, {seenOpening:true, closingOrClosed:true},
-        "recent row closes Start Page on atrium-opening so opening progress is visible");
+        "recent row closes Start page on atrium-opening so opening progress is visible");
       await recentPage.waitForFunction(() => !document.querySelector("dialog.sp-dialog[open]"), null, {timeout:5000});
       await recentPage.waitForFunction(() => globalThis.WaffleNavHost?.project().name === "PCB-PiDP11IOExpander", null, {timeout:30000});
       await recentPage.waitForFunction(() => !document.querySelector(".status-progress"));

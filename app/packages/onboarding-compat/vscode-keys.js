@@ -29,7 +29,7 @@ globalThis.WaffleVSKeys = (() => {
   }
   // i18n-defs: messages with placeholders, and lower-case ones (docs/translating.md).
   globalThis.WaffleI18n?.define?.({"keys.after_keys": "After {keys}",
-    "keys.closed_document": "Closed {name}. It stays in the project; reopen it from Projects or with Reopen Closed Document.",
+    "keys.closed_document": "Closed {name}. It stays in the project; reopen it from Projects or with Reopen closed document.",
     "keys.cheatsheet_foot": "{escape} or {key} closes · the list follows your key map and preset",
     "keys.cheatsheet_close": "{escape} closes · the list follows your key map and preset", "keys.more": "more…"});
   // Rendered text in these roots is matched against the catalogue, so a live language switch updates it.
@@ -344,7 +344,7 @@ globalThis.WaffleVSKeys = (() => {
     addEventListener("keydown", e => { track(e); noteKey(e); peekDown(e); }, true);
     addEventListener("keyup", e => { track(e); peekUp(e); }, true);
     const C = globalThis.WaffleNavCommon;
-    C?.menuItem?.("edit", "rename-object", "Rename Designator or Net", {after: "goto-location"});
+    C?.menuItem?.("edit", "rename-object", "Rename designator or net", {after: "goto-location"});
   }
   if (doc) { if (globalThis.WaffleNavHost) attach(globalThis.WaffleNavHost); else globalThis.WaffleNavCommon?.ready?.(attach); }
   return Object.freeze({sheet, switcher, closeDocument, reopenDocument, hide, show, cheatsheet, close: closeSheet, order: () => order(), pending: () => pending(), isOpen: () => !!cs});

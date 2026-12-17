@@ -131,7 +131,7 @@ async function routing(browser) {
     await closeDialogs(page);
     await step(page, "static phase matching", () => page.evaluate(() => WaffleNavHost.act("phase-tune-static")));
     await page.evaluate(() => WaffleNavHost.act("undo"));
-    // Tune Bus Group previews, then Accept applies the plan.
+    // Tune bus group previews, then Accept applies the plan.
     await step(page, "bus: accept a tuned group", async () => {
       await page.evaluate(() => { WaffleNavHost.select(["busA", "busB"]); WaffleNavHost.act("bus-tune-group"); });
       await page.locator(".bus-route-hint button", {hasText: "Accept"}).click();

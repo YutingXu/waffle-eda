@@ -1788,7 +1788,7 @@ globalThis.WaffleExtensions = (() => {
   // keyboard and fit code apply).
   const EXT_INLINE = 3;
   // A contributed entry whose group (manifest "group", or NATIVE_GROUP) names a native submenu of its
-  // menu goes into that submenu, without the "Group: " prefix: Tools › Signal Integrity, File › Export.
+  // menu goes into that submenu, without the "Group: " prefix: Tools › Signal integrity, File › Export.
   const NATIVE_GROUP = {"spice.exportNetlist": "Export"};
   function groupMenu(parent, group) {
     if (typeof group !== "string" || !group) return null;

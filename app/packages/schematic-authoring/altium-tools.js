@@ -9,7 +9,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 //   Edit › Align › Align…  (E G A, A A on sheets) horizontal and vertical alignment, distribution,
 //                        fixed spacing and grid snap in one undo step. E G … mirrors the A … chords.
 //   Increase / Decrease Horizontal / Vertical Spacing (Edit › Align, boards): ± one grid step.
-//   U A M                Auto Route › Room…: the autorouter dialog scoped to a room's components.
+//   U A M                Auto route › Room…: the autorouter dialog scoped to a room's components.
 //   + / −                Step through every shown layer, copper and non-copper. Copper sets the current
 //                        (routing) layer; a non-copper layer becomes the current *drawing* layer for the
 //                        Line, Arc and dimension tools while routing stays on the last copper layer.
@@ -275,7 +275,7 @@ globalThis.WaffleAltiumTools = (() => {
   async function autorouteRoom() {
     const d = host.doc();
     if (d.kind !== "pcb") {info("Auto Route Room works on a board layout."); return;}
-    if (!(d.rooms || []).length) {info("This board has no rooms. Place one with Design › Rooms › Place Rectangular Room, or use Auto Route › Component…."); return;}
+    if (!(d.rooms || []).length) {info("This board has no rooms. Place one with Design › Rooms › Place rectangular room, or use Auto route › Component…."); return;}
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleRooms && L) await L.need("WaffleRooms").catch(() => {});
     if (host.doc() !== d) return;
     let room = roomAt(d, host.defs(), host.selection(), null);

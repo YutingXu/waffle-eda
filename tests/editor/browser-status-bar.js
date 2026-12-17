@@ -105,13 +105,13 @@ async function snapGrid(page) {
   const view = page.locator('.menubar [data-menu="view"]');
   await view.locator(":scope > summary").click();
   await view.getByRole("menuitem", {name:"Grids",exact:true}).press("ArrowRight");
-  await view.getByRole("menuitem", {name:"Next Snap Grid",exact:true}).click();
+  await view.getByRole("menuitem", {name:"Next snap grid",exact:true}).click();
   assert.equal(await state(),.01);
 
   await page.evaluate(() => WaffleNavCommon.openPalette("search"));
   const palette = page.locator("dialog#palette");
   await palette.getByRole("combobox").fill("Snap Grid 0.025mm");
-  await palette.getByRole("listbox").getByText("Preferences: Snap Grid: 0.025 mm",{exact:true}).click();
+  await palette.getByRole("listbox").getByText("Preferences: Snap grid: 0.025 mm",{exact:true}).click();
   await palette.waitFor({state:"hidden"});
   assert.equal(await state(),.025);
 
@@ -177,7 +177,7 @@ async function statusBarCustomization(page) {
   await menu.waitFor();
   assert.equal(await menu.getByRole("menuitemcheckbox", {name:"Coordinates", exact:true}).getAttribute("aria-checked"), "false");
   assert.equal(await menu.getByRole("menuitem", {name:"Reset Status Bar", exact:true}).isDisabled(), false);
-  await menu.getByRole("menuitem", {name:"Customise Status Bar…", exact:true}).click();
+  await menu.getByRole("menuitem", {name:"Customise status bar…", exact:true}).click();
   const statusTab = page.locator('.prf-page [role="tab"]', {hasText:"Status Bar"});
   await statusTab.waitFor();
   assert.equal(await statusTab.getAttribute("aria-selected"), "true");
@@ -399,7 +399,7 @@ module.exports = async function statusBar(browser) {
       assert.equal(second.axes[1].left-second.axes[0].right,12);
 
       const grid = bar.locator("#status-grid-menu > summary"), menu = bar.getByRole("menu",{name:"Grid",exact:true});
-      const visibleGrid = menu.getByRole("menuitemcheckbox",{name:"Show Grid",exact:true});
+      const visibleGrid = menu.getByRole("menuitemcheckbox",{name:"Show grid",exact:true});
       const gridState = () => bar.locator('#status-grid-menu [data-action="grid"]').getAttribute("aria-checked");
       const pressed = await gridState();
       await grid.hover();
@@ -491,7 +491,7 @@ module.exports = async function statusBar(browser) {
       await page.waitForFunction(() => !document.querySelector(".nav-menu")?.getAnimations().length);
       const menuBox = await zoomMenu.boundingBox();
       assert.ok(menuBox.y + menuBox.height <= (await bar.boundingBox()).y, "the zoom preset menu clears the bar's top edge");
-      await zoomMenu.getByRole("menuitemradio",{name:"100% (Actual Size)",exact:true}).click();
+      await zoomMenu.getByRole("menuitemradio",{name:"100% (Actual size)",exact:true}).click();
       await page.waitForFunction(() => document.getElementById("zoom-value").textContent === "100%");
       await bar.getByRole("button",{name:"Fit design",exact:true}).press("Enter");
       const variant = bar.getByRole("combobox",{name:"Active assembly variant",exact:true}), revision = bar.getByRole("button",{name:/Open Board Revisions/});

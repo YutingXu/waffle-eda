@@ -1,5 +1,5 @@
 "use strict";
-// Help › Troubleshooting › Frame Monitor. The callback clock and editor trace
+// Help › Troubleshooting › Frame monitor. The callback clock and editor trace
 // listen only while the monitor is open, and the callback clock parks between bursts.
 globalThis.WaffleFrameMonitor = (() => {
   const G = globalThis;

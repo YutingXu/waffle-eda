@@ -33,7 +33,7 @@ const need = (page, names) => page.evaluate(names => WaffleLazy.need(names), nam
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 
 const sections = {
-  // Board Planning: a split line makes two board regions, a bend line a bend. Both live in the layer stack.
+  // Board planning: a split line makes two board regions, a bend line a bend. Both live in the layer stack.
   async rigidFlex(page) {
     await need(page, ["WaffleRigidFlex"]);
     await step(page, "split a board region", async () => { await act(page, "split-region"); await click(page, [20, -2]); await click(page, [20, 32]); await page.waitForFunction(() => WaffleNavHost.doc().stackup?.regions?.length === 2); });

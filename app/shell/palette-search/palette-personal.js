@@ -312,7 +312,7 @@ globalThis.WafflePalettePersonal = (() => {
     const power = key.startsWith("power:"), scopeOf = b => b.closest("[data-scope]")?.dataset.scope || "";
     const scopes = [...new Set(buttons.map(scopeOf))];
     const when = scopes.includes("") ? "" : scopes.map(k => "kind == " + JSON.stringify(k)).join(" || ");
-    const title = power ? "Place Power Port: " + first.dataset.powerNet : G.WaffleNavCommon.menuLabel(first);
+    const title = power ? "Place power port: " + first.dataset.powerNet : G.WaffleNavCommon.menuLabel(first);
     const category = first.closest(".work-menu")?.querySelector("summary")?.textContent.trim() || "View";
     K.registerCommand({id:key,title,category,when:power ? "schematic" : when,run:() => {
       const kind = G.WaffleNavHost?.doc()?.kind;
@@ -337,7 +337,7 @@ globalThis.WafflePalettePersonal = (() => {
     for (const entry of palette()?.entries?.(">") || []) if (!out.has(entry.key)) out.set(entry.key,{key:entry.key,title:entry.label});
     for (const button of document.querySelectorAll('.menubar [data-power-net]:not([data-power-net=""])')) {
       const net = button.dataset.powerNet, key = "power:"+net;
-      if (!out.has(key)) out.set(key,{key,title:"Place Power Port: "+net});
+      if (!out.has(key)) out.set(key,{key,title:"Place power port: "+net});
     }
     return [...out.values()].sort((a,b) => a.title.localeCompare(b.title));
   }

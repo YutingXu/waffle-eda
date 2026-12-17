@@ -9,11 +9,11 @@
 //   - Panels in one group are tabs: every group has its tab strip, one tab or many, so each panel has its tab,
 //     its × and the ⋯ menu, and is dragged by its tab. A floating window's tab strip is its title bar. Sashes resize the
 //     side bars, the bottom area and the groups; a double click (or Enter) restores the default.
-//   - Window › Move Panel… does every docking move from the keyboard; F6 / Shift+F6 move focus
+//   - Window › Move panel… does every docking move from the keyboard; F6 / Shift+F6 move focus
 //     through the parts (side-bar groups, editor panes, bottom groups, floating windows).
-//   - Window › Layouts: Save Current…, Manage…, Default, Schematic Capture, PCB Routing, Review
-//     and saved layouts; Switch by Document Kind (off by default) applies Schematic Capture to
-//     sheets and PCB Routing to boards, remembering changes per kind. Ctrl/⌘+K Z is Zen mode.
+//   - Window › Layouts: Save current…, Manage…, Default, Schematic capture, PCB routing, Review
+//     and saved layouts; Switch by document kind (off by default) applies Schematic capture to
+//     sheets and PCB routing to boards, remembering changes per kind. Ctrl/⌘+K Z is Zen mode.
 //
 // Layouts live in the user's preferences (WafflePref / WafflePrefs), never in the project, so
 // Export / Import Settings carry them:
@@ -65,9 +65,9 @@ globalThis.WaffleDock = (() => {
     default: {name: "Default", areas: {left: [G(["projects"], {auto: true})], right: [G(["properties", "components", "library", "nets", "messages", "pcb-list", "scripting"])], bottom: []}, floats: [], sizes: {}, hide: {}, open: []},
     // One convention in every layout, as in Altium: the project tree and Navigator on the left; Properties,
     // Components, Library, Nets and the other browse panels on the right.
-    schematic: {name: "Schematic Capture", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
+    schematic: {name: "Schematic capture", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
       right: [G(["properties", "components", "library", "comments", "messages", "scripting"])], bottom: []}, floats: [], sizes: {}, hide: {}, open: ["library"]},
-    pcb: {name: "PCB Routing", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
+    pcb: {name: "PCB routing", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
       right: [G(["properties", "components"]), G(["nets", "filter", "messages", "pcb-list", "scripting"])], bottom: []},
       floats: [], sizes: {right: 344}, hide: {left: true}, open: ["nets"]},
     review: {name: "Review", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
@@ -1078,7 +1078,7 @@ globalThis.WaffleDock = (() => {
     const draw = () => {
       list.replaceChildren();
       const n = named(), names = Object.keys(n).sort((a, b) => a.localeCompare(b));
-      if (!names.length) list.append(el("p", "empty-state", "No saved layouts yet. Window › Layouts › Save Current… adds one."));
+      if (!names.length) list.append(el("p", "empty-state", "No saved layouts yet. Window › Layouts › Save current… adds one."));
       for (const name of names) {
         const row = el("div", "dock-manage-row"); row.setAttribute("role", "listitem");
         const use = el("button", "ui-button", "Apply"), del = el("button", "ui-button", "Delete"); use.type = del.type = "button";
@@ -1091,7 +1091,7 @@ globalThis.WaffleDock = (() => {
     draw();
     const auto = el("input", "ui-checkbox"); auto.type = "checkbox"; auto.checked = !!pref(AUTO, false);
     auto.onchange = () => setAuto(auto.checked);
-    const autoRow = el("label", "dock-auto-row"); autoRow.append(auto, el("span", null, " Switch layout by document kind (Schematic Capture for sheets, PCB Routing for boards)"));
+    const autoRow = el("label", "dock-auto-row"); autoRow.append(auto, el("span", null, " Switch layout by document kind (Schematic capture for sheets, PCB routing for boards)"));
     return dialog({title: "Workspace layouts", className: "dock-dialog", body: [list, autoRow], actions: [{label: "Close", variant: "primary"}]});
   }
   function panelAt(node) {const n = node?.closest?.("[data-dock-panel]"); return n ? reg.get(n.dataset.dockPanel) : null;}
@@ -1213,7 +1213,7 @@ globalThis.WaffleDock = (() => {
     syncMenus();
     try {globalThis.dispatchEvent(new Event("resize"));} catch {}
     const KM = globalThis.WaffleKeymap, key = KM?.bindingsFor?.("zen-mode")?.[0]?.key;
-    info(now ? "Zen mode: " + (key ? KM.display(key) : "Window › Zen Mode") + " again restores the panels." : "Zen mode off.");
+    info(now ? "Zen mode: " + (key ? KM.display(key) : "Window › Zen mode") + " again restores the panels." : "Zen mode off.");
     if (now) (host?.canvas?.() || D.getElementById("canvas"))?.focus();
   }
 

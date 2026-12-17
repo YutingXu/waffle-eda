@@ -484,7 +484,7 @@ globalThis.WaffleWelcome = (() => {
     const fill = () => {
       card.replaceChildren();
       const id = value("fab"), p = id ? F()?.get?.(id) : null;
-      if (!p) { card.append(el("strong", null, "Generic"), el("span", null, "Design rules, layer stack and outputs start from Waffle's defaults. Design › Fab Preset… applies a fab house to a board at any time.")); return; }
+      if (!p) { card.append(el("strong", null, "Generic"), el("span", null, "Design rules, layer stack and outputs start from Waffle's defaults. Design › Apply fab profile… applies a fab house to a board at any time.")); return; }
       const lim = p.limits || {}, bd = p.build || {};
       card.append(el("strong", null, p.name), el("span", null, p.summary || ""));
       const dl = el("dl", "wl-keys");

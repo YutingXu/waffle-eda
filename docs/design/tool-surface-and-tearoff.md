@@ -10,7 +10,7 @@ This specification defines the settled architecture, APIs, multi-instance invari
 ### Four Core Principles
 
 1. **Strict Modal vs. Tool Separation**
-   - `<dialog>.showModal()` is reserved exclusively for blocking decisions, wizards, and global pickers (5 dialogs, plus secondary modal sub-dialogs such as `Design › Sync Settings…` and Board Shape's numeric sub-dialog).
+   - `<dialog>.showModal()` is reserved exclusively for blocking decisions, wizards, and global pickers (5 dialogs, plus secondary modal sub-dialogs such as `Design › Sync settings…` and Board Shape's numeric sub-dialog).
    - Interactive, canvas-coupled tools (8 tools) are `<section class="ui-tool-surface">` panels managed by `WaffleShell.openTool(...)` and owned by `WaffleDock`, eliminating `<dialog>` top-layer / `[open]`-vs-`[hidden]` / `:modal { translate: -50% }` mismatches.
 2. **One DOM Root, Four Hosts, Zero Feature Branching**
    - Each tool builds its DOM once via `build(ctx)`. `WaffleDock` / `WaffleToolWindow` reparents that exact DOM node across `float`, `left`, `right`, `bottom`, and `window` without re-mounting or recreating state.
@@ -27,7 +27,7 @@ This specification defines the settled architecture, APIs, multi-instance invari
 | Category | Host Mechanism | Tools / Dialogs |
 | --- | --- | --- |
 | **Dockable & Tearable CAD Tools (8)** | `WaffleShell.openTool(...)` (`<section class="ui-tool-surface">`, opens floating by default or remembers `workbench.toolSlots`) | Board Shape (`app/packages/pcb-editing/board-shape-ui.js`), Panelize (`app/packages/panelize/panel-ui.js`), Update PCB / ECO (`app/packages/eco-netlist/eco.js` — modeless), Signal Integrity (`app/packages/si/si.js`), Via Fencing (`app/packages/pcb-editing/via-fence.js`), Component Classes (`app/packages/pcb-editing/component-classes.js` — modeless), PDN Analyzer (`app/packages/pdn/pdn-view.js`), Thermal Analysis (`app/packages/thermal/thermal-view.js`) |
-| **True Modal Dialogs (5 + sub-dialogs)** | `<dialog>.showModal()` via `WaffleShell.adoptDialog(...)` | xSignals Wizard (`app/packages/pcb-routing/xsignals.js`), Design Rule Sets (`app/packages/drc/rule-sets.js`), Theme Picker (`app/shell/prefs-theme-i18n/theme-picker.js`), Export Design (`app/shell/project-io-staging/export-design.js`), Variant Management (`app/packages/bom/variants.js`), plus `Design › Sync Settings…` (`eco.js`) and Board Shape's secondary `Board perimeter` sub-dialog |
+| **True Modal Dialogs (5 + sub-dialogs)** | `<dialog>.showModal()` via `WaffleShell.adoptDialog(...)` | xSignals Wizard (`app/packages/pcb-routing/xsignals.js`), Design Rule Sets (`app/packages/drc/rule-sets.js`), Theme Picker (`app/shell/prefs-theme-i18n/theme-picker.js`), Export Design (`app/shell/project-io-staging/export-design.js`), Variant Management (`app/packages/bom/variants.js`), plus `Design › Sync settings…` (`eco.js`) and Board Shape's secondary `Board perimeter` sub-dialog |
 
 > [!IMPORTANT]
 > **Modeless ECO & Component Classes**: `app/packages/eco-netlist/eco.js` and `app/packages/pcb-editing/component-classes.js` both move from `showModal()` to `WaffleShell.openTool(...)`. While open, both subscribe to `H.on("change")`: ECO marks its diff stale with a quiet inline `.ui-notice` + **Re-compare** button if the board/schematic changes mid-ECO, and Component Classes refreshes its class/member lists live.
@@ -49,7 +49,7 @@ Because Waffle supports both `butter.windows` (Writer + Mirror windows for one p
    - Torn-off `NSPanel` windows MUST set `hidesOnDeactivate = false` and `isFloatingPanel = false` so focusing a second Waffle instance, a datasheet viewer, or another app never makes torn-off CAD tools vanish.
 4. **Owner-Scoped Redock Hit-Testing**
    - `moved` / `dropped` events from a torn-off OS window route exclusively to its owning parent window and hit-test only against that parent window's bounds (same-realm `adoptNode` cannot cross into a different process/WebView).
-   - **Wayland / Browser Graceful Dock-Back**: On Linux Wayland (where global window coordinates cannot be read or set) and web popups, drag-back redock is unavailable; the tool header's explicit **Dock back** button and `Window › Move Panel…` remain first-class redock paths everywhere.
+   - **Wayland / Browser Graceful Dock-Back**: On Linux Wayland (where global window coordinates cannot be read or set) and web popups, drag-back redock is unavailable; the tool header's explicit **Dock back** button and `Window › Move panel…` remain first-class redock paths everywhere.
 5. **Non-Fighting Preferences (`workbench.toolSlots`)**
    - Transient CAD tool placements are stored under `workbench.toolSlots` (via `WafflePref`), never mixed into `workbench.layout` or saved named layouts (`Window › Layouts`).
    - `WaffleDock`'s cross-window `prefChanged` handler ignores `workbench.toolSlots` so docking or tearing off a tool in Instance A never disrupts Instance B.

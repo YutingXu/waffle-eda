@@ -82,7 +82,7 @@ async function flips(page) {
     await page.mouse.move(x + 24, y + 12, {steps: 4}); await page.mouse.up();
   });
   assert.equal(await library(page), n + 1, "the flip during the drag made a mirrored definition");
-  // Place Component on the bottom side: L flips the ghost, the click places the part and makes its mirror.
+  // Place component on the bottom side: L flips the ghost, the click places the part and makes its mirror.
   n = await library(page);
   await page.evaluate(() => { const h = WaffleNavHost; h.placeDef(h.project().library.find(d => d.id === "def-place"), "pcb"); });
   const [x, y] = await screen(page, [30, 26]);

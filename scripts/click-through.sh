@@ -225,7 +225,7 @@ async function runOne(a,loadWait){
     for(let i=0;i<loadWait&&!similarReady()&&__errs.length===errs;i++)await wait(10);
   }
   if(a==="start-page"&&!startPageWasOpen){
-    // Help > Start Page opens through Preferences without setting a loading status.
+    // Help > Start page opens through Preferences without setting a loading status.
     for(let i=0;i<loadWait&&!startPageVisible()&&__errs.length===errs;i++)await wait(10);
   }
   await wait(30);

@@ -207,7 +207,7 @@ module.exports = async function componentDemand(browser) {
     await fly.getByRole("menuitem", {name:/^Pan/}).click();
     assert.equal(await page.evaluate(() => WaffleNavHost.tool()), "pan");
     await page.locator('#tools [data-action="label"]').press("ArrowDown");
-    await fly.getByRole("menuitem", {name:"Power Port", exact:true}).waitFor();
+    await fly.getByRole("menuitem", {name:"Power port", exact:true}).waitFor();
     assert.equal(await fly.getByRole("menuitem", {name:"Via", exact:true}).count(), 0);
     await page.keyboard.press("Escape");
     await page.evaluate(async () => {

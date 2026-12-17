@@ -3,7 +3,7 @@
 # AppKit mouse and key events. Checks the menus and submenus with their keyboard navigation, the
 # object context menus, closed dialogs, sticky dialog footers, colour tokens and color-mix() in
 # every theme, the CSS mask close icon, the Filter panel and Navigator, Ctrl/⌘/Alt+click net
-# highlight, the Shift+W/Shift+V choosers, Place › Power Port and Help › What's New links, and
+# highlight, the Shift+W/Shift+V choosers, Place › Power port and Help › What’s new links, and
 # parses every app stylesheet with WebKit. When Chrome is installed it runs the same CSS audit
 # there and reports only what WebKit drops and Chrome keeps.
 # Uses a non-persistent WebKit data store, its own bundle id (org.waffle.editor.harness) and a

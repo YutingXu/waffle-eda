@@ -739,13 +739,13 @@ async function main(){
     await waitForFunction(page,()=>!WaffleMessages.isOpen() &&
       document.activeElement?.matches('#properties [data-dock-tab="properties"][aria-selected="true"]'));
     await page.locator("#project-name").click({button:"right"});
-    await waitFor(page.getByRole("menuitem",{name:"Add Existing to Project…",exact:true}));
-    assert.equal(await page.locator(".nav-menu-portal > .nav-menu [aria-haspopup=menu]",{hasText:"Add New to Project"}).count(),1);
+    await waitFor(page.getByRole("menuitem",{name:"Add existing to project…",exact:true}));
+    assert.equal(await page.locator(".nav-menu-portal > .nav-menu [aria-haspopup=menu]",{hasText:"Add new to project"}).count(),1);
     await page.keyboard.press("Escape");
     const sheet=page.locator("#documents button").filter({hasText:"Analog front end"});
     await sheet.click({button:"right"});
     await waitFor(page.getByRole("menuitem",{name:/Rename/}));
-    assert.equal(await page.getByRole("menuitem",{name:/^Validate Project \(ERC\)/}).getAttribute("data-menu-action"),"compile");
+    assert.equal(await page.getByRole("menuitem",{name:/^Validate project \(ERC\)/}).getAttribute("data-menu-action"),"compile");
     await page.keyboard.press("Escape");
     assert.deepEqual(await page.evaluate(()=>[!!globalThis.WaffleNetsTable,!!globalThis.WafflePartInspector]),[false,false]);
     for(const panel of ["nets","library"]){

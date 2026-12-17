@@ -498,12 +498,12 @@ class Automation:
                       "mode": {"enum": ["h", "fixed"]}, "h": {"type": "number", "minimum": 0, "maximum": 1000000}, "rise": {"type": "number", "minimum": -100, "maximum": 500}}}},
                   pitch={"type": "number", "minimum": 0.02, "maximum": 20}, max_nodes={"type": "integer", "minimum": 1000, "maximum": 5000000},
                   max_hotspots={"type": "integer", "minimum": 1, "maximum": 100}, max_parts={"type": "integer", "minimum": 0, "maximum": 1000}))
-        tool("current_capacity_check", "Current Capacity Check (Tools > Thermal > Current Capacity Check; the Current Capacity design rule): every track segment, pad (neck) and via barrel of the nets with a current against the allowed temperature rise, by IPC-2152 (universal chart with copper-weight, board-thickness, plane-distance and conductivity modifiers from the stack-up), the Brooks & Adam fit, or IPC-2221. Currents: the Current Capacity rules (rule current, else Net/Class currents), currents given here, and/or the PDN Analyzer's analysed current per object (source pdn/both). Vias use the plated barrel pi*(d+t)*t. Rows give current, allowable current at the rise, the rise it causes and the method. Read-only.",
+        tool("current_capacity_check", "Current Capacity Check (Tools > Thermal > Current capacity check; the Current Capacity design rule): every track segment, pad (neck) and via barrel of the nets with a current against the allowed temperature rise, by IPC-2152 (universal chart with copper-weight, board-thickness, plane-distance and conductivity modifiers from the stack-up), the Brooks & Adam fit, or IPC-2221. Currents: the Current Capacity rules (rule current, else Net/Class currents), currents given here, and/or the PDN Analyzer's analysed current per object (source pdn/both). Vias use the plated barrel pi*(d+t)*t. Rows give current, allowable current at the rise, the rise it causes and the method. Read-only.",
              dict(document_id=DOC, max_rise={"type": "number", "minimum": 1, "maximum": 100}, method={"enum": ["ipc2152", "brooksAdam", "ipc2221"]},
                   source={"enum": ["rule", "pdn", "both"]}, currents={"type": "object", "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1000}, "description": "Amps by net."},
                   nets=NAMES, ignore_rules=BOOL, only_failing=BOOL, plating_um={"type": "number", "minimum": 1, "maximum": 200}, k={"type": "number", "minimum": 0.05, "maximum": 5},
                   max_rows={"type": "integer", "minimum": 1, "maximum": 5000}))
-        tool("si_analysis", "SI-lite (Tools > Signal Integrity): per net, per-segment impedance from the stack-up, its region and the reference planes actually under it (target from the impedance profile, else target/diff_target), reference-plane voids and split crossings, return-path stitching vias or capacitors at layer changes, a parallel-run crosstalk ESTIMATE (Kb = (Cm/C + Lm/L)/4, NEXT = Kb*min(1, 2Lc/(v*Tr))) and diff-pair skew, phase and uncoupled length. nets gives per-piece detail. Lengths in mm.",
+        tool("si_analysis", "SI-lite (Tools > Signal integrity analysis…): per net, per-segment impedance from the stack-up, its region and the reference planes actually under it (target from the impedance profile, else target/diff_target), reference-plane voids and split crossings, return-path stitching vias or capacitors at layer changes, a parallel-run crosstalk ESTIMATE (Kb = (Cm/C + Lm/L)/4, NEXT = Kb*min(1, 2Lc/(v*Tr))) and diff-pair skew, phase and uncoupled length. nets gives per-piece detail. Lengths in mm.",
              dict(document_id=DOC, nets=NAMES, target={"type": ["number", "null"], "minimum": 1, "maximum": 1000}, diff_target={"type": ["number", "null"], "minimum": 1, "maximum": 1000},
                   tolerance={"type": "number", "minimum": 0, "maximum": 100}, rise_time_ns={"type": "number", "minimum": 0.001, "maximum": 100},
                   return_radius={"type": "number", "minimum": 0, "maximum": 50}, cap_radius={"type": "number", "minimum": 0, "maximum": 100},
@@ -623,7 +623,7 @@ class Automation:
              [needs("calculator", "expression", "block_id", only=True)])
         tool("list_rule_sets", "List named design rule sets: the project's sets and the approximate fab-profile starter sets, and the set active on the board.",
              dict(document_id=DOC, **page))
-        # fab-presets: Fab Capability Presets (Design > Fab Preset...) and the DFM check (Tools > DFM Check)
+        # fab-presets: Fab Capability Presets (Design > Apply fab profile…) and the DFM check (Tools > DFM check)
         tool("list_fab_presets", "List the fab capability presets (JLCPCB 2/4/6-layer and variants): layers, stack-up name, cost tier (no prices), the data version, "
              "the date the values were read from the fab's pages, and the preset recorded on the board with update_available when the data changed since. "
              "id or detail adds the limits (mm), the order-file formats, the unverified values and the sources.",
@@ -699,7 +699,7 @@ class Automation:
              dict(document_id=DOC, target={"enum": ["board"], "description": "The board's rules in the project rule book (the only target)."},
                   changes={"type": "array", "items": RULE_CHANGE, "minItems": 1, "maxItems": 100}, **edit), ["changes"], "edit")
         tool("generate_fabrication", "Generate Gerber RS-274X, Excellon drill, IPC-D-356A bare-board test netlist, pick-and-place and assembly drawings into a directory or one ZIP file. Returns paths, sizes and hashes. "
-             "Files are named like File › Fabrication Outputs: the project name slugified (\"My-sensor.GTL\"), plus the board name when the project has several boards; file_stem overrides it.",
+             "Files are named like File › Fabrication outputs: the project name slugified (\"My-sensor.GTL\"), plus the board name when the project has several boards; file_stem overrides it.",
              {"document_id": DOC, "output_dir": OUTPUT, "zip": BOOL, "date": DATE,
               "include": {"type": "array", "items": {"enum": FAB_KINDS}, "minItems": 1, "uniqueItems": True},
               "units": {"enum": ["mm", "in"]}, "format": {"enum": ["4:6", "3:6", "2:6", "4:4", "4:3", "2:5", "2:4"]}, "origin": {"enum": ["auto", "user", "outline", "absolute"]}, "pnp_style": {"enum": ["altium", "jlc", "macrofab", "eurocircuits"]},
@@ -872,7 +872,7 @@ class Automation:
                   layer={"type": "string", "maxLength": 64}, width={"type": "number", "minimum": 0.01, "maximum": 50},
                   corridor={"type": "array", "minItems": 3, "maxItems": 4096, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
                             "description": "Keep the route's centreline inside this closed polygon of [x, y] points in mm (a route corridor). Both ends must lie inside it. Not with room."},
-                  room={"type": "string", "maxLength": 512, "description": "Keep the route inside the room with this name (or id), as Route in Corridor does. Not with corridor."},
+                  room={"type": "string", "maxLength": 512, "description": "Keep the route inside the room with this name (or id), as Route in corridor does. Not with corridor."},
                   time_limit_ms={"type": "integer", "minimum": 10, "maximum": 60000, "description": EFFORT_MS + " (default 2000)."}, **edit), ["from", "to"], "edit")
         tool("suggest_route", "Suggest how to route one connection (Route Suggestions): the best legal completion between two pads (or points) and up to three alternatives "
              "(fewer vias, shorter, another layer, push aside), each with length, vias, layers, the reasons it looks that way, and its edit plan as a proposal. "

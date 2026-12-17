@@ -237,7 +237,7 @@ async function firstPlacement(browser){
     await holdPCBText(page);
     await page.getByRole("button", {name:"Continue to editor", exact:true}).click();
     await page.locator('details[data-menu="file"] summary').click();
-    await page.getByRole("menuitem", {name:"New Project…", exact:true}).click();
+    await page.getByRole("menuitem", {name:"New project…", exact:true}).click();
     const name = page.getByRole("dialog", {name:"New project", exact:true}).getByRole("textbox", {name:"New project", exact:true});
     await name.fill("Cold board");
     await name.press("Enter");

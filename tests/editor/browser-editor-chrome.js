@@ -902,7 +902,7 @@ ${bridge}</script>`);
     const issues = m=>geometryProblems(m).filter(line=>/shortcut|Share|Search icon/i.test(line));
     async function openAndMeasure() {
       const dialog = await openSearch(page);
-      await dialog.getByRole("combobox").fill(">Fit Document");
+      await dialog.getByRole("combobox").fill(">Fit document");
       await dialog.getByRole("button",{name:"Actions",exact:true}).waitFor();
       for (const key of ["⏎","⌘","K"]) await dialog.locator(nativeInk(key)).waitFor();
       const metrics=await measure(page);

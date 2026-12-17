@@ -1,9 +1,9 @@
 "use strict";
-// Opening a source design shows its Import Report and nothing else. File › Open, Import, a drop, the Start Page,
+// Opening a source design shows its Import Report and nothing else. File › Open, Import, a drop, the Start page,
 // Open Recent and a file from the system all end in WaffleDesignReader.open, which adopts the project and shows
 // the report (import-reports.js showImport). No document opens a tab, not even for one frame; the Projects panel
 // lists every document and choosing one opens it. Closing the report opens the tab of the document under it, and
-// Reopen Closed Document brings the documents back. A clean import still shows its report.
+// Reopen closed document brings the documents back. A clean import still shows its report.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -56,7 +56,7 @@ async function importedOnlyReport(page, name) {
   return s;
 }
 
-// Each case in a new context: a fresh Start Page, with no recovery copy of the import before it.
+// Each case in a new context: a fresh Start page, with no recovery copy of the import before it.
 async function fresh(browser, errors) {
   const context = await browser.newContext({viewport: {width: 1280, height: 800}}), page = await context.newPage();
   page.on("pageerror", error => errors.push(error.message));
@@ -79,7 +79,7 @@ module.exports = async function importReportOnly(browser) {
   const errors = [], contexts = [];
   const open = async () => { const page = await fresh(browser, errors); contexts.push(page.context()); return page; };
   try {
-    // 1. The Start Page's Import (File › Import and Open take the same path).
+    // 1. The Start page's Import (File › Import and Open take the same path).
     const altium = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"].map(n => path.join(ALTIUM, n));
     let page = await open(), s = await startPageImport(page, altium, "PCB-PiDP11IOExpander");
     const under = s.current, board = await page.evaluate(() => WaffleNavHost.project().documents.find(d => d.kind === "pcb").id);
@@ -106,7 +106,7 @@ module.exports = async function importReportOnly(browser) {
     assert.deepEqual(visibleTabs(s), [s.current], "closing the report opens the covered document's tab");
     assert.ok(s.documents.find(t => t.id === s.current).selected);
 
-    // 3. Reopen Closed Document brings back a document each time and shows it.
+    // 3. Reopen closed document brings back a document each time and shows it.
     page = await open();
     s = await startPageImport(page, altium, "PCB-PiDP11IOExpander");
     const covered = s.current;
@@ -133,7 +133,7 @@ module.exports = async function importReportOnly(browser) {
     s = await importedOnlyReport(page, "demo");
     assert.ok(s.project.length >= 3, "the sheets and the board are in the project");
     assert.deepEqual(errors, []);
-    console.log("PASS import shows only its report: no document tab opens or flashes, Projects opens documents, closing the report and Reopen Closed Document open their tabs");
+    console.log("PASS import shows only its report: no document tab opens or flashes, Projects opens documents, closing the report and Reopen closed document open their tabs");
   } finally {
     for (const context of contexts) await context.close();
   }

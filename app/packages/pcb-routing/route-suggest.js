@@ -686,8 +686,8 @@ globalThis.WaffleRouteSuggest = (() => {
     S.installed = true;
     registerCommands();
     const N = globalThis.WaffleNavCommon;
-    N?.menuItem?.("route", "route-suggest-toggle", "Route Suggestions", {after: "drag-reroute-toggle", scope: "pcb", checkable: true, checked: enabled()});
-    N?.menuItem?.("route", "route-habits", "Routing Habits…", {after: "route-suggest-toggle", scope: "pcb"});
+    N?.menuItem?.("route", "route-suggest-toggle", "Route suggestions", {after: "drag-reroute-toggle", scope: "pcb", checkable: true, checked: enabled()});
+    N?.menuItem?.("route", "route-habits", "Routing habits…", {after: "route-suggest-toggle", scope: "pcb"});
     syncMenu();
     const watchPrefs = P => P?.on?.("routing.suggest", ({key}) => { if (key === PREFS.on) { syncMenu(); if (!enabled()) clear(); } });
     if (globalThis.WafflePrefs) watchPrefs(globalThis.WafflePrefs);

@@ -91,7 +91,7 @@ function cases(page) {
         await page.waitForFunction(() => WaffleNavHost.tool() === "pcb-draw");
         await canvas.focus();
         await page.keyboard.press("Tab");
-        await dialog("Place Pad properties").getByRole("combobox",{name:"Shape",exact:true}).waitFor();
+        await dialog("Place pad properties").getByRole("combobox",{name:"Shape",exact:true}).waitFor();
       },
     },
     {

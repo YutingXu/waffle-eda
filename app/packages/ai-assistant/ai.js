@@ -242,7 +242,7 @@ globalThis.WaffleAI=(()=>{
       list=clients({serverPath:pythonScript,access:access.value,projectPath:validProjectPath(p)?p:"",workspaceRoot:validProjectPath(ws)?ws:""});
       if(!pick.options.length)for(const c of list)pick.add(new Option(c.name,c.id));pick.value=keep||list[0].id;show();
     }
-    body.append(accessGroup,clientGroup,mk("p","To chat with Claude, ChatGPT or a local model inside Waffle, open Tools › AI Assistant.","ui-settings-note ai-assistant-note"));
+    body.append(accessGroup,clientGroup,mk("p","To chat with Claude, ChatGPT or a local model inside Waffle, open Tools › AI assistant.","ui-settings-note ai-assistant-note"));
     input.addEventListener("input",refreshClients);
     wsInput.addEventListener("input",()=>{update();refreshClients();});
     access.onchange=()=>{update();refreshClients();};

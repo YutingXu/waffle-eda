@@ -108,7 +108,7 @@ async function launch(browser, theme, touch = false) {
         await page.waitForFunction(() => !!WaffleKeymap.command("power:GND"));
         await page.locator('#document-tabs [data-kind="schematic"]:visible').first().click();
         const earth = await palette(page,"earth-zero");
-        assert.equal(await earth.panel.getByRole("option").filter({hasText:"Place Power Port: GND"}).count(),1);
+        assert.equal(await earth.panel.getByRole("option").filter({hasText:"Place power port: GND"}).count(),1);
         await earth.input.press("Escape");
         await page.keyboard.press("Control+Alt+Shift+J");
         await page.waitForFunction(()=>WaffleNavHost.tool()==="sch-place" && WaffleSchPlace.power().text==="GND");

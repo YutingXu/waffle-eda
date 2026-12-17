@@ -8962,7 +8962,7 @@ globalThis.WafflePolygonPour=(()=>{
     return !!d&&!report.source&&(report.state==="none"||report.state==="current")&&
       !report.stale.length&&!report.imported;
   }
-  // The editor's Repour All (Tools › Polygon Pours): one undo step, none when nothing would change.
+  // The editor's Repour All (Tools › Polygon pours): one undo step, none when nothing would change.
   // What a repour writes, for the edit that commits it (the undo journal's hint): the copper basis of the
   // pours it fills (those named, else every pour) and the board's poured copper with its signatures.
   const repourHint=(doc,only)=>[{doc,items:only||polygons(doc).map(p=>p.id),fields:["pcbDrawing","sourcePourSignature"]}];
@@ -10271,7 +10271,7 @@ globalThis.WafflePolygonPour=(()=>{
     }catch(e){
       if(!still()||e?.cancelled)return;
       if(e?.hung){
-        if(await interruptedRefill(H,doc,defs,project,still,e.message))H.info?.(e.message+" Repour All to retry.");
+        if(await interruptedRefill(H,doc,defs,project,still,e.message))H.info?.(e.message+" Repour all to retry.");
       }else{
         live.client?.close();live.remoteDisabled=true;
         fallback=true;
@@ -10375,7 +10375,7 @@ globalThis.WafflePolygonPour=(()=>{
         outcome="failed";
         const error=e?.message||String(e);
         if(await interruptedRefill(H,doc,defs,project,()=>!moved(),error))
-          H.info?.("Live repour failed ("+error+"); the pours are marked stale. Repour All to retry.");
+          H.info?.("Live repour failed ("+error+"); the pours are marked stale. Repour all to retry.");
       }else live.again=true;
     }finally{
       span?.end(outcome);
@@ -10383,12 +10383,12 @@ globalThis.WafflePolygonPour=(()=>{
       if(live.again){live.again=false;schedule();}
     }
   }
-  // Repour Selected (pour context menu, Tools › Polygon Pours): the selected pours only.
+  // Repour Selected (pour context menu, Tools › Polygon pours): the selected pours only.
   async function repourSelected(host){
     const d=host.doc?.();
     if(!d||d.kind!=="pcb"){host.info?.("Open a board layout first.");return;}
     const sel=new Set(host.selection?.()||[]),picked=(d.items||[]).filter(i=>i.kind==="polygon"&&sel.has(i.id)&&!i.cutout);
-    if(!picked.length){host.info?.("Select a polygon pour to repour. Repour All repours every pour.");return;}
+    if(!picked.length){host.info?.("Select a polygon pour to repour. Repour all repours every pour.");return;}
     const defs=host.defs(),only=affected(d,picked.map(i=>i.id),defs);
     let r;
     try{r=await repour(d,defs,{project:host.project?.(),only},fn=>host.edit(fn,undefined,()=>repourHint(d,only)),m=>host.info?.(m));}catch(e){host.info?.(e.message);return;}
@@ -10439,7 +10439,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       wasVisible=state.visible;
     });
-    host.registerAction?.("pour-live",()=>{const m=setLiveMode(liveMode()==="live"?"manual":"live");host.info?.(m==="live"?"Live pours on: pours repour after each edit.":"Live pours off: repour from Tools → Polygon Pours or the Pour Manager.");});
+    host.registerAction?.("pour-live",()=>{const m=setLiveMode(liveMode()==="live"?"manual":"live");host.info?.(m==="live"?"Live pours on: pours repour after each edit.":"Live pours off: repour from Tools → Polygon pours or the Pour Manager.");});
     noteKnown();
     specListen();
     bindDragPause();
@@ -10479,8 +10479,8 @@ globalThis.WafflePolygonPour=(()=>{
       globalThis.WafflePrefs?.on?.("pcb.livePourDrag",e=>{tiles.pref=e.value==="drop"||e.value==="off"?e.value:"live";host.redraw?.();});
     }catch{/* no preferences */}
     try{
-      globalThis.WaffleNavCommon?.menuItem?.("tools","repour-selected","Polygon Pours → Repour Selected",{after:"repour",scope:"pcb"});
-      globalThis.WaffleNavCommon?.menuItem?.("tools","pour-live","Polygon Pours → Live Pours",{after:"repour-selected",scope:"pcb",checkable:true});
+      globalThis.WaffleNavCommon?.menuItem?.("tools","repour-selected","Polygon pours → Repour selected",{after:"repour",scope:"pcb"});
+      globalThis.WaffleNavCommon?.menuItem?.("tools","pour-live","Polygon pours → Live pours",{after:"repour-selected",scope:"pcb",checkable:true});
       globalThis.WaffleNavCommon?.setChecked?.("pour-live",liveMode()==="live");
     }catch{/* no menu */}
   }
@@ -10602,7 +10602,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(report.source==="fill")delete drawing.sourceFill;
     const filled=new Set();
     for(let guard=active.length+1;ids.length;guard--){
-      if(guard<0)throw Error("The copper pours did not settle to one fill, so no outputs were made. Run Repour All and check the pours.");
+      if(guard<0)throw Error("The copper pours did not settle to one fill, so no outputs were made. Run Repour all and check the pours.");
       const {signatures}=apply(view,defs,{...viewOptions,only:ids,detached:true,reuse:false});
       for(const id of ids)filled.add(id);
       ids=requested(staleFromSignatures(view,signatures));
@@ -11642,7 +11642,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // open(ctx): ctx = {doc, defs, polygon?|outline?, edit(fn), info?(text),
   //   unit?:"mm"|"mil", select?(id)}. With `polygon` it edits that item;
-  // with `outline` (from a Place » Polygon Pour tool) it creates one.
+  // with `outline` (from a Place » Polygon pour tool) it creates one.
   function open(ctx){
     const {doc,defs}=ctx,A=globalThis.Waffle,unit=ctx.unit==="mil"?"mil":"mm";
     const existing=ctx.polygon||null;

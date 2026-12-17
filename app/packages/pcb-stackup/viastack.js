@@ -847,7 +847,7 @@ globalThis.WaffleViaStack = (() => {
       }
       staggerCheck(doc, keys, c, first, flag, target, L);
     }
-    if (hv && !c) notes.push("The board has no HDI build-up (Design › HDI Via Setup…): drill-pair lamination and controlled-depth checks were skipped.");
+    if (hv && !c) notes.push("The board has no HDI build-up (Design › HDI via setup…): drill-pair lamination and controlled-depth checks were skipped.");
   }
   // Staggered microvias of one net on adjacent pairs that share a layer must sit at least
   // minStagger apart (centre to centre) so neither lands on the other's dimple.
@@ -1624,7 +1624,7 @@ globalThis.WaffleViaStack = (() => {
     return d;
   }
 
-  // Via template library (Design › Via Templates…).
+  // Via template library (Design › Via templates…).
   function templatesDialog(ctx) {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to manage via templates."); return null;}

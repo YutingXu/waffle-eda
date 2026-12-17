@@ -59,8 +59,8 @@ module.exports = async function menuDownloads(browser, {
       }));
     }
     const evidence = [];
-    for (const [format,label,suffix] of [["kicad","KiCad Netlist…",".net"],
-      ["protel","Protel Netlist…","-protel.net"],["csv","Netlist CSV…",".csv"]]) {
+    for (const [format,label,suffix] of [["kicad","KiCad netlist…",".net"],
+      ["protel","Protel netlist…","-protel.net"],["csv","Netlist CSV…",".csv"]]) {
       const [actual] = await capture(() => menu(page,label,true),suffix);
       const parsed = WaffleNetlist.parse(actual.bytes.toString("utf8"));
       assert.equal(parsed.format,format);
@@ -70,7 +70,7 @@ module.exports = async function menuDownloads(browser, {
       evidence.push(actual);
     }
 
-    const [idx] = await capture(() => menu(page,"IDX Baseline…",true),"-baseline.idx");
+    const [idx] = await capture(() => menu(page,"IDX baseline…",true),"-baseline.idx");
     const baseline = idx.bytes.toString("utf8");
     assert.deepEqual(WaffleIDX.validate(baseline),[]);
     const mechanical = WaffleIDX.read(baseline);
@@ -105,7 +105,7 @@ module.exports = async function menuDownloads(browser, {
     evidence.push(zip);
     if (checkBlank) {
       const unexpected = [];
-      for (const label of ["IDX Baseline…","IDF 3.0 (.emn, .emp)…"]) {
+      for (const label of ["IDX baseline…","IDF 3.0 (.emn, .emp)…"]) {
         const blank = await browser.newPage(pageOptions);
         blank.setDefaultTimeout(10000);
         blank.on("pageerror", error => errors.push(error.message));

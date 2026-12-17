@@ -1,5 +1,5 @@
 "use strict";
-// Point-to-point schematic auto-wire (Place › Auto-Wire): orthogonal A* router on the
+// Point-to-point schematic auto-wire (Place › Auto-wire): orthogonal A* router on the
 // schematic grid that avoids component bodies, unrelated hotspots and collinear wire overlaps.
 globalThis.WaffleAutoWire = (() => {
   const A = () => globalThis.Waffle;

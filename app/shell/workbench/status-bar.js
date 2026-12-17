@@ -12,7 +12,7 @@ globalThis.WaffleStatusBar = (() => {
   const G = globalThis, D = G.document, PREF = "workbench.statusBar", VERSION = 1;
   const t = G.WaffleI18n?.define?.({
     "statusbar.menu_title": "Status Bar",
-    "statusbar.customise": "Customise Status Bar…",
+    "statusbar.customise": "Customise status bar…",
     "statusbar.reset": "Reset Status Bar",
     "statusbar.item_coords": "Coordinates",
     "statusbar.item_coords_detail": "Pointer X and Y position",

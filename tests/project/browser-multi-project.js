@@ -1,6 +1,6 @@
 "use strict";
 // Multi-project support in one window (issue #239):
-//  1. New Project, Start Page templates, Try the Demo and Open here add projects to the same window
+//  1. New Project, Start page templates, Try the Demo and Open here add projects to the same window
 //     without prompting to close or save the open project.
 //  2. The Projects panel lists every open project with independent trees, warning dirty indicators,
 //     per-project tree labels, roving keyboard navigation (ArrowLeft/ArrowRight collapse/expand
@@ -10,7 +10,7 @@
 //  4. Parked foreign imports retain their draft/session across switches and are not offered as crashed drafts.
 //  5. Closing a clean or dirty inactive project via Don't Save keeps the active project; Cancel leaves
 //     everything untouched; stale IDs fail safely; closing Project 1 of 2 releases it for GC; closing
-//     the last project returns to the empty starter and Start Page.
+//     the last project returns to the empty starter and Start page.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), {pathToFileURL} = require("node:url");
 const url = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 const kicad = fs.readFileSync(path.join(__dirname, "../fixtures/import/demo.kicad_pcb"), "utf8");
@@ -20,7 +20,7 @@ module.exports = async function multiProject(browser) {
   const errors = []; page.on("pageerror", e => errors.push(e.message)); page.setDefaultTimeout(15000);
   try {
     await page.goto(url);
-    // 1. Open Demo from Start Page (replaces the untouched empty starter -> 1 open project).
+    // 1. Open Demo from Start page (replaces the untouched empty starter -> 1 open project).
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
     assert.deepEqual(await page.evaluate(() => WaffleNavHost.projects().map(p => [p.name, p.active, p.dirty])),
@@ -84,13 +84,13 @@ module.exports = async function multiProject(browser) {
       "ArrowRight expands inactive project tree without activating");
     assert.equal(await page.evaluate(() => WaffleNavHost.project().name), "Power supply");
 
-    // 4. Start Page template and Try the Demo must NOT prompt to close open projects.
+    // 4. Start page template and Try the Demo must NOT prompt to close open projects.
     await page.evaluate(() => WaffleNavHost.act("start-page"));
     const home = page.locator("dialog.sp-dialog[open]");
     await home.waitFor();
     await home.locator(".sp-card").first().click();
     await home.waitFor({state: "hidden"});
-    assert.equal(await page.evaluate(() => WaffleNavHost.projects().length), 3, "Start Page template adds a third project");
+    assert.equal(await page.evaluate(() => WaffleNavHost.projects().length), 3, "Start page template adds a third project");
 
     await page.evaluate(() => WaffleNavHost.act("start-page"));
     await home.waitFor();
@@ -216,12 +216,12 @@ module.exports = async function multiProject(browser) {
     await secondDemoEntry.locator('[data-project-menu="more"]').click();
     const menu = page.locator(".nav-menu-portal > .nav-menu[role=menu]:not([inert])");
     await menu.waitFor();
-    await menu.getByRole("menuitem", {name: "Switch to Project", exact: true}).waitFor();
+    await menu.getByRole("menuitem", {name: "Switch to project", exact: true}).waitFor();
     await page.keyboard.press("Escape");
     await menu.waitFor({state: "hidden"});
     await secondDemoEntry.locator('[data-project-menu="add"]').click();
     await menu.waitFor();
-    await menu.getByRole("menuitem", {name: "Add New Schematic…", exact: true}).click();
+    await menu.getByRole("menuitem", {name: "Add new schematic…", exact: true}).click();
     const addSheetDlg = page.getByRole("dialog", {name: "Add schematic sheet", exact: true});
     await addSheetDlg.getByRole("textbox").fill("Aux schematic");
     await addSheetDlg.getByRole("button", {name: "Add", exact: true}).click();
@@ -337,13 +337,13 @@ module.exports = async function multiProject(browser) {
     assert.equal(warmCheck.libSynced, true, "global library event while parked triggers re-index on return");
     assert.equal(warmCheck.sameIxAfterLib, true, "global library invalidation re-syncs existing IX container");
 
-    // Switch back to AddedBoard and close it with Discard -> returns to adjacent open project, NOT Start Page.
+    // Switch back to AddedBoard and close it with Discard -> returns to adjacent open project, NOT Start page.
     await page.evaluate(() => WaffleNavHost.activateProject(WaffleNavHost.projects().find(p => p.name === "AddedBoard").id));
     await page.waitForFunction(() => WaffleNavHost.project().name === "AddedBoard" && WaffleNavHost.importSession()?.id);
     await page.evaluate(() => { WaffleNavHost.act("close-project"); });
     await page.locator("dialog.foreign-import-close [data-choice=discard]").click();
     await page.waitForFunction(() => WaffleNavHost.projects().length === 4);
-    assert.equal(await page.evaluate(() => WaffleStartPage.isOpen()), false, "closing one of several projects does not open Start Page");
+    assert.equal(await page.evaluate(() => WaffleStartPage.isOpen()), false, "closing one of several projects does not open Start page");
 
     // 10. Closing a dirty inactive project: Cancel keeps active project untouched; Don't Save closes in background.
     const dirtyInactive = await page.evaluate(() => WaffleNavHost.projects().find(p => !p.active && p.dirty && p.name === "Power supply")?.id
@@ -352,7 +352,7 @@ module.exports = async function multiProject(browser) {
     const activeBeforeDirtyClose = await page.evaluate(() => WaffleNavHost.activeProjectId());
     await page.locator(`.project-entry[data-project-id="${dirtyInactive}"] .project-tree > summary`).click({button: "right"});
     await menu.waitFor();
-    await menu.getByRole("menuitem", {name: "Close Project", exact: true}).click();
+    await menu.getByRole("menuitem", {name: "Close project", exact: true}).click();
     const closeAsk = page.locator("dialog.close-project-dialog[open]");
     await closeAsk.waitFor();
     await closeAsk.getByRole("button", {name: "Cancel", exact: true}).click();
@@ -363,7 +363,7 @@ module.exports = async function multiProject(browser) {
 
     await page.locator(`.project-entry[data-project-id="${dirtyInactive}"] .project-tree > summary`).click({button: "right"});
     await menu.waitFor();
-    await menu.getByRole("menuitem", {name: "Close Project", exact: true}).click();
+    await menu.getByRole("menuitem", {name: "Close project", exact: true}).click();
     await closeAsk.waitFor();
     await closeAsk.getByRole("button", {name: "Don’t Save", exact: true}).click();
     await page.waitForFunction(id => !WaffleNavHost.projects().some(p => p.id === id), dirtyInactive);
@@ -388,7 +388,7 @@ module.exports = async function multiProject(browser) {
     await page.locator(`.project-entry[data-project-id="${cleanInactive}"] .project-tree > summary`).focus();
     await page.locator(`.project-entry[data-project-id="${cleanInactive}"] .project-tree > summary`).click({button: "right"});
     await menu.waitFor();
-    await menu.getByRole("menuitem", {name: "Close Project", exact: true}).click();
+    await menu.getByRole("menuitem", {name: "Close project", exact: true}).click();
     await page.waitForFunction(id => !WaffleNavHost.projects().some(p => p.id === id), cleanInactive);
     assert.equal(await page.locator("dialog[open]").count(), 0, "clean inactive project closes without a save dialog");
     assert.equal(await page.evaluate(() => document.activeElement?.matches('.project-entry[data-active="true"] .project-tree > summary')), true,
@@ -412,7 +412,7 @@ module.exports = async function multiProject(browser) {
     const p1Dirty = await page.evaluate(id => WaffleNavHost.projectEntryInfo(id).dirty, firstId);
     await page.locator(`.project-entry[data-project-id="${firstId}"] .project-tree > summary`).click({button: "right"});
     await menu.waitFor();
-    await menu.getByRole("menuitem", {name: "Close Project", exact: true}).click();
+    await menu.getByRole("menuitem", {name: "Close project", exact: true}).click();
     if (p1Dirty) {
       await closeAsk.waitFor();
       await closeAsk.getByRole("button", {name: "Don’t Save", exact: true}).click();
@@ -429,7 +429,7 @@ module.exports = async function multiProject(browser) {
     await cdp.detach();
     assert.equal(collected, true, "closing Project 1 in a multi-project window releases its project object for GC");
 
-    // 12. Closing remaining projects one by one; closing the LAST project returns to empty starter + Start Page.
+    // 12. Closing remaining projects one by one; closing the LAST project returns to empty starter + Start page.
     const remaining = await page.evaluate(() => WaffleNavHost.projects().length);
     for (let left = remaining; left >= 1; left--) {
       const dirty = await page.evaluate(() => WaffleNavHost.isDirty());
