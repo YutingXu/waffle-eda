@@ -197,7 +197,7 @@ async function check(browser, root) {
     const duplicate = await page.evaluate(() => WaffleNavHost.doc().items.at(-1));
     assert.equal(duplicate.parameters.MPN,"R-1002"); await undo(placeFromResult,oldHistory);
     await open("@C1"); await choose("C1","Controller sheet"); await input.press("Control+k");
-    await palette.getByRole("menuitem",{name:"Show in Library",exact:true}).waitFor();
+    await palette.getByRole("menuitem",{name:"Show in library",exact:true}).waitFor();
     assert.equal(await palette.getByRole("menuitem",{name:"Open datasheet",exact:true}).count(),0);
     await page.keyboard.press("Escape"); await input.press("Escape");
     // Route an external datasheet to an isolated new page, without leaving this browser.
@@ -214,7 +214,7 @@ async function check(browser, root) {
     });
     await secondary("@R1","R1","Copy MPN","Controller sheet");
     assert.equal(await page.evaluate(() => globalThis.paletteCopied),"R-1002");
-    await secondary("@R1","R1","Show in Library","Controller sheet");
+    await secondary("@R1","R1","Show in library","Controller sheet");
     await wait(() => document.body.classList.contains("library-panel-open") &&
       [...document.querySelectorAll(".panel-library input")].some(x => x.value === "Resistor"));
     await secondary("@R1","R1","Show on board","Controller sheet");

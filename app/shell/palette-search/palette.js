@@ -19,7 +19,7 @@ globalThis.WafflePalette = (() => {
     "palette.insert_item":"Insert {name}",
     "palette.run_item":"Run {name}",
     "palette.open_item":"Open {name}",
-    "palette.open_library_tab":"Open in Library tab",
+    "palette.open_library_tab":"Open in library tab",
     "palette.badge_board":"Board",
     "palette.badge_schematic":"Schematic",
     "palette.badge_drawing":"Drawing",

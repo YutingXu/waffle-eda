@@ -190,7 +190,7 @@ globalThis.WaffleContextMenu = (() => {
       ["Ignore until next check", "drc-ignore"],
       ["Waive…", "drc-waive", {enabled:ctx => waivable(ctx.marker)}],
       SEP,
-      ["Show in Messages", "messages", {run:ctx => {
+      ["Show in messages", "messages", {run:ctx => {
         const show = () => {if (!globalThis.WaffleMessages?.revealProblem?.(ctx.marker, ctx.host.messageContext?.())) ctx.host.act("messages");};
         const L = globalThis.WaffleLazy;
         if (globalThis.WaffleMessages || !L?.need) show(); else L.need("WaffleMessages").then(show, e => ctx.host.info?.(e.message));
@@ -1001,7 +1001,7 @@ globalThis.WaffleContextMenu = (() => {
     const el = NC().el, body = [el("p", d.measured || "No measurement recorded."), ...(d.detail ? [el("p", d.detail)] : [])];
     if (d.objects?.length) {const ul = el("ul"); for (const o of d.objects) ul.append(el("li", o)); body.push(ul);}
     if (d.where) body.push(el("p", t("ctx.location", {where:d.where.replace(/^at /, "")})));
-    body.push(el("p", "The rule comes from Design › Rules. Fix applies a suggested change when one exists; Ignore hides this marker until the next check.", "side-note"));
+    body.push(el("p", "The rule comes from Design › Rules. Fix applies a suggested change when one exists. Ignore until next check hides this marker.", "side-note"));
     const S = globalThis.WaffleShell;
     if (!S?.dialog) {host.info(d.title + ": " + d.measured); return;}
     S.dialog({title:d.title, body, actions:[{label:"Rules…", run:() => {host.act("rules");}}, {label:"Close", primary:true}]});

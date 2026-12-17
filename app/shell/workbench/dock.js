@@ -28,7 +28,7 @@
 //   WaffleDock.register({id, title, element | match, area: "left"|"right"|"bottom", action, scope})
 // Any <section class="panel panel-x"> a module appends to a side bar is adopted as "x".
 //
-// Pure model (headless, tests/dock.cjs): BUILTINS, builtin(key), normalize(layout), locate(layout, id),
+// Pure model (headless, tests/dock.cjs): BUILTINS, builtin(key), builtinName(name), normalize(layout), locate(layout, id),
 // remove(layout, id), move(layout, id, target), place(layout, id, area), activate(layout, id), isCustom(layout).
 globalThis.WaffleDock = (() => {
   const PREF = "workbench.layout", NAMED = "workbench.layouts", SLOTS = "workbench.kindLayouts", AUTO = "general.layoutByKind", TOOL_SLOTS = "workbench.toolSlots";
@@ -151,8 +151,11 @@ globalThis.WaffleDock = (() => {
     return normalize(o);
   }
   function activate(L, id) {const o = clone(L), at = locate(o, id); if (at) at.group.active = id; return normalize(o);}
+  // A built-in's name as saved by an older version ("Schematic Capture") is that built-in's name today.
+  function builtinName(name) {return Object.values(BUILTINS).find(b => b.name.toLowerCase() === String(name).toLowerCase())?.name ?? name;}
   function restoreLayout(saved) {
     const layout = saved ? normalize(saved) : builtin("default");
+    if (layout.name) layout.name = builtinName(layout.name);
     // Only a stock layout bears the Default name: a move, a sash or a float renames it. Migrate an older
     // version's Default (its tools elsewhere, Components in a group of its own under Properties) to today's,
     // and leave every layout the user arranged as it is.
@@ -187,7 +190,7 @@ globalThis.WaffleDock = (() => {
   // ------------------------------------------------------------------ DOM
   const D = globalThis.document;
   const live = !!(D && D.getElementById && D.getElementById("workbench"));
-  if (!live) return {BUILTINS, KNOWN, MIN, builtin, normalize, locate, remove, move, place, activate, isCustom, stripTransient, restoreLayout, register() {}, registerTool() {}, unregisterTool() {}, current: () => null};
+  if (!live) return {BUILTINS, KNOWN, MIN, builtin, builtinName, normalize, locate, remove, move, place, activate, isCustom, stripTransient, restoreLayout, register() {}, registerTool() {}, unregisterTool() {}, current: () => null};
 
   const reg = new Map(); // id -> {id, title, el, action, startup, area, scope, transient, ...}
   let L = null, host = null, queued = false, saveTimer = 0, drag = null, lastFocused = null, kindSeen = D.body.dataset.kind || "", applying = false, pendingInto = null, floatZ = 1, floatsRoot = null;
@@ -1594,7 +1597,7 @@ globalThis.WaffleDock = (() => {
     kindSeen = k;
     if (pref(AUTO, false) && k && was) {
       const slot = (pref(SLOTS, {}) || {})[k];
-      if (slot) apply(slot, {quiet: true, name: slot.name}); else applyBuiltin(k === "pcb" ? "pcb" : "schematic");
+      if (slot) apply(slot, {quiet: true, name: slot.name && builtinName(slot.name)}); else applyBuiltin(k === "pcb" ? "pcb" : "schematic");
       info("Layout for " + (k === "pcb" ? "boards" : "schematics") + ": " + (L.name || "custom") + " (Window › Layouts)");
     } else if ([...reg.values()].some(p => p.transient && p.scope && p.scope !== "any")) {
       render();
@@ -1647,7 +1650,6 @@ globalThis.WaffleDock = (() => {
     wrapProperties();
     const stored = pref(PREF, null);
     L = restoreLayout(stored);
-    if (stored?.name) L.name = stored.name; else if (!stored) L.name = "Default";
     lastSaved = stored ? JSON.stringify(stored) : "";
     for (const q of globalThis.WaffleDockPending || []) register(q);
     globalThis.WaffleDockPending = {push: s => register(s)};
@@ -1691,7 +1693,7 @@ globalThis.WaffleDock = (() => {
   }
   init();
 
-  return {BUILTINS, KNOWN, MIN, builtin, normalize, locate, remove, move, place, activate, isCustom, stripTransient,
+  return {BUILTINS, KNOWN, MIN, builtin, builtinName, normalize, locate, remove, move, place, activate, isCustom, stripTransient,
     register, registerTool, unregisterTool, setToolTitle, setHostState, dockTool, floatTool, focusTool, toolSlot, saveToolSlot, saveWindowSlot,
     adopt, apply, applyBuiltin, applyNamed, moveTo, focusPart, toggle, reveal, zen, render, syncMenus,
     previewExternalDrop, clearExternalDrop,

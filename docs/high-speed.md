@@ -62,7 +62,7 @@ its delay includes that part.
 - **Part length.** By default the part counts as its pad-to-pad distance at the outer-layer
   delay. To override it, set `seriesLength` (mm) or `seriesDelay` (ps) on the part. Setting
   `lengthTuning.seriesModel` to `"none"` ignores the part.
-- **Design › xSignals wizard…** builds xSignals between a controller and its loads from the
+- **Design › xSignals…** builds xSignals between a controller and its loads from the
   netlist, so it works before routing.
   - **Presets:** DDR3, DDR4, DDR5, LPDDR4 and Generic bus.
   - **Classes:** DDR presets group the paths into byte lanes (DQ, the DQS pair, DM/DBI),

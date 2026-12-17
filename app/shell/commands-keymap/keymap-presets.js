@@ -149,7 +149,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["F8, F9","cancel","F8, F9","Cancel the current command","Discards the unfinished route or placement and returns to Select. Next Violation stays on Tools."],
     ["F10","grid toggle","F10","Toggle visible grid",""],
     ["F11, F12","zoom in, zoom out","F11, F12","Zoom in, zoom out","On macOS, F11 is Show Desktop unless the function keys are set to standard function keys."],
-    ["Ctrl+R","rotate 90° while moving (alias ~R angle 90)","Ctrl+R","Rotate counterclockwise","Only while something can rotate; Ctrl/⌘+R stays Rubber stamp otherwise."],
+    ["Ctrl+R","rotate 90° while moving (alias ~R angle 90)","Ctrl+R","Rotate anticlockwise","Only while something can rotate; Ctrl/⌘+R stays Rubber stamp otherwise."],
     ["x X Y","pick at an absolute coordinate","X, then x X Y","Coordinate entry (command line)","Typed during placement or routing; the point snaps like a click. Edit › Coordinate entry… opens it too."],
     ["ix DX, iy DY","pick relative to the last pick","X, then ix / iy / ixy","Coordinate entry (command line)","Relative to the last point you clicked or entered."],
     ["Right-click › Done / Oops / Cancel","finish, undo a pick, abort","F6 / F7 / F8","Done / Oops / Cancel","Waffle's right-click ends the current stage, as in Altium; the Allegro pop-up menu is not reproduced."],

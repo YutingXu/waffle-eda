@@ -132,7 +132,7 @@ async function boardLayers(browser) {
     await inner.focus(); await page.keyboard.press("Enter");
     assert.equal(await page.evaluate(() => WaffleNavHost.activeLayer()), "Inner 16");
     assert.equal(await inner.getAttribute("aria-pressed"), "true");
-    await choose("Copper tabs", "Top and Bottom");
+    await choose("Copper tabs", "Top and bottom");
     assert.deepEqual(await bar.locator(".copper").evaluateAll(bs => bs.map(b => b.dataset.layer)), ["Top","Inner 16","Bottom"]);
     await choose("Visibility sets", "Clock");
     await page.waitForFunction(() => WaffleNavHost.hiddenLayers().has("Bottom"));

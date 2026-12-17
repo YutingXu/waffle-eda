@@ -155,14 +155,14 @@ async function snapGrid(page) {
 
 async function statusBarCustomization(page) {
   const bar = page.locator("footer.statusbar");
-  // 1. Right-click opens the Status Bar context menu with toggleable items and Customise / Reset.
+  // 1. Right-click opens the Status bar context menu with toggleable items and Customise / Reset.
   await bar.click({button:"right", position:{x:120, y:12}});
-  const menu = page.getByRole("menu", {name:"Status Bar", exact:true});
+  const menu = page.getByRole("menu", {name:"Status bar", exact:true});
   await menu.waitFor();
   assert.equal(await menu.getByRole("menuitemcheckbox", {name:"Coordinates", exact:true}).getAttribute("aria-checked"), "true");
-  assert.equal(await menu.getByRole("menuitem", {name:"Reset Status Bar", exact:true}).isDisabled(), true);
+  assert.equal(await menu.getByRole("menuitem", {name:"Reset status bar", exact:true}).isDisabled(), true);
   // Project items this project lacks are left out of the quick menu (Preferences lists every item).
-  for (const [name, sel] of [["Git Branch", ".hv-status"], ["Assembly Variant", ".variant-switch"], ["Board Revision", ".revision-chip"]]) {
+  for (const [name, sel] of [["Git branch", ".hv-status"], ["Assembly variant", ".variant-switch"], ["Board revision", ".revision-chip"]]) {
     const present = await page.evaluate(sel => [...document.querySelectorAll("footer.statusbar " + sel)].some(n => !n.hidden), sel);
     assert.equal(await menu.getByRole("menuitemcheckbox", {name, exact:true}).count(), present ? 1 : 0, name + " is listed only when present");
   }
@@ -176,13 +176,13 @@ async function statusBarCustomization(page) {
   await bar.click({button:"right", position:{x:120, y:12}});
   await menu.waitFor();
   assert.equal(await menu.getByRole("menuitemcheckbox", {name:"Coordinates", exact:true}).getAttribute("aria-checked"), "false");
-  assert.equal(await menu.getByRole("menuitem", {name:"Reset Status Bar", exact:true}).isDisabled(), false);
+  assert.equal(await menu.getByRole("menuitem", {name:"Reset status bar", exact:true}).isDisabled(), false);
   await menu.getByRole("menuitem", {name:"Customise status bar…", exact:true}).click();
   const statusTab = page.locator('.prf-page [role="tab"]', {hasText:"Status Bar"});
   await statusTab.waitFor();
   assert.equal(await statusTab.getAttribute("aria-selected"), "true");
 
-  // 3. Toggle Coordinates back on and reorder Grid & Units to first via Alt+ArrowUp and row menu.
+  // 3. Toggle Coordinates back on and reorder Grid and units to first via Alt+ArrowUp and row menu.
   const coordsSwitch = page.locator('.prf-page [role="switch"][aria-label="Show Coordinates"]');
   await coordsSwitch.waitFor();
   assert.equal(await coordsSwitch.isChecked(), false);
@@ -194,7 +194,7 @@ async function statusBarCustomization(page) {
   await page.waitForFunction(() => getComputedStyle(document.getElementById("coords")).display === "none");
   await page.keyboard.press("Space");
   await page.waitForFunction(() => getComputedStyle(document.getElementById("coords")).display !== "none");
-  const gridRow = page.locator(".prf-page .ui-row", {hasText:"Grid & Units"});
+  const gridRow = page.locator(".prf-page .ui-row", {hasText:"Grid and units"});
   await gridRow.focus();
   await page.keyboard.press("Alt+ArrowUp");
   const leftOrder = await page.evaluate(() => {
@@ -204,9 +204,9 @@ async function statusBarCustomization(page) {
   assert.deepEqual(leftOrder.ids, ["status-grid-menu", "coords"], "reordering updates live DOM order");
   assert.deepEqual(leftOrder.stored.slice(0, 2), ["grid", "coords"]);
 
-  // 4. Switch to Right side and hide Zoom & Fit, then Reset restores default order and clears preference.
+  // 4. Switch to Right side and hide Zoom and fit, then Reset restores default order and clears preference.
   await page.locator(".prf-page .ui-segment", {hasText:"Right"}).click();
-  const zoomSwitch = page.locator('.prf-page [role="switch"][aria-label="Show Zoom & Fit"]');
+  const zoomSwitch = page.locator('.prf-page [role="switch"][aria-label="Show Zoom and fit"]');
   await zoomSwitch.waitFor();
   await zoomSwitch.click();
   await page.waitForFunction(() => getComputedStyle(document.querySelector(".view-palette")).display === "none");

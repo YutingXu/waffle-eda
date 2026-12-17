@@ -84,7 +84,7 @@
       }
     ],
     "menus": {
-      "tools": [{"command": "si.simulateNet", "when": "pcb", "group": "Signal Integrity"}]
+      "tools": [{"command": "si.simulateNet", "when": "pcb", "group": "Signal integrity"}]
     },
     "panels": [{"id": "waffle.si", "title": "Signal Integrity", "location": "right", "tall": true}]
   }

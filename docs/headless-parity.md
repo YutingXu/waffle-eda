@@ -43,7 +43,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `list_revisions` | read | — | List board revisions: the working revision (letter, status Draft/Released/Obsolete, notes, read-only), the frozen revisions (Rev A, B... with date, status, notes, checks and stored size), the store size and the next letter. |
 | `variant_bom` | read | variant, revision, offset, limit | Bill of materials of an assembly variant (omitted: the active variant; null or "": the base design), optionally of a frozen revision: grouped lines (designators, quantity, comment, footprint, MPN, manufacturer) and the parts not fitted. |
 | `compare_revisions` | read | **before**, after, format | Compare two board revisions, or a revision with the working design, with the design diff engine: identical, totals by severity, the leading change sentences, or a Markdown report. |
-| `new_revision` | edit | from, letter, notes, replace_draft | Start the next board revision as an editable draft (New Revision From...): from the released working design, or from an older frozen revision (its design replaces the working one; a draft is replaced only with replace_draft). |
+| `new_revision` | edit | from, letter, notes, replace_draft | Start the next board revision as an editable draft (Project > Start a new revision...): from the released working design, or from an older frozen revision (its design replaces the working one; a draft is replaced only with replace_draft). |
 | `release_revision` | edit | notes, job, variants, letter, overrides | Release the working revision: run the job set's checks (DRC, ERC, BOM, variants), refuse on a failed check without an override, then freeze the design as a read-only snapshot (stored content-addressed in the project). Its outputs come from the release tool with the arguments returned under outputs (output_dir <project>-outputs/<rev>). |
 | `set_revision_status` | edit | **revision**, **status** | Mark a frozen revision obsolete, or released again (its snapshot never changes). |
 | `variant_edit` | edit | **op**, variant, name, description, designators, fitted, reset, alternate, params | Edit assembly variants (Variant Management): create, rename or delete a variant, or set parts in one: fitted true/false, an alternate part {def, value, params}, parameter overrides, or reset (inherit the base design). |
@@ -175,7 +175,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `camera-store-7` | Save view 7 | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
 | `camera-store-8` | Save view 8 | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
 | `camera-store-9` | Save view 9 | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
-| `camera-turn-left` | Rotate view counterclockwise | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `camera-turn-left` | Rotate view anticlockwise | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `camera-turn-reset` | Reset view rotation | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `camera-turn-right` | Rotate view clockwise | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `camera-zoom-selection` | Zoom to selected object | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
@@ -329,7 +329,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `focus-pane-prev` | Focus previous pane | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `focus-part-next` | Focus next part (side bars, panes, bottom panel) | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `focus-part-prev` | Focus previous part | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `focus-projects` | Focus the Projects panel | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `focus-projects` | Focus the projects panel | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `footprint-editor` | New / edit footprint… | design | `create_footprint` |
 | `footprint-wizard` | IPC footprint wizard… | design, toolbar | `create_footprint` |
 | `frame-monitor` | Frame monitor | help | interactive only: Measures animation callbacks and canvas draws in the active editor window. |
@@ -519,8 +519,8 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `reveal-project` |  | shell/workbench/context-menu.js registerAction | interactive only: shows the project file in the desktop file manager, which only the desktop host has. |
 | `review-changes` | Changes since last save | project | `diff_designs` |
 | `review-notes` | Review notes | place | interactive only: opens the on-sheet review editor. list_notebook reads its notes and bound checklist entries. |
-| `revision-compare` | Compare with revision… | project | `run_command` `compare_revisions` |
-| `revision-new` | New revision from… | project | `run_command` `new_revision` |
+| `revision-compare` | Compare with a revision… | project | `run_command` `compare_revisions` |
+| `revision-new` | Start a new revision… | project | `run_command` `new_revision` |
 | `revision-release` | Release revision… | project | `run_command` `release_revision` |
 | `revisions` | Board revisions… | project | `run_command` `list_revisions` |
 | `room-delete` | Rooms: Delete room | design | `run_command` `room` |
@@ -533,7 +533,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `rooms-lock` | Rooms: Lock / unlock rooms | design | `run_command` `rooms_lock` |
 | `rooms-show` | Rooms: Show rooms | design | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `rotate` | Rotate selection | edit | `run_command` `rotate` |
-| `rotate-ccw` | Rotate counterclockwise | shell/commands-keymap/keymap.js | `run_command` `rotate` |
+| `rotate-ccw` | Rotate anticlockwise | shell/commands-keymap/keymap.js | `run_command` `rotate` |
 | `rotate-cw` | Rotate clockwise | shell/commands-keymap/keymap.js | `run_command` `rotate` |
 | `route` | Wire | place, route, toolbar | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-arc` | Larger arc radius | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
@@ -599,7 +599,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `sch-noerc` | Generic no ERC | place | `run_command` `add_items` |
 | `sch-noerc-unused` | No ERC on unused pins | place | interactive only: Finds unused pins on selected components or the current editor sheet. Headless add_items places No ERC markers at supplied coordinates. |
 | `sch-note` | Note | place | `run_command` `add_items` |
-| `sch-offsheet` | Off sheet connector | place | `run_command` `add_items` |
+| `sch-offsheet` | Off-sheet connector | place | `run_command` `add_items` |
 | `sch-parameter-manager` | Parameter manager… | tools | interactive only: a staged spreadsheet of component, sheet and project parameters with a change preview; headless edit_components sets component parameters. |
 | `sch-polygon` | Polygon | place | `run_command` `add_items` |
 | `sch-port` | Port | place | `run_command` `add_items` |
@@ -754,7 +754,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `views-remove` | Saved views: remove views | lazy.js | interactive only: acts on the row focused in the Views panel; headless, with --enable-butter savedViews, run_command butter.savedViews.remove takes one view id per call. |
 | `views-rename` | Saved views: rename view | lazy.js | interactive only: acts on the row focused in the Views panel; headless, with --enable-butter savedViews, run_command butter.savedViews.rename takes the view id and the new name. |
 | `whats-new` | What’s new | help | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `xsignal-wizard` | xSignals wizard… | design | `xsignals` |
+| `xsignal-wizard` | xSignals… | design | `xsignals` |
 | `z-clearance-overlay` | Z-axis clearance overlay | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Z-axis violations are reported by run_drc. |
 | `zen-mode` | Zen mode | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `zoom-at` | Zoom in at cursor | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |

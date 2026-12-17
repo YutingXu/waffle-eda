@@ -197,7 +197,7 @@ module.exports = async function slidesUI(browser) {
     // The bundled PowerPoint Export is on by default, so its entry is enabled and no Enable entry shows.
     assert.equal(await page.evaluate(() => WaffleExtensions.list().find(e => e.id === "waffle.pptx")?.enabled), true);
     assert.equal(await pptxItem.isEnabled(), true);
-    assert.equal(await exportDropdown.getByRole("menuitem", {name:"Enable PowerPoint Export…"}).count(), 0);
+    assert.equal(await exportDropdown.getByRole("menuitem", {name:"Enable PowerPoint export…"}).count(), 0);
     await exportBtn.click();
     await exportDropdown.waitFor({state:"hidden"});
     assert.equal(await exportBtn.getAttribute("aria-expanded"), "false");
@@ -206,7 +206,7 @@ module.exports = async function slidesUI(browser) {
     await exportBtn.click();
     await exportDropdown.waitFor();
     assert.equal(await exportDropdown.getByRole("menuitem", {name:"Export PowerPoint (.pptx)…", exact:true}).isDisabled(), true);
-    await exportDropdown.getByRole("menuitem", {name:"Enable PowerPoint Export…", exact:true}).waitFor();
+    await exportDropdown.getByRole("menuitem", {name:"Enable PowerPoint export…", exact:true}).waitFor();
     await page.keyboard.press("Escape");
     await exportDropdown.waitFor({state:"hidden"});
     assert.equal(await exportBtn.getAttribute("aria-expanded"), "false");

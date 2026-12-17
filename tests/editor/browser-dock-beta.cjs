@@ -98,7 +98,7 @@ async function dockBeta(browser) {
     const menu = page.locator(".nav-menu.action-menu[role=menu]:not([inert])");
     await menu.waitFor();
     const labels = await menu.locator(":scope > [role^=menuitem], :scope > .nav-sub > [role^=menuitem]").allTextContents();
-    for (const want of ["Locate", "Recheck", "Use the board's rules", "Keep Waffle defaults", "Review…", "Export Report (.html)…", "Export Spreadsheet (.csv)…", "Clear", "Sort By"])
+    for (const want of ["Locate", "Recheck", "Use the board's rules", "Keep Waffle defaults", "Review…", "Export report (.html)…", "Export spreadsheet (.csv)…", "Clear", "Sort by"])
       assert.ok(labels.some(l => l.startsWith(want)), "⋯ lists " + want + ": " + JSON.stringify(labels));
     await menu.locator("[role=menuitem]", {hasText: "Use the board's rules"}).click();
     assert.equal(await page.evaluate(() => window.usedBoardRules), true, "a ⋯ entry runs its action");
@@ -142,8 +142,8 @@ async function dockBeta(browser) {
     assert.deepEqual(hiddenTime.pref.hidden, ["time"], "column visibility is a user preference");
     assert.equal(hiddenTime.pref.widths.document, Math.round(fitted.width), "column widths are a user preference");
     await page.locator(".msg-grid th.msg-col-text").click({button: "right"}); await columnMenu.waitFor();
-    await columnMenu.locator("[role=menuitem]", {hasText: "Reset Columns"}).click(); await frames(2);
-    assert.deepEqual(await widths(), before, "Reset Columns restores the defaults");
+    await columnMenu.locator("[role=menuitem]", {hasText: "Reset columns"}).click(); await frames(2);
+    assert.deepEqual(await widths(), before, "Reset columns restores the defaults");
     await page.evaluate(() => WaffleDock.moveTo("messages", {area: "right", mode: "tab", group: 0}));
     await frames(2);
 

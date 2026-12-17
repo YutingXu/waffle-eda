@@ -1789,11 +1789,12 @@ globalThis.WaffleExtensions = (() => {
   const EXT_INLINE = 3;
   // A contributed entry whose group (manifest "group", or NATIVE_GROUP) names a native submenu of its
   // menu goes into that submenu, without the "Group: " prefix: Tools › Signal integrity, File › Export.
+  // The match ignores case, so a manifest written for the Title Case menus ("Polygon Pours") still lands.
   const NATIVE_GROUP = {"spice.exportNetlist": "Export"};
   function groupMenu(parent, group) {
     if (typeof group !== "string" || !group) return null;
-    const names = [group, globalThis.WaffleI18n?.text?.(group, "menu")];
-    return [...parent.querySelectorAll(":scope > .submenu:not(.ext-submenu) > .submenu-trigger")].find(t => names.includes(t.textContent.trim()))?.nextElementSibling || null;
+    const names = [group, globalThis.WaffleI18n?.text?.(group, "menu")].map(n => n?.toLowerCase());
+    return [...parent.querySelectorAll(":scope > .submenu:not(.ext-submenu) > .submenu-trigger")].find(t => names.includes(t.textContent.trim().toLowerCase()))?.nextElementSibling || null;
   }
   function placeMenuItem(parent, b) {
     let sep = parent.querySelector(":scope > hr.ext-sep"), sub = parent.querySelector(":scope > .ext-submenu");
@@ -1916,7 +1917,7 @@ globalThis.WaffleExtensions = (() => {
         b.dataset.extension = e.id;
         if (entry.when) { b.dataset.when = entry.when; whenNodes++; if (menu === "activeBar") b.hidden = !when(entry.when); }
         const into = menu === "activeBar" || !contributed ? null : groupMenu(parent, item.group || NATIVE_GROUP[item.command]);
-        if (into && title.startsWith(item.group + ": ")) b.textContent = title.slice(item.group.length + 2);
+        if (into && item.group && title.toLowerCase().startsWith(item.group.toLowerCase() + ": ")) b.textContent = title.slice(item.group.length + 2);
         if (menu === "activeBar") parent.append(b); else if (into) into.append(b); else placeMenuItem(parent, b); // menu-groups
         entry.node = b;
       }

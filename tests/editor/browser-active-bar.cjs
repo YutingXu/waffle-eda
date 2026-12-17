@@ -138,9 +138,9 @@ async function toolbarsPage(browser) {
       [...document.querySelectorAll(".nav-menu [role=menuitem]")].find(b => b.textContent.startsWith(label)).click();
       await new Promise(r => setTimeout(r, 100));
     }, {title, label});
-    await menuMove("Pan", "Move Down");
+    await menuMove("Pan", "Move down");
     assert.deepEqual((await stored()).slice(0, 2), ["select", "pan"]);
-    await menuMove("Pan", "Move Up");
+    await menuMove("Pan", "Move up");
     assert.deepEqual((await stored()).slice(0, 2), ["pan", "select"]);
     // Search adds a command; a separator joins the end.
     await page.evaluate(() => { const s = document.querySelector(".prf-page input[type=search]"); s.value = "zoom in"; s.dispatchEvent(new Event("input", {bubbles:true})); });
@@ -174,8 +174,8 @@ async function toolbarsPage(browser) {
       const r = [...document.querySelectorAll(".prf-page [role=tree] > .ui-row")].find(x => x.querySelector(".ui-row-title").textContent === "Annotate");
       r.querySelector('[aria-label^="More actions"]').click();
     });
-    await page.waitForFunction(() => [...document.querySelectorAll(".nav-menu [role=menuitem]")].some(b => /Flyout of Previous/.test(b.textContent)));
-    await page.evaluate(() => [...document.querySelectorAll(".nav-menu [role=menuitem]")].find(b => /Flyout of Previous/.test(b.textContent)).click());
+    await page.waitForFunction(() => [...document.querySelectorAll(".nav-menu [role=menuitem]")].some(b => /flyout of previous/.test(b.textContent)));
+    await page.evaluate(() => [...document.querySelectorAll(".nav-menu [role=menuitem]")].find(b => /flyout of previous/.test(b.textContent)).click());
     await settle(page);
     const group = (await stored()).find(x => typeof x === "object");
     assert.deepEqual(group, {face:"measure", more:["measure", "goto-location", "goto-object", "comment-mode"]});

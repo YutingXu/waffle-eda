@@ -714,10 +714,10 @@ globalThis.WaffleCrossProbe = (() => {
     add(d.kind === "pcb" ? "Show in schematic" : "Show on board", () => probe(target), {hint:hint("cross-probe"), disabled:!target});
     if (net) {
       add("Highlight net " + net, () => host.setHighlight(net));
-      if (globalThis.WaffleNetsPanel) add("Show Net in Nets Panel", () => WaffleNetsPanel.reveal(net));
+      if (globalThis.WaffleNetsPanel) add("Show net in nets panel", () => WaffleNetsPanel.reveal(net));
     }
-    if (host.highlight()) add("Clear Net Highlight", () => host.setHighlight(""));
-    add(d.kind === "pcb" ? "Show in PCB List" : "Show in SCH List", () => globalThis.WafflePCBList ? WafflePCBList.open({scope:"selection"}) : host.act("pcb-list"), {hint:hint("pcb-list"), disabled:!sel.length});
+    if (host.highlight()) add("Clear net highlight", () => host.setHighlight(""));
+    add(d.kind === "pcb" ? "Show in PCB list" : "Show in SCH list", () => globalThis.WafflePCBList ? WafflePCBList.open({scope:"selection"}) : host.act("pcb-list"), {hint:hint("pcb-list"), disabled:!sel.length});
     sep();
     for (const [id, label] of [["copy", "Copy"], ["cut", "Cut"], ["duplicate", "Duplicate"], ["rotate", "Rotate"], ["delete", "Delete"]])
       add(label, () => host.act(id), {hint:hint(id), disabled:!sel.length});

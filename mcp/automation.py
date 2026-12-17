@@ -503,13 +503,13 @@ class Automation:
                   source={"enum": ["rule", "pdn", "both"]}, currents={"type": "object", "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1000}, "description": "Amps by net."},
                   nets=NAMES, ignore_rules=BOOL, only_failing=BOOL, plating_um={"type": "number", "minimum": 1, "maximum": 200}, k={"type": "number", "minimum": 0.05, "maximum": 5},
                   max_rows={"type": "integer", "minimum": 1, "maximum": 5000}))
-        tool("si_analysis", "SI-lite (Tools > Signal integrity analysis…): per net, per-segment impedance from the stack-up, its region and the reference planes actually under it (target from the impedance profile, else target/diff_target), reference-plane voids and split crossings, return-path stitching vias or capacitors at layer changes, a parallel-run crosstalk ESTIMATE (Kb = (Cm/C + Lm/L)/4, NEXT = Kb*min(1, 2Lc/(v*Tr))) and diff-pair skew, phase and uncoupled length. nets gives per-piece detail. Lengths in mm.",
+        tool("si_analysis", "SI-lite (Tools > Signal integrity > Signal integrity analysis…): per net, per-segment impedance from the stack-up, its region and the reference planes actually under it (target from the impedance profile, else target/diff_target), reference-plane voids and split crossings, return-path stitching vias or capacitors at layer changes, a parallel-run crosstalk ESTIMATE (Kb = (Cm/C + Lm/L)/4, NEXT = Kb*min(1, 2Lc/(v*Tr))) and diff-pair skew, phase and uncoupled length. nets gives per-piece detail. Lengths in mm.",
              dict(document_id=DOC, nets=NAMES, target={"type": ["number", "null"], "minimum": 1, "maximum": 1000}, diff_target={"type": ["number", "null"], "minimum": 1, "maximum": 1000},
                   tolerance={"type": "number", "minimum": 0, "maximum": 100}, rise_time_ns={"type": "number", "minimum": 0.001, "maximum": 100},
                   return_radius={"type": "number", "minimum": 0, "maximum": 50}, cap_radius={"type": "number", "minimum": 0, "maximum": 100},
                   max_gap={"type": "number", "minimum": 0, "maximum": 20}, max_crosstalk_pct={"type": "number", "minimum": 0, "maximum": 100},
                   failing_only=BOOL, detail=BOOL, violations=BOOL, **page))
-        tool("xsignals", "xSignals (Design > xSignals Wizard): signal paths source pin -> series part(s) -> load pin, with classes usable in rules as InxSignal('name') / InxSignalClass('class'). "
+        tool("xsignals", "xSignals (Design > xSignals…): signal paths source pin -> series part(s) -> load pin, with classes usable in rules as InxSignal('name') / InxSignalClass('class'). "
              "list: xSignals with routed length (mm) and delay (ps) through their series parts. plan: run the wizard (preset ddr3/ddr4/ddr5/lpddr4/generic, from = controller, to = loads) "
              "and return xSignals, classes (byte lanes DQ/DQS/DM, ADDR_CMD, CLK), pairs and proposed Matched Delays / Routing Topology rules without changing anything. "
              "wizard: plan and write them. add/remove/set_class edit xSignals; discover lists paths between two parts; import_pin_delays reads a CSV "

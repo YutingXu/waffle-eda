@@ -237,7 +237,7 @@ COMMANDS = {
                              "severity, the leading change sentences, or a Markdown report.", "read", ("diff",),
                              dict(before=S(80, minLength=1, description="Revision letter or ID."), after=S(80, description="Revision letter or ID, or working (default)."),
                                   format={"enum": ["summary", "markdown"]}), ["before"]),
-    "new_revision": cmd("Start the next board revision as an editable draft (New Revision From...): from the released working design, or from an older "
+    "new_revision": cmd("Start the next board revision as an editable draft (Project > Start a new revision...): from the released working design, or from an older "
                         "frozen revision (its design replaces the working one; a draft is replaced only with replace_draft).", "edit", (),
                         dict({"from": S(80, description="Revision letter or ID to start from; omitted: the working design.")}, letter=S(8), notes=S(4000), replace_draft=BOOL),
                         allows_locked_revision=True),

@@ -415,7 +415,7 @@ globalThis.WafflePaletteActions = (() => {
       if (G.WaffleHost?.openURL) return G.WaffleHost.openURL(url);
       G.open(url, "_blank", "noopener,noreferrer");
     });
-    if (rec?.library || defs.has(def.id)) include("library", "Show in Library", async () => {
+    if (rec?.library || defs.has(def.id)) include("library", "Show in library", async () => {
       await G.WaffleLazy.need(["WaffleLibrary", "WaffleEditorWorkflows"]); if (h.project() !== project) return;
       h.act("library"); G.WaffleLibrary.reveal(def, rec?.library);
     });

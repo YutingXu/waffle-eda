@@ -1218,7 +1218,7 @@
    "action": "camera-turn-left",
    "commands": [],
    "labels": [
-    "Rotate view counterclockwise"
+    "Rotate view anticlockwise"
    ],
    "menus": [
     "view"
@@ -3834,7 +3834,7 @@
     "focus-projects"
    ],
    "labels": [
-    "Focus the Projects panel"
+    "Focus the projects panel"
    ],
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
@@ -6796,7 +6796,7 @@
    "labels": [
     "Polygon pour manager",
     "Pours",
-    "Polygon pour manager (Pours panel)"
+    "Polygon pour manager (pours panel)"
    ],
    "menus": [
     "tools",
@@ -7195,7 +7195,7 @@
     "revision-compare"
    ],
    "labels": [
-    "Compare with revision\u2026"
+    "Compare with a revision\u2026"
    ],
    "menus": [
     "project"
@@ -7214,7 +7214,7 @@
     "revision-new"
    ],
    "labels": [
-    "New revision from\u2026"
+    "Start a new revision\u2026"
    ],
    "menus": [
     "project"
@@ -7458,7 +7458,7 @@
     "rotate-ccw"
    ],
    "labels": [
-    "Rotate counterclockwise"
+    "Rotate anticlockwise"
    ],
    "menus": [],
    "sources": [
@@ -8604,8 +8604,8 @@
     "sch-offsheet"
    ],
    "labels": [
-    "Off sheet connector",
-    "Place off sheet connector\u2026"
+    "Off-sheet connector",
+    "Place off-sheet connector\u2026"
    ],
    "menus": [
     "place"
@@ -8824,8 +8824,7 @@
     "sch-sync-entries"
    ],
    "labels": [
-    "Synchronise sheet entries and ports\u2026",
-    "Synchronise sheet entries and ports"
+    "Synchronise sheet entries and ports\u2026"
    ],
    "menus": [
     "tools"
@@ -11255,7 +11254,7 @@
    "action": "xsignal-wizard",
    "commands": [],
    "labels": [
-    "xSignals wizard\u2026"
+    "xSignals\u2026"
    ],
    "menus": [
     "design"

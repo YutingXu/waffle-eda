@@ -66,9 +66,9 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Alt+Shift+H` | Distribute horizontally | Something selected | Distribute horizontally (Figma's ⌃⌥H would be AltGr on European PC layouts). |
 | `Alt+Shift+V` | Distribute vertically | Something selected | Distribute vertically. |
 | `Alt+G` | Align to grid | Something selected | Align to grid. |
-| `R` | Rotate counterclockwise | Selection can rotate, not routing, either while placing or while dragging | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |
+| `R` | Rotate anticlockwise | Selection can rotate, not routing, either while placing or while dragging | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |
 | `Shift+R` | Rotate clockwise | Selection can rotate, not routing, either while placing or while dragging | Rotate the other way while placing; routing conflict mode while routing. |
-| `Mod+R` | Rotate counterclockwise | Selection can rotate, not routing | Rotate the selection without picking it up. |
+| `Mod+R` | Rotate anticlockwise | Selection can rotate, not routing | Rotate the selection without picking it up. |
 | `Mod+Shift+R` | Rotate clockwise | Selection can rotate, not routing | Rotate the selection clockwise. |
 | `F` | Flip component to other side | On boards, outside 3D view, either something selected or while placing or while dragging | KiCad: F flips a part to the other side. In 3D, flip the view. |
 | `Shift+H` | Mirror horizontally (X) | On schematics, either something selected or while placing or while dragging | Figma: flip horizontal (schematic mirror X). |
@@ -124,7 +124,7 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+\` | Split editor / close split | Always | VS Code: split the editor. |
 | `Mod+Alt+\` | Split with counterpart (board or schematic) | Always | Split with the counterpart (board beside its schematic). |
 | `Ctrl+`` | Toggle the scripting console | Always | VS Code: the terminal (scripting console). ⌘` is macOS window cycling, so this stays on Control. |
-| `Mod+Shift+E` | Focus the Projects panel | Always | VS Code: Explorer (Projects). |
+| `Mod+Shift+E` | Focus the projects panel | Always | VS Code: Explorer (Projects). |
 | `Mod+Shift+X` | Show extensions | Always | VS Code: Extensions. |
 | `Ctrl+Tab` | Next document (quick switcher) | Always | Safari: next tab. |
 | `Ctrl+Shift+Tab` | Previous document (quick switcher) | Always | Safari: previous tab. |

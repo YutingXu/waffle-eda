@@ -1197,13 +1197,13 @@ globalThis.WaffleSchObjects = (() => {
   // The editor calls command(action, ctx). Interactive placement runs while the editor's
   // tool is "sch-place": click(p), preview(p), rotate(step), finish() and cancel().
   const COMMANDS = {
-    "sch-power":"Power port", "sch-port":"Port", "sch-offsheet":"Off sheet connector", "sch-sheet-symbol":"Sheet symbol",
+    "sch-power":"Power port", "sch-port":"Port", "sch-offsheet":"Off-sheet connector", "sch-sheet-symbol":"Sheet symbol",
     "sch-sheet-entry":"Sheet entry", "sch-bus":"Bus", "sch-bus-entry":"Bus entry",
     "sch-harness-connector":"Harness connector", "sch-harness-entry":"Harness entry", "sch-signal-harness":"Signal harness",
     "sch-noerc":"Generic no ERC", "sch-directive-netclass":"Net class directive", "sch-directive-diffpair":"Differential pair directive", "sch-directive-rule":"PCB rule directive",
     "sch-compile-mask":"Compile mask", "sch-blanket":"Blanket", "sch-text":"Text string",
     "sch-frame":"Frame", "sch-textframe":"Text frame", "sch-note":"Note", "sch-line":"Line", "sch-rect":"Rectangle", "sch-arc":"Arc", "sch-polygon":"Polygon",
-    "sch-image":"Image", "sch-hierarchy-up":"Up hierarchy", "sch-hierarchy-down":"Down hierarchy", "sch-sync-entries":"Synchronise sheet entries and ports",
+    "sch-image":"Image", "sch-hierarchy-up":"Up hierarchy", "sch-hierarchy-down":"Down hierarchy", "sch-sync-entries":"Synchronise sheet entries and ports…",
     "sch-hop-overs":"Hop-over wire crossings"
   };
   const handles = a => Object.hasOwn(COMMANDS, a);

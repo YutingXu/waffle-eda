@@ -94,7 +94,7 @@ The *Allegro-like* preset builds on the Altium-style default and adds the functi
 | F8, F9 | cancel | F8, F9 | Cancel the current command | Discards the unfinished route or placement and returns to Select. Next Violation stays on Tools. |
 | F10 | grid toggle | F10 | Toggle visible grid |  |
 | F11, F12 | zoom in, zoom out | F11, F12 | Zoom in, zoom out | On macOS, F11 is Show Desktop unless the function keys are set to standard function keys. |
-| Ctrl+R | rotate 90° while moving (alias ~R angle 90) | Ctrl+R | Rotate counterclockwise | Only while something can rotate; Ctrl/⌘+R stays Rubber stamp otherwise. |
+| Ctrl+R | rotate 90° while moving (alias ~R angle 90) | Ctrl+R | Rotate anticlockwise | Only while something can rotate; Ctrl/⌘+R stays Rubber stamp otherwise. |
 | x X Y | pick at an absolute coordinate | X, then x X Y | Coordinate entry (command line) | Typed during placement or routing; the point snaps like a click. Edit › Coordinate entry… opens it too. |
 | ix DX, iy DY | pick relative to the last pick | X, then ix / iy / ixy | Coordinate entry (command line) | Relative to the last point you clicked or entered. |
 | Right-click › Done / Oops / Cancel | finish, undo a pick, abort | F6 / F7 / F8 | Done / Oops / Cancel | Waffle's right-click ends the current stage, as in Altium; the Allegro pop-up menu is not reproduced. |
@@ -146,7 +146,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 |  | `Mod+Shift+F` | Always |
 | Rubber stamp (paste until Escape) | `Mod+R` | Always |
 | Clipboard history (paste an earlier copy)… | `Mod+Alt+V` | Always |
-| Rotate counterclockwise | `Space` | Selection can rotate, not routing |
+| Rotate anticlockwise | `Space` | Selection can rotate, not routing |
 | Rotate clockwise | `Shift+Space` | Selection can rotate, not routing |
 | Move object | `M` `M` | Always |
 |  | `E` `M` `M` | Not placing |
@@ -271,7 +271,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Place junction | `P` `J` | On schematics |
 | Place power port… | `P` `O` | On schematics |
 | Place port… | `P` `R` | On schematics |
-| Place off sheet connector… | `P` `C` | On schematics |
+| Place off-sheet connector… | `P` `C` | On schematics |
 | Place sheet symbol… | `P` `S` | On schematics |
 | Place sheet entry | `P` `A` | On schematics |
 | Place bus | `P` `B` | On schematics |
@@ -495,7 +495,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Previous document (quick switcher) | `Ctrl+Shift+Tab` | Always |
 |  | `Mod+Alt+Left` | Always |
 | Close document tab | `Mod+F4` | Always |
-| Focus the Projects panel | `Mod+Shift+E` | Always |
+| Focus the projects panel | `Mod+Shift+E` | Always |
 | Show extensions | `Mod+Shift+X` | Always |
 | Toggle the scripting console | `Ctrl+`` | Always |
 | Library panel | `T` `L` | Always |
@@ -504,7 +504,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Polygon pour manager (Pours panel) | `T` `G` `M` | On boards |
+| Polygon pour manager (pours panel) | `T` `G` `M` | On boards |
 | Edit board shape vertices | `D` `S` `E` | On boards |
 | Component classes… | `D` `C` | On boards |
 | Design rules… | `D` `R` | Always |
@@ -774,7 +774,7 @@ Only the commands this preset changes are listed (176). Everything else is as in
 | Next document (quick switcher) | — | |
 | Previous document (quick switcher) | — | |
 | Close document tab | — | |
-| Focus the Projects panel | — | |
+| Focus the projects panel | — | |
 | Show extensions | — | |
 | Toggle the scripting console | — | |
 
@@ -1038,7 +1038,7 @@ Only the commands this preset changes are listed (190). Everything else is as in
 | Next document (quick switcher) | — | |
 | Previous document (quick switcher) | — | |
 | Close document tab | — | |
-| Focus the Projects panel | — | |
+| Focus the projects panel | — | |
 | Show extensions | — | |
 | Toggle the scripting console | — | |
 
@@ -1168,7 +1168,7 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 |  | `Mod+Z` | Always |
 | Deselect all | `Mod+Shift+A` | Always |
 | Rubber stamp (paste until Escape) | `Mod+R` | Nothing to rotate |
-| Rotate counterclockwise | `Ctrl+R` | Selection can rotate, not routing |
+| Rotate anticlockwise | `Ctrl+R` | Selection can rotate, not routing |
 |  | `Space` | Selection can rotate, not routing |
 | Rename designator or net | — | |
 | Done (end the current command) | `F6` | Always |
@@ -1250,7 +1250,7 @@ Only the commands this preset changes are listed (262). Everything else is as in
 | Find and replace text… | `Mod+Shift+F` | Always |
 | Paste special… | `Mod+Shift+V` | Always |
 | Rubber stamp (paste until Escape) | — | |
-| Rotate counterclockwise | `R` | Selection can rotate, not routing, either while placing or while dragging |
+| Rotate anticlockwise | `R` | Selection can rotate, not routing, either while placing or while dragging |
 |  | `Mod+R` | Selection can rotate, not routing |
 | Rotate clockwise | `Shift+R` | Selection can rotate, not routing, either while placing or while dragging |
 |  | `Mod+Shift+R` | Selection can rotate, not routing |
@@ -1338,7 +1338,7 @@ Only the commands this preset changes are listed (262). Everything else is as in
 | Select tool | `V` | Not routing |
 | Place power port… | `Shift+P` | On schematics, not placing |
 | Place port… | — | |
-| Place off sheet connector… | — | |
+| Place off-sheet connector… | — | |
 | Place sheet symbol… | — | |
 | Place sheet entry | — | |
 | Place bus | `B` | On schematics, not placing |
@@ -1508,7 +1508,7 @@ Only the commands this preset changes are listed (262). Everything else is as in
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Polygon pour manager (Pours panel) | — | |
+| Polygon pour manager (pours panel) | — | |
 | Edit board shape vertices | — | |
 | Component classes… | — | |
 | Design rules… | `Mod+K` `Mod+R` | Always |

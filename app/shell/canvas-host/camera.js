@@ -605,7 +605,7 @@ globalThis.WaffleCamera = (() => {
       const box=item?globalThis.WaffleNavCommon?.itemBox(H.doc(),H.defs(),item):globalThis.WaffleCanvasInput?.documentHit(H.doc())?.box;
       if(box) globalThis.WaffleCanvasInput?.zoomBox({view:H.view(),canvas:H.canvas()},box,()=>H.redraw(),{fly:!keyboard});
     });
-    for(const [id,title,step] of [["left","Rotate view counterclockwise",-1],["right","Rotate view clockwise",1],["reset","Reset view rotation",0]]){
+    for(const [id,title,step] of [["left","Rotate view anticlockwise",-1],["right","Rotate view clockwise",1],["reset","Reset view rotation",0]]){
       command("camera-turn-"+id,title,()=>{const v=H.view();takeCamera(v);v.rotate(step?step*Math.PI/12:-(v.camera().rotation||0));H.redraw();});
     }
     H.registerAction("view-back", () => step(-1));

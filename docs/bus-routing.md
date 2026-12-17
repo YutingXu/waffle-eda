@@ -9,7 +9,7 @@ Route a whole memory byte lane (DQ0–7, the DQS pair and DM) or an address/comm
 ## Pick the bus
 
 - **From the selection.** Select tracks or vias on two or more nets (a lasso works), then run the command or use the right-click menu on a track or via. Each net starts at its selected end nearest the selection's centre.
-- **From a group.** With nothing selected, a picker opens. It lists net classes, matched-length groups (including timing and xSignal groups) and the xSignal classes made by Design › xSignals wizard…. You can also type a query such as `InNetClass('DDR_BYTE0')` or `InxSignalClass('BYTE0')`. Then click near the source end, for example the controller's pads or the end of the fanout. Each net starts from its copper nearest that click.
+- **From a group.** With nothing selected, a picker opens. It lists net classes, matched-length groups (including timing and xSignal groups) and the xSignal classes made by Design › xSignals…. You can also type a query such as `InNetClass('DDR_BYTE0')` or `InxSignalClass('BYTE0')`. Then click near the source end, for example the controller's pads or the end of the fanout. Each net starts from its copper nearest that click.
 - **Order.** The members are ordered across the direction of travel from the pin geometry, so nothing crosses at the source. A differential pair always stays adjacent. The picker shows the order, and ↑/↓ override it. While the ribbon is still at its start, **Alt+/** reverses it.
 
 ![The bus picker open on the i.MX8M Mini SoM with the 11-net LPDDR4_BYTE0_B class and member order](images/bus-routing-picker.png)
@@ -37,7 +37,7 @@ Route a whole memory byte lane (DQ0–7, the DQS pair and DM) or an address/comm
 
 An address/command or clock group is one ribbon that visits every load in turn.
 
-- **Load order.** The loads are visited in the topology's order (Constraint manager › Topology, or the fly-by topology from Design › xSignals wizard…; `WaffleTopology.specFor`), so the terminator comes last. Without a topology, loads are visited nearest first.
+- **Load order.** The loads are visited in the topology's order (Constraint manager › Topology, or the fly-by topology from Design › xSignals…; `WaffleTopology.specFor`), so the terminator comes last. Without a topology, loads are visited nearest first.
 - **Reaching a load.** Ctrl+click anywhere reaches the **next** load.
 - **Continuing.** The ribbon passes through the load's pads (via-in-pad balls, or pads on the routing layer), so the stub is 0 mm, well within any rule's limit. It then carries on from those pads on the same layer, in the same lanes.
 - **Readout.** The panel shows the hop and the next load. After the last load the bus is finished.

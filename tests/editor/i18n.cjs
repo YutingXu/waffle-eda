@@ -83,16 +83,35 @@ for (const k of keys) {
   assert.equal(placeholders(x), placeholders(e), k + " keeps its placeholders");
   if (e.length >= 12 && !e.includes("{")) assert.ok(x.length - 2 >= Math.floor(e.length * 1.3), k + " is about 35% longer");
 }
-// Menu entries and command titles are sentence case, British and use "and" (docs/translating.md, glossary rule 6). After the
-// first word of each path segment a capital is kept only by acronyms and formats (two capitals or a digit), single letters,
-// and these names. Tooltips (more than eight words) are sentences and are not checked here.
-const PROPER = new Set(["Altium", "Draftsman", "Escape", "Excellon", "Finder", "Gerber", "Gerbers", "Git", "Messages", "Pours", "Projects", "Protel", "Waffle", "Zip"]);
+// Menu, context-menu and command words (docs/translating.md, glossary rule 6): sentence case, British spelling, "and".
+// After the first word of each path segment or sentence, a capital is kept only by acronyms and formats (two capitals
+// or a digit), single letters and these names. Waffle's own panel and window names are not here: inside a phrase they
+// are lower case ("Show in messages").
+const PROPER = new Set(["Altium", "Designer", "Draftsman", "Escape", "Excellon", "Finder", "Gerber", "Gerbers", "Git", "Protel", "Waffle", "Zip"]);
+// American families: -ize/-yze and their forms, -or for -our, center, gray, license as a noun, miter.
+const AMERICAN = /\b\w+(?:iz|yz)(?:e|es|ed|ing|er|ers|ation|ations)\b|\b(?:color|behavior|favor|honor|neighbor|labor)\w*\b|\bcenter(?:s|ed)?\b|\bgray\b|\blicenses?\b|\bmiter/gi;
+// Words of that shape that are not American spellings. "Panelize" is the approved redesign's dialog title (meta b4-12),
+// and a command keeps its dialog's word, so its spelling is open for the owner.
+const NOT_AMERICAN = new Set(["size", "sizes", "sized", "sizing", "resize", "resized", "resizing", "prize", "seize", "panelize"]);
 const capitalOk = w => !/^[A-Z]/.test(w) || /\d|^[A-Z][^-]*[A-Z]/.test(w) || /^[A-Z](-|$)/.test(w) || PROPER.has(w);
-for (const k of keys.filter(k => /^(menu|cmd)\./.test(k) && en[k].split(/\s+/).length <= 8)) {
-  for (const segment of en[k].split(/ › | » | → |: /))
-    for (const w of (segment.match(/[A-Za-z][\w’'®+-]*/g) || []).slice(1)) assert.ok(capitalOk(w), k + " is sentence case: “" + en[k] + "”");
-  assert.doesNotMatch(en[k], /&|\b(colors?|centers?|gray|analyz|optimiz|customiz|synchroniz|finaliz|behavior|miter)/i, k + " uses British spelling and “and”");
+function menuWordProblem(text) {
+  // A placeholder is a word of its own, and the menu a path inside a sentence starts from keeps its capital.
+  const plain = text.replace(/\{[^{}]*\}/g, "x").replace(/[A-Z][\w-]*(?= [›»→] )/g, w => w.toLowerCase());
+  for (const segment of plain.split(/ › | » | → |: |[.?!] /))
+    for (const w of (segment.match(/[A-Za-z][\w’'®+-]*/g) || []).slice(1)) if (!capitalOk(w)) return "Title Case “" + w + "”";
+  const us = (plain.match(AMERICAN) || []).find(w => !NOT_AMERICAN.has(w.toLowerCase()));
+  return us ? "American “" + us + "”" : plain.includes("&") ? "“&”" : "";
 }
+for (const [text, problem] of [["Show Projects", /Title Case/], ["Licenses and notices…", /American/], ["Favorite parts", /American/],
+  ["Normalize nets", /American/], ["Grid & units", /&/], ["Panelize…", /^$/], ["Resize pads", /^$/], ["Board shape › Board wizard…", /^$/],
+  ["Collaboration…", /^$/], ["Add one with Design › Rules.", /^$/]])
+  assert.match(menuWordProblem(text), problem, text);
+// Every table of menu, context-menu and command words in the catalogue. Menu tooltips (title attributes) are sentences
+// that may name data ("Net, Designator, Pin"), so they are left out.
+const menuHtml = fs.readFileSync(path.join(app, "index.html"), "utf8");
+const tooltips = new Set([...menuHtml.matchAll(/ title="([^"]+)"/g)].map(m => m[1].replace(/&amp;/g, "&")));
+const MENU_KEYS = /^(?:menu|cmd|ctx|bars|statusbar|pcb_layers)\.|^palette\.(?:copy_name|copy_result|insert_calculation|apply_calculation|show_in_schematic|show_on_board|open_library_tab)$|^toolbars\.(?:move_up|move_down|into_flyout|out_of_flyout)$/;
+for (const k of keys.filter(k => MENU_KEYS.test(k) && !tooltips.has(en[k]))) assert.equal(menuWordProblem(en[k]), "", k + ": “" + en[k] + "”");
 // The generated loaders define the same messages.
 require("../../app/locales/en.js"); require("../../app/locales/en-XA.js");
 assert.equal(I.catalogue("en")["menu.file"], "File");

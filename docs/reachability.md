@@ -15,7 +15,7 @@ Session keys (routing and tuning keys, cursor steps, Escape) are excluded: they 
 - schematic: place menu has 29 top-level items (group them into submenus)
 - pcb: edit menu has 28 top-level items (group them into submenus)
 - pcb: view menu has 29 top-level items (group them into submenus)
-- pcb: tools menu has 32 top-level items (group them into submenus)
+- pcb: tools menu has 34 top-level items (group them into submenus)
 
 ## Matrix
 
@@ -82,7 +82,7 @@ Each cell shows the schematic editor first, then the board (`sch / pcb`) when th
 | `camera-store-7` | — | Save view 7 | J, M, 7 | — | — | — |
 | `camera-store-8` | — | Save view 8 | J, M, 8 | — | — | — |
 | `camera-store-9` | — | Save view 9 | J, M, 9 | — | — | — |
-| `camera-turn-left` | View › View rotation › Rotate view counterclockwise | View rotation: Rotate view counterclockwise | — | — | — | — |
+| `camera-turn-left` | View › View rotation › Rotate view anticlockwise | View rotation: Rotate view anticlockwise | — | — | — | — |
 | `camera-turn-reset` | View › View rotation › Reset view rotation | View rotation: Reset view rotation | — | — | — | — |
 | `camera-turn-right` | View › View rotation › Rotate view clockwise | View rotation: Rotate view clockwise | — | — | — | — |
 | `camera-zoom-selection` | View › Zoom to selected object | Zoom to selected object | — | — | — | — |
@@ -220,7 +220,7 @@ Each cell shows the schematic editor first, then the board (`sch / pcb`) when th
 | `focus-pane-prev` | Window › Focus previous pane | Focus previous pane | ⌘K, ← | — | — | — |
 | `focus-part-next` | — | Focus next part (side bars, panes, bottom panel) | F6 | — | — | — |
 | `focus-part-prev` | — | Focus previous part | ⇧F6 | — | — | — |
-| `focus-projects` | — | Focus the Projects panel | ⇧⌘E | — | — | — |
+| `focus-projects` | — | Focus the projects panel | ⇧⌘E | — | — | — |
 | `footprint-editor` | Design › Library › New / edit footprint… | Library: New / edit footprint… | — | — | — | — |
 | `footprint-wizard` | Design › Library › IPC footprint wizard… | Library: IPC footprint wizard… | T, F | — | — | — |
 | `frame-monitor` | Help › Troubleshooting › Frame monitor | Troubleshooting: Frame monitor | — | — | — | — |
@@ -402,8 +402,8 @@ Each cell shows the schematic editor first, then the board (`sch / pcb`) when th
 | `return-path-live` | — / View › Overlays › Return path while routing | — / Overlays: Return path while routing | — | — | — | — |
 | `review-changes` | Project › Compare › Changes since last save | Compare: Changes since last save | — | — | — | — |
 | `review-notes` | Place › Review notes / — | Review notes / — | — | — | — | — |
-| `revision-compare` | Project › Compare › Compare with revision… | Compare with revision… | — | — | — | — |
-| `revision-new` | Project › New revision from… | New revision from… | — | — | — | — |
+| `revision-compare` | Project › Compare › Compare with a revision… | Compare with a revision… | — | — | — | — |
+| `revision-new` | Project › Start a new revision… | Start a new revision… | — | — | — | — |
 | `revision-release` | Project › Release revision… | Release revision… | — | — | — | — |
 | `revisions` | Project › Board revisions… | Board revisions… | — | — | — | — |
 | `room-delete` | — / Design › Rooms › Delete room | — / Rooms: Delete room | — | — | — | — |
@@ -460,7 +460,7 @@ Each cell shows the schematic editor first, then the board (`sch / pcb`) when th
 | `sch-noerc` | Place › Directives › Generic no ERC / — | Directives: Generic no ERC / — | P, V, N / — | — | — | — |
 | `sch-noerc-unused` | Place › Directives › No ERC on unused pins / — | Directives: No ERC on unused pins / — | — | — | — | — |
 | `sch-note` | Place › Note / — | Note / — | P, D, N / — | — | — | — |
-| `sch-offsheet` | Place › Off sheet connector / — | Off sheet connector / — | P, C / — | — | — | — |
+| `sch-offsheet` | Place › Off-sheet connector / — | Off-sheet connector / — | P, C / — | — | — | — |
 | `sch-parameter-manager` | Tools › Parameter manager… / — | Parameter manager… / — | — | — | — | — |
 | `sch-polygon` | Place › Drawing tools › Polygon / — | Drawing tools: Polygon / — | P, D, Y / — | — | — | — |
 | `sch-port` | Place › Port / — | Port / — | P, R / — | canvas / — | — | — |
@@ -599,7 +599,7 @@ Each cell shows the schematic editor first, then the board (`sch / pcb`) when th
 | `views-remove` | — | — | ⌫ | — | — | — |
 | `views-rename` | — | — | F2 | — | — | — |
 | `whats-new` | Help › What’s new | What’s new | — | — | — | — |
-| `xsignal-wizard` | — / Design › xSignals wizard… | — / xSignals wizard… | — | — | — | — |
+| `xsignal-wizard` | — / Design › xSignals… | — / xSignals… | — | — | — | — |
 | `z-clearance-overlay` | — / View › Overlays › Z-axis clearance | — / Overlays: Z-axis clearance | — | — | — | — |
 | `zen-mode` | Window › Zen mode | Zen mode | ⌘K, Z | — | — | — |
 | `zoom-in` | View › Zoom in | Zoom in | + / ⌘= | — | — | yes |

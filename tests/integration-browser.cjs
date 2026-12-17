@@ -329,7 +329,9 @@ async function installedExtensionStartup(browser){
     for(const [name,event,keybindings] of activations){
       const command="startup."+name;
       const manifest={id:"test.startup-"+name,name:"Startup "+name,version:"1.0.0",apiVersion:1,main:"main.js",
-        activationEvents:[event],permissions:["ui:command"],contributes:{commands:[{command,title:"Run "+name}],keybindings}};
+        activationEvents:[event],permissions:["ui:command"],contributes:{commands:[{command,title:"Run "+name}],keybindings,
+          // A group written for the Title Case menus still lands in the sentence-case submenu.
+          ...(name==="board"?{menus:{tools:[{command,group:"Polygon Pours"}]}}:{})}};
       const files={"waffle-extension.json":JSON.stringify(manifest),
         "main.js":`exports.activate = api => {api.commands.register(${JSON.stringify(command)}, () => "ran");};`};
       const install=page.evaluate(files=>WaffleExtensions.install(files).then(record=>record.id),files);
@@ -350,6 +352,8 @@ async function installedExtensionStartup(browser){
     await waitForFunction(page,()=>WaffleNavHost.doc().kind==="pcb"&&!WaffleStartPage.isOpen()&&
       WaffleExtensions.list().some(row=>row.id==="test.startup-board"&&row.status==="active"));
     assert.equal(await page.evaluate(()=>WaffleExtensions.execute("startup.board")),"ran");
+    assert.equal(await page.evaluate(()=>document.querySelector('.menubar [data-menu="tools"] [data-extension="test.startup-board"]')
+      ?.closest(".submenu")?.querySelector(":scope > .submenu-trigger")?.textContent.trim()),"Polygon pours","a Title Case group finds its submenu");
     assert.equal(await page.evaluate(()=>WaffleExtensions.list().find(row=>row.id==="test.startup-command").status),"inactive");
     await page.locator("#canvas").focus();
     await page.keyboard.press("Alt+Shift+F7");

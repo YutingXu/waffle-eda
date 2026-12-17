@@ -6,7 +6,7 @@ Appearance settings live in **File → Preferences… → Appearance** (`Mod+,`)
 
 | Setting | Values |
 | --- | --- |
-| Theme | **Dark** (default), **Light**, **High Contrast**, **Classic** grey. "Follow system" switches between a light and a dark choice with the OS. |
+| Theme | **Dark** (default), **Light**, **High contrast**, **Classic** grey. "Follow system" switches between a light and a dark choice with the OS. |
 | Accent | The desktop uses the system accent when available. The browser defaults to blue. You can choose a preset accent or enter a custom colour. |
 | Density | Compact, Default, Comfortable (row and bar heights) |
 | UI font size | 11, 12, 13 or 14 px |
