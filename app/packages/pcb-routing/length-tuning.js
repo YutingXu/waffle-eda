@@ -1118,7 +1118,7 @@ globalThis.WaffleLength = (() => {
     rounded: {pattern: "trombone", corner: "round"},
     accordion: {pattern: "accordion"}, sawtooth: {pattern: "sawtooth", corner: "square"}
   };
-  const STYLE_NAMES = {accordion: "Accordion", trombone: "Trombone", sawtooth: "Sawtooth", mitered: "Mitered lines", arcs: "Mitered arcs", rounded: "Rounded"};
+  const STYLE_NAMES = {accordion: "Accordion", trombone: "Trombone", sawtooth: "Sawtooth", mitered: "Mitred lines", arcs: "Mitred arcs", rounded: "Rounded"};
   // Sawtooth rounding: 0–50 % in 5 % steps. 50 % rounds every tooth corner fully.
   const ROUNDINGS = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50];
   const roundingOf = v => { const n = +v; return Number.isFinite(n) ? Math.max(0, Math.min(50, Math.round(n / 5) * 5)) : 0; };
@@ -2383,7 +2383,7 @@ globalThis.WaffleLength = (() => {
         else return null;
         return compute(cursor);
       },
-      properties() { return {style: "sawtooth", phase: true, distance, tolerance, target: 0, rounding: params.rounding, styles: [{value: "sawtooth", label: "Sawtooth (phase)"}], roundings: ROUNDINGS.map(v => ({value: String(v), label: v + "%"}))}; },
+      properties() { return {style: "sawtooth", phase: true, distance, tolerance, target: 0, rounding: params.rounding, styles: [{value: "sawtooth", label: "Sawtooth (phase)"}], roundings: ROUNDINGS.map(v => ({value: String(v), label: v + " %"}))}; },
       overlay() { return last ? {preview: last.preview, gauge: last.gauge, window: last.window, sites: last.sites} : null; },
       commit() { if (!last) compute(cursor); invalidate(board, [net, partner]); return last.plan; },
       cancel() { last = null; }
@@ -2606,7 +2606,7 @@ globalThis.WaffleLength = (() => {
         capCache = new Map();
         return compute(cursor);
       },
-      properties() { return {...params, target, tolerance, styles: Object.keys(STYLE_NAMES).map(k => ({value: k, label: STYLE_NAMES[k]})), roundings: ROUNDINGS.map(v => ({value: String(v), label: v + "%"}))}; },
+      properties() { return {...params, target, tolerance, styles: Object.keys(STYLE_NAMES).map(k => ({value: k, label: STYLE_NAMES[k]})), roundings: ROUNDINGS.map(v => ({value: String(v), label: v + " %"}))}; },
       overlay() { return last?.gauge ? {preview: last.preview, gauge: last.gauge, window: last.window, segment: [seg.a, seg.b], sleeve: last.sleeve} : null; },
       commit() {
         if (!last) compute(cursor);
@@ -3460,45 +3460,47 @@ globalThis.WaffleLength = (() => {
 
   // ------------------------------------------------------------------ manager dialog
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function button(text, fn, title) { const b = el("button", text); b.classList.add("ui-button"); b.type = "button"; b.onclick = fn; if (title) b.title = title; return b; }
+  function button(text, fn, title) { const b = WaffleUIKit.button(text, {variant: "quiet", size: "sm", run: fn, title}); b.type = "button"; return b; }
   globalThis.WaffleI18n?.scope?.(".length-dialog, .length-properties", ["tuning"]);
-  function miterInput(value) {
-    const input = el("input"); input.type="number";input.dataset.numericUnit="%";input.min="0";input.max="100"; input.step = "any"; input.required = true;
-    input.value = String(Math.round(100 * (value ?? .5))); return input;
+  // A number with its unit inside the box; the input is .input of the returned node.
+  function unitField(K, label, unit, value) {
+    const box = K.field({value: value ?? "", unit, label});
+    box.input = box.querySelector("input");
+    return box;
   }
-  function properties(options, {unit, apply, closed}) {
-    const dialog = el("dialog", null, "ui-dialog message-dialog length-properties"), form = el("form");
-    dialog.setAttribute("aria-label", "Length tuning properties");
-    form.method = "dialog";
-    const title = el("h2", "Length tuning", "ui-dialog-title"), body = el("div", null, "ui-dialog-body");
-    form.append(title, body);
-    const fields = {};
+  function miterInput(K, value) {
+    const box = unitField(K, "Mitre", "%", String(Math.round(100 * (value ?? .5)))), input = box.input;
+    input.type = "number"; input.dataset.numericUnit = "%"; input.min = "0"; input.max = "100"; input.step = "any"; input.required = true;
+    return box;
+  }
+  // A field's error replaces its help in the row (.ui-prop-error) until the next edit.
+  function fieldError(input, message) {
+    const row = input.closest(".ui-prop-row"), line = el("span", message, "ui-prop-error");
+    input.setAttribute("aria-invalid", "true");
+    row.append(line);
+    input.addEventListener("input", () => { input.removeAttribute("aria-invalid"); line.remove(); }, {once: true});
+    input.focus();
+  }
+  // The tuner's Tab dialog: the live pattern's settings, applied with Apply.
+  async function properties(options, {unit, apply, closed}) {
+    const K = await WaffleLazy.need("WaffleUIKit"), fields = {}, rows = [];
     function field(label, key, choices) {
-      const row = el("label", null, "length-prop ui-field-row"), control = key === "miter" ? miterInput(options.miter) : el(choices ? "select" : "input");
-      control.classList.add("ui-field");
-      const value = options[key];
-      if (choices) {
-        for (const choice of choices) {
-          const option = el("option", choice.label);
-          option.value = choice.value;
-          control.append(option);
-        }
-        control.value = String(value ?? (key === "sides" ? 1 : 0));
-      } else if (key !== "miter") {
-        control.dataset.unit = unit;
-        control.value = value == null ? "" : String(globalThis.Waffle.units.value(value, unit));
+      let box;
+      if (choices) box = fields[key] = K.select(choices.map(c => [c.value, c.label]), {value: String(options[key] ?? (key === "sides" ? 1 : 0)), label});
+      else if (key === "miter") { box = miterInput(K, options.miter); fields[key] = box.input; }
+      else {
+        box = unitField(K, label, unit, options[key] == null ? "" : String(globalThis.Waffle.units.value(options[key], unit)));
+        fields[key] = box.input; box.input.dataset.unit = unit;
       }
-      fields[key] = control; control.setAttribute("aria-label", label);
-      row.append(el("span", label), control);
-      body.append(row);
+      rows.push(K.propRow(label, box));
     }
     field("Pattern", "style", options.styles);
     if (!options.phase) field("Sides", "sides", [{value: "1", label: "One-sided"}, {value: "2", label: "Two-sided"}]);
     const lengths = options.phase ? [["distance", "Compensation distance"], ["tolerance", "Tolerance"]] :
       [["target", "Target length"], ["tolerance", "Tolerance"], ["amplitude", "Amplitude"], ["gap", "Gap"]];
-    for (const [key, label] of lengths) field((globalThis.WaffleI18n?.text?.(label, ["tuning"]) || label) + " (" + unit + ")", key);
-    if (!options.phase) field("Miter (%)", "miter");
-    if (options.roundings) field("Sawtooth rounding", "rounding", options.roundings);
+    for (const [key, label] of lengths) field(label, key);
+    if (!options.phase) field("Mitre", "miter");
+    if (options.roundings) field("Rounding", "rounding", options.roundings);
     const sync = () => {
       const st = fields.style.value;
       if (fields.sides) fields.sides.disabled = !supportsSides(st);
@@ -3506,12 +3508,7 @@ globalThis.WaffleLength = (() => {
       if (fields.rounding) fields.rounding.disabled = !supportsRounding(st);
     };
     fields.style.onchange = sync; sync();
-    const cancel = button("Cancel", () => dialog.close()), ok = el("button", "Apply", "ui-button");
-    ok.dataset.variant = "primary";
-    ok.type = "submit";
-    const actions = el("div", null, "work-actions ui-dialog-actions"); actions.append(cancel, ok); form.append(actions);
-    form.onsubmit = event => {
-      event.preventDefault();
+    const submit = () => {
       const next = {style: fields.style.value};
       if (fields.sides) next.sides = +fields.sides.value;
       if (fields.miter && !fields.miter.disabled) next.miter = fields.miter.valueAsNumber / 100;
@@ -3521,56 +3518,72 @@ globalThis.WaffleLength = (() => {
         if (!text) continue;
         const value = globalThis.Waffle.units.parse(text, unit);
         if (!Number.isFinite(value) || value < 0 || (!value && (options.phase || ["amplitude", "gap"].includes(key)))) {
-          fields[key].setCustomValidity("Enter a positive length, such as 0.25 mm or 10 mil.");
-          fields[key].reportValidity(); fields[key].oninput = () => fields[key].setCustomValidity(""); return;
+          fieldError(fields[key], "Enter a positive length, such as 0.25 mm or 10 mil.");
+          return false;
         }
         next[key] = value;
       }
-      dialog.close();
       apply(next);
     };
-    dialog.append(form); document.body.append(dialog);
-    dialog.onclose = () => {dialog.remove(); closed();};
-    globalThis.WaffleShell?.adoptDialog?.(dialog, {initialFocus: fields.style, actions}); dialog.showModal(); fields.style.focus();
+    WaffleShell.dialog({title: "Length tuning properties", size: "small", labelWidth: 120, className: "length-properties", body: rows,
+      initialFocus: fields.style, onClose: closed,
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Apply", role: "primary", run: submit}]});
   }
   const STATUS = {pass: "Pass", short: "Short", long: "Long", unrouted: "Unrouted", length: "Length rule", skew: "Pair skew"};
-  function open(ctx) {
+  const KINDS = {matched: "Matched Lengths rule", delay: "Matched Delays rule", pairs: "Differential pairs", class: "Net class", custom: "Group"};
+  const TONES = {pass: "success", short: "warning", skew: "warning", long: "danger", length: "danger", unrouted: "danger"};
+  // A number and its unit, a non-breaking space between them; the sign of a difference with a true minus.
+  const amount = (value, prec, unit, signed) => (signed && value >= 0 ? "+" : "") + value.toFixed(prec).replace("-", "−") + " " + unit;
+  // A table of rows under a section head: headers (a number column is [label, true]) and its cells.
+  function table(headers, rows) {
+    const t = el("table", null, "ui-table"), head = el("tr"), body = el("tbody");
+    for (const h of headers) { const [label, number] = [].concat(h), th = el("th", label); if (number) th.className = "is-number"; head.append(th); }
+    const thead = el("thead"); thead.append(head);
+    body.append(...rows); t.append(thead, body);
+    return t;
+  }
+  const hidden = text => { const th = el("th"); th.append(el("span", text, "visually-hidden")); return th; };
+  function cell(text, number, title) { const td = el("td", text); if (number) td.className = "is-number"; if (title) td.title = title; return td; }
+  // The section head's muted meta before its actions (kind, target, result).
+  const meta = text => el("span", text, "ui-split-meta");
+  async function open(ctx) {
     const board = ctx.doc?.kind === "pcb" ? ctx.doc : ctx.project?.documents?.find(d => d.kind === "pcb");
     if (!board) { ctx.info?.("Open a board layout first."); return; }
-    const defs = ctx.defs;
-    const d = el("dialog", null, "ui-dialog work-dialog length-dialog"); d.setAttribute("aria-label", "Length tuning");
-    const opener = document.activeElement;
-    d.onclose = () => { clearTimeout(searchTimer); disposeQF?.(); d.remove(); (opener?.getClientRects?.().length && opener !== document.body ? opener : globalThis.WaffleNavHost?.canvas?.())?.focus?.(); };
-    const head = el("div", null, "length-head"); head.append(el("h2", "Matched lengths", "ui-dialog-title"));
-    const summary = el("p", null, "length-summary"); summary.setAttribute("role", "status");
-    const tools = el("div", null, "length-tools");
+    const K = await WaffleLazy.need("WaffleUIKit"), defs = ctx.defs;
     const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter nets or groups"; search.setAttribute("aria-label", "Filter nets or groups");
-    const style = el("select"); style.setAttribute("aria-label", "Pattern style");
-    for (const [k, v] of Object.entries(STYLE_NAMES)) style.add(new Option(v, k));
-    const amp = el("input"); amp.type="number";amp.dataset.numericUnit="mm";amp.step = "any"; amp.min = "0"; amp.value = "1.0"; amp.title = "Amplitude (mm)"; amp.setAttribute("aria-label", "Amplitude in millimetres");
-    const gap = el("input"); gap.type="number";gap.dataset.numericUnit="mm";gap.step = "any"; gap.min = "0"; gap.value = "0.3"; gap.title = "Gap (mm)"; gap.setAttribute("aria-label", "Gap in millimetres");
-    for (const field of [amp, gap]) field.oninput = () => field.setCustomValidity(field.valueAsNumber === 0 ? "Enter a positive length." : "");
-    const vias = el("label", null, "length-check"); const viaBox = el("input", null, "ui-checkbox"); viaBox.type = "checkbox"; viaBox.checked = true; vias.append(viaBox, el("span", "Via length"));
-    const rounding = el("select"); rounding.setAttribute("aria-label", "Sawtooth rounding"); rounding.title = "Corner rounding of sawtooth teeth, 0–50 % in 5 % steps";
-    for (const v of ROUNDINGS) rounding.add(new Option(v + " %", String(v)));
-    const miter = miterInput(.5), sided = el("select");
-    for (const [value, label] of [["1", "One-sided"], ["2", "Two-sided"]]) sided.add(new Option(label, value));
-    const syncPattern = () => { rounding.disabled = !supportsRounding(style.value); sided.disabled = !supportsSides(style.value); miter.disabled = !supportsMiter(style.value); };
+    const style = K.select(Object.entries(STYLE_NAMES), {label: "Pattern"});
+    const amp = unitField(K, "Amplitude", "mm", "1.0"), gap = unitField(K, "Gap", "mm", "0.3");
+    for (const field of [amp.input, gap.input]) {
+      Object.assign(field, {type: "number", step: "any", min: "0"}); field.dataset.numericUnit = "mm";
+      field.oninput = () => field.setCustomValidity(field.valueAsNumber === 0 ? "Enter a positive length." : "");
+    }
+    amp.input.value = "1.0"; gap.input.value = "0.3";
+    const vias = K.checkbox("Via length", {checked: true}), viaBox = vias.querySelector("input");
+    const rounding = K.select(ROUNDINGS.map(v => [v, v + " %"]), {label: "Rounding"}); rounding.title = "Corner rounding of sawtooth teeth, 0–50 % in 5 % steps";
+    const miter = miterInput(K, .5), sided = K.select([["1", "One-sided"], ["2", "Two-sided"]], {label: "Sides"});
+    const syncPattern = () => { rounding.disabled = !supportsRounding(style.value); sided.disabled = !supportsSides(style.value); miter.input.disabled = !supportsMiter(style.value); };
     style.addEventListener("change", syncPattern); syncPattern();
-    const phase = el("label", null, "length-check"); const phaseBox = el("input", null, "ui-checkbox"); phaseBox.type = "checkbox"; phase.append(phaseBox, el("span", "Phase match pairs"));
+    const phase = K.checkbox("Phase match pairs"), phaseBox = phase.querySelector("input");
     phase.title = "Static phase matching: compensate each pair's skew near the bend that creates it";
-    tools.append(labelled("Pattern", style), labelled("Sides", sided), labelled("Amplitude (mm)", amp), labelled("Gap (mm)", gap), labelled("Miter (%)", miter), labelled("Rounding", rounding));
-    const filters = el("div", null, "length-options"); filters.append(WaffleUI.searchField(search), vias, phase);
+    // Two columns of rows, filled across: Pattern beside Amplitude, Sides beside Gap, Mitre beside Rounding.
+    const pattern = el("div", null, "length-pattern");
+    pattern.append(...[["Pattern", style], ["Amplitude", amp], ["Sides", sided], ["Gap", gap], ["Mitre", miter], ["Rounding", rounding]].map(([label, control]) => K.propRow(label, control)));
     const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "nets", project: () => ctx.project || globalThis.WaffleNavHost?.project?.(), doc: () => board, onReady: () => paint(), onAccept: () => paint()});
-    const list = el("div", null, "length-list ui-dialog-body");
-    const report = el("div", null, "length-report"); report.setAttribute("aria-live", "polite");
-    const foot = el("div", null, "work-actions ui-dialog-actions");
-    let evaluated = [], evalCache = null, placedCache = null, searchTimer = 0;
+    const head = K.section("Meander pattern", {}, pattern);
+    const report = el("div"); report.setAttribute("aria-live", "polite");
+    let evaluated = [], evalCache = null, placedCache = null, searchTimer = 0, d = null, body = [], status = "";
     const opts = () => ({vias: viaBox.checked, revision: ctx.revision?.()});
     const cacheKey = () => (ctx.revision?.() ?? board.items?.length ?? 0) + "|" + viaBox.checked;
     const clearEvalCache = () => { evalCache = null; placedCache = null; };
-    function labelled(text, control) { const l = el("label", null, "length-field"); control.classList.add("ui-field"); l.append(el("span", text), control); return l; }
     function locate(m) { if (!m.id) return; d.close(); ctx.locate?.(m.id, m.at); }
+    // The result of a tune or a meander edit: a sentence and the members it could not fix.
+    function say(text, failures) {
+      const body = el("div"); body.append(el("p", text));
+      if (failures.length) { const ul = el("ul"); for (const f of failures.slice(0, 60)) ul.append(el("li", f)); body.append(ul); }
+      report.replaceChildren(K.notice({tone: failures.length ? "warning" : undefined, text: body}));
+    }
+    const targets = button("Set group targets", () => { ctx.edit(() => setTargetFromLongest(board, defs, null, opts()), undefined, targetsHint(board)); invalidate(board); paint(); }, "Use the longest length or slowest delay in each group");
+    const tuneAll = button("Auto-tune all", () => runTune(null));
     function paint() {
       const ck = cacheKey();
       if (!evalCache || evalCache.key !== ck) {
@@ -3579,9 +3592,11 @@ globalThis.WaffleLength = (() => {
       } else {
         evaluated = evalCache.data;
       }
+      targets.disabled = tuneAll.disabled = !evaluated.length;
       const action = document.activeElement?.getAttribute("data-group-action");
-      const focusGroup = action && document.activeElement.closest(".length-group")?.getAttribute("data-group");
-      const rawQ = search.value.trim(), q = rawQ.toLowerCase(); list.replaceChildren();
+      const focusGroup = action && document.activeElement.closest("[data-group]")?.dataset.group;
+      const rawQ = search.value.trim(), q = rawQ.toLowerCase(), list = [];
+      let focus = null;
       const qf = rawQ ? globalThis.WaffleQueryFilter?.compile?.(rawQ, ctx.project || globalThis.WaffleNavHost?.project?.(), board, {defs, domain: "nets"}) : null;
       const useQuery = !!(qf && (qf.mode === "query" || qf.mode === "error"));
       let visible = 0, members = 0, fails = 0;
@@ -3593,40 +3608,32 @@ globalThis.WaffleLength = (() => {
         });
         if (!rows.length) continue;
         visible++; members += rows.length; fails += rows.filter(m => m.status !== "pass").length;
-        const box = el("section", null, "length-group"); box.dataset.group = g.key;
-        const gh = el("div", null, "length-group-head");
-        const timed = g.basis === "delay", unit = timed ? " ps" : " mm", prec = timed ? 2 : 3;
+        const timed = g.basis === "delay", unit = timed ? "ps" : "mm", prec = timed ? 2 : 3;
         const target = timed ? g.targetDelay : g.target, tolerance = timed ? g.delayTolerance : g.tolerance;
-        const title = el("div"); title.append(el("strong", g.name), el("small", (({matched: "Matched Lengths rule", delay: "Matched Delays rule", pairs: "Differential pairs", class: "Net class", custom: "Group"})[g.kind] || "Group") +
-          " · target " + target.toFixed(prec) + unit + " ±" + tolerance.toFixed(prec) + unit + " · " + (g.fails ? g.fails + " failing" : "all pass")));
-        const acts = el("div", null, "length-group-actions");
         const fromMax = button(timed ? "Target from slowest" : "Target from longest", () => { ctx.edit(() => setTargetFromLongest(board, defs, [g.key], opts()), undefined, targetsHint(board)); invalidate(board); clearEvalCache(); paint(); }, "Store this group's largest measured value as its target");
         const tuneGroup = button("Tune group", () => runTune([g.key]), "Add patterns to every short member of this group");
         fromMax.dataset.groupAction = "target"; tuneGroup.dataset.groupAction = "tune";
-        acts.append(fromMax, tuneGroup);
-        gh.append(title, acts); box.append(gh);
-        const table = el("table", null, "ui-table length-table"), thead = el("thead"), tr = el("tr");
-        for (const h of ["Member", "Length (mm)", "Δ target (" + unit.trim() + ")", "Delay (ps)", "Vias", "Status"]) tr.append(el("th", h));
-        const locateHead = el("th"); locateHead.append(el("span", "Locate", "visually-hidden")); tr.append(locateHead);
-        thead.append(tr); table.append(thead);
-        const body = el("tbody");
-        for (const m of rows.slice(0, 400)) {
+        const trs = rows.slice(0, 400).map(m => {
           const row = el("tr"); row.dataset.status = m.status;
           const name = el("td"); name.append(el("span", m.name)); if (m.kind === "xsignal") name.append(el("small", " xSignal · " + m.nets.join(" → ")));
           const layers = Object.entries(m.layers).map(([k, v]) => k + " " + v.toFixed(2)).join(", ");
-          const len = el("td", m.unrouted ? "—" : m.length.toFixed(3)); len.title = layers + (m.mode === "total" ? " · total routed copper" : "");
-          const deltaValue = timed ? m.deltaDelay : m.delta;
-          const delta = el("td", m.unrouted ? "—" : (deltaValue >= 0 ? "+" : "") + deltaValue.toFixed(prec));
-          const delay = el("td", m.unrouted ? "—" : m.delay.toFixed(2));
-          const st = el("td"); const badge = el("span", STATUS[m.status] || m.status, "ui-badge length-status"); badge.dataset.status = m.status;
-        if (m.status === "pass") badge.dataset.tone = "success"; else if (m.status === "short" || m.status === "skew") badge.dataset.tone = "warning"; else if (m.status === "long" || m.status === "length" || m.status === "unrouted") badge.dataset.tone = "danger"; if (m.note) badge.title = m.note; st.append(badge);
-          const loc = el("td"); loc.append(button("Locate", () => locate(m), "Show " + m.name + " on the board"));
-          row.append(name, len, delta, delay, el("td", String(m.vias)), st, loc); body.append(row);
-        }
-        table.append(body); box.append(table);
-        if (rows.length > 400) box.append(el("small", "Showing 400 of " + rows.length + " members. Filter to narrow the list."));
-        list.append(box);
-        if (focusGroup === g.key) (action === "tune" ? tuneGroup : fromMax).focus();
+          const st = el("td"), badge = K.badge(STATUS[m.status] || m.status, TONES[m.status]); badge.dataset.status = m.status;
+          if (m.note) badge.title = m.note;
+          st.append(badge);
+          const loc = el("td"), acts = el("span", null, "ui-row-actions"); acts.dataset.reveal = "";
+          acts.append(K.iconButton("locate", "Show " + m.name + " on the board", {size: "sm", run: () => locate(m)})); loc.append(acts);
+          row.append(name, cell(m.unrouted ? "—" : amount(m.length, 3, "mm"), true, layers + (m.mode === "total" ? " · total routed copper" : "")),
+            cell(m.unrouted ? "—" : amount(timed ? m.deltaDelay : m.delta, prec, unit, true), true), cell(m.unrouted ? "—" : amount(m.delay, 2, "ps"), true),
+            cell(String(m.vias), true), st, loc);
+          return row;
+        });
+        const tbl = table(["Member", ["Length", true], ["Δ target", true], ["Delay", true], ["Vias", true], "Status"], trs);
+        tbl.querySelector("thead tr").append(hidden("Locate"));
+        const box = K.section(g.name, {actions: [meta((KINDS[g.kind] || "Group") + " · target " + amount(target, prec, unit) + " ±" + amount(tolerance, prec, unit) + " · " + (g.fails ? g.fails + " failing" : "all pass")), fromMax, tuneGroup]}, tbl);
+        box.dataset.group = g.key;
+        if (rows.length > 400) box.append(el("p", "Showing 400 of " + rows.length + " members. Filter to narrow the list.", "ui-section-note"));
+        list.push(box);
+        if (focusGroup === g.key) focus = action === "tune" ? tuneGroup : fromMax;
       }
       const applyMeanderEdit = (p, label, okMsg) => {
         report.replaceChildren();
@@ -3640,12 +3647,7 @@ globalThis.WaffleLength = (() => {
         }
         if (p?.failed?.length || !changed) {
           const msg = p?.failed?.[0]?.reason || "No meander changes could be applied.";
-          report.append(el("p", msg));
-          if (p?.failed?.length) {
-            const ul = el("ul");
-            for (const f of p.failed.slice(0, 60)) ul.append(el("li", (f.name || f.id) + ": " + f.reason));
-            report.append(ul);
-          }
+          say(msg, (p?.failed || []).map(f => (f.name || f.id) + ": " + f.reason));
           ctx.info?.(msg);
         } else if (okMsg) ctx.info?.(okMsg);
       };
@@ -3660,75 +3662,64 @@ globalThis.WaffleLength = (() => {
           (m.partner && m.partner.toLowerCase().includes(q)) || (STYLE_NAMES[m.style] || m.style || "").toLowerCase().includes(q);
       });
       if (placed.length) {
-        const mBox = el("section", null, "length-group");
-        const mHead = el("div", null, "length-group-head");
-        const mTitle = el("div");
         const sub = placed.length === allPlaced.length
           ? placed.length + " editable tuning object" + (placed.length === 1 ? "" : "s")
           : placed.length + " of " + allPlaced.length + " editable tuning object" + (allPlaced.length === 1 ? "" : "s");
-        mTitle.append(el("strong", "Placed meanders"), el("small", sub));
-        const mActs = el("div", null, "length-group-actions");
-        mActs.append(button("Regenerate all", () => {
+        const regenerate = button("Regenerate all", () => {
           const ids = placed.map(x => x.id);
           applyMeanderEdit(retune(board, defs, ids, {project: ctx.project}), "Regenerate meanders", "Regenerated placed meanders");
-        }, "Regenerate all visible placed meanders"));
-        mHead.append(mTitle, mActs); mBox.append(mHead);
-        const mt = el("table", null, "ui-table length-table length-meanders-table"), mth = el("thead"), mtr = el("tr");
-        for (const h of ["Meander", "Net", "Style", "Added (mm)", "Status"]) mtr.append(el("th", h));
-        const actHead = el("th"); actHead.append(el("span", "Actions", "visually-hidden")); mtr.append(actHead);
-        mth.append(mtr); mt.append(mth);
-        const mtb = el("tbody");
-        for (const m of placed) {
-          const r = el("tr");
-          const badge = el("span", m.stale ? "Stale" : "Up to date", "ui-badge");
-          badge.dataset.tone = m.stale ? "warning" : "success";
-          const stTd = el("td"); stTd.append(badge);
-          const actTd = el("td"), actWrap = el("span", null, "length-meander-actions");
-          actWrap.append(
-            button("Regenerate", () => applyMeanderEdit(retune(board, defs, [m.id], {project: ctx.project}), "Regenerate meander", "Regenerated meander")),
-            button("Remove", () => applyMeanderEdit(removeMeanderPlan(board, [m.id]), "Remove meander", "Meander removed"))
-          );
-          actTd.append(actWrap);
-          r.append(el("td", m.name), el("td", m.partner ? m.net + " / " + m.partner : m.net), el("td", STYLE_NAMES[m.style] || m.style),
-            el("td", (m.added || 0).toFixed(3)), stTd, actTd);
-          mtb.append(r);
-        }
-        mt.append(mtb); mBox.append(mt); list.append(mBox);
+        }, "Regenerate all visible placed meanders");
+        const trs = placed.map(m => {
+          const r = el("tr"), stTd = el("td"), actTd = el("td"), acts = el("span", null, "ui-row-actions"); acts.dataset.reveal = "";
+          stTd.append(K.badge(m.stale ? "Stale" : "Up to date", m.stale ? "warning" : "success"));
+          acts.append(
+            K.button("Regenerate", {size: "sm", run: () => applyMeanderEdit(retune(board, defs, [m.id], {project: ctx.project}), "Regenerate meander", "Regenerated meander")}),
+            K.button("Remove", {size: "sm", run: () => applyMeanderEdit(removeMeanderPlan(board, [m.id]), "Remove meander", "Meander removed")}));
+          actTd.append(acts);
+          r.append(cell(m.name), cell(m.partner ? m.net + " / " + m.partner : m.net), cell(STYLE_NAMES[m.style] || m.style),
+            cell(amount(m.added || 0, 3, "mm"), true), stTd, actTd);
+          return r;
+        });
+        const tbl = table(["Meander", "Net", "Style", ["Added", true], "Status"], trs);
+        tbl.querySelector("thead tr").append(hidden("Actions"));
+        list.push(K.section("Placed meanders", {actions: [meta(sub), regenerate]}, tbl));
       }
-      if (!list.childNodes.length) list.append(el("p", q ? "No matching nets." : "No length groups. Add Matched Lengths rules, differential pairs, net classes or xSignals to compare lengths."));
-      summary.textContent = visible + " group" + (visible === 1 ? "" : "s") + " · " + members + " members · " + (fails ? fails + " failing" : "all within tolerance");
+      if (!list.length) list.push(K.section("Length groups", {}, K.empty({text: q ? "No matching nets." : "No length groups. Add Matched Lengths rules, differential pairs, net classes or xSignals to compare lengths."})));
+      // Each group is a section of the body, so sections keep the library's spacing.
+      body = [head, ...list, report];
+      status = visible + " group" + (visible === 1 ? "" : "s") + " · " + members + " members · " + (fails ? fails + " failing" : "all within tolerance");
+      d?.update({body, status});
+      focus?.focus();
     }
     async function runTune(keys) {
       const fields=globalThis.WaffleNumericFields;
       if(fields?.pending(d) && !await fields.flush(d))return;
-      for (const field of [amp, gap, miter]) if (!field.disabled && !field.reportValidity()) return;
-      const res = autoTune(board, defs, {...opts(), keys, requireAll: !!keys, style: style.value, amplitude: +amp.value || undefined, gap: +gap.value || undefined,
-        sides: +sided.value, miter: miter.valueAsNumber / 100, rounding: +rounding.value || 0, ...(phaseBox.checked ? {phase: {tolerance: .025, distance: 5}} : {})});
+      for (const field of [amp.input, gap.input, miter.input]) if (!field.disabled && !field.reportValidity()) return;
+      const res = autoTune(board, defs, {...opts(), keys, requireAll: !!keys, style: style.value, amplitude: +amp.input.value || undefined, gap: +gap.input.value || undefined,
+        sides: +sided.value, miter: miter.input.valueAsNumber / 100, rounding: +rounding.value || 0, ...(phaseBox.checked ? {phase: {tolerance: .025, distance: 5}} : {})});
       const touched = touchedOf(board, res.plan);
       const netCount = new Set(touched.map(i => i.net)).size;
       if (hasPlanChanges(res.plan) && ctx.edit(() => applyPlan(board, res.plan, touched), "Tune matched group", planHint(board, touched)) === false) return;
       invalidate(board);
       clearEvalCache();
-      report.replaceChildren();
       const result = keys && res.failed.length ? "Group unchanged." : "Tuned " + netCount + " net" + (netCount === 1 ? "" : "s") + " in " + res.ms.toFixed(0) + " ms.";
-      report.append(el("p", result + (res.failed.length ? " " + res.failed.length + " could not be fixed:" : "")));
-      if (res.failed.length) { const ul = el("ul"); for (const f of res.failed.slice(0, 60)) ul.append(el("li", f.group + " · " + f.name + ": " + f.reason)); report.append(ul); }
+      say(result + (res.failed.length ? " " + res.failed.length + " could not be fixed:" : ""), res.failed.map(f => f.group + " · " + f.name + ": " + f.reason));
       paint();
     }
-    const done = button("Done", () => d.close());
-    done.dataset.variant = "primary";
-    foot.append(button("Set group targets", () => { ctx.edit(() => setTargetFromLongest(board, defs, null, opts()), undefined, targetsHint(board)); invalidate(board); paint(); }, "Use the longest length or slowest delay in each group"),
-      button("Auto-tune all", () => runTune(null)),
-      button("Export CSV", async () => { try { await ctx.exportFile?.((board.name || "board") + " lengths.csv", csv(evaluated)); } catch (e) { ctx.info?.(e.message); } }),
-      done);
     search.oninput = () => {
       clearTimeout(searchTimer);
       if (globalThis.WaffleQueryFilter?.looksLikeQuery?.(search.value)) searchTimer = setTimeout(paint, 90);
       else paint();
     };
     viaBox.onchange = () => { clearEvalCache(); paint(); };
-    d.append(head, summary, tools, filters, list, report, foot); document.body.append(d);
-    paint(); globalThis.WaffleShell?.adoptDialog?.(d, {defaultAction: false}); d.showModal?.();
+    paint();
+    const exportCsv = async () => { try { await ctx.exportFile?.((board.name || "board") + " lengths.csv", csv(evaluated)); } catch (e) { ctx.info?.(e.message); } return false; };
+    // Enter in a field changes it, never closes the manager.
+    d = WaffleShell.dialog({title: "Length tuning", size: "large", labelWidth: 120, className: "length-dialog", scope: "project",
+      toolbar: [WaffleUI.searchField(search), vias, phase, "->", targets, tuneAll],
+      body, status,
+      actions: [{label: "Export CSV", role: "utility", run: exportCsv}, {label: "Close", role: "primary", default: false}],
+      onClose: () => { clearTimeout(searchTimer); disposeQF?.(); }});
     return d;
   }
 
