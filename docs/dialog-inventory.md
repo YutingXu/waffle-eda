@@ -102,6 +102,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/shell/prefs-theme-i18n/theme-editor.js | modal | 1 | Theme editor and customization |
 | app/shell/prefs-theme-i18n/theme-picker.js | modal | 1 | Quick theme picker |
 | app/shell/ui/dialog.js | factory | 1 | Shared dialog builder for the shell workflows listed below |
+| app/shell/ui/kit.js | popover | 1 | Shared popover frame (K.popover); each feature places it |
 | app/packages/editor-tools/variants.js | modal | 1 | Variants |
 | app/packages/pcb-stackup/via-stubs.js | modal | 1 | Via stub report |
 | app/packages/pcb-stackup/viastack.js | modal | 2 | Via stack and Via templates |

@@ -406,7 +406,7 @@ module.exports = async function preferencesLayout(browser) {
         const help = el.querySelector("#prf-general-language-help");
         const check = el.querySelector("#prf-general-autosave"), sidebar = el.querySelector(".prf-nav");
         return {width:rect(el).width,height:rect(el).height,sidebar:rect(sidebar).width,body:rect(first.parentElement).width,
-          afterTitle:rect(heading).top-rect(title).bottom, titleSize:parseFloat(getComputedStyle(title).fontSize),
+          afterTitle:rect(heading).top-rect(title.parentElement).bottom, titleSize:parseFloat(getComputedStyle(title).fontSize),
           afterSection:rect(second).top-rect(card).bottom,beforeRow:rect(row).top-rect(heading).bottom,rowGap:rect(next).top-rect(row).bottom,
           stepper:rect(stepper).width, unitInside:stepper.contains(el.querySelector("#prf-general-autosaveMinutes-unit")),
           select:rect(select).width,fieldHeight:rect(select).height,fieldInset:parseFloat(getComputedStyle(select).paddingInlineStart),
@@ -417,7 +417,7 @@ module.exports = async function preferencesLayout(browser) {
       if (!touch) {
         for (const [key,value] of Object.entries({width:960,height:640,sidebar:220,body:600,select:240,rightEdge:0,switchEdge:0})) closeEnough(geometry[key],value,key);
       }
-      for (const [key,value] of Object.entries({afterTitle:24,titleSize:22,afterSection:32,beforeRow:8,rowGap:0,stepper:touch ? 172 : 132,
+      for (const [key,value] of Object.entries({afterTitle:24,titleSize:16,afterSection:32,beforeRow:8,rowGap:0,stepper:touch ? 172 : 132,
         fieldHeight:28,fieldInset:8,helpX:0,helpLine:14,switchWidth:34,switchHeight:20})) closeEnough(geometry[key],value,key);
       if (!touch) {
         await checkGeneralRows(page,pane);

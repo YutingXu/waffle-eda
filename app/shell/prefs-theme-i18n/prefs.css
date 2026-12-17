@@ -13,7 +13,7 @@
   --prf-stepper-width:max(132px,calc(132px * var(--fs-scale)));
   --ui-settings-control-width:var(--prf-control-width);
   --ui-settings-gap:var(--prf-section-gap);
-  --ui-settings-title-size:var(--fs-16);
+  --ui-settings-title-size:var(--fs-13);
   box-sizing:border-box;
   container-type:inline-size;
   inline-size:min(var(--prf-window-width),var(--dialog-avail-w));
@@ -66,6 +66,8 @@
 /* The library trims button labels to cap height (text-box), so an ellipsis label would clip its descenders at the
    trimmed box: symmetric padding gives them room and keeps the label optically centred. */
 .prf-nav-item span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-block:calc((1lh - 1cap) / 2)}
+/* The current page is a selection like any other: the pale selection fill, not the primary's. */
+.work-dialog .prf-nav .prf-nav-item[aria-current=page] {--ui-button-fill:var(--selection);--ui-button-ink:var(--selection-ink)}
 .prf-nav-item[aria-current=page] .icon {color:inherit}
 .prf-page {flex:1;min-width:0;overflow:auto;background:var(--prf-content);padding:28px 32px 32px}
 /* No cards: headings and hairlines group the rows on the page background. Every heading,
@@ -79,15 +81,13 @@
 .prf-page-body > .prf-content-head + :not(.prf-group,.prf-page-section,.prf-appearance) {margin-block-start:var(--s-16)}
 /* Rows that follow a list without a heading continue that list. */
 :is(.prf-group,.prf-links,.prf-row) + :is(.prf-links,.prf-row) {margin-block-start:0}
-.prf-page-body > .prf-page-footer {margin-block-start:var(--s-24)}
-.prf-page-footer {display:flex;justify-content:flex-end}
 .prf-page-section[hidden] {display:none}
-.prf-dialog .prf-page-title {margin:0;font:600 calc(var(--fs-20) * 1.1)/28px var(--font-ui);letter-spacing:-.01em}
-.work-dialog .prf-restore-link {
-  min-block-size:28px;flex:none;color:var(--accent-text);
-}
+/* The title row: the page title, and its quiet small Restore Defaults… at the end. Group titles are a step below it. */
+.prf-content-head {display:flex;align-items:center;justify-content:space-between;gap:var(--s-12)}
+.prf-dialog .prf-page-title {margin:0;font:600 var(--fs-16)/22px var(--font-ui)}
+.work-dialog .prf-restore-link {flex:none}
 .prf-dialog :is(.prf-heading,.prf-appearance .thp-group > .thp-heading) {
-  margin:0 0 var(--s-8);padding:0;font:600 var(--fs-16)/22px var(--font-ui);
+  margin:0 0 var(--s-8);padding:0;font:600 var(--fs-13)/18px var(--font-ui);
 }
 .prf-row {
   min-block-size:var(--prf-row-height);padding-block:0;
