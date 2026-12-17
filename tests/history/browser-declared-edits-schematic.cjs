@@ -232,11 +232,11 @@ async function multichannel(browser) {
   const page = await open(browser, {setup: channelSetup});
   try {
     await step(page, "update the board from channels", async () => { await act(page, "mc-sync"); await page.waitForFunction(() => WaffleNavHost.doc().rooms?.length === 2); });
-    const manager = page.locator("dialog.mc-dialog[open]");
+    const manager = page.getByRole("dialog", {name: "Multichannel", exact: true}), replicate = page.locator("dialog.mc-dialog[open]");
     await act(page, "multichannel");
     await step(page, "channel naming", async () => { await manager.getByLabel("Channel naming").selectOption("index"); await manager.getByRole("button", {name: "Apply naming"}).click(); });
     // A changed naming is stored in one step and the board follows in the next.
-    await step(page, "naming, then the board", async () => { await manager.getByLabel("Channel naming").selectOption("suffix"); await manager.getByRole("button", {name: "Update Board from Channels"}).click(); }, {steps: 2});
+    await step(page, "naming, then the board", async () => { await manager.getByLabel("Channel naming").selectOption("suffix"); await manager.getByRole("button", {name: "Update board from channels"}).click(); }, {steps: 2});
     await manager.getByRole("button", {name: "Close"}).click();
     // Copy Room Formats: the reference room's placement and copper go to the other room.
     await page.evaluate(() => {
@@ -246,8 +246,8 @@ async function multichannel(browser) {
       h.edit(() => b.items.push(track), "Reference room", [track, ...parts]);
     });
     await act(page, "room-replicate");
-    await step(page, "copy room formats", () => manager.getByRole("button", {name: "Apply"}).click());
-    await manager.getByRole("button", {name: "Close"}).click();
+    await step(page, "copy room formats", () => replicate.getByRole("button", {name: "Apply"}).click());
+    await replicate.getByRole("button", {name: "Close"}).click();
   } finally { await page.close(); }
 }
 
