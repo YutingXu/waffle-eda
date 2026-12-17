@@ -897,7 +897,8 @@ async function run(browser, options = {}) {
   let failures = 0, firstFailure;
   for (const report of reports) {
     const metrics = [...report.preferences, ...(report.preferenceStates || []), ...(report.narrowPreferences || []), ...report.dialogs]
-      .flatMap(row => row.failures.map(metric => ({...metric, surface:row.name, action:row.action, context:row.context})));
+      .flatMap(row => row.failures.filter(metric => !G.allowedClip(row.name, metric))
+        .map(metric => ({...metric, surface:row.name, action:row.action, context:row.context})));
     const [metric] = [...metrics, ...report.shortcutFailures, ...report.strays];
     const [unreached] = exhaustive ? report.unreachedSites : [];
     // The inventory runner retains only the assertion's first line on failure.
@@ -915,6 +916,16 @@ async function run(browser, options = {}) {
       failures += report.unreachedSites.length;
       if (report.unreachedSites.length) console.error(`Unprobed ${report.profile} sites: ${report.unreachedSites.map(site =>
         `${site.source}:${site.line}`).join(", ")}`);
+    }
+  }
+  // Clipped field allow-list (#528): an exhaustive run fails on an entry that no longer clips, so the list shrinks.
+  if (exhaustive) {
+    const stale = G.staleClippedFields(reports.flatMap(report => [...report.preferences, ...(report.preferenceStates || []),
+      ...(report.narrowPreferences || []), ...report.dialogs]));
+    if (stale.length) {
+      console.error(`Clipped fields no longer clipped; remove them from CLIPPED_FIELDS: ${JSON.stringify(stale)}`);
+      failures += stale.length;
+      firstFailure ||= `stale clipped field ${stale[0].join(" / ")}`;
     }
   }
   assert.equal(failures, 0, `dialog geometry ${firstFailure || "shortcuts and inventory coverage"}`);

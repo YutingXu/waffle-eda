@@ -348,7 +348,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 
 ![Tables](ui-library/table.png)
 
-- **Use** `.ui-table` for a read-only list with columns. The editable grids, such as Bill of Materials and Constraint Manager, share [`shell/ui/spreadsheet.css`](../app/shell/ui/spreadsheet.css) (`.ui-sheet-body`, `.ui-sheet-toolbar`, `.ui-sheet-wrap`, `.ui-sheet-grid`, `.ui-sheet-sort`, `.ui-sheet-resize`, `.ui-sheet-filter`) under `.ui-dialog[data-grid]`. Tables with inline pin editors use `.ui-sheet-fields`. Add `data-checkbox-cells` when checkboxes occupy the full cell. Large tables use `WaffleWindowedTable`.
+- **Use** `.ui-table` for a read-only list with columns. The editable grids, such as Bill of Materials and Constraint Manager, share [`shell/ui/spreadsheet.css`](../app/shell/ui/spreadsheet.css) (`.ui-sheet-body`, `.ui-sheet-toolbar`, `.ui-sheet-wrap`, `.ui-sheet-grid`, `.ui-sheet-sort`, `.ui-sheet-resize`, `.ui-sheet-filter`) under `.ui-dialog[data-grid]`. Tables with inline pin editors use `.ui-sheet-fields`: a cell field fills its cell. A text field takes its column's width (its header, or a minimum the feature sets for a short value column such as the pin table's Len) and scrolls longer text inside itself; a select's widest option is its column's minimum, so it shows whichever option is chosen. In a fixed `.ui-sheet-grid` the header sets every width. Add `data-checkbox-cells` when checkboxes occupy the full cell. Large tables use `WaffleWindowedTable`.
 - **Cell editor** an active `.ui-field[data-grid-editing]` fills its cell and draws the focus border. The grid owns the editing and commit policy.
 - **Severity editing** Put `data-severity="none|warning|error|fatal"` on a matrix button with `.ui-severity-cell` or a legend swatch with `.ui-severity-swatch`. Use status-toned [segmented controls](#segmented) for rule severity choices, and name the severity in each control's accessible label.
 - **Analysis results** Use `K.analysisTable(columns, rows, renderRow, {wrapClass, tableClass, empty, emptyClass})` for scoped headers and a full-width empty state. Keep result limits and row actions in the caller.
@@ -657,7 +657,7 @@ These sites still draw their own face. They differ from the settled face, so mov
 | List rows | 67 `*-row`/`*-item` classes. The Projects tree (`style.css`) and Library rows (`.lib-row`) are settled. | Heights (22–28 px), selection fills and hover rules vary. |
 | Data swatches | Datasheet display and worker sources | The lint checks the authored `.mjs` inputs and verifies the generated, ignored `datasheet-worker-source.js` bundle. PDF.js annotation colours stay in the pinned vendor source. |
 | Notices | `.lib-notice`, `.fab-alert` | Inline notices with borders and different paddings. (`.about-notice` is the About dialog's legal disclaimer paragraph, not a state notice, so it stays text.) |
-| Editable grids | `.cm-cell`, `.cm-editor`, `.rules-matrix input.is-set`, `.sw-grid` inputs, `.erc-matrix` buttons, `.erc-level` selects | Cell editors and the ERC matrix. `shell/ui/spreadsheet.css` does not cover them yet. The ERC severity colours are theme tokens (`--erc-*`), not data, so they stay in CSS rather than `--swatch`. |
+| Editable grids | `.cm-cell`, `.cm-editor`, `.rules-matrix input.is-set`, `.erc-matrix` buttons, `.erc-level` selects | Cell editors and the ERC matrix. `shell/ui/spreadsheet.css` does not cover them yet. The ERC severity colours are theme tokens (`--erc-*`), not data, so they stay in CSS rather than `--swatch`. |
 
 ## Settled faces
 

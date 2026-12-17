@@ -76,6 +76,7 @@
 .se-table td {padding:1px var(--s-2);border-top:1px solid var(--line)}
 .se-table tr.sel td {background:var(--selection)}
 .se-table td:first-child input {width:44px}
+.se-table input[data-col=length] {min-inline-size:calc(5ch + 2 * var(--s-8) + 2px)}
 .se-table-actions {display:flex;gap:var(--s-6);flex-wrap:wrap;margin:var(--s-6) 0}
 .se-paste {width:100%;font-family:var(--mono);resize:vertical}
 .se-param .fe-field {grid-template-columns:minmax(0,1fr)}

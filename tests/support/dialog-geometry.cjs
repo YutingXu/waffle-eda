@@ -147,7 +147,8 @@ async function fields(page, session, scope) {
         native, value, probe, date, column:column(node), text:native ? null : textRect(node), height:visualField.height, width:visualField.width, x:visualField.x,
         leftBorder:visualBorder, valueEnd, direction:style.direction, unitNumber:number && !boxed && !!node.parentElement.querySelector(".ui-field-unit,[data-field-unit]"),
         stepper:Boolean(stepper), touch:matchMedia("(any-pointer:coarse)").matches,
-        search, palette};
+        search, palette, valueWidth:native ? box.width - ["Left", "Right"].reduce((sum, side) =>
+          sum + parseFloat(style[`border${side}Width`]) + parseFloat(style[`padding${side}`]), 0) : null};
     });
   }, FIELD);
   try {
@@ -223,7 +224,51 @@ function fieldResults(items) {
       column:item.column});
     if (item.unitNumber) metrics.push({kind:"number with external unit", label:item.name, actual:item.width, expected:80});
   }
-  return metrics;
+  return [...metrics, ...fieldClipResults(items)];
+}
+
+// Field value clipped (#528): a native field's rendered value or placeholder fits inside its box's content (the box
+// less its borders and padding; a select's end padding is its chevron's room). A field squeezed below its text
+// shows part of it, and a select shows only its chevron. The probe text of an empty field is not measured: a long
+// value typed into a text field scrolls inside it. A cell select sets its column's minimum (shell/ui/spreadsheet.css).
+function fieldClipResults(items) {
+  return items.filter(item => item.native && !item.date && !item.probe && item.text && Number.isFinite(item.valueWidth)).map(item => ({
+    kind:"field value clipped", label:item.name, actual:Math.max(0, item.text.width - item.valueWidth), expected:0,
+    value:item.value, text:item.text.width, room:item.valueWidth}));
+}
+
+// Fields still clipped for other causes (issue 528: long option labels and placeholders, hand-set column widths),
+// as [surface, field]. The list can only shrink: an exhaustive run fails on an entry it no longer sees clipped.
+const CLIPPED_FIELDS = [
+  ["AI integration", "Saved project"],
+  ["AI integration", "Workspace root folder"],
+  ["Add New Drawing", "Contents"],
+  ["Bill of Materials", "Filter Line #"],
+  ["Bill of Materials", "Manufacturer part number"],
+  ["Bill of Materials", "Supplier part number"],
+  ["Connector / Header Generator", "Numbering"],
+  ["Constraint Manager", "Filter Status"],
+  ["Edit Connector J3", "Numbering"],
+  ["Fabrication outputs", "Origin"],
+  ["HDI Via Setup", "Build-up"],
+  ["IPC-7351B Footprint Wizard", "Package family"],
+  ["Layer Stack Manager", "Copper roughness model"],
+  ["PDN Analyzer", "Upstream rail"],
+  ["Panelize", "Check against"],
+  ["Sheet templates and title blocks", "Template name"],
+];
+const clipKey = (surface, label) => JSON.stringify([surface, label]);
+const clippedAllowed = new Set(CLIPPED_FIELDS.map(([surface, label]) => clipKey(surface, label)));
+
+function allowedClip(surface, metric) {
+  return metric.kind === "field value clipped" && clippedAllowed.has(clipKey(surface, metric.label));
+}
+
+// The allow-list entries that no surface in these rows measured as clipped.
+function staleClippedFields(rows) {
+  const seen = new Set(rows.flatMap(row => (row.measurements || []).filter(metric => metric.kind === "field value clipped" &&
+    metric.actual > TOLERANCE).map(metric => clipKey(row.name, metric.label))));
+  return CLIPPED_FIELDS.filter(([surface, label]) => !seen.has(clipKey(surface, label)));
 }
 
 async function preferenceGeometry(page, {narrow = false} = {}) {
@@ -528,4 +573,4 @@ async function shiftsByPixel(locator, axis, measure, label) {
 module.exports = {FIELD, near, fields, fieldResults, measureFieldText, fieldTextResults, assertFieldTextPerturbations,
   assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
   preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, failures, changesByPixel, shiftsByPixel,
-  sectionHeads};
+  sectionHeads, allowedClip, staleClippedFields};
