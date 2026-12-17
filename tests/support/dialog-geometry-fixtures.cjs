@@ -530,6 +530,22 @@ function cases(page) {
         await dialog(title).waitFor();
       },
     })),
+    // The popover frame (K.popover), which no feature builds yet: its head, a flush list and the footer groups.
+    {
+      name:"Popover frame with a list and a commit",
+      async open() {
+        await page.evaluate(async () => {
+          const K = await WaffleLazy.need("WaffleUIKit");
+          const pop = K.popover({title:"Snap targets", status:"2 targets", onClose:() => pop.remove(),
+            body:[K.list([K.row({title:"Grid", meta:"0.1 mm"}), K.row({title:"Pads"})], {label:"Targets"})],
+            actions:[K.button("Apply", {variant:"primary"})]});
+          pop.style.cssText = "position:fixed;inset:var(--window-safe-top) var(--s-16) auto auto;z-index:var(--z-popover)";
+          document.body.append(pop);
+        });
+        await dialog("Snap targets").waitFor();
+      },
+      finish:() => page.evaluate(() => document.querySelector(".ui-popover:has(> .ui-popover-head)")?.remove()),
+    },
   ];
 }
 

@@ -672,24 +672,25 @@ globalThis.WafflePrefs = (() => {
     });
     for (const obsolete of mounted.values()) { discard(obsolete); obsolete.remove(); }
     // Late modules can add sections without detaching any previously rendered editor.
-    let next = body.querySelector(":scope > .prf-page-footer");
+    let next = null;
     for (const section of sections.reverse()) {
       if (!section.parentNode) body.insertBefore(section,next);
       next = section;
     }
   }
   // A search renders each page its title does not match on every keystroke: rows read state outside
-  // preferences. Only the shown page gets its title, field controls and footer (finish).
+  // preferences. Only the shown page gets its title row and field controls (finish).
   function pageBody(p) {
     const c = el("div", "prf-page-body");
     mount(p, c); refreshSections(c, p, false);
     return c;
   }
+  // The page title row ends in its one page action, a quiet small button.
   function finish(c, p) {
-    const head = el("div", "prf-content-head"), footer = el("div", "prf-page-footer");
-    head.append(el("h3", "prf-page-title", p.title));
-    footer.append(button("Restore Defaults…", () => confirmRestore(p), "prf-restore-link", null, "quiet"));
-    c.prepend(head); c.append(footer); prepareFields(c);
+    const head = el("div", "prf-content-head"), restore = button("Restore Defaults…", () => confirmRestore(p), "prf-restore-link", null, "quiet");
+    restore.dataset.size = "sm";
+    head.append(el("h3", "prf-page-title", p.title), restore);
+    c.prepend(head); prepareFields(c);
   }
   function pageNavigation(list, shown) {
     const remaining = new Map(shown.map(({p}) => [p.id, p]));
@@ -698,7 +699,7 @@ globalThis.WafflePrefs = (() => {
       const group = el("li"), options = el("ul"); options.setAttribute("role", "list");
       group.append(el("div", "prf-nav-label", title), options);
       for (const [p, symbol] of entries) {
-        const li = el("li"), item = button("", event => ui.show(p.id, event), "prf-nav-item", p.title, p.id === current ? "primary" : "quiet");
+        const li = el("li"), item = button("", event => ui.show(p.id, event), "prf-nav-item", p.title, "quiet");
         item.append(icon(symbol), el("span", null, p.title));
         if (p.id === current) item.setAttribute("aria-current", "page");
         li.append(item); options.append(li);
