@@ -138,7 +138,7 @@ assert.deepEqual(
 
 // 2b3. Native File > Open does not pass #file-input's full accept list into WaffleHost.open()
 const editorSource = fs.readFileSync(appFile("editor.js"), "utf8");
-assert.match(editorSource, /if\(globalThis\.WaffleHost\)WaffleHost\.open\(extensions\)\.then/, "openFilePicker forwards extensions directly without splitting #file-input accept");
+assert.match(editorSource, /function openFilePicker\(extensions\)\{[\s\S]{0,1200}?\bWaffleHost\.open\(extensions\)\.then/, "openFilePicker forwards extensions directly without splitting #file-input accept");
 
 // 2c. #file-input accept attribute includes standard CAM extensions
 const indexHtml = fs.readFileSync(path.resolve(__dirname, "../../app/index.html"), "utf8");
