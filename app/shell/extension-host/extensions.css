@@ -52,9 +52,9 @@
 .ext-manager {width:min(980px,calc(100vw - 32px));height:min(680px,calc(100vh - 48px));padding:0;overflow:hidden;flex-direction:column}
 .ext-manager[open] {display:flex}
 .ext-manager-head {display:flex;align-items:center;gap:8px;flex:none;padding:12px 16px 0;border-bottom:1px solid var(--line)}
-.ext-manager-head h2 {margin:0 12px 8px 0}
+.ext-manager-head h2 {flex:none;margin:0 12px 8px 0}
 .ext-tabs {display:flex;gap:2px;flex:1;align-self:flex-end}
-.ext-install {margin-bottom:8px}
+.ext-tools {justify-content:flex-end;margin-bottom:8px;padding-inline:0}
 .ext-manager-message {flex:none;margin:0;padding:0 16px;min-height:0;color:var(--ext-warn)}
 .ext-manager-message:not(:empty) {padding:6px 16px}
 .ext-manager-body {display:grid;grid-template-columns:minmax(220px,300px) 1fr;flex:1;min-height:0}
@@ -91,7 +91,7 @@
 .ext-consent .work-row,.ext-review .work-row {min-height:28px;padding:4px 0}
 .ext-consent .work-row span,.ext-review .work-row span {display:flex;flex-direction:column;font-family:var(--mono);font-size:var(--fs-12);color:var(--ink)}
 .ext-review {max-height:40vh;border-block:1px solid var(--line);margin:6px 0}
-.ext-pause {display:flex;align-items:center;gap:4px;margin-bottom:8px;color:var(--muted);font-size:var(--fs-12);white-space:nowrap}
+.ext-pause {display:flex;align-items:center;gap:4px;color:var(--muted);font-size:var(--fs-12);white-space:nowrap}
 .ext-pause input {accent-color:var(--accent)}
 .ext-pick {max-height:45vh;min-width:min(420px,80vw)}
 @media (max-width:620px) {

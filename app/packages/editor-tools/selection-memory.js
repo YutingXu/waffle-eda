@@ -97,8 +97,10 @@ globalThis.WaffleSelectionMemory = (() => {
     const body = el("div", "sm-body"), foot = el("p", "sm-foot");
     panel.append(head, body, foot);
     panel.addEventListener("keydown", e => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); show(false); } });
-    document.body.append(panel);
+    WafflePaneHost.watchCard(panel, body, {follow: true});
   }
+  // The panel is a card in the active canvas stage, placed clear of the canvas controls.
+  const stage = () => host().canvas().parentElement;
   function render() {
     if (!panel || panel.hidden) return;
     const H = host(), d = H?.doc?.(); if (!d) return;
@@ -120,20 +122,23 @@ globalThis.WaffleSelectionMemory = (() => {
     }
     panel.querySelector(".sm-foot").textContent = sel ? count(sel) + " selected." : "Select objects, then Store.";
   }
-  function show(on = panel?.hidden !== false) {
+  // Open: shown and in the page (a card whose pane went away is closed).
+  const isOpen = () => !!panel && panel.isConnected && !panel.hidden;
+  function show(on = !isOpen()) {
     if (on && !panel) build();
     if (panel) {
+      if (on && panel.parentElement !== stage()) stage().append(panel);
       const surface = globalThis.WaffleSurfaceMotion;
       if (surface) surface.popover(panel, on);
       else panel.hidden = !on;
     }
     globalThis.WaffleNavCommon?.setChecked?.("selection-memory", !!on);
-    if (on) { render(); panel.querySelector("button:not(:disabled)")?.focus({preventScroll: true}); }
+    if (on) { render(); WafflePaneHost.placeCard(panel); panel.querySelector("button:not(:disabled)")?.focus({preventScroll: true}); }
     else host()?.canvas?.()?.focus?.();
   }
 
   function attach(H) {
-    H.registerAction("selection-memory", () => show(!panel || panel.hidden));
+    H.registerAction("selection-memory", () => show(!isOpen()));
     for (let n = 1; n <= SLOTS; n++) {
       H.registerAction("selmem-store-" + n, () => store(n, false));
       H.registerAction("selmem-add-" + n, () => store(n, true));
@@ -144,5 +149,5 @@ globalThis.WaffleSelectionMemory = (() => {
   }
   if (globalThis.WaffleNavCommon?.ready && globalThis.document) globalThis.WaffleNavCommon.ready(attach);
 
-  return {store, recall, show, slot, put, isOpen: () => !!panel && !panel.hidden, _reset() { mem = {}; save(); }};
+  return {store, recall, show, slot, put, isOpen, _reset() { mem = {}; save(); }};
 })();

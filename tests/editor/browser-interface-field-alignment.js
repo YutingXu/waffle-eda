@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const geometry = require("../support/dialog-geometry.cjs");
-const {windowPanel, showPanel} = require("../support/window-panels.cjs");
+const {windowPanel, showPanel, closeTab} = require("../support/window-panels.cjs");
 const {assertPanelCoverage, fieldCoverage} = require("../support/field-coverage.cjs");
 
 const app = pathToFileURL(path.resolve(__dirname, "../../app/index.html")).href;
@@ -137,17 +137,14 @@ async function surfaces(page, sample, profile) {
     await page.keyboard.press("Escape");
     await window.waitFor({state:"hidden"});
   }
-  // A closable dock tab takes over its panel header's Close (dock.css), so close through whichever shows:
-  // the dock tab's or the heading's.
-  await click(page.locator('button:is([aria-label="Close Library"],[aria-label="Close the Library panel"]):visible').first());
+  // A closable dock tab takes over its panel header's Close (dock.css): close with the tab's ×.
+  await closeTab(page,"library",{touch:profile.touch});
   await library.waitFor({state:"hidden"});
 
   await windowPanel(page,"nets",{touch:profile.touch});
   const nets = page.locator(".panel-nets:visible");
   await sample("Dock · Nets",nets,[{control:/Filter|Search/,mode:"standalone"}],"nets");
-  // A docked panel whose heading holds only its title hides that heading under the dock tab (dock.css),
-  // so close through whichever close button shows: the dock tab's or the heading's.
-  await click(page.locator('button:is([aria-label="Close Nets"],[aria-label="Close Nets panel"]):visible').first());
+  await closeTab(page,"nets",{touch:profile.touch});
   await openAction(page,"signals-panel");
   const signals = page.locator(".panel-signals:visible");
   await sample("Dock · Signals",signals,[
@@ -155,7 +152,7 @@ async function surfaces(page, sample, profile) {
   ],"signals");
   await click(signals.getByRole("button",{name:"Create from nets…"}));
   await sample("Dock · Signals create from nets",signals,["Name"]);
-  await click(page.locator('button[aria-label="Close Signals"]:visible').first());
+  await closeTab(page,"signals",{touch:profile.touch});
 
   for (const {id, action, selector, fields = [], close = /Close/} of [
     {id:"messages", action:"messages", selector:".msg-panel", fields:[{control:"Filter messages",mode:"standalone"}]},

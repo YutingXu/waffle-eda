@@ -21,8 +21,3 @@
 body.touch-keyboard { max-height:var(--touch-viewport-bottom); }
 dialog.touch-keyboard-dialog { box-sizing:border-box; inset-block:var(--touch-dialog-top) auto; margin-block:0;
   max-block-size:calc(var(--touch-viewport-bottom) - var(--touch-dialog-top) - 4px); overflow:auto; }
-/* Keep contextual actions discoverable after a finger opens the workbench or a dialog.
-   Buttons retain their disabled state and continue to use the command's normal handler. */
-.touch-controls :is(.cam-minimap-close,.thg-remove,.hist-btn,.eco-never,.pane-tab-close,.pane-close,.dock-tab-close,.mcad-row .mcad-btn,.clip-actions) { opacity:1 }
-.touch-controls .dv-row-tools { visibility:visible }
-.touch-controls .clip-item.is-pinned .clip-actions > :not(.clip-pin) { display:revert }

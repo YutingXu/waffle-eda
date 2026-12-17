@@ -2275,75 +2275,14 @@ globalThis.WaffleSchChannels = (() => {
   }
 
   // ------------------------------------------------------------------ floating cards
-  // The repeater and the channel group card are .ui-popover cards in the canvas stage (channels.css places
-  // them). A card sits beside what it is about (anchor, a viewport rectangle): after it, else before it,
-  // else below or above it; with no anchor, at the stage's top end. It stays inside the stage and clear of
-  // the floating canvas controls: the Active Bar at the top and, on touch, Insert at pointer at the bottom.
-  // When no place holds the whole card, its body scrolls in the height left.
-  const EDGE = 8, MIN_CARD_H = 160;
-  const OBSTACLES = ".ui-canvas-tools, .palette-insert-launch";
+  // The repeater and the channel group card are .ui-popover cards in the canvas stage (channels.css sizes them),
+  // placed beside what they are about and clear of the canvas controls by the pane host (WafflePaneHost.placeCard).
   function activeStage() {
     return activePane()?.stage || G.document.getElementById("canvas-stage") || G.document.body;
   }
-
-  function placeCard(card, anchor = cardAnchors.get(card) || null) {
-    const stage = card.parentElement;
-    if (!stage?.getBoundingClientRect) return;
-    cardAnchors.set(card, anchor);
-    card.style.maxBlockSize = "";
-    const sb = stage.getBoundingClientRect(), W = stage.clientWidth, H = stage.clientHeight, w = card.offsetWidth, h = card.offsetHeight;
-    // Controls floating over the stage, in stage pixels: those in its upper half push the card down, the rest
-    // end the card above them.
-    const obstacles = [...card.ownerDocument.querySelectorAll(OBSTACLES)].map(n => n.getBoundingClientRect())
-      .filter(r => r.width && r.height && r.right > sb.left && r.left < sb.right && r.bottom > sb.top && r.top < sb.bottom)
-      .map(r => ({l: r.left - sb.left, r: r.right - sb.left, t: r.top - sb.top, b: r.bottom - sb.top}));
-    const room = x => {
-      let top = EDGE, bottom = H - EDGE;
-      for (const o of obstacles) {
-        if (x >= o.r || x + w <= o.l) continue;
-        if (o.t + o.b < H) top = Math.max(top, o.b + EDGE);
-        else bottom = Math.min(bottom, o.t - EDGE);
-      }
-      return {top, bottom};
-    };
-    const clampX = x => Math.max(EDGE, Math.min(W - EDGE - w, x)), clampY = y => Math.max(EDGE, Math.min(H - EDGE - h, y));
-    const clear = ([x, y]) => [x, Math.max(y, room(x).top)];
-    const a = anchor && {l: anchor.left - sb.left, t: anchor.top - sb.top, r: anchor.right - sb.left, b: anchor.bottom - sb.top};
-    const spots = (a ? [[a.r + EDGE, clampY(a.t)], [a.l - EDGE - w, clampY(a.t)], [clampX(a.l), a.b + EDGE], [clampX(a.l), a.t - EDGE - h]] : [[W - EDGE - w, EDGE]]).map(clear);
-    const fits = ([x, y]) => x >= EDGE && x + w <= W - EDGE && y >= room(x).top && y + h <= room(x).bottom;
-    let [x, y] = spots.find(fits) || [];
-    if (x === undefined) {
-      // Nothing holds the whole card: the first place, as high as it can go, with a body that scrolls.
-      x = clampX(spots[0][0]);
-      const {top, bottom} = room(x);
-      y = Math.max(EDGE, Math.min(Math.max(top, Math.min(spots[0][1], bottom - h)), bottom - MIN_CARD_H));
-    }
-    card.style.left = Math.round(x) + "px";
-    card.style.top = Math.round(y) + "px";
-    card.style.maxBlockSize = Math.max(0, Math.floor(room(x).bottom - y)) + "px";
-    if (x + w / 2 > W / 2) card.dataset.anchor = "right";
-    else delete card.dataset.anchor;
-  }
-
-  // A card follows its own growth (a warning, more net chips, a touch screen's taller rows) and the
-  // stage's size (a window or a split pane resized): it is placed again, beside the same anchor. Its
-  // content is watched as well as the card, as a card held to the height left does not grow itself.
-  const cardAnchors = new WeakMap();
-  function watchCard(card) {
-    if (typeof ResizeObserver !== "function") return;
-    const content = card.querySelector(":scope > .sch-channels-body") || card;
-    const size = () => [content.scrollHeight, card.offsetWidth, card.parentElement?.clientWidth, card.parentElement?.clientHeight].join();
-    let last = size();
-    const ro = new ResizeObserver(() => {
-      if (!card.isConnected) { ro.disconnect(); return; }
-      if (size() === last) return;
-      placeCard(card);
-      last = size();
-    });
-    const observe = () => { for (const node of [card, card.parentElement, ...content.children]) ro.observe(node); };
-    observe();
-    new MutationObserver(observe).observe(content, {childList: true});
-  }
+  const EDGE = 8;
+  const placeCard = (card, anchor) => G.WafflePaneHost.placeCard(card, anchor);
+  const watchCard = card => G.WafflePaneHost.watchCard(card, card.querySelector(":scope > .sch-channels-body") || card);
 
   // While the focus is in a card, the canvas's shortcuts are off (data-modal, editor.js keyState); when the
   // focus moves to another control (the dock, another pane, the canvas) they work there again. Focus that

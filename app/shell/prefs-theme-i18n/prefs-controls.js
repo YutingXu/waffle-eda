@@ -35,11 +35,14 @@ globalThis.WafflePrefsControls = (() => {
   // The confirmation for held switches (F8): unticked boxes; only ticked ones are turned on.
   async function chooseHeld(held) {
     const boxes = held.map(([key, label]) => {
-      const row = doc.createElement("label"), box = doc.createElement("input"), caption = doc.createElement("span");
+      const row = doc.createElement("label"), box = doc.createElement("input"), caption = doc.createElement("span"), code = doc.createElement("code");
       row.className = "ui-checkbox-row";
       box.className = "ui-checkbox";
       box.type = "checkbox";
-      caption.textContent = label + " (" + key + ")";
+      // The preference key is inline source (.ui-code) after the label, not a second parenthesis inside it.
+      code.className = "ui-code";
+      code.textContent = key;
+      caption.append(label + " ", code);
       row.append(box, caption);
       return row;
     });

@@ -10,7 +10,7 @@ const fs=require("node:fs/promises");
 const path=require("node:path");
 const {pathToFileURL}=require("node:url");
 const {chromium,errors:{TimeoutError}}=require("./support/playwright.cjs");
-const {windowPanel,showPanel}=require("./support/window-panels.cjs");
+const {windowPanel,showPanel,closeTab}=require("./support/window-panels.cjs");
 const {readProjectZIP}=require("./support/browser-native-project.cjs");
 const {projectFromRecords}=require("./support/native-cad.cjs");
 
@@ -733,7 +733,7 @@ async function main(){
     const closeMessages=dock.getByRole("button",closeName);
     assert.equal(await page.getByRole("button",closeName).count(),1,"a docked Messages panel exposes one Close control");
     assert.equal(await closeMessages.getAttribute("data-dock-close"),"messages","the selected tab owns the visible Close control");
-    await closeMessages.click();
+    await closeTab(page,"messages");
     await waitFor(messages,{state:"hidden"});
     await waitFor(messagesTab,{state:"hidden"});
     await waitForFunction(page,()=>!WaffleMessages.isOpen() &&

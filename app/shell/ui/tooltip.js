@@ -444,7 +444,7 @@ globalThis.WaffleTooltip = (() => {
     // A hold shows a tooltip of its own, and cut text only in the hosts that had it before (`held`): elsewhere
     // a hold belongs to the surface (its menu, a drag).
     const element = anchor(event.target);
-    if (!element || element.matches("input, textarea, select, [contenteditable], [data-tool-group]") ||
+    if (!element || element.matches("input, textarea, select, [contenteditable], .has-flyout") ||
         !element.matches(selector) && !element.matches(held)) return;
     manage(element);
     if (!tip(element)) return;

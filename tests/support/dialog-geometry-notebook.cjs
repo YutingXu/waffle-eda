@@ -85,6 +85,14 @@ function cases(page) {
       const dialog = await itemEditor("rail-calc", "Edit calculation", "Edit calculation");
       await dialog.getByRole("button", {name:"Save calculation", exact:true}).waitFor();
       assert.match(await dialog.getByLabel("Expression", {exact:true}).inputValue(), /Vout/);
+      // An assertion's field and its Remove button share one centre line.
+      const centres = await dialog.getByRole("button", {name:"Remove assertion", exact:true}).evaluate(remove => {
+        const field = remove.parentElement.querySelector("input"), centre = node => {
+          const box = node.getBoundingClientRect(); return (box.top + box.bottom) / 2;
+        };
+        return [centre(field), centre(remove)];
+      });
+      assert.ok(Math.abs(centres[0] - centres[1]) <= .5, `Assertion field centre ${centres[0]}, Remove button centre ${centres[1]}.`);
     }},
     {name:"Edit the saved schematic equation", async open() {
       const dialog = await itemEditor("math-note", "Edit equation", "Edit equation");

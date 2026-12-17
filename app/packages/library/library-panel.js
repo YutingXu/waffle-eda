@@ -1751,7 +1751,7 @@ globalThis.WaffleLibrary = (() => {
       }, true);
       const launcher = document.querySelector("#editor-panes > .palette-insert-launch").cloneNode(true);
       launcher.removeAttribute("title");
-      dialog.append(launcher);
+      canvas.after(launcher); // on the canvas's corner (nav.css), clear of the editor's footer
       dialog.paletteSurface = surface;
       return surface;
     },

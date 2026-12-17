@@ -88,6 +88,15 @@ function cases(page) {
     }},
     {name:"Extension manager settings for the unpacked generator", async open() {
       const target = await manager();
+      // With developer mode's Load unpacked… the head is short of room: its title and every button label keep one
+      // line, and the head's toolbar wraps whole buttons instead ("Extensio/ns", "Stop/all").
+      const lines = await target.locator(".ext-manager-head").evaluate(head => [head.querySelector("h2"), ...head.querySelectorAll("button")]
+        .map(node => {
+          const range = document.createRange(); range.selectNodeContents(node);
+          return [node.textContent.trim(), new Set([...range.getClientRects()].filter(box => box.width).map(box => Math.round(box.top))).size];
+        }));
+      assert.ok(lines.some(([name]) => name === "Load unpacked…"), "Developer mode adds Load unpacked… to the head.");
+      for (const [name, count] of lines) assert.equal(count, 1, `${name} keeps one line in the Extensions head.`);
       await button(target, /Silkscreen Label Generator/).click();
       await target.getByRole("textbox", {name:/Label text/}).waitFor();
       assert.equal(await target.getByRole("spinbutton").count(), 2);
@@ -157,8 +166,14 @@ function cases(page) {
         format:"atrium-settings", version:1, prefs:{"extensions.developerMode":true, "general.updateCheck":true}
       }))});
       const target = dialog("Imported settings");
-      for (const label of [/extensions.developerMode/, /general.updateCheck/])
-        assert.equal(await target.getByRole("checkbox", {name:label}).isChecked(), false);
+      for (const key of ["extensions.developerMode", "general.updateCheck"]) {
+        const box = target.getByRole("checkbox", {name:new RegExp(key.replace(".", "\\."))});
+        assert.equal(await box.isChecked(), false);
+        // The key is inline source after the label, never a second parenthesis inside it.
+        const caption = box.locator("xpath=..");
+        assert.equal(await caption.locator(".ui-code").textContent(), key);
+        assert.ok(!(await caption.textContent()).includes("(" + key + ")"), `${key} is not wrapped in parentheses.`);
+      }
     }},
   ];
 }
