@@ -519,7 +519,44 @@ function cases(page) {
         await manager.locator(".cm-spacing-sec .ui-section-title").waitFor();
       },
     },
+    // The dialog builder's frames, which no command opens yet (WaffleShell.dialog: size, frame, badges, tabs, toolbar).
+    ...[["plain frame with a badge, captions at 120 px and both footer groups", "plain", "Release · Sensor board"],
+      ["banded frame with tabs, a toolbar and a fixed height", "banded", "Layer stack manager · Sensor board"],
+      ["banded frame holding a split workspace", "split", "Via fencing"],
+      ["small dialog with a long status line", "small", "Re-annotate"]].map(([what, shape, title]) => ({
+      name:"Dialog builder: " + what,
+      async open() {
+        await page.evaluate(builderShape, shape);
+        await dialog(title).waitFor();
+      },
+    })),
   ];
+}
+
+// Opens one of the builder's shapes; runs in the page.
+async function builderShape(shape) {
+  const K = await WaffleLazy.need("WaffleUIKit");
+  const row = (caption, value, unit) => K.propRow(caption, K.field({value, unit, type:unit ? "number" : "text", label:caption}));
+  const pair = (cancel, primary) => [{label:cancel, role:"dismiss"}, {label:primary, role:"primary"}];
+  const split = () => {
+    const workspace = K.el("div", "ui-split-workspace"), rail = K.el("div", "ui-workspace-controls"), stage = K.el("div", "ui-workspace-stage");
+    rail.append(row("Pitch", "1.0", "mm"), row("Offset", "0.5", "mm"));
+    stage.append(K.el("div", "ui-cad-well"));
+    workspace.append(rail, stage);
+    return workspace;
+  };
+  WaffleShell.dialog({
+    plain:() => ({title:"Release · Sensor board", badges:[["Ready", "success"]], labelWidth:120, status:"12 files",
+      body:[K.el("p", null, "The release is ready to export."), row("Revision", "B"), row("Board thickness", "1.6", "mm")],
+      actions:[{label:"Export CSV…", role:"utility"}, ...pair("Cancel", "Release")]}),
+    banded:() => ({title:"Layer stack manager · Sensor board", size:"large", height:480, labelWidth:96, badges:[["Modified", "warning"]],
+      meta:"6 layers", headActions:[K.button("Import…", {variant:"quiet"})], tabs:{items:[["layers", "Layers", 6], ["vias", "Vias"]]},
+      toolbar:[K.button("Add", {variant:"quiet"}), "|", K.button("Delete", {variant:"quiet"}), "->", K.search({label:"Filter layers"})],
+      body:[K.section("Top", {quiet:true}), row("Name", "Top"), row("Thickness", "0.035", "mm")], status:"1.6 mm", actions:pair("Cancel", "Save")}),
+    split:() => ({title:"Via fencing", size:"large", height:420, body:[split()], actions:pair("Cancel", "Place 37 vias")}),
+    small:() => ({title:"Re-annotate", size:"small", body:[row("Start at", "1")],
+      status:"Checked 1,284 nets on 14 sheets; 37 designators change and 12 keep their place on the board", actions:pair("Cancel", "Re-annotate 37 parts")}),
+  }[shape]());
 }
 
 module.exports = {cases};

@@ -43,8 +43,46 @@ globalThis.WaffleUI = (() => {
     if (options.run) node.addEventListener("click", options.run);
     return node;
   }
+  // The small parts a dialog is built from. WaffleUIKit (lazy) hands out the same builders.
+  function make(targetDoc, tag, cls, text) {
+    const n = targetDoc.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  /** The dialog and panel close button: the shared close icon, "Close" for assistive technology. */
+  function closeButton(run, label = "Close", targetDoc = doc) {
+    const b = make(targetDoc, "button", "ui-close", "×");
+    b.type = "button"; b.setAttribute("aria-label", label); b.title = label;
+    if (run) b.addEventListener("click", run);
+    return b;
+  }
+  /** A state label. tone: info, success, warning, danger, accent or none (neutral). */
+  function badge(text, tone, targetDoc = doc) {
+    const b = make(targetDoc, "span", "ui-badge", text);
+    if (tone) b.dataset.tone = tone;
+    return b;
+  }
+  /** A spinner for a short wait with no measurable progress. */
+  function spinner({label = "Working", size, doc: targetDoc = doc} = {}) {
+    const s = make(targetDoc, "span", "ui-spinner"); s.setAttribute("role", "status"); s.setAttribute("aria-label", label);
+    if (size) s.dataset.size = size;
+    return s;
+  }
+  /** One muted line of state. */
+  function statusLine(text, {tone, busy, doc: targetDoc = doc} = {}) {
+    const s = make(targetDoc, "div", "ui-status-line");
+    if (tone) s.dataset.tone = tone;
+    if (busy) s.append(spinner({size: "sm", label: text, doc: targetDoc}));
+    s.append(make(targetDoc, "span", "ui-status-text", text));
+    s.setAttribute("role", "status");
+    return s;
+  }
+
   const footerOf = d => [...d.querySelectorAll(".ui-dialog-actions,.work-actions")].filter(n => n.closest("dialog") === d).at(-1);
-  const buttonsOf = footer => [...(footer?.children || [])].filter(n => n.tagName === "BUTTON");
+  // A row's actions are its buttons; the builder's row keeps them in its end group (its start group holds utilities).
+  const buttonsOf = footer => [...(footer?.children || [])].flatMap(n => n.classList?.contains("ui-split-foot-end") ? [...n.children] : [n])
+    .filter(n => n.tagName === "BUTTON");
   const preferred = b => b.dataset.variant ? b.dataset.variant === "primary" : b.matches(".is-primary,.lib-primary");
   const defaultButton = buttons => buttons.find(b => b.matches("[data-ui-default]:not([data-ui-default=false])"))
     || buttons.find(b => preferred(b) && b.dataset.uiDefault !== "false");
@@ -140,67 +178,165 @@ globalThis.WaffleUI = (() => {
     return d;
   }
 
+  const SIZES = ["small", "medium", "large", "workspace"];
+  // "primary dismiss" is one action in both roles (a lone Resume): drawn once, in the primary's place, with its face.
+  const ROLES = ["primary", "dismiss", "alternative", "utility", "back", "primary dismiss"];
+  // The end group's order, the same on every platform: alternatives, the dismiss, Back, and the primary at the far end.
+  const RANK = {alternative:0, dismiss:1, back:2, primary:3};
+  const SPLIT = ".ui-split-manager,.ui-split-workspace,.ui-split";
+  const roleOf = action => action.role || (action.primary ? "primary" : "alternative");
+  const has = (action, role) => roleOf(action).split(" ").includes(role);
+  const rankOf = action => has(action, "primary") ? RANK.primary : RANK[roleOf(action)];
+
+  // The one builder for a modal (docs/ui-library.md › Dialogs). The frame is plain (title, body sections, action row)
+  // or banded (a head, optional strip tabs and toolbar, one body region, a foot band); tabs, a toolbar, a split
+  // layout or a large size make it banded. The footer has a start group (footStart, utilities, then the status line)
+  // and an end group (alternatives, the dismiss, Back, the primary). Escape runs the dismiss action; without one it
+  // closes the dialog, resolving null. A dialog without action buttons has a × in its head, unless close:false makes
+  // it a blocking hold, which only its owner ends.
   // A run gets the dialog and an AbortSignal. A run that returns a promise holds the dialog busy until it settles:
-  // the actions that have a run are held (inert) and the action row is aria-busy, while the actions without one
-  // (Cancel, Close) and Escape stay live. Any close aborts the signal and resolves as that close would. A run that
-  // settles after its dialog closed is not lost: a failure, or the status it left when it kept the dialog open
-  // (resolved false), goes to the app's status line (WaffleNavHost.info); a run that stops on the abort reports
-  // nothing. `value` is what `done` resolves for an action (its label by default).
+  // the actions that have a run are held (inert) and the action row is aria-busy. The dismiss is never held: it, and
+  // Escape, stop the run (its signal aborts) and then do their own work; the actions without a run stay live too.
+  // Any close aborts the signal and resolves as that close would. A run that settles after its dialog closed is not
+  // lost: a failure, or the status it left when it kept the dialog open (resolved false), goes to the app's status
+  // line (WaffleNavHost.info); a run that stops on the abort reports nothing. `value` is what `done` resolves for an
+  // action (its label by default).
   // scope:"project" closes the dialog (resolving null) when the project it was opened for is replaced or closed.
-  function dialog({title, body = [], actions = [{label:"Close", primary:true}], status, initialFocus, className = "", label,
-    onClose, sheet = false, scope = "app", order = "standard", doc: targetDoc = doc} = {}) {
-    const d = targetDoc.createElement("dialog");
-    d.className = ("work-dialog shell-dialog " + className).trim();
+  function dialog({title, body = [], actions = [{label:"Close", role:"primary"}], status, footStart = [], initialFocus, className = "",
+    label, onClose, sheet = false, size = sheet ? "small" : "medium", frame, badges = [], meta, headActions = [], close, tabs, toolbar,
+    labelWidth, height, scope = "app", doc: targetDoc = doc} = {}) {
+    const fail = why => { throw Error(`Dialog "${title}": ${why}.`); };
+    const el = (tag, cls, text) => make(targetDoc, tag, cls, text);
+    frame ??= tabs || toolbar || size === "large" || size === "workspace" || (body.length === 1 && body[0]?.matches?.(SPLIT)) ? "banded" : "plain";
+    const banded = frame === "banded";
+    if (!SIZES.includes(size)) fail(`size "${size}" is not one of ${SIZES.join(", ")}`);
+    if (!banded && frame !== "plain") fail(`frame "${frame}" is neither plain nor banded`);
+    if (!banded && (meta || headActions.length || tabs || toolbar)) fail("meta, head actions, tabs and a toolbar need the banded frame");
+    if (labelWidth && ![96, 120, 160].includes(labelWidth)) fail(`labelWidth ${labelWidth} is not 96, 120 or 160`);
+    const check = list => {
+      const count = role => list.filter(action => has(action, role)).length;
+      const unknown = list.find(action => !ROLES.includes(roleOf(action)));
+      if (unknown) fail(`action role "${unknown.role}" is not one of ${ROLES.join(", ")}`);
+      if (count("primary") > 1) fail("it has two primary actions");
+      if (count("dismiss") > 1) fail("it has two dismiss actions");
+      if (close === true && list.length) fail("a × and action buttons both close it");
+      return list;
+    };
+    check(actions);
+
+    const d = el("dialog", ("work-dialog shell-dialog " + className).trim());
+    if (banded) d.classList.add("ui-split-dialog");
+    if (size === "large" || size === "workspace") d.dataset.size = size;
+    if (labelWidth) d.dataset.labelWidth = String(labelWidth);
+    if (height) d.style.blockSize = height + "px";
     if (label) d.setAttribute("aria-label", label);
-    const heading = targetDoc.createElement("h2");
-    heading.textContent = title || "";
-    const footer = targetDoc.createElement("div");
-    footer.className = "work-actions";
-    if (status) {
-      status.classList.add("ui-dialog-status");
-      if (!status.hasAttribute("role")) status.setAttribute("role", "status");
-      footer.append(status);
+    const heading = el("h2", null, title || "");
+    const marks = badges.map(mark => Array.isArray(mark) ? badge(mark[0], mark[1], targetDoc) : mark);
+    // The banded body is one region, the tab strip's panel; a split layout in it fills the frame.
+    const region = banded ? el("div") : null;
+    let strip = null;
+    if (tabs) {
+      const K = G.WaffleUIKit || fail('tabs need WaffleUIKit: await WaffleLazy.need("WaffleUIKit") before opening the dialog');
+      const items = tabs.items.map(item => [].concat(item));
+      strip = K.tabs(items.map(([value, text = value]) => [value, text]),
+        {value:tabs.value ?? items[0][0], onChange:tabs.onChange, strip:true, label:title, panel:region});
+      items.forEach(([, , count], i) => { if (count != null) strip.children[i].append(" ", K.count(count)); });
     }
-    let result = null, running = null;
-    const statusText = () => (status?.querySelector(".ui-status-text") || status)?.textContent.trim() || "";
+    let bar = null;
+    if (toolbar) {
+      bar = el("div", "ui-sheet-toolbar");
+      bar.setAttribute("role", "toolbar");
+      bar.setAttribute("aria-label", title || "");
+      bar.append(...toolbar.map(item => item === "->" ? el("span", "ui-toolbar-spacer") : item === "|" ? el("span", "ui-toolbar-sep") : item));
+    }
+    // The footer and its two groups stay for the dialog's life, so an update moves no button that it keeps.
+    const footer = el(banded ? "footer" : "div", banded ? "ui-split-foot" : "work-actions");
+    const start = el("div", "ui-split-foot-start"), end = el("div", "ui-split-foot-end");
+    let head = heading, closer = null, parts = [], dismiss = null, result = null, running = null;
+    // A status line cut by its ellipsis shows its live text as its tooltip (tooltip.js), so it sets no title of its own.
+    const statusOf = value => {
+      if (!value) return null;
+      const node = typeof value === "string" ? statusLine(value, {doc:targetDoc}) : value;
+      node.classList.add("ui-dialog-status");
+      if (!node.hasAttribute("role")) node.setAttribute("role", "status");
+      return node;
+    };
+    let statusNode = statusOf(status);
+    const statusText = () => (statusNode?.querySelector(".ui-status-text") || statusNode)?.textContent.trim() || "";
     // The shell's status line, where results outside a dialog are shown. False when there is no shell to show it.
     const notice = text => {
       const info = G.WaffleNavHost?.info;
       if (info && text) info(text);
       return !!info;
     };
-    for (const action of actions) {
-      const b = button(targetDoc.createElement("button"), action.variant || (action.primary ? "primary" : "secondary"), action.size);
+    const inBody = n => !!n && (banded ? region.contains(n) : parts.some(part => part === n || part.contains?.(n)));
+    // Where focus starts when the caller names none: the action marked focus, the first control in the body, then the
+    // primary (the dismiss when the primary is destructive); never a utility. Actions without roles keep the older
+    // order after the body: the first action that is neither primary nor destructive.
+    const marked = () => actions.find(action => action.focus)?.button;
+    const startPoint = () => {
+      const fields = (banded ? [region] : parts).flatMap(part => part.matches?.(FOCUSABLE) ? [part] : [...(part.querySelectorAll?.(FOCUSABLE) || [])]);
+      const primary = actions.find(action => has(action, "primary")), destructive = primary?.variant === "danger";
+      const fallback = actions.some(action => action.role)
+        ? (destructive ? dismiss : primary || dismiss)?.button
+        : actions.find(a => a.button.dataset.variant !== "danger" && !preferred(a.button) && available(a.button))?.button;
+      const target = [marked(), fields.find(n => n.tabIndex >= 0 && available(n)), fallback].find(available)
+        || buttonsOf(footer).find(b => b.dataset.variant !== "danger" && available(b));
+      if (target) return target;
+      heading.tabIndex = -1;
+      return heading;
+    };
+    // While a run is busy, its held buttons are inert; release lets them go once it settles or is stopped.
+    const hold = b => { if (running?.busy && !b.inert) { b.inert = true; running.held.add(b); } };
+    const release = run => {
+      for (const n of run.held) n.inert = false;
+      run.held.clear();
+      if (running === run || !running?.busy) footer.removeAttribute("aria-busy"); // not when a dismiss's run took over
+    };
+    const stop = () => {
+      const run = running;
+      running = null;
+      release(run);
+      run.controller.abort();
+    };
+
+    // A lone dismiss in the end group is the primary (Close), unless it names its own variant (a Cancel that stops work).
+    const actionButton = (action, lone = false) => {
+      const b = button(el("button"), action.variant || (has(action, "primary") || lone ? "primary" : "secondary"), action.size);
       b.textContent = action.label;
       if (action.title) b.title = action.title;
-      if (action.primary) b.classList.add("is-primary");
+      if (has(action, "primary")) b.classList.add("is-primary");
       if (action.default != null) b.dataset.uiDefault = String(action.default);
       if (action.disabled) b.disabled = true;
-      if (action.focus) initialFocus ??= b;
       const value = action.value === undefined ? action.label : action.value;
       b.addEventListener("click", async () => {
         if (!d.open) return;
+        // One run at a time: a held action is inert, but a script can still click it. The dismiss stops the run;
+        // an action without a run closes the dialog, which stops it too.
+        if (running && action === dismiss) stop();
+        else if (running && action.run) return;
         if (!action.run) { result = value; d.close(); return; }
-        // The one guard against a second run: a held action is inert, but a script can still click it.
-        if (running) return;
-        const run = running = new AbortController();
+        const run = running = {controller:new AbortController(), held:new Set(), busy:false};
+        const stopped = () => run.controller.signal.aborted && d.open;
         let outcome;
         try {
-          outcome = action.run(d, run.signal);
+          outcome = action.run(d, run.controller.signal);
           if (typeof outcome?.then === "function") {
-            const held = actions.filter(a => a.run && !a.button.inert).map(a => a.button);
-            for (const n of held) n.inert = true;
+            run.busy = true;
+            for (const a of actions) if (a.run && a !== dismiss) hold(a.button);
             footer.setAttribute("aria-busy", "true");
             const before = statusText();
             try { outcome = await outcome; } catch (error) {
+              if (stopped()) return;
               if (d.open) throw error;
               if (error?.name !== "AbortError" && !notice(error?.message || String(error))) throw error;
               return;
             } finally {
-              for (const n of held) n.inert = false;
-              footer.removeAttribute("aria-busy");
-              if (d.open && !d.contains(targetDoc.activeElement)) b.focus({preventScroll:true});
+              release(run);
+              // A run that replaced the actions (update) left no button of its own to take the focus back.
+              if (d.open && !d.contains(targetDoc.activeElement)) (b.isConnected ? b : startPoint()).focus({preventScroll:true});
             }
+            if (stopped()) return;
             if (outcome === false && !d.open && statusText() !== before) notice(statusText());
           }
         } finally { if (running === run) running = null; }
@@ -208,19 +344,112 @@ globalThis.WaffleUI = (() => {
         result = value;
         d.close();
       });
-      footer.append(b);
       action.button = b;
-    }
+      if (action.run && action !== dismiss) hold(b);
+      return b;
+    };
+    const renderActions = () => {
+      const utilities = actions.filter(action => has(action, "utility"));
+      const rest = actions.filter(action => !has(action, "utility")).sort((a, b) => rankOf(a) - rankOf(b));
+      dismiss = actions.find(action => has(action, "dismiss")) || null;
+      start.replaceChildren(...footStart, ...utilities.map(action => actionButton(action)), ...(statusNode ? [statusNode] : []));
+      end.replaceChildren(...rest.map(action => actionButton(action, rest.length === 1 && action === dismiss)));
+    };
+    const placeStatus = next => {
+      if (statusNode && next) statusNode.replaceWith(next);
+      else if (statusNode) statusNode.remove();
+      else if (next) start.append(next);
+      statusNode = next;
+    };
+    // A group is in the footer while it holds something, and the footer is in the dialog while a group is.
+    const syncFooter = () => {
+      if (!start.childNodes.length) start.remove();
+      else if (start.parentNode !== footer) footer.prepend(start);
+      if (!end.childNodes.length) end.remove();
+      else if (end.parentNode !== footer) footer.append(end);
+      if (!footer.childNodes.length) footer.remove();
+      else if (footer.parentNode !== d) d.append(footer);
+    };
+    // The head: the title and its badges; banded, the meta, head actions and ×; plain, a head row only for badges or ×.
+    // The × is there when the dialog has no action buttons (close:false makes that a blocking hold).
+    const wantsCloser = () => close ?? !actions.length;
+    const renderHead = () => {
+      closer = wantsCloser() ? closeButton(() => d.close(), "Close", targetDoc) : null;
+      const after = head.parentNode === d ? head.nextSibling : undefined;
+      let next = heading;
+      if (banded || marks.length || closer) {
+        const main = el("div", "ui-split-head-main"), tail = [...(meta ? [el("span", "ui-split-meta", meta)] : []), ...headActions];
+        if (closer) tail.push(closer);
+        main.append(heading, ...marks);
+        next = el(banded ? "header" : "div", banded ? "ui-split-head" : "ui-dialog-head");
+        next.append(main);
+        if (!banded) next.append(...tail); // the plain head ends in the × alone
+        else if (tail.length) {
+          const box = el("div", "ui-split-head-actions");
+          box.append(...tail);
+          next.append(box);
+        }
+      }
+      if (head.parentNode === d) head.remove();
+      head = next;
+      if (after !== undefined) d.insertBefore(head, after);
+    };
+    // A body part is a node, or a string drawn as text.
+    const placeBody = nodes => {
+      const next = nodes.filter(Boolean).map(n => typeof n === "string" ? targetDoc.createTextNode(n) : n);
+      if (banded) region.replaceChildren(...next);
+      else {
+        for (const n of parts) n.remove();
+        for (const n of next) n.classList?.add("ui-dialog-body");
+        head.after(...next);
+      }
+      parts = next;
+    };
+    renderHead();
+    d.append(head, ...[strip, bar, region].filter(Boolean));
+    placeBody(body);
+    renderActions();
+    syncFooter();
+
+    // Escape (and any other close request) runs the dismiss, as its button would, even during a run; a disabled
+    // dismiss lets Escape close the dialog, resolving null. A blocking hold ignores it. Escape is taken at keydown,
+    // whose default is the close request, in Chromium and in WebKit (the macOS app passes keys to its web view as
+    // they come); the cancel event covers a close request that does not start from a key.
+    const holding = () => close === false && !actions.length;
+    const cancel = event => {
+      if (holding()) { event.preventDefault(); return; }
+      if (!dismiss) return;
+      event.preventDefault();
+      if (dismiss.button.disabled) { result = null; d.close(); }
+      else dismiss.button.click();
+    };
+    d.addEventListener("keydown", event => { if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) cancel(event); });
+    d.addEventListener("cancel", cancel);
+    // Progress and its result share one frame: replace the body, the actions or the status in place. A status alone
+    // swaps only the status line; buttons stay unless actions are given; the head changes only when its × comes or
+    // goes. Focus stays where it was, or moves to the start point when its part went. A refused update changes nothing.
+    d.update = ({body: nextBody, actions: nextActions, status: nextStatus} = {}) => {
+      if (nextActions) check(nextActions);
+      const nextLine = nextStatus === undefined ? statusNode : statusOf(nextStatus);
+      const active = targetDoc.activeElement, inside = d.contains(active);
+      if (nextBody) placeBody(nextBody);
+      if (nextLine !== statusNode) placeStatus(nextLine);
+      if (nextActions) { actions = nextActions; renderActions(); }
+      syncFooter();
+      if (!!closer !== wantsCloser()) renderHead();
+      if (inside && d.contains(active)) { if (targetDoc.activeElement !== active) active.focus({preventScroll:true}); }
+      else if (inside) startPoint().focus({preventScroll:true});
+      return d;
+    };
+
     const offProject = scope === "project" && G.WaffleNavHost?.on?.("replace", detail => { if (!detail?.sameProject && d.open) d.close(); });
-    const sections = body.filter(Boolean);
-    d.append(heading, ...sections, footer);
     let settle;
     d.done = new Promise(resolve => {
       let settled = false;
       settle = () => {
         if (settled) return;
         settled = true;
-        running?.abort();
+        running?.controller.abort();
         if (offProject) offProject();
         resolve(result);
         onClose?.(result);
@@ -232,18 +461,14 @@ globalThis.WaffleUI = (() => {
       });
     });
     if (typeof initialFocus === "function") initialFocus = initialFocus(d);
+    initialFocus ??= marked();
     // The native open focuses a body start point and scrolls it into view, so a tall dialog does not scroll to
     // its first control first. An action is focused after opening: the action row is sticky and already in view.
     if (initialFocus && !footer.contains(initialFocus)) initialFocus.autofocus = true;
-    openDialog(d, {title:heading, body:sections, actions:footer, sheet, order, onClose:settle});
-    const active = targetDoc.activeElement;
-    if (!available(initialFocus) && footer.contains(active)) {
-      initialFocus = [...d.querySelectorAll(FIELD + ",textarea")].find(available)
-        || actions.find(a => a.button.dataset.variant !== "danger" && !preferred(a.button) && available(a.button))?.button
-        || buttonsOf(footer).find(b => b.dataset.variant !== "danger" && available(b));
-      if (!initialFocus) { heading.tabIndex = -1; initialFocus = heading; }
-    }
-    initialFocus?.focus({preventScroll:true});
+    openDialog(d, {title:heading, body:banded ? [region] : parts, actions:footer, sheet:size === "small", onClose:settle});
+    const opened = targetDoc.activeElement;
+    if (!available(initialFocus)) initialFocus = inBody(opened) && available(opened) ? opened : startPoint();
+    initialFocus.focus({preventScroll:true});
     return d;
   }
 
@@ -442,5 +667,6 @@ globalThis.WaffleUI = (() => {
     ]}).done.then(ok => ok === true);
   }
 
-  return {adoptDialog, adoptActions, orderActions, button, nativeButton, dialog, confirm, openDialog, setupDialogs, searchField, FIELD, visible, available, focusableFromMarkup};
+  return {adoptDialog, adoptActions, orderActions, button, nativeButton, closeButton, badge, spinner, statusLine, dialog, confirm, openDialog,
+    setupDialogs, searchField, FIELD, visible, available, focusableFromMarkup};
 })();

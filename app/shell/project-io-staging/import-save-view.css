@@ -23,7 +23,9 @@
 .import-save-sheet .ui-dialog-title,.import-save-description {margin:0}
 .import-save-description {overflow:auto;min-height:0}
 .import-save-sheet > .ui-dialog-actions {flex:none;margin:0}
-.import-save-sheet > .ui-dialog-actions button {white-space:normal;max-width:100%}
+/* The actions wrap onto more rows, and their labels onto more lines, where the sheet is narrow. */
+.import-save-sheet > .ui-dialog-actions > .ui-split-foot-end {flex:1 1 auto;flex-wrap:wrap;justify-content:flex-end}
+.import-save-sheet.shell-dialog > .ui-dialog-actions > * > button {white-space:normal;max-width:100%}
 .import-save-totals {display:flex;flex:none;flex-wrap:wrap;gap:var(--s-4) var(--s-16);margin:0;font-size:var(--fs-12)}
 .import-save-totals > div {display:inline-flex;align-items:baseline;gap:var(--s-4)}
 .import-save-totals dt {color:var(--muted)}
@@ -40,4 +42,4 @@
 @media (any-pointer:coarse) {
   .import-save-link {min-height:var(--ctl-h-touch)}
 }
-.import-save-sheet[data-stacked] > .ui-dialog-actions {display:grid;grid-template-columns:1fr}
+.import-save-sheet[data-stacked] > .ui-dialog-actions > .ui-split-foot-end {display:grid;grid-template-columns:1fr}
