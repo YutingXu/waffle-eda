@@ -1914,7 +1914,7 @@ globalThis.WaffleBOM = (() => {
           b.disabled = delta < 0 ? i === 0 : i === state.order.length - 1;
           return b;
         };
-        const name = el("span", c.label, "bom-column-name"); name.title = (c.param ? "Parameter " + c.param + " · " : "") + "Drag to reorder";
+        const name = el("span", c.label, "bom-column-name"); name.title = [c.label, c.param && "Parameter " + c.param, "Drag to reorder"].filter(Boolean).join(" · ");
         row.append(name, show, group, move(-1, "Move " + c.label + " up"), move(1, "Move " + c.label + " down"));
         list.append(row);
       });

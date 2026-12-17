@@ -64,7 +64,7 @@ globalThis.WaffleInspectorHost = (() => {
       const m = / \(([^()]{1,4})\)$/.exec(label), u = opt.values ? "" : opt.length ? unit() : m?.[1];
       const l = el("label", null, "ui-prop-row"), inp = el(opt.values ? "select" : "input", null, "ui-field");
       const c = el("span", m ? label.slice(0, m.index) : label);
-      c.title = c.textContent; l.append(c);
+      l.append(c);
       if (opt.values) {
         inp.append(optionsOf(opt.values));
       } else if (opt.length) {

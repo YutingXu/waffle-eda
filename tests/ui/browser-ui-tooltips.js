@@ -158,6 +158,65 @@ module.exports = async function tooltips(browser) {
     assert.deepEqual(errors,[]);
   } finally { await page.close(); }
 
+  // Cut text has a tooltip (issue 528): text the library cuts short with an ellipsis shows in full through the one
+  // owner (tooltip.js) on hover and keyboard focus here, and on a touch hold below. Text that fits gets none, and a
+  // tooltip of the element's own wins. Gallery specimens, narrowed until they cut.
+  const narrow = async () => {
+    await WaffleLazy.need("WaffleTooltip"); // the workbench loads it (editor.js prepareWorkbench); the gallery alone does not
+    const row = document.querySelector("#ui-row .ui-list .ui-row"), fix = (node, width) => { node.style.flex = "none"; node.style.inlineSize = width; };
+    fix(row.closest(".ui-list"), "96px");
+    row.tabIndex = 0; // a list's roving focus, as its owner gives it
+    row.id = "cut-row";
+    fix(document.querySelector("#ui-toast .ui-status-line"), "64px");
+    fix(document.querySelector("#ui-select select.ui-field"), "72px");
+    row.scrollIntoView({block:"center",behavior:"instant"});
+    // The cut parts in full; a cut detail reads with its title.
+    const [title, detail] = [".ui-row-title", ".ui-row-detail"].map(s => row.querySelector(s)), cut = n => n.scrollWidth > n.clientWidth + 1;
+    return [(cut(title) || cut(detail)) && title.textContent, cut(detail) && detail.textContent].filter(Boolean).join(" · ");
+  };
+  const gallery = await browser.newPage({viewport:{width:1280,height:840}});
+  try {
+    await gallery.goto(url + "#ui-gallery");
+    await gallery.waitForFunction(() => document.querySelector(".ui-gallery") && !document.querySelector("dialog.sp-dialog[open]"));
+    const cut = await gallery.evaluate(narrow), tip = gallery.locator("#waffle-tooltip");
+    assert.match(cut, /^Sensor board/, "the narrowed row cuts its title");
+    // In view first, at once and away from the pointer: the gallery scrolls smoothly, and a scroll that lands
+    // after the pointer arrives dismisses the pending tooltip.
+    const reach = async target => {
+      await gallery.mouse.move(3,3);
+      await target.evaluate(n => new Promise(r => { n.scrollIntoView({block:"center",behavior:"instant"}); requestAnimationFrame(() => requestAnimationFrame(r)); }));
+      await target.hover();
+    };
+    const shows = async (target, text, why) => {
+      await reach(target);
+      await gallery.waitForFunction(text => { const t = document.getElementById("waffle-tooltip"); return t && !t.hidden && t.textContent === text; }, text)
+        .catch(async () => assert.fail(why + ": tooltip " + JSON.stringify(await tip.isVisible() && await tip.textContent())));
+      assert.equal(await target.evaluate(n => WaffleTooltip.text(n)), text, why + ": the owner says the same to tests");
+    };
+    const quiet = async (target, why) => {
+      await reach(target);
+      await gallery.waitForTimeout(700);
+      assert.equal(await tip.isVisible(), false, why);
+    };
+    const row = gallery.locator("#cut-row");
+    await shows(row, cut, "hover on a cut row shows its title and detail in full");
+    await quiet(gallery.locator("#ui-row [role=tree] .ui-row").last(), "a row whose text fits has no tooltip");
+    await shows(gallery.locator("#ui-toast .ui-status-line").first(), "Saved 2 minutes ago", "a cut status line");
+    await shows(gallery.locator("#ui-select select.ui-field").first(), "Millimetres", "a closed select too narrow for its value");
+    await shows(gallery.locator("#ui-prop-row [data-clip]"), "Waffle standard parts · passive components · thick-film chip resistors, 0402", "a cut property value");
+    await row.evaluate(r => { r.dataset.tooltip = "Its own words"; });
+    await shows(row, "Its own words", "a tooltip of the row's own wins over its cut text");
+    await row.evaluate(r => { delete r.dataset.tooltip; });
+    await gallery.mouse.move(3,3);
+    await tip.waitFor({state:"hidden"});
+    await gallery.keyboard.press("Tab");
+    await row.focus();
+    await gallery.waitForFunction(text => { const t = document.getElementById("waffle-tooltip"); return !t.hidden && t.textContent === text; }, cut);
+    assert.equal(await row.getAttribute("aria-describedby"), null, "cut text is already the row's name, not a description");
+    await gallery.keyboard.press("Escape");
+    await tip.waitFor({state:"hidden"});
+  } finally { await gallery.close(); }
+
   const context = await browser.newContext({hasTouch:true,isMobile:true,viewport:{width:480,height:800}});
   try {
     const touchPage = await context.newPage();
@@ -195,6 +254,16 @@ module.exports = async function tooltips(browser) {
     await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[labelled]});
     await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
     assert.equal(await button.getAttribute("data-tapped"),"yes","a labelled control still receives its normal tap");
+
+    const touchGallery = await context.newPage();
+    await touchGallery.goto(url + "#ui-gallery");
+    await touchGallery.waitForFunction(() => document.querySelector(".ui-gallery") && !document.querySelector("dialog.sp-dialog[open]"));
+    const cut = await touchGallery.evaluate(narrow), held = await touchGallery.locator("#cut-row").boundingBox();
+    const hold = await context.newCDPSession(touchGallery), heldTip = touchGallery.locator("#waffle-tooltip");
+    await hold.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:held.x+held.width/2,y:held.y+held.height/2}]});
+    await heldTip.waitFor({state:"visible"});
+    assert.equal(await heldTip.textContent(),cut,"a touch hold on a cut row shows its text in full");
+    await hold.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
   } finally { await context.close(); }
-  console.log("PASS tooltip cold/warm timing, dynamic labels, keycaps, native dialogs, disabled controls, keyboard, protected canvas placement, reduced motion and real touch");
+  console.log("PASS tooltip cold/warm timing, dynamic labels, keycaps, native dialogs, disabled controls, keyboard, cut text, protected canvas placement, reduced motion and real touch");
 };

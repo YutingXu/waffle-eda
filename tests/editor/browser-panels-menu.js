@@ -239,7 +239,7 @@ module.exports = async function panelsMenu(browser) {
         overflow:over.hidden ? 0 : +over.querySelector(".ui-overflow-n").textContent, overLabel:over.getAttribute("aria-label"),
         overInside:over.hidden || over.getBoundingClientRect().right <= b.left + .5,
         outside:shown.filter(t => t.parentElement.getBoundingClientRect().right > end.getBoundingClientRect().left + .5).map(t => t.dataset.dockTab),
-        cut:shown.filter(cut).map(t => t.dataset.dockTab), untipped:shown.filter(t => cut(t) && t.dataset.tooltip !== t.textContent).map(t => t.dataset.dockTab),
+        cut:shown.filter(cut).map(t => t.dataset.dockTab), untipped:shown.filter(t => cut(t) && WaffleTooltip.text(t) !== t.textContent).map(t => t.dataset.dockTab),
         widths:Object.fromEntries(shown.map(t => [t.dataset.dockTab, Math.round(t.parentElement.getBoundingClientRect().width)])),
         least:Math.ceil(parseFloat(getComputedStyle(tabs[0]).getPropertyValue("--dock-tab-min"))),
         natural:Object.fromEntries(tabs.map(t => [t.dataset.dockTab, Math.ceil(t.querySelector(".dock-tab-label").scrollWidth + 24)])),

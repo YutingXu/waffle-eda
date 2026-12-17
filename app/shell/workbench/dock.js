@@ -339,8 +339,8 @@ globalThis.WaffleDock = (() => {
     const label = n + " more " + (n === 1 ? "tab" : "tabs");
     if (over.getAttribute("aria-label") !== label) {over.setAttribute("aria-label", label); over.title = label;}
   }
-  // Tabs that do not fit first shrink: their labels end in an ellipsis (the full name stays the tab's name and becomes
-  // its tooltip), each down to about eight characters (tabMin; or its own width, if less). Only when the strip cannot hold them at that width do
+  // Tabs that do not fit first shrink: their labels end in an ellipsis (the full name stays the tab's name and is
+  // its tooltip, tooltip.js), each down to about eight characters (tabMin; or its own width, if less). Only when the strip cannot hold them at that width do
   // the last ones leave it for the counted overflow button (», how many), which lists them; the active tab never
   // leaves (it takes the last slot). Measured once per render or resize of the strip, never per frame, so neither
   // hover nor the × changes a width.
@@ -397,13 +397,6 @@ globalThis.WaffleDock = (() => {
         keep = [...kept].sort((a, b) => a - b);
       }
       shrinkTo(keep.map(i => tabs[i]), keep.map(i => natural[i]), keep.map(i => mins[i]), budget);
-    }
-    // A label cut short shows its full name as the tab's tooltip.
-    for (const w of tabs) {
-      const t = w.firstElementChild, name = t?.querySelector(".dock-tab-label");
-      if (!name) continue;
-      const cut = !w.classList.contains("dock-tab-hidden") && name.scrollWidth > name.clientWidth + .5;
-      if (cut) t.dataset.tooltip = name.textContent; else delete t.dataset.tooltip;
     }
   }
   // The tabs the strip has no room for, in strip order.

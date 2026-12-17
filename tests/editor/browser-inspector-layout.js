@@ -186,11 +186,11 @@ module.exports = async function inspectorLayout(browser) {
       });
       const rows = await page.evaluate(() => {
         const box = document.getElementById("inspector").getBoundingClientRect();
-        // Read-only rows: one line each; a value cut by an ellipsis keeps its full text in the row's tooltip.
+        // Read-only rows: one line each; a value cut by an ellipsis shows its full text as the tooltip.
         return [...document.querySelectorAll("#inspector div.ui-prop-row:has(> .ui-prop-value)")].filter(r => r.getClientRects().length).map(r => {
           const [label, value] = [r.children[0], r.children[1]], a = label.getBoundingClientRect(), b = value?.getBoundingClientRect();
           return {label: label.textContent, value: value?.textContent, labelW: a.width, valueX: b?.left, valueW: b?.width, rowW: r.getBoundingClientRect().width,
-            tooltip: r.getAttribute("data-tooltip") || r.title || "", lines: value ? Math.round(b.height / parseFloat(getComputedStyle(value).lineHeight)) : 1,
+            tooltip: WaffleTooltip.text(r), lines: value ? Math.round(b.height / parseFloat(getComputedStyle(value).lineHeight)) : 1,
             inside: (b?.right ?? 0) <= box.right + 1 && a.right <= box.right + 1, overflow: value ? value.scrollWidth > value.clientWidth + 1 : false,
             selectable: value ? getComputedStyle(value).userSelect !== "none" : true};
         });

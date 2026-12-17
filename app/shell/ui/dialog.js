@@ -381,15 +381,6 @@ globalThis.WaffleUI = (() => {
       if (type === "detach") { cleanups.get(d)?.(); cleanups.delete(d); return; }
       if (cleanups.has(d)) return;
       let touch = false;
-      // Set the tooltip for an ellipsized status before the shared tooltip handles first hover.
-      const onOver = event => {
-        const status = event.target.closest?.(".ui-dialog-actions .ui-dialog-status");
-        if (!status || status.contains(event.relatedTarget)) return;
-        // A WaffleUIKit.statusLine clips its text child, not itself.
-        const text = status.querySelector(".ui-status-text") || status;
-        if (text.scrollWidth > text.clientWidth) status.dataset.tooltip = text.textContent;
-        else delete status.dataset.tooltip;
-      };
       // A menu has one active item. While focus is in a menu (a key opened it, or arrows moved in it), a mouse
       // or pen moving over another enabled item moves focus there, so the pointer and the keys share that one
       // item and hover never lights a second row (components.css draws hover only on the focused item, or in
@@ -414,13 +405,11 @@ globalThis.WaffleUI = (() => {
         const arrow = e.key === "ArrowDown" || e.key === "ArrowUp";
         if (e.key === " " || e.key === "F4" || arrow && (e.altKey || mac)) { e.preventDefault(); show(s); }
       };
-      d.addEventListener("pointerover", onOver, true);
       d.addEventListener("pointermove", onMenuMove, true);
       d.addEventListener("pointerdown", onPointerDown, true);
       d.addEventListener("mousedown", onMouseDown, true);
       d.addEventListener("keydown", onKeyDown, true);
       cleanups.set(d, () => {
-        d.removeEventListener("pointerover", onOver, true);
         d.removeEventListener("pointermove", onMenuMove, true);
         d.removeEventListener("pointerdown", onPointerDown, true);
         d.removeEventListener("mousedown", onMouseDown, true);

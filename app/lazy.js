@@ -1467,7 +1467,9 @@ globalThis.WaffleLazy = (() => {
           if (firstHint?.target === event.target) firstHint = null;
           return;
         }
-        if (!event.target?.closest?.("[title],[data-tooltip],[data-tooltip-label]")) return;
+        // A tooltip of its own, or text cut short under the pointer (tooltip.js shows it in full).
+        const target = event.target;
+        if (!target?.closest?.("[title],[data-tooltip],[data-tooltip-label]") && !(target.scrollWidth > target.clientWidth + 1)) return;
         firstHint = event;
         loadHint();
       };
