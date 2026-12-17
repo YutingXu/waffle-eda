@@ -483,8 +483,10 @@ globalThis.WaffleTranslatorExports = (() => {
         const p = P().toLegacy(model,options.provenance);
         const d = options.documentId == null ? null : select(p,options).doc;
         const source = options.source || (d ? d.kind : "auto");
-        // A document of the other kind would be ignored (pcb would read the first board): refused instead.
-        if (d && source !== "auto" && source !== d.kind) throw Error("Document " + d.name + " is a " + (d.kind === "pcb" ? "PCB layout" : "schematic sheet") + "; source " + source + " reads a " + (source === "pcb" ? "PCB layout" : "schematic sheet") + ".");
+        // A board with source schematic is the board's schematic netlist (scoped below). A sheet has no pads,
+        // so source pcb with a sheet would read the first board instead: refused, naming the boards there are.
+        if (d?.kind === "schematic" && source === "pcb") throw Error("Document " + d.name + " is a schematic sheet, and source pcb reads a PCB layout's pad nets: name a board (" +
+          p.documents.filter(x => x.kind === "pcb").map(x => x.name).join(", ") + ") for its pad nets, or use source schematic for the schematic netlist.");
         if (!["auto","pcb","schematic"].includes(source)) throw Error("Choose schematic, PCB or automatic netlist extraction.");
         const refSources = new Map(), represented = new Set();
         const n = WaffleNetlist.extract(p,{source,board:d?.kind === "pcb" ? d.id : options.board,onPart(ref,doc,item) {

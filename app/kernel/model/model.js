@@ -892,6 +892,8 @@ globalThis.Waffle = (() => {
   // point `tip` towards the body, an inversion bubble (pin.inverted) at the body end and a clock
   // wedge (pin.clock) inside it. dir points from the body to the tip; tag (e.g. {part}) is copied on.
   // The symbol editor (WaffleLibrary.buildSymbol) and importers draw pins with this one generator.
+  // PIN_DIR maps a pin's orientation to that body-to-tip direction in the symbol's own axes.
+  const PIN_DIR = Object.freeze({left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1]});
   function pinArt(pin, dir, length, tag = {}) {
     const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
     const tip = [r6(pin.x), r6(pin.y)], base = [r6(pin.x - dir[0] * length), r6(pin.y - dir[1] * length)], dot = pin.inverted ? .5 : 0;
@@ -1044,6 +1046,15 @@ globalThis.Waffle = (() => {
     const fpName=other?.footprintName && footprintsOf(def).some(f=>String(f.name||"").trim().toUpperCase()===String(other.footprintName).trim().toUpperCase()) ? other.footprintName : null;
     return {id:id(),kind:"part",def:def.id,ref:other?.ref||nextRef(proj,def.prefix||"U"),value:other?.value??def.value??def.name,
       link:other?.link||id(),x:p[0],y:p[1],angle,pinNets:{},...(fpName?{footprintName:fpName}:{})};
+  }
+  // A later gate of a placed package takes the component's link, value and parameters (Altium keeps parameters
+  // on the component); value and parameters the caller gives win. The editor (sch-place.js) and WaffleSchAuthor join here.
+  function joinGate(item,pkg,/** @type {{value?: string, parameters?: Record<string, any>}} */ {value,parameters}={}) {
+    if(pkg.link)item.link=pkg.link;
+    if((value??pkg.value)!=null)item.value=value??pkg.value;
+    const merged={...clone(pkg.parameters||{}),...clone(parameters||{})};
+    if(Object.keys(merged).length)item.parameters=merged;else delete item.parameters;
+    return item;
   }
   // Unnamed nets on Altium sheets get Altium's name, Net<designator>_<pin> of the lowest designator (NetC1_2), as in the PcbDoc.
   function autoNetName(doc,pins){if(doc?.netNaming!=="first-pin"&&!/\.schdoc$/i.test(doc?.sourceName||""))return "";let b=pins[0];for(const p of pins)if(p[0]<b[0]||p[0]===b[0]&&p[1]<b[1])b=p;return "Net"+b[0]+"_"+b[1];}
@@ -2244,5 +2255,5 @@ globalThis.Waffle = (() => {
     list.length = w;
     return out;
   }
-  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,shownPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,terminalContacts,examined};
+  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,terminalContacts,examined};
 })();

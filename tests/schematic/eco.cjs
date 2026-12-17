@@ -149,7 +149,10 @@ function scratch(){
   for(const s of parts(sch))assert.equal(s.link,u.link);
   assert.equal(E.plan(p,{board:pcb.id}).changes.length,0);
   assert.throws(()=>W.placePart(p,{def:"dual",x:0,y:10,designator:"U1"}),/Every gate/);
-  void sch;
+  // A later gate takes the package's parameters (Altium: they belong to the component); its own win.
+  W.placePart(p,{def:"dual",x:0,y:20,designator:"U7",parameters:{MPN:"LM358DR",Tolerance:"1%"}});
+  const g=W.placePart(p,{def:"dual",x:20.32,y:20,designator:"U7",parameters:{Tolerance:"5%"}});
+  assert.deepEqual(sch.items.find(i=>i.id===g.id).parameters,{MPN:"LM358DR",Tolerance:"5%"});
 }
 // 5. Net class and differential pair directives act on the board live (signals.js); Update PCB copies
 //    nothing, and once the nets exist on the board the classes and the pair are there.

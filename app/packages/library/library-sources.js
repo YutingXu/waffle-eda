@@ -1324,12 +1324,14 @@ globalThis.WaffleLibrarySources = (() => {
       const totals = {paired: sum("paired"), symbol_only: sum("symbolOnly"), footprint_only: sum("footprintOnly"), already_in_project: sum("skipped"),
         pin_pad_mismatches: sum("mismatches"), unmatched_footprints: sum("unmatched"), ambiguous_footprints: sum("ambiguous")};
       const notes = reports.flatMap(r => r.notes).slice(0, 50);
-      if (!want) return {added: added.length, ...totals, untrusted_design_text: {components: added.slice(0, 500).map(rowOut), notes}};
+      // The new definitions' IDs, when the server generated them (WaffleUUID's format), are not design text.
+      const ids = added.map(d => d.id).filter(globalThis.WaffleUUID.isV7);
+      if (!want) return {added: added.length, ids, ...totals, untrusted_design_text: {components: added.slice(0, 500).map(rowOut), notes}};
       // With components, the pairing still reads every component in the files (a derived symbol needs its
       // parent), so the totals describe what was imported and `scanned` what was read.
       const rows = k => reports.flatMap(r => r[k] || []).filter(x => want.has(x.symbol ?? x.name));
       const unmatched = rows("unmatched"), ambiguous = rows("ambiguous"), mismatches = rows("mismatches"), list = xs => xs.slice(0, 8).join("; ") + (xs.length > 8 ? "…" : "");
-      return {added: added.length, paired: added.filter(d => d.symbol && d.footprint).length, symbol_only: added.filter(d => d.symbol && !d.footprint).length,
+      return {added: added.length, ids, paired: added.filter(d => d.symbol && d.footprint).length, symbol_only: added.filter(d => d.symbol && !d.footprint).length,
         footprint_only: added.filter(d => !d.symbol && d.footprint).length, pin_pad_mismatches: mismatches.length, unmatched_footprints: unmatched.length,
         ambiguous_footprints: ambiguous.length, scanned: {components: read, ...totals},
         untrusted_design_text: {components: added.slice(0, 500).map(rowOut), notes: [

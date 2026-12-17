@@ -224,7 +224,6 @@ globalThis.WaffleLibrary = (() => {
     if (opts.title) shapes.push({kind: "text", text: opts.title, x: r6(x0), y: r6(y0 - .6), size: 1.5, align: "left", style: "body"});
     return {pins, shapes, parts: 1};
   }
-  const DIRS = {left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1]};
   const ORIENT_ALIASES = {left: "left", right: "right", up: "up", top: "up", down: "down", bottom: "down"};
   function normalizeOrientation(v) {
     if (typeof v === "number" && Number.isFinite(v)) {
@@ -237,7 +236,7 @@ globalThis.WaffleLibrary = (() => {
   // Infer a pin's orientation and length from its drawn line when the model lacks them.
   function pinGeometry(p, shapes) {
     const orient = normalizeOrientation(p.orientation ?? p.side);
-    if (orient && DIRS[orient]) return {dir: DIRS[orient], length: p.length ?? 2 * GRID};
+    if (orient && A.PIN_DIR[orient]) return {dir: A.PIN_DIR[orient], length: p.length ?? 2 * GRID};
     const line = (shapes || []).find(s => s.kind === "path" && s.points?.length === 2 && A.same(s.points[0], [p.x, p.y]) && (p.alt == null || s.alt == null || !!s.alt === !!p.alt));
     if (line) {
       const [t, b] = line.points, dx = t[0] - b[0], dy = t[1] - b[1], l = Math.hypot(dx, dy) || 1;
