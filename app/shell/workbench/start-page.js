@@ -152,25 +152,27 @@ globalThis.WaffleStartPage = (() => {
     const native = async () => {
       const H = globalThis.WaffleHost;
       const rows = await H?.refreshRecentFiles?.({metadataOnly:true}) ?? H?.recentFiles?.();
-      const release = files => {
+      // A selection the editor never started to open: its grants close and the open ends.
+      const abandon = files => {
         for (const f of files) {
           if (f?.folderProject?.grant) H.folderClose?.({grant:f.folderProject.grant})?.catch?.(() => {}); // silent: best-effort-cleanup
           if (f?.standaloneMember?.grant) H.nativeMemberClose?.({grant:f.standaloneMember.grant})?.catch?.(() => {}); // silent: best-effort-cleanup
         }
+        host()?.finishedOpening?.(false);
       };
       return {rows,source:"native",open:async (e, opts) => {
         const selected = await H.openRecent(e,{activate:true});
         if (!selected?.length) return true;
-        if (opts?.cancelled?.()) { release(selected); H.finishedOpening?.(false); return false; }
+        if (opts?.cancelled?.()) { abandon(selected); return false; }
         let started = false;
         const onOpening = () => { started = true; };
         globalThis.addEventListener?.("atrium-opening", onOpening, {once:true});
         try {
           const ok = await host().openFiles(selected);
-          if (!started && ok === false) { release(selected); H.finishedOpening?.(false); }
+          if (!started && ok === false) abandon(selected);
           return ok;
         } catch (err) {
-          if (!started) { release(selected); H.finishedOpening?.(false); }
+          if (!started) abandon(selected);
           throw err;
         } finally {
           globalThis.removeEventListener?.("atrium-opening", onOpening);

@@ -225,11 +225,11 @@ globalThis.WaffleDesignReader = (() => {
   // is prepared, asked again just before it is adopted, committed with the adoption, cancelled on any other exit.
   async function open(files, options, host, {context, leave, adopt, report, fitOpened, prepareImported, activateImported, progress: bar}) {
     const work = progress(options, bar);
-    let opened = false, t = null;
+    let t = null;
     try {
       const plan = await planOpen(files, options, work, host, context);
       if (!plan) return false;
-      if ("handled" in plan) return opened = plan.handled;
+      if ("handled" in plan) return plan.handled;
       const {read, ids, openLib, reports, keys} = plan, H = globalThis.WaffleHost;
       const replacing = !openLib && !options.into;
       const adding = replacing && !host.isStarter?.() && typeof host.openProject === "function";
@@ -277,12 +277,12 @@ globalThis.WaffleDesignReader = (() => {
         const rules = await WaffleLazy.need("WaffleImportRules");
         if (reports.recent(boards[0].id) === entry) await rules.offer(host, boards.map(d => d.id));
       } catch (error) { host.info("Imported design. Source rules could not be opened. " + error.message); }
-      return opened = true;
+      return true;
     } catch (error) {
       if (work.cancelled || error.name === "AbortError" || ["cancelled","stale_target"].includes(error.code)) host.info("Import cancelled.");
       else {host.info(error.message); report([error.message], "Couldn’t open this file");}
       return false;
-    } finally {t?.cancel(); work.close(); globalThis.WaffleHost?.finishedOpening?.(opened);}
+    } finally {t?.cancel(); work.close();}
   }
 
   async function prepare(project, files, work, info, {read, replacing} = {}) {

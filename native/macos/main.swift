@@ -804,6 +804,15 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private var openingProject = false
     private var openingProjectPath: URL?
     private func clearOpening() { openingProject = false; openingProjectPath = nil }
+    /// A refused open. Its reason reaches the page first; then the opening state ends and a file queued behind it
+    /// opens, since the page sends no finishedOpening for files it was never handed.
+    private func refuseOpen(_ id: Int, _ message: String, opening: Bool = true) {
+        reply(id, error: message)
+        guard opening else { return }
+        let queued = openingProject && !incoming.isEmpty
+        clearOpening()
+        if queued { issue("open") }
+    }
     private var powerObservers: [NSObjectProtocol] = []
     private var initialPageReady = false
     private var bridgeSource = ""
@@ -2198,8 +2207,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             } catch {
                 DispatchQueue.main.async {
                     guard self.currentRequest(id) else { return }
-                    if asFile { self.clearOpening() }
-                    self.reply(id,error:error.localizedDescription)
+                    self.refuseOpen(id, error.localizedDescription, opening: asFile)
                 }
             }
         }
@@ -2780,12 +2788,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             let owner = Result { try FolderTransactions.indexedDocument(url,kind:kind) }
             DispatchQueue.main.async {
                 guard self.currentRequest(id) else { return }
-                if ownOpening { self.clearOpening() }
                 switch owner {
                 case .failure(let error):
-                    self.reply(id,error:error.localizedDescription)
-                    if !self.incoming.isEmpty { self.issue("open") }
+                    self.refuseOpen(id, error.localizedDescription, opening: ownOpening)
                 case .success(let result):
+                    if ownOpening { self.clearOpening() }
                     if let editor = Self.editors.first(where: {
                         (result != nil && ($0.visibleFolder?.manifest == result!.manifest ||
                             $0.openingProjectPath == result!.manifest ||
@@ -2838,9 +2845,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             } catch {
                 DispatchQueue.main.async {
                     guard self.currentRequest(id) else { return }
-                    self.clearOpening()
-                    self.reply(id,error:error.localizedDescription)
-                    if !self.incoming.isEmpty { self.issue("open") }
+                    self.refuseOpen(id, error.localizedDescription)
                 }
             }
         }
@@ -2906,7 +2911,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     private func readFiles(_ urls: [URL], id: Int, opening: Bool = false, picking: Bool = false, library: Bool = false, detached: Bool = false, expectedKey: String? = nil, operation: String? = nil) {
-        do { try urls.forEach(ProjectFileType.checkSelection) } catch { if opening { clearOpening() }; reply(id,error:error.localizedDescription); return }
+        do { try urls.forEach(ProjectFileType.checkSelection) } catch { refuseOpen(id, error.localizedDescription, opening: opening); return }
         if !picking, !urls.isEmpty, urls.allSatisfy(ProjectFileType.documentName) {
             let grant = detached ? visibleFolder?.grant : nil
             DispatchQueue.global(qos:.userInitiated).async {
@@ -2915,17 +2920,14 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                     guard self.currentRequest(id) else { return }
                     switch result {
                     case .success(let rows): self.reply(id,self.copyDocumentPackets(rows,grant:grant))
-                    case .failure(let error):
-                        if opening { self.clearOpening() }
-                        self.reply(id,error:error.localizedDescription)
+                    case .failure(let error): self.refuseOpen(id, error.localizedDescription, opening: opening)
                     }
                 }
             }
             return
         }
         if !picking, urls.contains(where:ProjectFileType.documentName) {
-            if opening { clearOpening() }
-            reply(id,error:"Open Waffle documents separately from other file formats.")
+            refuseOpen(id, "Open Waffle documents separately from other file formats.", opening: opening)
             return
         }
         if urls.count == 1, let url = urls.first, Self.isFolder(url) || (try? FolderTransactions.isManifest(url)) == true ||
@@ -2934,12 +2936,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             return
         }
         if urls.contains(where:ProjectFileType.projectName) {
-            if opening { clearOpening() }
-            reply(id, error:"Open one Waffle project folder at a time."); return
+            refuseOpen(id, "Open one Waffle project folder at a time.", opening: opening); return
         }
         guard picking || urls.allSatisfy(translators.accepts) else {
-            if opening { clearOpening() }
-            reply(id, error: "Choose a file in a supported import format.")
+            refuseOpen(id, "Choose a file in a supported import format.", opening: opening)
             return
         }
         DispatchQueue.global(qos: .userInitiated).async {
@@ -3027,11 +3027,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             } catch {
                 DispatchQueue.main.async {
                     guard self.currentRequest(id) else { return }
-                    if opening {
-                        self.clearOpening()
-                        if !self.incoming.isEmpty { self.issue("open") }
-                    }
-                    self.reply(id, error: error.localizedDescription)
+                    self.refuseOpen(id, error.localizedDescription, opening: opening)
                 }
             }
         }

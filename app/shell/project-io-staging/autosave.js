@@ -89,7 +89,7 @@ globalThis.WaffleAutosave = (() => {
     const ls = "localStorage" in env ? env.localStorage : (() => { try { return G.localStorage || null; } catch { return null; } })();
     const idbFactory = "indexedDB" in env ? env.indexedDB : (() => { try { return G.indexedDB || null; } catch { return null; } })();
     const SESSION = now().toString(36) + Math.random().toString(36).slice(2, 7);
-    const openingFileAtLaunch = !!G.__waffleOpeningProject;
+    let openingFileAtLaunch = !!G.__waffleOpeningProject;
     const restart = G.__waffleRendererRestart || null;
     function createSessionState() {
       return {
@@ -620,11 +620,12 @@ globalThis.WaffleAutosave = (() => {
     }
     // Preferences waits for the same startup recovery that attach() schedules. An
     // explicit document opened during that work takes precedence over the last session.
-    let startup;
+    let startup, heldHome = null, openFailed = false;
     function boot() { return startup ||= recoverAtLaunch(); }
     function launchHome(open) {
       const current = () => G.document?.body && !G.__waffleOpeningProject && pref("general.startPage", "auto") !== "never" &&
         (pref("general.startPage", "auto") !== "auto" || host?.isStarter?.() !== false);
+      if (G.__waffleOpeningProject) heldHome = open;
       if (!current()) return;
       const show = plan => {
         if (plan?.openingFile || !current()) return;
@@ -633,6 +634,21 @@ globalThis.WaffleAutosave = (() => {
         else open();
       };
       boot().then(show, () => show());
+    }
+    // The open that held back recovery and Home at launch opened nothing (editor.js finishedOpening). Once the
+    // dialog explaining why is closed, they run as for a launch with no file, except that the last cleanly
+    // closed project does not open in place of the one asked for: unsaved work is still offered.
+    function resumeLaunch() {
+      if (!openingFileAtLaunch && !heldHome) return;
+      const shown = G.document?.querySelector?.("dialog[open]");
+      if (shown) { shown.addEventListener("close", resumeLaunch, {once:true}); return; }
+      openingFileAtLaunch = false;
+      openFailed = true;
+      startup &&= startup.then(plan => plan?.openingFile ? recoverAtLaunch() : plan);
+      if (host) boot().catch(e => host.info?.("Recovery storage: " + e.message));
+      const open = heldHome;
+      heldHome = null;
+      if (open) launchHome(open);
     }
     async function recoverAtLaunch() {
       const explicitOpen = () => openingFileAtLaunch || G.__waffleOpeningProject;
@@ -664,7 +680,8 @@ globalThis.WaffleAutosave = (() => {
         }
         return plan;
       }
-      const plan = decide(previous, all, now(), SESSION, held);
+      const decided = decide(previous, all, now(), SESSION, held);
+      const plan = openFailed && decided.action === "reopen" ? {...decided, action: "none", snapshots: []} : decided;
       const v = readIndex();
       // Sessions that ended (cleanly or not) are settled now; live ones in other windows stay.
       for (const [id, s] of Object.entries(v.sessions || {})) if (id !== SESSION && (s.clean || (held ? !held.has(id) : now() - (s.beat || 0) >= 2 * BEAT))) delete v.sessions[id];
@@ -744,7 +761,7 @@ globalThis.WaffleAutosave = (() => {
       later(() => boot().catch(e => host.info?.("Recovery storage: " + e.message)));
     }
     const self = {
-      retain, decide, decideRestart, plan, fmtSize, fmtTime, schedule, flush, flushSession, createSessionState, pauseSession, useSession, closed, save, detach, attach, boot, launchHome, restore, openRecent, openRecovery, openBrowser, dismiss,
+      retain, decide, decideRestart, plan, fmtSize, fmtTime, schedule, flush, flushSession, createSessionState, pauseSession, useSession, closed, save, detach, attach, boot, launchHome, resumeLaunch, restore, openRecent, openRecovery, openBrowser, dismiss,
       // Stable API: one snapshot's metadata and project text, whatever the storage layout (chunks
       // shared between snapshots, numbered parts, or localStorage). Rejects when it is gone.
       read: id => readData(id).then(({meta, json}) => ({meta, text: json})),

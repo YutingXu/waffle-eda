@@ -441,7 +441,7 @@ globalThis.WaffleEditorFiles = (() => {
       return ui.open(folder,folderContext(),{expectedProjectId:options.expectedProjectId,signal:options.signal,
         current:options.current && (()=>{options.current();return true;})});
     };
-    const first = selection[0], native = globalThis.WaffleHost;
+    const first = selection[0];
     let progress;
     try {
       options.current?.();
@@ -458,9 +458,7 @@ globalThis.WaffleEditorFiles = (() => {
         options.current?.();
         const title = selection.length === 1 ? selection[0].name : "Gerber Viewer";
         const source = selection.map(f => f.name).join(", ");
-        const opened = await openInGerberViewer(items, {host, info, title, source});
-        native?.finishedOpening?.(opened);
-        return opened;
+        return await openInGerberViewer(items, {host, info, title, source});
       }
       if (first.folderProject || selection.length === 1 && /\.zip$/i.test(first.name) && !options.into) {
         if (options.into || selection.length !== 1) throw Error("Open one Waffle project folder with File › Open.");
@@ -488,23 +486,18 @@ globalThis.WaffleEditorFiles = (() => {
           const component = await session.ensureDocument(session.openedMember.id);
           if (host.folderProject?.() === session) await UI.showLibrary(component,host);
         }
-        native?.finishedOpening?.(opened);
         return opened;
       }
       const manifests = selection.filter(file => /\.waffle$/i.test(file.name));
       if (manifests.length) {
         if (options.into || manifests.length !== 1) throw Error("Open one Waffle project folder with File › Open.");
-        const opened = await (await WaffleLazy.need("WaffleProjectArchiveUI")).openManifest(manifests[0],selection,{openFolder,signal:options.signal});
-        native?.finishedOpening?.(opened);
-        return opened;
+        return await (await WaffleLazy.need("WaffleProjectArchiveUI")).openManifest(manifests[0],selection,{openFolder,signal:options.signal});
       }
       if (selection.some(file => nativeMemberName(file.name))) {
         if (selection.length !== 1) throw Error("Open or add one Waffle document or component file at a time.");
         const into = options.into || options.drop && !host.isStarter();
         const UI = await WaffleLazy.need("WaffleNativeMemberUI");
-        const opened = await UI.open(first,{host,openFolder,into,current:options.current,beforeCommit:options.beforeCommit});
-        native?.finishedOpening?.(opened);
-        return opened;
+        return await UI.open(first,{host,openFolder,into,current:options.current,beforeCommit:options.beforeCommit});
       }
       const reader = await WaffleLazy.need("WaffleDesignReader");
       return await reader.open(selection,options,host,{
@@ -512,7 +505,6 @@ globalThis.WaffleEditorFiles = (() => {
         prepareImported:input => prepareImported(input,host),activateImported
       });
     } catch (error) {
-      native?.finishedOpening?.(false);
       if (error.name==="AbortError" || ["cancelled","stale_target"].includes(error.code)) return false;
       info(error.message); report([error.message],"Couldn’t open this file");
       return false;

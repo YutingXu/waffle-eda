@@ -383,6 +383,45 @@ async function main() {
     assert.equal((await C.list()).length, 1, "discard keeps the snapshot for File › Recover…");
   }
 
+  // ---- an open at launch that opened nothing (refused, failed, cancelled): recovery as with no file, ------
+  // except that the last cleanly closed project does not open in place of the one asked for.
+  async function failedLaunchOpen(name, {clean}) {
+    const idb = fakeIDB(), ls = fakeStorage();
+    let hide = null, prompts = 0;
+    globalThis.addEventListener = (type, callback) => { if (type === "pagehide") hide = callback; };
+    const A = AS.create({indexedDB: idb, localStorage: ls, now, schedule: cb => cb(), locks: null}), last = fakeHost(project(name));
+    last.dirty = !clean;
+    A.attach(last); await A.boot(); await A.save();
+    delete globalThis.addEventListener;
+    if (clean) hide();
+    clock += 5 * MIN;
+    globalThis.__waffleOpeningProject = true;
+    Object.assign(globalThis, {document: {querySelector: () => null}, WaffleRecover: {prompt() { prompts++; return Promise.resolve(null); }}});
+    try {
+      const B = AS.create({indexedDB: idb, localStorage: ls, now, schedule: cb => cb(), locks: null}), host = fakeHost(project("Starter"));
+      B.attach(host);
+      assert.equal((await B.boot()).openingFile, true, "recovery waits for the file the host opens at launch");
+      delete globalThis.__waffleOpeningProject;
+      B.resumeLaunch();
+      const plan = await B.boot();
+      B.resumeLaunch();
+      assert.equal(await B.boot(), plan, "recovery resumes once");
+      assert.equal(host.replaced.length, 0, "nothing opens in place of the project asked for");
+      return {plan, prompts};
+    } finally { delete globalThis.document; delete globalThis.WaffleRecover; }
+  }
+  {
+    const {plan, prompts} = await failedLaunchOpen("Crashy", {clean: false});
+    assert.equal(plan.action, "prompt", "unsaved work from the last session is offered as with no file");
+    assert.equal(plan.snapshots[0].name, "Crashy");
+    assert.equal(prompts, 1, "and offered once");
+  }
+  {
+    const {plan, prompts} = await failedLaunchOpen("Closed cleanly", {clean: true});
+    assert.equal(plan.action, "none", "the last cleanly closed project does not reopen after a failed launch open");
+    assert.equal(prompts, 0);
+  }
+
   // ---- localStorage fallback (no IndexedDB) -----------------------------------------------------
   {
     const ls = fakeStorage();
