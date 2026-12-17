@@ -812,15 +812,18 @@ globalThis.WaffleViaFence = (() => {
   }
 
   // ---------------------------------------------------------------- return paths
-  // Reference layers next to a copper layer:
-  //   plane:     any Plane layer (whatever its net) or a layer with poured copper of a reference net
+  // Reference layers of a copper layer (WaffleStackup.references, refNets' copper being the return copper):
+  //   plane:     on each side the first Plane layer (whatever its net) or layer with poured copper of refNets
   //              — sharing one of these across all signal layers needs no stitching via.
-  //   ref:       layers matching refNets (poured copper of refNets, or a Plane layer resolved to refNets)
+  //   ref:       those matching refNets (poured copper of refNets, or a Plane layer resolved to refNets)
   //              — used when stitching between different reference layers.
   //   otherNet:  Plane layers explicitly assigned to non-refNets (cannot be stitched by a refNets via).
   function referenceLayers(board, defs, refNets, keys, boardNetsDoc) {
     const S = globalThis.WaffleStackup, layerByKey = new Map();
-    try { const st = S?.get?.(board, defs); for (const l of st?.layers || []) if (l.key) layerByKey.set(l.key, l); } catch { /* none */ }
+    let layers = [];
+    try { layers = S.get(board, defs).layers; for (const l of layers) if (l.key) layerByKey.set(l.key, l); } catch { /* none */ }
+    // (poured copper alone: an unpoured polygon on a Signal layer is no plane yet)
+    const copper = S.referenceCopper(board.pcbDrawing?.pours, null, n => refNets.has(n));
     const poursByLayer = new Map(), pouredPolys = new Set();
     for (const r of board.pcbDrawing?.pours || []) {
       if (!r?.layer) continue;
@@ -850,10 +853,8 @@ globalThis.WaffleViaFence = (() => {
       }
       return out;
     };
-    const isPlane = k => layerByKey.get(k)?.type === "Plane" || (poursByLayer.get(k) || []).some(r => refNets.has(r.net));
     const isRef = k => {
-      const pours = poursByLayer.get(k) || [];
-      if (pours.some(r => refNets.has(r.net))) return true;
+      if (copper.has(k)) return true;
       if (layerByKey.get(k)?.type !== "Plane") return false;
       for (const n of planeNetsOf(k)) if (refNets.has(n)) return true;
       return false;
@@ -863,12 +864,12 @@ globalThis.WaffleViaFence = (() => {
       return planeNetsOf(k).size > 0;
     };
     const plane = new Map(), ref = new Map(), otherNet = new Map();
-    keys.forEach((k, i) => {
-      const adj = [keys[i - 1], keys[i + 1]].filter(Boolean);
-      plane.set(k, adj.filter(isPlane));
-      ref.set(k, adj.filter(isRef));
-      otherNet.set(k, adj.filter(isOtherNetPlane));
-    });
+    for (const k of keys) {
+      const refs = S.references(layers, k, copper).filter(Boolean);
+      plane.set(k, refs);
+      ref.set(k, refs.filter(isRef));
+      otherNet.set(k, refs.filter(isOtherNetPlane));
+    }
     return {plane, ref, otherNet};
   }
   function returnCandidates(board, defs, o, project) {

@@ -899,6 +899,8 @@ require("../support/async-suite.cjs")(async () => {
       stackup: St.build(["Signal", "Plane", "Signal", "Plane", "Signal"]),
       items: [poly("p1", "Inner 1", "GND", 0, 0, 60, 40), poly("p3", "Inner 3", "GND", 0, 0, 60, 40), {id: "gv", kind: "via", net: "GND", x: 25.4, y: 20, diameter: 0.6, drill: 0.3, layer: "Multi"}]
     };
+    // (Inner 2 midway between the planes, so both carry its return: SI.nominalRefs)
+    sharedDoc.stackup.layers.find(l => l.name === "Dielectric 2").thickness = .12;
     const sharedCtx = RP.liveContext(sharedDoc, defs, {revision: 1});
     assert.strictEqual("holesByNet" in sharedCtx, false, "liveContext must not expose dead holesByNet");
     assert.strictEqual("layerIdx" in sharedCtx, false, "liveContext must not expose dead layerIdx");

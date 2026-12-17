@@ -297,7 +297,7 @@ test("return-path check and fixer", () => {
     {...via(30.4, 20, "GND"), fromLayer:"Top", toLayer:"Inner 1"}]);
   bHalfPoured.stackup = WaffleStackup.build(["Signal", "Signal", "Signal", "Signal"]);
   bHalfPoured.pcbDrawing = {pours: [{layer:"Inner 1", net:"GND", count:0, data:"", bounds:[0, 0, 60, 40]}]};
-  assert.deepEqual(F.returnPaths(bHalfPoured, defs, {net:"GND", distance:1}).map(x => [x.ok, x.nearest]), [[false, null]], "Top..Inner 1 blind via does not satisfy Top->Bottom when Inner 2 has no pour");
+  assert.deepEqual(F.returnPaths(bHalfPoured, defs, {net:"GND", distance:1}).map(x => [x.ok, x.nearest]), [], "with no pour on Inner 2, Top and Bottom both return in the Inner 1 pour: no layer change to stitch");
 
   const b6L = board([track([[10, 20], [30, 20]], "SIG", .2, "Inner 2"), track([[30, 20], [50, 20]], "SIG", .2, "Bottom"), via(30, 20, "SIG"),
     {...via(30.4, 20, "GND"), fromLayer:"Inner 1", toLayer:"Inner 3"}]);

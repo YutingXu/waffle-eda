@@ -11,8 +11,11 @@ if (!globalThis.WaffleNetIntent && typeof require === "function") require("../in
 //    microstrip 0.2 %, symmetric stripline 0.5 %, offset stripline 2-5 %, coupled stripline
 //    0.6 %, coupled microstrip about 1.2 %). Geometry per piece of track: its width, its layer,
 //    the substack of the rigid-flex region it runs through (WaffleRigidFlex.piecesAlong) and
-//    the reference planes actually under it. A net with an impedance profile (Width or
-//    Differential Pairs Routing rule) uses the profile's references, etch and coplanar gap.
+//    the reference planes actually under it. The nominal references are on each side the first
+//    copper layer that carries return copper (a Plane layer, or poured, polygon or filled copper
+//    of a supply or ground net), never a routing layer for being adjacent. A net with an impedance
+//    profile (Width or Differential Pairs Routing rule) uses the profile's etch and coplanar gap,
+//    and the references it names.
 //    Where the nominal reference has a void, the next copper layer outward that does have
 //    copper there becomes the reference (the impedance rises); none at all reads "no model".
 //    Antipads around the net's own vias are recognised and not counted as deviations.
@@ -127,8 +130,7 @@ globalThis.WaffleSI = (() => {
   // ------------------------------------------------------------------ copper index
   // What makes the reference copper of each layer: its poured regions, and the board objects that
   // count as copper there (polygons, filled shapes) plus cutouts on Plane layers. Read once for all layers.
-  const isFill = i => Array.isArray(i.points) && i.points.length >= 3 &&
-    (i.kind === "polygon" ? !(i.cutout || i.shelved || i.keepout) : (i.kind === "track" || i.kind === "graphic") && !!i.fill && i.closed !== false && !i.keepout);
+  const isFill = i => S().copperFill(i);
   const isCutout = i => i.kind === "polygon" && !!i.cutout && !i.shelved && Array.isArray(i.points) && i.points.length >= 3;
   function copperSources(doc, planeDoc) {
     const pours = new Map(), fills = new Map(), cutouts = new Map(), add = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
@@ -655,8 +657,9 @@ globalThis.WaffleSI = (() => {
     if (o.diffTarget === null) out.diffTarget = null;
     return out;
   }
-  // Answers worked out once per context. Those that read the layer stack alone (references,
-  // impedances, coupling: keys r, z, mg, k) go to the board's pure memo when it keeps one, and
+  // Answers worked out once per context. Those that read the layer stack and the layers that carry
+  // return copper (references, impedances, coupling: keys r, z, mg, k) go to the board's pure memo
+  // when it keeps one (a kept analysis, which ends when that copper moves to other layers), and
   // stand for every later context of the board; those that read the rules (targets t, supplies)
   // are the context's own.
   const ruled = k => k.charCodeAt(0) === 116 /* t */ || k.startsWith("supply/");
@@ -676,12 +679,24 @@ globalThis.WaffleSI = (() => {
         gapMax: c?.gapMax ?? null, gap: c?.gapPreferred ?? c?.gapMin ?? null, maxUncoupled: c?.maxUncoupled ?? null};
     });
   }
-  // Nominal references [up, down] of a layer (the profile's, else the neighbouring copper).
+  // The layers of the board whose power and ground copper is plane-like (WaffleStackup.referenceCopper).
+  const returnCopper = ctx => ctx.returnCopper ??= S().referenceCopper(ctx.doc.pcbDrawing?.pours, ctx.doc.items, POWER.test, ctx.doc.outline);
+  // Nominal references [up, down] of a layer: those the impedance profile names, else on each side the
+  // first copper layer outward that carries return copper (WaffleStackup.references). checks: the sides
+  // whose reference controls the return current, read for voids, splits and layer changes: both of a
+  // profile's, else the nearer by dielectric distance, and the farther too while it lies within twice
+  // that (past it, nearly all the return current flows in the nearer).
   function nominalRefs(ctx, key, stack, profile) {
     return memo(ctx, "r\u0001" + key + "\u0001" + (stack || "") + "\u0001" + (profile || ""), () => {
-      if (profile) { try { const p = S().profileValues(ctx.doc, profile, key, ctx.defs, stack || undefined); if (p && !p.error && p.geometry) return {refs: [p.geometry.refTop, p.geometry.refBottom], geom: p.geom, profile}; } catch { /* stack */ } }
-      const g = I().geometry(subOf(ctx, stack).layers, key);
-      return {refs: g ? [g.refTop, g.refBottom] : [null, null], geom: null};
+      const St = S(), layers = subOf(ctx, stack).layers;
+      let p = null;
+      if (profile) { try { p = St.profileValues(ctx.doc, profile, key, ctx.defs, stack || undefined); } catch { /* stack */ } }
+      const geom = p && !p.error && p.geometry ? p.geom : null;
+      const named = geom && St.impedanceProfiles(ctx.doc, ctx.defs).find(x => x.id === profile || x.name === profile)?.layers?.[key]?.reference;
+      if (named?.every(k => k == null || layers.some(l => l.key === k))) { const refs = [p.geometry.refTop, p.geometry.refBottom]; return {refs, checks: refs.map(Boolean), geom, profile}; }
+      const refs = St.references(layers, key, returnCopper(ctx)), g = refs[0] && refs[1] ? I().geometry(layers, key, refs) : null;
+      const checks = g?.structure === "stripline" ? [g.h1 <= 2 * g.h2, g.h2 <= 2 * g.h1] : refs.map(Boolean);
+      return geom ? {refs, checks, geom, profile} : {refs, checks, geom: null};
     });
   }
   // Solve one piece: {z, model, delay, eeff, structure} or {z:null, model}. (The profile is part of
@@ -842,7 +857,7 @@ globalThis.WaffleSI = (() => {
         else if (antipad) status = "antipad";
         else if (dev != null && Math.abs(dev) > p.T.tolerance + 1e-9) status = Math.abs(dev) > 2 * p.T.tolerance ? "fail" : "warn";
         else if (dev == null) status = "info";
-        pieces.push({id: s.id, a: start, b: end, len: dist(start, end), referenceSpan, stack: p.stack, up: p.up, down: p.down, refs: span.refs, z, model: zr.model, delay: zr.delay ?? null, target, tolerance: p.T.tolerance, source: p.T.source,
+        pieces.push({id: s.id, a: start, b: end, len: dist(start, end), referenceSpan, stack: p.stack, up: p.up, down: p.down, refs: span.refs, checks: p.nom.checks, z, model: zr.model, delay: zr.delay ?? null, target, tolerance: p.T.tolerance, source: p.T.source,
           profile: p.T.profile, dev, status, antipad, coupled, gap});
       }
     }
@@ -1120,7 +1135,7 @@ globalThis.WaffleSI = (() => {
         for (const p of list) {
           if (dist(e === 0 ? p.a : p.b, m.at) > 2.5) break;
           if (p.antipad) continue;
-          for (const x of [p.up, p.down]) if (x.layer && x.status !== "void" && x.net != null) set.push({layer: x.layer, net: x.net});
+          [p.up, p.down].forEach((x, j) => { if (x.layer && p.checks[j] && x.status !== "void" && x.net != null) set.push({layer: x.layer, net: x.net}); });
           if (set.length) break;
         }
         return set;
@@ -1323,7 +1338,7 @@ globalThis.WaffleSI = (() => {
       const list = results.get(w.s) || [];
       for (const p of w.fwd ? list : [...list].reverse()) {
         const off = w.fwd ? dist(w.s.a, p.a) : dist(w.s.b, p.b);
-        profile.push({d0: r4(w.d0 + off), d1: r4(w.d0 + off + p.len), z: p.z == null ? null : r2(p.z), target: p.target, tolerance: p.tolerance, layer: w.s.layer, status: p.status, id: w.s.id});
+        profile.push({d0: r4(w.d0 + off), d1: r4(w.d0 + off + p.len), z: p.z == null ? null : r2(p.z), target: p.target, tolerance: p.tolerance, layer: w.s.layer, refs: p.refs, controlling: [p.up.layer, p.down.layer].filter((k, j) => k && p.checks[j]), status: p.status, id: w.s.id});
       }
     }
     const pieces = [...results.values()].flat(), events = [];
@@ -1370,7 +1385,7 @@ globalThis.WaffleSI = (() => {
       let lastNet = null;
       for (let i = 0; i < list.length; i++) {
         const p = list[i], x = p[side], span = p.referenceSpan ?? p;
-        if (!x.layer || p.antipad || (p.referenceSpan && list[i - 1]?.referenceSpan === span)) continue;
+        if (!x.layer || !p.checks[side === "up" ? 0 : 1] || p.antipad || (p.referenceSpan && list[i - 1]?.referenceSpan === span)) continue;
         if (x.status === "void" || x.status === "partial") {
           if (span.len >= ctx.opts.minVoid) events.push({kind: x.status === "void" ? "void" : "partial", net, id: s.id, layer: s.layer, ref: x.layer, length: r4(span.len), at: lerp(span.a, span.b, .5), a: span.a, b: span.b,
             detail: x.status === "void" ? "No copper on " + x.layer + " under " + r4(span.len) + " mm of track" : "The track edge overhangs the copper on " + x.layer});
@@ -1491,6 +1506,7 @@ globalThis.WaffleSI = (() => {
     const facts = boardFacts(doc, defs, {project: options.project, pure: true}), {order, keys, typeOf, pairOf} = facts, last = keys.length - 1;
     const opts = {...DEFAULTS, ...clean(options)}, copper = options.copper instanceof Map ? options.copper : new Map(), trust = new Set();
     const base = {doc, defs, opts, pure: facts.pure, cache: new Map(), subs: facts.subs, zOf: facts.zOf, pairOf, pairs: facts.pairs, order, keys};
+    returnCopper(base); // (what follow compares the board's return copper with)
     const stackSig = JSON.stringify(facts.stack.layers);
     // The board: drawn copper by layer (board order), the regions by layer, the capacitors by place.
     const fills = new Map(), cutouts = new Map(), drawnAt = new Map(), pours = new Map(), caps = new Map(), capAt = new Map();
@@ -2150,6 +2166,11 @@ globalThis.WaffleSI = (() => {
         if (planeOf(k, n => view.has(n)) !== planes.get(k)) return null;
       }
       if (JSON.stringify(S().get(doc, defs).layers) !== stackSig) return null;
+      // Return copper that comes to a layer, or leaves it, moves the references of the layers around it.
+      if (layers.size) {
+        const now = S().referenceCopper([...pours.values()].flat(), [...fills.values()].flat(), POWER.test, doc.outline);
+        if (now.size !== base.returnCopper.size || [...now].some(k => !base.returnCopper.has(k))) return null;
+      }
       // The pairs follow the signals model, which a part can change.
       if (parts) {
         let gen = null;

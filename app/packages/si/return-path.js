@@ -369,7 +369,7 @@ globalThis.WaffleReturnPath = (() => {
         prof = c?.impedance?.profile || null;
       } catch { /* fallback to stack geometry */ }
       const nr = SI.nominalRefs(ctx, key, stackId, prof);
-      const res = {refs: nr.refs, geom: nr.geom, isDiff: !!pair};
+      const res = {refs: nr.refs, checks: nr.checks, geom: nr.geom, isDiff: !!pair};
       nomCache.set(ck, res);
       return res;
     }
@@ -526,9 +526,11 @@ globalThis.WaffleReturnPath = (() => {
           const a = lerp(rp.a, rp.b, sp.t0), b = lerp(rp.a, rp.b, sp.t1), len = dist(a, b), mid = lerp(a, b, .5);
           const voidSide = sp.up.status === "void" || sp.up.status === "partial" || sp.down.status === "void" || sp.down.status === "partial";
           const antipad = voidSide ? hasAntipadHole(s.net, a, b, mid, len, ro) : false;
-          // Split crossing between adjacent spans on the same nominal reference layer.
+          // Split crossing between adjacent spans on the same nominal reference layer (the sides whose
+          // reference controls the return current, SI.nominalRefs, here and below).
           for (let idx = 0; idx < 2; idx++) {
             const side = idx ? sp.down : sp.up;
+            if (!nom.checks[idx]) continue;
             if (ro.splits && prevNets[idx] != null && side.net != null && prevNets[idx] !== side.net) {
               segIssues.push({kind: "split-crossing", severity: "fail", net: s.net, layer: s.layer, ref: side.layer, from: prevNets[idx], to: side.net, a, b: a, at: a, len: 0,
                 detail: "Crosses plane split " + prevNets[idx] + " → " + side.net + " on " + side.layer});
@@ -537,15 +539,16 @@ globalThis.WaffleReturnPath = (() => {
           }
           if (antipad) continue;
           // Straddling a split along the span.
-          for (const side of [sp.up, sp.down]) {
+          for (const side of [sp.up, sp.down].filter((x, j) => nom.checks[j])) {
             if (ro.splits && side.status === "split") {
               segIssues.push({kind: "split", severity: "fail", net: s.net, layer: s.layer, ref: side.layer, from: side.net, to: side.other || null, a, b, at: mid, len: r3(len),
                 detail: "Straddles split on " + side.layer + " (" + side.net + (side.other ? " / " + side.other : "") + ")"});
             }
           }
           // Reference void / partial coverage + live Z0 discontinuity estimate.
-          if (ro.voids && len >= ro.minVoid - EPS && (sp.up.status === "void" || sp.down.status === "void" || sp.up.status === "partial" || sp.down.status === "partial")) {
-            const bad = sp.up.status === "void" || sp.up.status === "partial" ? sp.up : sp.down;
+          const gaps = [sp.up, sp.down].filter((x, j) => nom.checks[j] && (x.status === "void" || x.status === "partial"));
+          if (ro.voids && len >= ro.minVoid - EPS && gaps.length) {
+            const bad = gaps[0];
             const actUp = sp.up.status === "void" ? fallbackRefAt(ctx, sp.up.layer, -1, mid, rp.stack) : sp.up.layer;
             const actDown = sp.down.status === "void" ? fallbackRefAt(ctx, sp.down.layer, 1, mid, rp.stack) : sp.down.layer;
             const zNom = ctx.solveZ(s.layer, up, down, s.w, gapEst, nom, rp.stack);
@@ -575,8 +578,8 @@ globalThis.WaffleReturnPath = (() => {
         try { const s = ctx.regions.regionAt(pt)?.stack; if (s && s !== "main") stackId = s; } catch { /* main */ }
       }
       const nom = ctx.nominalFor(net, layerKey, stackId), out = [];
-      for (const rk of nom.refs) {
-        if (!rk) continue;
+      for (const [j, rk] of nom.refs.entries()) {
+        if (!rk || !nom.checks[j]) continue;
         const C = ctx.layer(rk);
         if (!C || C.empty) continue;
         // Sample just outside the signal via antipad in 4 directions if the exact centre is voided.

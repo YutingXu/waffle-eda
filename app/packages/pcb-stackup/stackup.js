@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleStackupMaterials && typeof require === "function") (0, require)("./stackup-materials.js");
+if (!globalThis.WaffleBoardShape && typeof require === "function") (0, require)("../../kernel/geometry/board-shape-core.js");
 
 // Layer Stack Manager. A PCB document may carry its physical build-up as
 // doc.stackup = {version, layers, drillPairs}. Layers run from the top of the
@@ -422,6 +423,29 @@ globalThis.WaffleStackup = (() => {
   const UNASSIGNED_PLANE = "(plane)";
   const GENERIC_PLANE_RE = /^(?:internal[\s_-]*)?plane(?:[\s_-]*\d*)?$/i;
   const isReferenceNet = net => typeof net === "string" && net.length > 0 && net !== UNASSIGNED_PLANE;
+  // Return copper, after Altium's Return Path rule: fills, regions and polygon pours on Signal or
+  // Plane layers, never a layer for being adjacent. copperFill(i): a board object that is copper over
+  // an area of its layer. referenceCopper(pours, items, isNet, outline): the layers that carry poured
+  // regions or such objects of a net isNet accepts (a reference net: a supply or ground,
+  // WaffleNetIntent.isSupply); given the board outline, only those where that copper is plane-like:
+  // it covers at least half the outline's area (a poured region counts as its polygon, else its bounds),
+  // so that a small supply island leaves a routing layer no reference.
+  // references(layers, key, copper): [above, below], on each side of copper layer key the first copper
+  // layer outward that is a Plane layer or in copper, null for none.
+  const copperFill = i => Array.isArray(i.points) && i.points.length >= 3 &&
+    (i.kind === "polygon" ? !(i.cutout || i.shelved || i.keepout) : (i.kind === "track" || i.kind === "graphic") && !!i.fill && i.closed !== false && !i.keepout);
+  function referenceCopper(pours, items, isNet, outline) {
+    const area = new Map(), drawn = new Set(), add = (k, a) => area.set(k, (area.get(k) || 0) + a);
+    for (const i of items || []) if (i.layer && copperFill(i) && isNet(i.net || "")) { add(i.layer, Math.abs(WaffleBoardShape.polyArea(i.points))); drawn.add(i.id); }
+    for (const r of pours || []) if (r?.layer && isNet(r.net || "") && !drawn.has(r.polygon)) add(r.layer, r.bounds ? (r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1]) : 0);
+    const half = outline?.length > 2 ? Math.abs(WaffleBoardShape.polyArea(outline)) / 2 : 0;
+    return new Set([...area].filter(([, a]) => a >= half).map(([k]) => k));
+  }
+  function references(layers, key, copper) {
+    const cu = layers.filter(isCopper), at = cu.findIndex(l => l.key === key);
+    const find = step => { for (let j = at + step; j >= 0 && j < cu.length; j += step) if (cu[j].type === "Plane" || copper.has(cu[j].key)) return cu[j].key; return null; };
+    return at < 0 ? [null, null] : [find(-1), find(1)];
+  }
   function boardNets(doc) {
     const nets = new Set();
     for (const i of doc?.items || []) {
@@ -3253,7 +3277,7 @@ globalThis.WaffleStackup = (() => {
     return d;
   }
 
-  return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, guard, newerStack, copperIndex, keyAt, weight, isCopper, isReferenceNet, boardNets, planeNet, build, preset, blank, normalize, problems,
+  return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, guard, newerStack, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
     stored, derive, get, copperLayers, thickness, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad, open,
     substacks, flexLayers, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
