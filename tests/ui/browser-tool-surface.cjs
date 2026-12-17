@@ -4,6 +4,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {closeTab} = require("../support/window-panels.cjs");
 
 async function testToolSurface(browser) {
   const page = await browser.newPage({viewport: {width: 1400, height: 900}, reducedMotion: "reduce"});
@@ -165,7 +166,7 @@ async function testToolSurface(browser) {
     assert.equal(afterDockedEsc.canvasFocused, true, "docked Escape returns focus to canvas");
 
     // Close via surface close button and reopen -> restores remembered "left" slot.
-    await page.locator('[data-dock-close="test-tool"]').click();
+    await closeTab(page, "test-tool");
     await frames(3);
     assert.equal(await page.evaluate(() => !!document.querySelector('[data-tool-surface="test-tool"]')), false, "tab close closes docked tool");
     assert.equal(await page.evaluate(() => window.__toolEvents.closed), 1, "onClose invoked once on tab close");

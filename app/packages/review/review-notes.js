@@ -193,9 +193,10 @@ globalThis.WaffleReviewNotes=(()=>{
       const status=el("p");status.className="ui-status-line";status.setAttribute("role","status");panel.append(header,contents,status);
       panel.addEventListener("keydown",e=>{if(e.key==="Escape"){e.stopPropagation();close();}});
       host.canvas().parentElement.append(panel);
+      G.WafflePaneHost.watchCard(panel,contents);
     }
     if(panel.parentElement!==host.canvas().parentElement)host.canvas().parentElement.append(panel);
-    panel.hidden=false;refresh();
+    panel.hidden=false;refresh();G.WafflePaneHost.placeCard(panel);
   }
   function close(restoreFocus=true){if(armed)host.setTool("select");release();if(panel)panel.hidden=true;if(restoreFocus)host.canvas()?.focus();}
   function layerSettings(parent,d) {
