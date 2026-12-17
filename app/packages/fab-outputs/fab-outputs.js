@@ -283,13 +283,20 @@ globalThis.WaffleFabOutputs = (() => {
   }
   // Board parts marked do-not-populate, with the BOM's rules (item flags,
   // DNP/fitted parameters and comment marks, schematic mates) when loaded.
+  // Parts the BOM excludes as "Not in BOM" are marked notInBOM: like Altium,
+  // only Standard components are placed. The BOM counts a designator once.
   function dnpParts(project, doc, parts, collect = globalThis.WaffleBOM?.collect) {
     const out = new Set();
     if (collect) {
       try {
-        const c = collect(project, {source: "pcb", board: doc.id}), ids = new Set();
+        const c = collect(project, {source: "pcb", board: doc.id}), ids = new Set(), {upper} = A.partParameters;
+        const designator = (ref, id) => ref && !String(ref).includes("?") ? "ref:" + upper(ref) : "id:" + id;
         for (const e of c.dnp || []) for (const x of e.instances || [e]) ids.add(x.id ?? x.item?.id);
-        for (const p of parts) if (ids.has(p.item.id)) out.add(p.item);
+        const notInBOM = new Set((c.excluded || []).filter(e => e.reason === "Not in BOM").map(e => designator(e.ref, e.id)));
+        for (const p of parts) {
+          if (ids.has(p.item.id)) out.add(p.item);
+          if (notInBOM.has(designator(p.item.ref, p.item.id))) p.notInBOM = true;
+        }
         return out;
       } catch { out.clear(); }
     }
@@ -694,8 +701,9 @@ globalThis.WaffleFabOutputs = (() => {
       }
     }
     const dnp = dnpParts(project, doc, parts, options?.collectBOM);
-    if (dnp.size) note("Do-not-populate components are left out of the pick and place file: " + parts.filter(x => dnp.has(x.item)).map(x => x.item.ref || "?")
-      .sort((a, b) => a.localeCompare(b, "en", {numeric: true})).join(", ") + ".");
+    const refs = keep => parts.filter(keep).map(x => x.item.ref || "?").sort((a, b) => a.localeCompare(b, "en", {numeric: true})).join(", ") + ".";
+    if (dnp.size) note("Do-not-populate components are left out of the pick and place file: " + refs(x => dnp.has(x.item)));
+    if (parts.some(x => x.notInBOM)) note("Components not in the BOM are left out of the pick and place file: " + refs(x => x.notInBOM));
     if (pours === "current" && bigLands.length && globalThis.WafflePolygonPour?.protectStoredLands) {
       const safe = WafflePolygonPour.protectStoredLands(doc, cu.regions, bigLands, {project, defs});
       if (safe !== cu.regions) {
@@ -1790,41 +1798,10 @@ globalThis.WaffleFabOutputs = (() => {
     if (/^[=+\-@\t\r]/.test(s) && !/^[+-]?\d+(\.\d+)?$/.test(s)) s = "'" + s;
     return "\"" + s.replace(/"/g, "\"\"") + "\"";
   }
-  const fittedPlacements = model => model.parts.filter(p => !model.dnp?.has(p.item))
-    .sort((a, b) => a.item.ref.localeCompare(b.item.ref, "en", {numeric: true}));
   function pickPlace(model, o, prepared) {
-    const rows = prepared?.placements(model) ?? fittedPlacements(model);
-    const P = globalThis.WafflePickAndPlace;
-    const camOrigin = originFor(model, o);
-    if (P) {
-      const computed = P.computePlacements(model, {...o, originPoint: camOrigin, projectCam: projectCam(camOrigin)}, rows);
-      return P.formatCsv(model, o, computed, {comment, originText: originText(model, o, 1)});
-    }
-    const jlc = o.pnpStyle === "jlc", mil = !jlc && o.pnpUnits === "mil", unit = mil ? "mil" : "mm";
-    const locate = projectCam(camOrigin, mm => mil ? fixed(mm * (1 / .0254), 2) : fixed(mm, 4) + (jlc ? "mm" : ""));
-    const pad = n => String(n).padStart(2, "0"), d = o.date;
-    const alternateDescription = !jlc && globalThis.WaffleVariants?.appliedDescription(model.project, model.defs);
-    // Fallback without WafflePickAndPlace: footprint origin and raw CCW rotation.
-    const lines = jlc ? ["Designator,Mid X,Mid Y,Layer,Rotation"] :
-      ["Waffle Pick and Place Locations", csvCell(comment(model.doc.name)), "",
-        "=".repeat(120), "File Design Information:", "",
-        "Date:       " + pad(d.getDate()) + "/" + pad(d.getMonth() + 1) + "/" + pad(d.getFullYear() % 100),
-        "Time:       " + pad(d.getHours()) + ":" + pad(d.getMinutes()),
-        "Revision:   " + (typeof model.project?.revision?.letter === "string" && model.project.revision.letter || "Not in VersionControl"), "Variant:    " + (model.project?.variantApplied?.name || "No variations"), "Units used: " + unit,
-        "Origin:     " + originText(model, o, 1), "",
-        ["Designator", "Comment", "Layer", "Footprint", "Center-X(" + unit + ")", "Center-Y(" + unit + ")", "Rotation", "Description"].map(csvCell).join(",")];
-    for (const {item, def, fp, side} of rows) {
-      const layer = side === "Bottom" ? "Bottom" : "Top";
-      const [x, y] = locate([item.x, item.y]), rotation = trim(norm360(-(item.angle || 0)), 2);
-      if (jlc) lines.push([csvCell(item.ref), x, y, layer, rotation].join(","));
-      else {
-        const p = def.parameters || {};
-        const description = alternateDescription?.(item) ?? p.Description ?? p.DESCRIPTION ?? def.description ?? def.name ?? "";
-        lines.push([item.ref, item.value ?? "", layer + "Layer", fp.name || def.footprintName || "",
-          x, y, rotation, description].map(csvCell).join(","));
-      }
-    }
-    return {content: lines.join("\r\n") + "\r\n", stats: {components: rows.length, dnp: model.parts.length - rows.length}};
+    const P = WafflePickAndPlace, camOrigin = originFor(model, o);
+    const computed = P.computePlacements(model, {...o, originPoint: camOrigin, projectCam: projectCam(camOrigin)}, prepared?.placements(model));
+    return P.formatCsv(model, o, computed, {comment, originText: originText(model, o, 1)});
   }
 
   // ---------------------------------------------------------------------------
@@ -1976,7 +1953,7 @@ globalThis.WaffleFabOutputs = (() => {
         return units.get(metric);
       },
       placements(model) {
-        if (!placements.has(model)) placements.set(model, fittedPlacements(model));
+        if (!placements.has(model)) placements.set(model, WafflePickAndPlace.fittedPlacements(model));
         return placements.get(model);
       }
     };

@@ -1072,8 +1072,10 @@ globalThis.WafflePickAndPlace = (() => {
 
   // ---------------------------------------------------------------------------
   // Full placement list computation & CSV formatter
+  // The placed parts of every style, the dialog preview and panels: not do-not-populate, and
+  // in the BOM (Altium places only Standard components; fab-outputs.js marks the rest notInBOM).
   function fittedPlacements(model) {
-    return (model.parts || []).filter(p => !model.dnp?.has(p.item))
+    return (model.parts || []).filter(p => !p.notInBOM && !model.dnp?.has(p.item))
       .sort((a, b) => String(a.item.ref || "").localeCompare(String(b.item.ref || ""), "en", {numeric: true}));
   }
 
@@ -1516,6 +1518,7 @@ globalThis.WafflePickAndPlace = (() => {
     padCentroid,
     resolveRotation,
     resolveProjectSettings,
+    fittedPlacements,
     computePlacements,
     formatCsv,
     setProjectSettings,

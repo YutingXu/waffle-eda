@@ -75,8 +75,8 @@ globalThis.WaffleIPC356 = (() => {
     return !DIRECT_NET.test(name) || name === "N/C" || /^NNAME\d+$/.test(name);
   }
 
-  // Pick-and-place DNP notes and polygon-pour notes are not relevant to bare-board test netlists.
-  const NON_IPC356_NOTE = /^(?:Do-not-populate components are left out of the pick and place file:|Copper pours |Poured copper |Stored artwork was cleared around overlapping via-stack lands\.|\d+ imported copper regions? without an editable pour )/;
+  // Pick-and-place scope notes and polygon-pour notes are not relevant to bare-board test netlists.
+  const NON_IPC356_NOTE = /^(?:(?:Do-not-populate components|Components not in the BOM) are left out of the pick and place file:|Copper pours |Poured copper |Stored artwork was cleared around overlapping via-stack lands\.|\d+ imported copper regions? without an editable pour )/;
 
   // ---------------------------------------------------------------- geometry helpers (non-flash mask openings)
   const G = () => globalThis.WaffleGeometry;

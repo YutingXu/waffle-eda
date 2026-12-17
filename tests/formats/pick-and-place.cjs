@@ -451,6 +451,33 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   assert.ok(workerNames.indexOf("WafflePickAndPlace") < workerNames.indexOf("WaffleFabOutputs"), "loaded before WaffleFabOutputs");
 }
 
+// ---- 7b. Placement scope: parts the BOM leaves out are not placed (Altium places Standard components only) ----
+{
+  const proj = A.project("PnPScope", []), doc = proj.documents.find(d => d.kind === "pcb");
+  doc.outline = [[0, 0], [40, 0], [40, 20], [0, 20]];
+  proj.library.push({id: "chip", name: "Chip", prefix: "R", symbol: {pins: [], shapes: []},
+    footprint: {name: "R_0603", pads: [-.8, .8].map((x, i) => ({number: String(i + 1), x, y: 0, w: .8, h: .9, shape: "rect", layer: "Top"})), shapes: []}});
+  const part = (ref, x, extra) => ({id: ref.toLowerCase(), kind: "part", def: "chip", ref, value: "10k", x, y: 10, angle: 0, layer: "Top", pinNets: {}, ...extra});
+  doc.items.push(part("R1", 5), part("J2", 10, {parameters: {"Exclude from BOM": "Yes"}}), part("M1", 15, {componentKind: "standardNoBom"}),
+    part("R4", 20, {parameters: {DNP: "Yes"}}), part("TP1", 25, {parameters: {"Exclude from BOM": "Yes", DNP: "Yes"}}));
+  const notes = model => F.warnings(model).filter(w => /pick and place file/.test(w));
+  for (const pnpStyle of ["altium", "jlc", "macrofab", "eurocircuits"]) {
+    const built = F.build(proj, doc, {date: DATE, pnpStyle}), file = built.files.find(f => f.kind === "pnp");
+    const refs = parseCsv(file.content).map(r => r[0]).filter(r => /^[A-Z]+\d+$/.test(r));
+    assert.deepEqual(refs, ["R1"], pnpStyle + ": only the Standard, fitted part is placed");
+    assert.equal(file.stats.components, 1);
+    assert.deepEqual(notes(built.model), ["Do-not-populate components are left out of the pick and place file: R4.",
+      "Components not in the BOM are left out of the pick and place file: J2, M1, TP1."]);
+    assert.deepEqual([...built.model.dnp].map(i => i.ref), ["R4"], "the do-not-populate set is unchanged");
+  }
+  // The Fabrication Outputs dialog preview and panels read the same rows.
+  assert.deepEqual(P.computePlacements(F.analyse(proj, doc), {}).placements.map(r => r.ref), ["R1"]);
+  const panelDoc = WafflePanel.create(proj, {board: doc.id, rows: 1, cols: 2, spacing: 2});
+  proj.documents.push(panelDoc);
+  const panelPnp = WafflePanel.build(proj, panelDoc, {date: DATE, pnpStyle: "jlc"}).files.find(f => f.kind === "pnp");
+  assert.deepEqual(parseCsv(panelPnp.content).slice(1).map(r => r[0]), ["R1_1", "R1_2"]);
+}
+
 // ---- 8. Regression tests: exact pad geometry, padStack offsets & holeOnly -----
 {
   const item = {x: 0, y: 0, angle: 0, layer: "Top"};

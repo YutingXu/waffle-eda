@@ -71,6 +71,18 @@ assert.equal((lean.svg.match(/stroke="#d0281e"/g) || []).length, 4);
 assert.ok(WaffleKiCad.exportBOM(V.forOutput(project, "lean"), board.id).content.includes('"R3"'));
 assert.equal(selection(project, null).description, standard.description);
 
+// Parts not in the BOM are left out of pick and place, but stay drawn and uncrossed: the DNP set is unchanged.
+{
+  const withTestPads = A.clone(project), pcb = withTestPads.documents.find(d => d.kind === "pcb");
+  for (const [n, parameters] of [[4, {"Exclude from BOM": "Yes"}], [5, {"Exclude from BOM": "Yes", DNP: "Yes"}]])
+    pcb.items.push({...A.instantiate(withTestPads, standard, [n * 5, 5], 0, {ref: "TP" + n}), id: A.id(), layer: "Top", parameters});
+  const out = fabrication(withTestPads, "lean");
+  assert.deepEqual(out.dnp, lean.dnp);
+  assert.equal((out.svg.match(/stroke="#d0281e"/g) || []).length, 4);
+  assert.ok(/>TP4</.test(out.svg) && />TP5</.test(out.svg), "not-in-BOM parts are drawn");
+  assert.ok(!/"TP[45]"/.test(out.csv), "not-in-BOM parts are not placed");
+}
+
 {
   const boardOnly = A.clone(project);
   boardOnly.documents = boardOnly.documents.filter(doc => doc.kind === "pcb");
