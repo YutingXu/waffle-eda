@@ -11,7 +11,7 @@
 globalThis.WaffleLibrarySourcesUI = (() => {
   const S = () => globalThis.WaffleLibrarySources, L = () => globalThis.WaffleLibrary;
   const ui = () => L().ui;
-  const dialog = (title, cls) => { const d = ui().dialog(title, cls); d.dataset.noCutTooltip = ""; return d; };
+  const quiet = d => { d.dataset.noCutTooltip = ""; return d; };
   const n = (k, one, many = one + "s") => k.toLocaleString("en") + " " + (k === 1 ? one : many);
   // The official KiCad libraries (CC-BY-SA 4.0 with the KiCad libraries exception), as GitLab archives.
   // The request carries no cookies, no referrer and no custom headers.
@@ -156,7 +156,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
   }
 
   function saveToFolder(ctx, def, done) {
-    const U = ui(), d = dialog("Save to folder", "lib-small"), select = U.el("select"), abort = new AbortController();
+    const U = ui(), d = quiet(U.dialog("Save to folder", "lib-small")), select = U.el("select"), abort = new AbortController();
     d.addEventListener("close", () => abort.abort());
     const owner = ctx.currentProject ? ctx.currentProject() : ctx.project, revision = ctx.revision?.();
     const currentProject = () => d.open && (!ctx.currentProject || ctx.currentProject() === owner) &&
@@ -201,7 +201,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
 
   async function modelFolders() {
     const M = globalThis.WaffleKiCadModels || await globalThis.WaffleLazy.need("WaffleKiCadModels");
-    const U = ui(), d = dialog("KiCad 3D model folders", "lib-small");
+    const U = ui(), d = quiet(U.dialog("KiCad 3D model folders", "lib-small"));
     const body = U.el("div", null, "lib-diff"), list = U.el("ul");
     const variable = U.el("input");
     variable.placeholder = "For example, KICAD10_3DMODEL_DIR";
@@ -280,7 +280,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
   }
   // The pairing report as a table; nothing joins the project until Add.
   function review(ctx, {library, componentFamilies = [], report, translations = []}, o = {}) {
-    const U = ui(), el = U.el, d = dialog("Import library components", "lib-small lib-import");
+    const U = ui(), el = U.el, d = quiet(U.dialog("Import library components", "lib-small lib-import"));
     const owner = ctx.currentProject ? ctx.currentProject() : ctx.project, revision = ctx.revision?.();
     const body = el("div", null, "lib-diff");
     body.append(el("p", n(library.length, "component") + ": " + report.paired + " paired, " + report.symbolOnly + " symbol only, " + report.footprintOnly + " footprint only. Every component starts as a draft.", "fe-note"));
@@ -360,7 +360,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     return out;
   }
   function getKiCad(ctx, o = {}) {
-    const U = ui(), el = U.el, d = dialog("Get KiCad libraries", "lib-small");
+    const U = ui(), el = U.el, d = quiet(U.dialog("Get KiCad libraries", "lib-small"));
     const body = el("div", null, "lib-diff");
     body.append(el("p", "Waffle can download the official KiCad symbol and footprint libraries (kicad-symbols and kicad-footprints, about 60 MB) from gitlab.com and show them as a folder library in the Library panel."),
       kiCadCredit(), el("p", "You can use the libraries in your designs without licensing the design files under CC-BY-SA. The licence and attribution apply when you share the library parts themselves."),

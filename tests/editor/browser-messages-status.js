@@ -46,6 +46,7 @@ async function run(browser) {
       return {
         width: panel.clientWidth,
         isList: panel.classList.contains("msg-list"),
+        label: grid.getAttribute("aria-label"), quiet: grid.hasAttribute("data-no-cut-tooltip"),
         text: box.textContent,
         whiteSpace: cs.whiteSpace,
         tdOverflow: td.scrollWidth - td.clientWidth,
@@ -55,6 +56,8 @@ async function run(browser) {
       };
     });
     assert.ok(narrow.isList, "narrow right-docked Messages panel is in list mode: " + JSON.stringify(narrow));
+    assert.equal(narrow.label, "Message list", "the Messages grid keeps its accessible name");
+    assert.ok(narrow.quiet, "the Messages grid keeps cut text quiet (no hover pop-ups)");
     assert.match(narrow.text, /Could not run Design Rule Check\. The board worker could not start\./);
     assert.equal(narrow.whiteSpace, "normal", "empty/status cell wraps text");
     assert.ok(narrow.tdOverflow <= 1 && narrow.boxOverflow <= 1 && narrow.rightOverflow <= 1,

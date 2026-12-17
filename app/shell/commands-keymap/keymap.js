@@ -198,7 +198,7 @@ globalThis.WaffleKeymap = (() => {
     const clauses=[],seen=new Set();
     try{
       for(const src of [scope,when]){const e=parseWhen(src);if(e)for(const t of e.and||[e]){const text=whenText(t,1);if(!seen.has(text)){seen.add(text);clauses.push(t);}}}
-    }catch{return [scope,when].filter(Boolean).join(" && ");}
+    }catch{/* silent: probe: a condition that does not parse is shown as written */return [scope,when].filter(Boolean).join(" && ");}
     return clauses.length?whenText(clauses.length>1?{and:clauses}:clauses[0]):"";
   }
   // ---------------------------------------------------------------- when, in words
@@ -230,7 +230,7 @@ globalThis.WaffleKeymap = (() => {
   }
   // "pcb && !placing" → "On boards, not placing"; "pcb && (placing || dragging)" → "On boards, either while placing or while dragging".
   function describeWhen(src){
-    let e;try{e=parseWhen(src);}catch{return String(src??"").trim();}
+    let e;try{e=parseWhen(src);}catch{/* silent: probe: a condition that does not parse is shown as written */return String(src??"").trim();}
     if(!e)return "";
     const text=(e.or||[e]).map(alt=>{const terms=alt.and||[alt];
       return [...terms.filter(isKind),...terms.filter(t=>!isKind(t))].map(t=>clauseWords(t,false,terms.length>1)).join(", ");}).join(" or ");

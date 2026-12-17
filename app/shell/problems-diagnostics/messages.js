@@ -383,7 +383,7 @@ globalThis.WaffleMessages = (() => {
     for (const cx of [5, 12, 19]) g.append(svg("circle", {cx, cy:12, r:1.7}));
     dots.append(g); more.append(dots);
     head.append(heading, tabs, context, filters, chips, find, el("span", null, "ui-toolbar-spacer"), locateButton, rerun, options, extra, exportMenu, clearButton, more, close);
-    const grid = el("div", null, "msg-grid"); grid.tabIndex = 0; grid.dataset.noCutTooltip = ""; // no hover pop-ups (rowFor) grid.setAttribute("aria-label", "Message list");
+    const grid = el("div", null, "msg-grid"); grid.tabIndex = 0; grid.dataset.noCutTooltip = ""; grid.setAttribute("aria-label", "Message list"); // no hover pop-ups (rowFor)
     const table = el("table"), colgroup = el("colgroup"), thead = el("thead"), hr = el("tr"), tbody = el("tbody");
     table.setAttribute("role", "grid");
     const sorters = {}, cols = {};
