@@ -29,9 +29,10 @@ globalThis.WaffleDesignators = (() => {
 
   // ------------------------------------------------------------ text metrics (Gerber stroke font)
   // fab-outputs.js strokeText: cap height = size, advance = size, glyph 4/6 of the advance,
-  // stroke width max(0.1, size/6), descenders reach size/3.
+  // stroke width max(MIN_STROKE, size/STROKE_RATIO), descenders reach size/3.
+  const STROKE_RATIO = 6, MIN_STROKE = .1;
   function metrics(text, height) {
-    const n = Array.from(String(text || "")).length, stroke = Math.max(.1, height / 6);
+    const n = Array.from(String(text || "")).length, stroke = Math.max(MIN_STROKE, height / STROKE_RATIO);
     const desc = /[gjpqy_,;()[\]{}|]/.test(text) ? height / 3 : 0;
     return {w: (n ? (6 * n - 2) / 6 * height : 0) + stroke, h: height + stroke + desc, height, stroke, desc};
   }
@@ -45,7 +46,7 @@ globalThis.WaffleDesignators = (() => {
   // (WaffleFabPresets): its minimum text height, and the height whose stroke (metrics) meets its minimum line.
   function textFloor(doc) {
     const FP = globalThis.WaffleFabPresets, id = doc?.fabPreset?.id, L = id && FP?.get(id) ? FP.limits(id) : null;
-    return L ? Math.max(L.silkHeight || 0, 6 * (L.silkWidth || 0)) : 0;
+    return L ? Math.max(L.silkHeight || 0, L.silkWidth > MIN_STROKE ? STROKE_RATIO * L.silkWidth : 0) : 0;
   }
   // AABB of the text box with centre (cx, cy) at a multiple-of-90 board angle.
   function textBox(cx, cy, m, boardAngle) {

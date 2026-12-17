@@ -819,10 +819,10 @@ globalThis.WaffleViaFence = (() => {
   //              — used when stitching between different reference layers.
   //   otherNet:  Plane layers explicitly assigned to non-refNets (cannot be stitched by a refNets via).
   function referenceLayers(board, defs, refNets, keys, boardNetsDoc) {
-    const S = globalThis.WaffleStackup, layerByKey = new Map();
-    let layers = [];
-    try { layers = S.get(board, defs).layers; for (const l of layers) if (l.key) layerByKey.set(l.key, l); } catch { /* none */ }
-    // (poured copper alone: an unpoured polygon on a Signal layer is no plane yet)
+    // (the layer stack is required, as for SI: WaffleStackup reads the stack, its references and the return copper)
+    const S = globalThis.WaffleStackup, layers = S.get(board, defs).layers, layerByKey = new Map(layers.filter(l => l.key).map(l => [l.key, l]));
+    // (poured copper alone: an unpoured polygon on a Signal layer is no plane yet; with no outline, a pour
+    // of refNets of any size, as a stitching via joins any of them)
     const copper = S.referenceCopper(board.pcbDrawing?.pours, null, n => refNets.has(n));
     const poursByLayer = new Map(), pouredPolys = new Set();
     for (const r of board.pcbDrawing?.pours || []) {
@@ -841,15 +841,15 @@ globalThis.WaffleViaFence = (() => {
       s.add(i.net);
     }
     let boardNetSet = null;
-    const getBoardNets = () => (boardNetSet ??= S?.boardNets ? S.boardNets(netDoc) : new Set(boardNets(netDoc, defs)));
+    const getBoardNets = () => (boardNetSet ??= S.boardNets(netDoc));
     const planeNetsOf = k => {
       const pours = poursByLayer.get(k) || [], polyNets = planePolyNets.get(k);
       const out = new Set();
       for (const r of pours) if (r.net) out.add(r.net);
       if (polyNets) for (const n of polyNets) out.add(n);
       if (!out.size && layerByKey.get(k)?.type === "Plane") {
-        const net = S?.planeNet?.(netDoc, defs, k, layerByKey.get(k), {getBoardNets, pours});
-        if (S?.isReferenceNet?.(net)) out.add(net);
+        const net = S.planeNet(netDoc, defs, k, layerByKey.get(k), {getBoardNets, pours});
+        if (S.isReferenceNet(net)) out.add(net);
       }
       return out;
     };

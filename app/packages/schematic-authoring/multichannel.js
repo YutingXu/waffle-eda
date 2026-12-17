@@ -713,14 +713,14 @@ globalThis.WaffleMultichannel = (() => {
     const routed = copies.filter(([c]) => c.kind === "track" || c.kind === "via").map(([c]) => c);
     if (!routed.length) return copies;
     const RU = globalThis.WaffleRules;
-    if (!RU?.resolver) throw Error("Copy Room Formats needs the design rules module (rules.js) to keep copied routing clear of the copper that stays.");
+    if (!RU?.resolver) throw Error("Copy room formats needs the design rules module (rules.js) to keep copied routing clear of the copper that stays.");
     const K = RU.kit, rules = RU.resolver(board, {project}), reach = rules.clearanceMax, far = r => [r.box[0] - reach, r.box[1] - reach, r.box[2] + reach, r.box[3] + reach];
     // The copies' copper features, and the copper that stays near them: tracks and vias not removed, pads of parts that do not move.
-    const made = K.extract({...board, items:routed}, defs, {nettedCopperOnly:true}).copper, near = WaffleSpatial.create(made, far);
+    const made = K.extract({...board, items:routed}, defs, {copperOnly:true}).copper, near = WaffleSpatial.create(made, far);
     const gone = new Set([...plan.remove, ...plan.moves.map(m => m.id)]);
     const box = i => {const b = A().bounds(i.kind === "part" ? R().partPoints(i, defs.get(i.def)) : R().itemPoints(i)), w = (i.width || 0) / 2; return b && [b[0] - w, b[1] - w, b[2] + w, b[3] + w];};
     const stays = board.items.filter(i => (i.kind === "track" || i.kind === "via" || i.kind === "part" || i.kind === "pad") && !gone.has(i.id) && (b => b && near.query(b).length)(box(i)));
-    const index = WaffleSpatial.create(K.extract({...board, items:stays}, defs, {nettedCopperOnly:true}).copper, f => f.box);
+    const index = WaffleSpatial.create(K.extract({...board, items:stays}, defs, {copperOnly:true}).copper, f => f.box);
     // (a rule that cannot be read yet asks for the widest gap; no rule, for none)
     const need = (f, o) => {const v = rules.clearanceBetween(f, o); return v === undefined ? reach : v || 0;};
     const meets = (f, o) => {if (o.net === f.net || o.span[1] < f.span[0] || f.span[1] < o.span[0]) return false; const d = K.pieceGap(f, o, reach).d; return d <= 0 || d < need(f, o);};
@@ -910,7 +910,7 @@ globalThis.WaffleMultichannel = (() => {
       if (JSON.stringify(settings(h.project())) !== JSON.stringify({...settings(h.project()), ...state})) h.edit(() => store(h.project(), state), undefined, [{fields:["multichannel"]}]);
       const plan = runSync(); if (plan) {status.textContent = syncSummary(plan) + (plan.issues.length ? " " + plan.issues.slice(0, 3).join(" ") : ""); paint();}
     }, true);
-    const copyRoomsBtn = button(actions, "Copy Room Formats…", () => {d.close(); h.act("room-replicate");});
+    const copyRoomsBtn = button(actions, "Copy room formats…", () => {d.close(); h.act("room-replicate");});
     d.append(actions);
     globalThis.WaffleShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[form,tokensNote,scopeNote,preview,table,status], actions});
     paint(); d.showModal();
@@ -921,7 +921,7 @@ globalThis.WaffleMultichannel = (() => {
     if (h.doc().id !== board.id) h.selectDocument(board.id);
     const rooms = R().list(board);
     if (!rooms.length) {h.info("This board has no rooms. Use Design → Update board from channels to create channel rooms."); return;}
-    const d = dialog("Copy Room Formats", "mc-replicate");
+    const d = dialog("Copy room formats", "mc-replicate");
     const picked = R().roomFor(board, {selection: h.selection()});
     const form = el("div", null, "work-form mc-form"), refSel = el("select"); refSel.setAttribute("aria-label", "Reference room");
     const copper = R().roomCopper(board);

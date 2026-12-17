@@ -1983,7 +1983,8 @@ globalThis.WaffleFabOutputs = (() => {
     if (o.readme) files.push({name: board + "-Fabrication-Readme.txt", kind: "readme", title: "File list and settings"});
     const seen = new Set();
     for (const f of files) { const k = f.name.toLowerCase(); if (seen.has(k)) throw Error("Two outputs would both be written as " + f.name + "."); seen.add(k); }
-    return {options: o, files, sourceDrill};
+    // Notes on stored pick and place rules, once per plan: the readme and the package both report them.
+    return {options: o, files, sourceDrill, ...(o.pnp ? {extraWarnings: [...WafflePickAndPlace.resolveProjectSettings(model, o).notes]} : {})};
   }
   const warnings = model => [...model.notes].map(([m, n]) => m + (n > 1 ? " (" + n + " instances)" : ""));
   // Copper and solder mask are always plotted by default: an empty mask file
@@ -2014,6 +2015,7 @@ globalThis.WaffleFabOutputs = (() => {
     const pnpSettingsLines = pnpNonDefault
       ? ["Pick and place settings: centroid " + pnpCfg.centroidMode
         + (pnpCfg.padFilter !== "electrical" ? " (" + pnpCfg.padFilter + " pads)" : "")
+        + ([pnpCfg.rotationOverrides, pnpCfg.projectOverrides, pnpCfg.profileOverrides].some(rules => rules.some(r => r.centroid)) ? " with per-part overrides" : "")
         + ", assembler profile " + pnpCfg.assembler
         + " (bottom: " + pnpCfg.bottomConvention + (pnpCfg.direction === "cw" ? ", CW" : "") + ")"
         + "."]
@@ -2034,7 +2036,7 @@ globalThis.WaffleFabOutputs = (() => {
     for (const f of p.files) if (f.kind !== "readme") lines.push("  " + f.name.padEnd(40) + " " + f.title);
     if (model.flex?.notes?.length) lines.push("", ...model.flex.notes);
     if (model.hdi?.length) lines.push("", "HDI and via construction:", ...model.hdi.map(n => "  - " + n));
-    const w = [...new Set([...warnings(model), ...pnpCfg.notes, ...(p?.extraWarnings || [])])];
+    const w = [...new Set([...warnings(model), ...(p?.extraWarnings || [])])];
     if (w.length) { lines.push("", "Notes:"); for (const m of w) lines.push("  - " + m); }
     return lines.join("\r\n") + "\r\n";
   }
@@ -2046,11 +2048,7 @@ globalThis.WaffleFabOutputs = (() => {
       return {...gerber(model, layer, p.options), stats: {tools: layer.count}};
     }
     if (file.kind === "drillreport") return {content: drillReport(model, p, prepared), stats: {}};
-    if (file.kind === "pnp") {
-      const r = pickPlace(model, p.options, prepared);
-      if (r.warnings.length && p) (p.extraWarnings ??= []).push(...r.warnings);
-      return r;
-    }
+    if (file.kind === "pnp") return pickPlace(model, p.options, prepared);
     if (file.kind === "assembly") return assembly(model, file.side, p.options);
     if (file.kind === "ipc356") {
       if (!globalThis.WaffleIPC356) throw Error("IPC-D-356 export (ipc356.js) is not available in this build.");
@@ -2332,7 +2330,7 @@ globalThis.WaffleFabOutputs = (() => {
       const ruleCount = resolvedPnp.rotationOverrides.length + resolvedPnp.projectOverrides.length;
       p.append(row("Pick and place", pnp, "True pad centroids with per-assembler rotation offsets"), row("Units", units), row("Layout", style),
         row("Centroid", centroid), row("Assembler", asm),
-        row("Rotation rules", overridesBtn, ruleCount ? ruleCount + " custom override" + (ruleCount === 1 ? "" : "s") + " active" : "Inspect centroid deltas and per-part rotation overrides"),
+        row("Part overrides", overridesBtn, ruleCount ? ruleCount + " custom override" + (ruleCount === 1 ? "" : "s") + " active" : "Inspect centroid deltas and set per-part rotation and centroid overrides"),
         row("Top drawing", top, model.parts.length - bottoms + " components"), row("Bottom drawing", bottom, bottoms ? bottoms + " components, mirrored view" : "No bottom-side components"),
         row("Readme", readmeBox, "File list and settings for the fabricator"));
     }

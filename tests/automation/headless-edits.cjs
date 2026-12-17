@@ -165,6 +165,16 @@ const A = Waffle, H = WaffleCommandsHeadless;
   const selected = H.run(project, "select", {kinds: ["track", "via"]});
   assert.ok(selected.document_id === pcb.id && added.added.every(id => selected.ids.includes(id)), "select with board-only kinds: the board");
   assert.equal(H.run(project, "select", {kinds: ["part"]}).document_id, pcb.id, "without a target or a board-only kind, the board (as list_items)");
+  // Selection-filter groups (WafflePCBEdit KINDS, SCH_KINDS): a sheet-only group implies a sheet, a board-only one the board, a shared one nothing.
+  for (const [kinds, doc] of [[["wires"], notes], [["labels", "power"], notes], [["tracks", "pads"], pcb], [["parts", "text"], pcb]])
+    assert.equal(H.run(project, "select", {kinds}).document_id, doc.id, kinds.join(", "));
+  assert.throws(() => H.run(project, "select", {kinds: ["vias", "wires"]}), {message: "kinds[0] \"vias\" goes on a PCB layout and kinds[1] \"wires\" on a schematic sheet: send them in separate calls."});
+  const example = WaffleParts.example();
+  for (const [group, kind, n] of [["wires", "wire", 7], ["labels", "netlabel", 11]]) {
+    const hit = H.run(example, "select", {kinds: [group]});
+    assert.deepEqual([hit.document_id, hit.ids.length], [example.documents[0].id, n], group);
+    assert.deepEqual(hit.ids, H.run(example, "select", {kinds: [kind]}).ids, group + " selects what " + kind + " does");
+  }
   assert.deepEqual(H.run(project, "rotate", {designators: ["C505"]}).rotated, [pcb.items.find(i => i.ref === "C505").id]);
   for (const command of ["rotate", "set_locked"])
     assert.throws(() => H.run(project, command, {designators: ["R1"], locked: true}),
@@ -289,6 +299,50 @@ async function sheetSyncRegression() {
   assert.equal(far.moved, 1); const u2 = pcb.items.find(i => i.id === "u2");
   assert.ok(WaffleRooms.inside(pcb.rooms.find(r => r.name === "Far"), [u2.x, u2.y]), "U2 is inside room Far");
   assert.throws(() => run({action: "arrange", room_id: "Room_2"}), /no components/);
+}
+
+// add_items stores a layer as the board keeps it. A display or Altium name maps to its key (Top Overlay is Silk); an Altium
+// mechanical layer above 16 that the import keeps under its source name (MECHANICAL17) and a layer an item of the board
+// already carries stay as given, so an item read back adds on the layer it came from.
+{
+  const project = WaffleParts.example(), board = () => project.documents[1];
+  board().items.push({id: "m17", kind: "graphic", layer: "MECHANICAL17", points: [[0, 0], [5, 0]], width: .2});
+  const {id, ...read} = JSON.parse(JSON.stringify(board().items.at(-1)));
+  const add = layer => H.run(project, "add_items", {document_id: board().id, items: [{...read, layer}]}), stored = done => board().items.find(i => i.id === done.added[0]).layer;
+  const back = add("MECHANICAL17");
+  assert.deepEqual([stored(back), back.layers], ["MECHANICAL17", undefined], "MECHANICAL17 round trip");
+  for (const [given, layer] of [["MECHANICAL26", "MECHANICAL26"], ["Top Overlay", "Silk"], ["Mechanical 17", "Mechanical 17"], ["mechanical17", "Mechanical 17"]])
+    assert.equal(stored(add(given)), layer, given);
+  assert.throws(() => add("MECHANICAL33"), /items\[0\]\.layer "MECHANICAL33" is no layer of /);
+}
+
+// designator_height on a part with no placed designator places one where the board draws its reference now (the default
+// anchor, refAt, an imported label), so it stays drawn at the new height; a placed one keeps its position and angle. A part
+// whose board draws no reference is refused.
+{
+  for (const name of ["stroke-font", "pcb-text-rich", "pcb-text", "designator-place"]) require(appFile(name + ".js"));
+  const project = WaffleParts.example(), pcb = project.documents[1], defs = new Map(project.library.map(d => [d.id, d]));
+  const part = ref => pcb.items.find(i => i.ref === ref), shown = ref => {
+    const t = [...WafflePCBAppearance.partText(pcb, part(ref), defs.get(part(ref).def))].find(x => x.field === "ref").text, b = WafflePCBText.hitBox(t, {layer: t.layer});
+    return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+  };
+  part("C1").refAt = [1, -2];
+  part("U1").boardLabels = [{field: "ref", at: [-2, -3], angle: 90, size: 1, layer: "Silk", mirrored: false, justify: "bottom-left"}];
+  part("J1").boardLabels = [{field: "value", at: [0, 3], angle: 0, size: 1, layer: "Silk", mirrored: false}];
+  part("R2").designator = {x: .5, y: -2, angle: 90, height: .8};
+  const before = Object.fromEntries(["R1", "C1", "U1"].map(ref => [ref, shown(ref)]));
+  const height = ref => H.run(project, "edit_components", {document_id: pcb.id, changes: [{designator: ref, designator_height: 1.2}]});
+  for (const ref of ["R1", "C1", "U1"]) {
+    height(ref);
+    const label = WaffleDesignators.label(part(ref), defs.get(part(ref).def));
+    assert.ok(label && label.height === 1.2, ref + " is drawn at the new height");
+    assert.ok(Math.hypot(label.center[0] - before[ref][0], label.center[1] - before[ref][1]) < 1e-3, ref + " stays where it was drawn");
+  }
+  height("R2");
+  assert.deepEqual(part("R2").designator, {x: .5, y: -2, angle: 90, height: 1.2});
+  const untouched = JSON.stringify(project);
+  assert.throws(() => height("J1"), {message: "changes[0].designator_height: the board draws no designator for J1 to resize. Run place_designators first."});
+  assert.equal(JSON.stringify(project), untouched);
 }
 
 require("../support/async-suite.cjs")(async () => {

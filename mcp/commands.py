@@ -63,7 +63,8 @@ MODULES.update({
 # ---------------------------------------------------------------- schema pieces
 S = lambda n=256, **k: dict({"type": "string", "maxLength": n}, **k)  # noqa: E731
 DOC = S(description="Document ID or name: a schematic sheet or a PCB layout, whichever the command takes. Defaults to the document holding id, ids "
-                    "and designators, else the first document of the kind the command or its item kinds need, else the first PCB layout. A command for either kind refuses targets on several documents or none.")
+                    "and designators, else the first document of the kind the command or its item kinds (or select's filter groups) need, else the first PCB layout. "
+                    "A command for either kind refuses targets on several documents or none: in a synced project every designator is on a sheet and the board, so pass document_id with designators.")
 IDS = {"type": "array", "items": S(), "minItems": 1, "maxItems": 5000, "uniqueItems": True, "description": "Object IDs (see select)."}
 REFS = {"type": "array", "items": S(64), "minItems": 1, "maxItems": 5000, "uniqueItems": True, "description": "Component designators."}
 # A where selector: one Design Query Language expression (docs/query-language.md) in place of ids.
@@ -190,7 +191,8 @@ COMMANDS = {
                      "harnessconnector {kind:'harnessconnector', x, y, w, h, harnessType?, side?, offset?, entries?:[{id, name, side, offset}]}. "
                      "Board layers are keys: the board's copper (Top, Inner 1, ..., Bottom), Multi, Silk, Bottom silk, Top mask, Bottom mask, Top paste, Bottom paste, "
                      "Keepout, Mechanical, Mechanical 2 to Mechanical 32, Drill guide and Drill drawing; a display or Altium name (Top Paste, Top Overlay, Multi-Layer) "
-                     "is stored as its key (layers lists each one mapped) and any other name is refused. Schematic objects keep exact mm, with a warning naming any off the sheet grid.",
+                     "is stored as its key (layers lists each one mapped). A layer an item of the board already carries, and Altium's MECHANICAL17 to MECHANICAL32 "
+                     "as its import keeps them, are stored as given, so a listed item adds back on its layer. Any other name is refused. Schematic objects keep exact mm, with a warning naming any off the sheet grid.",
                      "edit", ("polygon-pour", "query-fields", "erc"),
                      dict(document_id=DOC, items={"type": "array", "minItems": 1, "maxItems": 500, "items": {
                          "type": "object", "required": ["kind"], "maxProperties": 64, "properties": {"kind": {"enum": sorted(set(ITEM_KINDS))}, "id": S()}}}),
@@ -203,9 +205,10 @@ COMMANDS = {
     "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt, designator_height, show_ref). "
                            "component_id, designator or where selects the component; ref renames it. "
                            "Positions " + FIELD_AT + "; null puts the text back in its default place. designator_height (PCB components) sets the board designator's "
-                           "text height in mm, its stroke following the height; show_ref shows or hides the designator. Refuses locked parts unless include_locked is true. "
+                           "text height in mm, its stroke following the height (a designator not yet placed is placed where the board draws it now); "
+                           "show_ref shows or hides the designator. Refuses locked parts unless include_locked is true. "
                            "A schematic part moved off the sheet grid stays at the exact mm given, with a warning naming its off-grid pins.",
-                           "edit", ("pcb-edit", "teardrops", "erc"),
+                           "edit", ("pcb-edit", "pcb-text", "teardrops", "erc"),
                            dict(document_id=DOC, include_locked=LOCKED, split_wire=SPLIT_WIRE, changes={
                                "type": "array", "minItems": 1, "maxItems": 500,
                                "items": {
@@ -879,11 +882,30 @@ def _mark(result):
 NEAR_KINDS = {"text": ("label", "Board and sheet text is a label {kind:'label', x, y, text, layer?, size?}; a text box is a textframe.")}
 
 
-def tool_named(automation, a):
-    """run_command names an MCP tool that is not also a command: say so before the list of commands."""
-    name = a.get("command")
-    if isinstance(name, str) and name in automation.tools and name not in COMMANDS and name not in ALIASES:
-        raise ValueError('command "%s": %s is a tool, not a command: call it directly. list_commands lists the commands run_command takes.' % (name, name))
+def tool_named(automation, tool, a):
+    """Before the schema lists every name: run_command (or a pipeline's run_command step) naming an MCP tool that is not also a
+    command, the server's own tools included, and a pipeline step naming a command as its tool, are refused with what the name is."""
+    from automation import STEP_TOOLS
+    tools = None
+
+    def named(name, where, inside):
+        nonlocal tools
+        if not isinstance(name, str) or name in COMMANDS or name in ALIASES:
+            return
+        tools = tools or set(automation.tools) | {t["name"] for t in automation.server.tool_list()}
+        if name in tools:
+            use = "give it as the step's tool." if inside and name in STEP_TOOLS else "call it directly."
+            raise ValueError('%s "%s": %s is a tool, not a command: %s list_commands lists the commands run_command takes.' % (where, name, name, use))
+    if tool == "run_command":
+        named(a.get("command"), "command", False)
+        return
+    for i, step in enumerate(a.get("steps") if isinstance(a.get("steps"), list) else []):
+        name = step.get("tool") if isinstance(step, dict) else None
+        args = step.get("args") if isinstance(step, dict) else None
+        if name == "run_command" and isinstance(args, dict):
+            named(args.get("command"), "steps[%d].args.command" % i, True)
+        elif isinstance(name, str) and name not in STEP_TOOLS and (name in COMMANDS or name in ALIASES):
+            raise ValueError('steps[%d].tool "%s" is a command, not a tool: give it as {"tool": "run_command", "args": {"command": "%s", "args": {...}}}.' % (i, name, name))
 
 
 def run_command(automation, a):

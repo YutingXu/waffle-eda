@@ -1161,6 +1161,9 @@ class HeadlessToolTests(HeadlessFixture):
         later = self.tool("propose_rule_change", {"mode": "write", "changes": [
             {"action": "add", "type": "solderMask", "name": "Open top", "set": {"priority": 2, "tentTop": False}}]})["priorities"][0]
         self.assertEqual((later["priority"], later["decides_own_scope"], later["tried_before"]), (2, "Tent all", ["Tent all"]))
+        # A rule added and removed in one call is gone: priorities lists only the rules that stay.
+        gone = self.tool("propose_rule_change", {"changes": [{"action": "add", "type": "width", "name": "Brief"}, {"action": "remove", "rule_id": "Brief"}]})
+        self.assertEqual(gone["priorities"], [])
         applies = lambda name: self.tool("query", {"action": "rule_applicability", "rule_id": name, "limit": 200})["untrusted_design_text"]
         vias = {i["id"] for i in next(d for d in read_design(self.path)["documents"] if d["kind"] == "pcb")["items"] if i["kind"] == "via"}
         self.assertTrue(vias, "the fixture board has vias")
@@ -2596,6 +2599,12 @@ class HeadlessToolTests(HeadlessFixture):
                       " WaffleDRCWaivers.add(d, {type: 'width', ruleName: 'Width', id: 'thin', title: 'Track (Top) GND'}, {note: 'checked with the fab'});"
                       " return JSON.stringify(p); })()") % json.dumps(self.design)
             write_design(self.path, json.loads(js.value_text(js.evaluate(script))))
+            # A copy of the thin track, its Width violation waived too: the rule has no open finding and two waived ones.
+            both = ("(() => { const p = %s; const d = p.documents.find(x => x.kind === 'pcb');"
+                    " d.items.push({...d.items.find(i => i.id === 'thin'), id: 'thin2'});"
+                    " for (const id of ['thin', 'thin2']) WaffleDRCWaivers.add(d, {type: 'width', ruleName: 'Width', id, title: 'Track (Top) GND'}, {});"
+                    " return JSON.stringify(p); })()") % json.dumps(self.design)
+            twice = json.loads(js.value_text(js.evaluate(both)))
         finally:
             js.close()
         self.start()
@@ -2609,6 +2618,12 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(drc["waived"], 1)
         self.assertEqual(drc["total"], len(drc["items"]) - 1)
         self.assertEqual(drc["rules"], [{"id": "width-1", "name": "Width", "type": "width", "count": 0, "waived": 1}])
+        # max_per_rule caps the listed rows, waived ones included; a capped rule's listed counts its open findings listed, as count does.
+        write_design(self.path, twice)
+        self.start()
+        capped = self.tool("run_drc", {"rules": ["width"], "max_per_rule": 1})
+        self.assertEqual(len(capped["items"]), 1)
+        self.assertEqual(capped["rules"], [{"id": "width-1", "name": "Width", "type": "width", "count": 0, "waived": 2, "listed": 0, "capped": True}])
 
     def test_import_design_converts_altium_project(self):
         # Real Altium Designer project (tests/fixtures/altium/pidp11-io-expander, BSD-2-Clause; see its NOTICE).
@@ -3592,6 +3607,20 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
         self.assertEqual(len(pipe["steps"]), 8)
         self.assertTrue(pipe["steps"][-1]["result"]["added"])
 
+    def test_tool_and_command_names_mixed_up(self):
+        # run_command naming a tool (the server's own or an automation one), and a pipeline step naming a command as its tool
+        # or a tool as its command, are refused with what the name is instead of the list of every name.
+        self.start_server()
+        self.initialize()
+        for name in ("list_items", "inspect_item", "open_project", "run_drc"):
+            refused = self.tool("run_command", {"command": name, "args": {}}, error=True)
+            self.assertIn('command "%s": %s is a tool, not a command' % (name, name), refused)
+        step = self.tool("pipeline", {"steps": [{"tool": "select", "args": {"kinds": ["wires"]}}]}, error=True)
+        self.assertIn('steps[0].tool "select" is a command, not a tool: give it as {"tool": "run_command", "args": {"command": "select", "args": {...}}}', step)
+        for name, where in (("run_drc", "give it as the step's tool"), ("list_items", "call it directly")):
+            nested = self.tool("pipeline", {"steps": [{"tool": "run_command", "args": {"command": name, "args": {}}}]}, error=True)
+            self.assertIn('steps[0].args.command "%s": %s is a tool, not a command: %s' % (name, name, where), nested)
+
     def test_run_command_new_ids_and_refusal_hints(self):
         self.start_server("--allow-write")
         self.initialize()
@@ -3675,13 +3704,23 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
             self.assertIn(needle, refused["untrusted_design_text"]["diagnostic"]["message"])
 
     def test_edit_components_designator_height_and_visibility(self):
+        # R2 has no placed designator: the height keeps it drawn, its position seeded from where the board draws it now.
+        # C1's placed designator keeps its position and angle.
+        design = read_design(self.path)
+        parts = {i["ref"]: i for d in design["documents"] if d["kind"] == "pcb" for i in d["items"] if i.get("kind") == "part"}
+        self.assertNotIn("designator", parts["R2"])
+        parts["C1"]["designator"] = {"x": 0.5, "y": -2, "angle": 90, "height": 0.8}
+        write_design(self.path, design)
         self.start_server("--allow-write")
         self.initialize()
         done = self.tool("run_command", {"command": "edit_components", "mode": "write", "args": {
-            "document_id": "pcb", "changes": [{"designator": "R2", "designator_height": 1.2, "show_ref": False}]}}, timeout=60)
-        self.assertEqual(done["count"], 1)
-        part = next(i for d in read_design(self.path)["documents"] if d["kind"] == "pcb" for i in d["items"] if i.get("ref") == "R2")
+            "document_id": "pcb", "changes": [{"designator": "R2", "designator_height": 1.2, "show_ref": False}, {"designator": "C1", "designator_height": 1}]}}, timeout=60)
+        self.assertEqual(done["count"], 2)
+        parts = {i["ref"]: i for d in read_design(self.path)["documents"] if d["kind"] == "pcb" for i in d["items"] if i.get("kind") == "part"}
+        part = parts["R2"]
         self.assertEqual((part["designator"]["height"], part["showRef"]), (1.2, False))
+        self.assertTrue(all(isinstance(part["designator"].get(k), (int, float)) for k in ("x", "y", "angle")), part["designator"])
+        self.assertEqual(parts["C1"]["designator"], {"x": 0.5, "y": -2, "angle": 90, "height": 1})
         refused = self.tool("run_command", {"command": "edit_components", "mode": "write", "args": {
             "document_id": "sch", "changes": [{"designator": "R2", "designator_height": 1.2}]}}, error=True, timeout=60)
         self.assertIn("changes[0].designator_height", refused)

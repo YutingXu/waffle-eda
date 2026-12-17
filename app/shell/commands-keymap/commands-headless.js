@@ -32,9 +32,24 @@ globalThis.WaffleCommandsHeadless = (() => {
   // The IDs of new items the server generated (WaffleUUID's format): an ID the caller chose is design text.
   const newIds = items => items.map(i => i.id).filter(globalThis.WaffleUUID.isV7);
   // A board's layer keys (WafflePCBAppearance, with the copper of its stack): key(name) -> the key or null; list for a refusal.
+  // A layer an item of the board already carries is its own key, so an item read from the board adds back on its layer.
   function layersOf(doc, defs) {
     const PA = need("WafflePCBAppearance", "packages/pcb-editing/pcb-appearance.js"), copper = need("WaffleStackup", "packages/pcb-stackup/stackup.js").copperLayers(doc, defs);
-    return {key: name => PA.canonicalLayer(name, copper), list: PA.layerKeys(copper).filter(k => !/^Mechanical \d+$/.test(k)).join(", ") + ", Mechanical 2 to Mechanical 32"};
+    let carried = null;
+    return {key: name => (carried ??= new Set(doc.items.map(i => i.layer))).has(name) ? name : PA.canonicalLayer(name, copper), list: PA.layerKeys(copper).filter(k => !/^Mechanical \d+$/.test(k)).join(", ") + ", Mechanical 2 to Mechanical 32"};
+  }
+  // A part's designator where the board draws it now, in the frame part.designator keeps (designator-place.js): the reference
+  // WafflePCBAppearance.partText draws while it shows (an imported label, refAt or the default anchor), centred on the ink
+  // WafflePCBText measures. -> {x, y, angle} or null when the part draws none.
+  function drawnDesignator(doc, part, def) {
+    const PA = need("WafflePCBAppearance", "packages/pcb-editing/pcb-appearance.js"), T = need("WafflePCBText", "packages/pcb-editing/pcb-text.js");
+    const shown = {...part, showRef: true, designator: undefined};
+    for (const t of PA.partText(doc, shown, def)) {
+      if (t.field !== "ref") continue;
+      const b = T.hitBox(t.text, {layer: t.text.layer}), q = A().rotate([(b[0] + b[2]) / 2 - part.x, (b[1] + b[3]) / 2 - part.y], -(part.angle || 0));
+      return {x: round(part.mirror ? -q[0] : q[0]), y: round(q[1]), angle: (((t.text.angle || 0) - (part.angle || 0)) % 360 + 360) % 360};
+    }
+    return null;
   }
   // Schematic objects placed at exact mm stay there; ERC's offGrid check names those off the sheet grid.
   const offGridWarning = (doc, items, defs) => doc.kind === "schematic" ? need("WaffleERC", "packages/erc/erc.js").offGridWarning(doc, items, defs) : null;
@@ -69,12 +84,16 @@ globalThis.WaffleCommandsHeadless = (() => {
   // The document kind item kinds need. Board-only: the query package's PCB_ONLY_KINDS. Sheet-only: the schematic
   // objects (WaffleSchObjects.KINDS), net tags, wires, junctions and image annotations, but not text frames and images,
   // which a board holds too (model.js validate refuses only a frame, a widget, math or an asset image there). arg(i) names the argument of kinds[i].
+  // With groups, kinds may also be selection-filter groups (WafflePCBEdit KINDS on a board, SCH_KINDS on a sheet): one only a board
+  // or only a sheet has implies that document; one both have implies nothing.
   // -> {kind, by: the first argument that needs it, with its kind} or null.
-  function impliedKind(kinds, arg) {
+  function impliedKind(kinds, arg, groups = false) {
     const board = need("WaffleQueryFields", "packages/query/query-fields.js").PCB_ONLY_KINDS, objects = need("WaffleSchObjects", "packages/schematic-authoring/sch-objects.js").KINDS;
     const sheet = k => (objects.has(k) || A().NET_TAG_KINDS.includes(k) || ["wire", "junction", "imageMarkup"].includes(k)) && k !== "textframe" && k !== "image", by = {};
+    const PE = groups && need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js"), has = (table, k) => table.some(([g]) => g === k);
+    const group = k => PE && has(PE.KINDS, k) !== has(PE.SCH_KINDS, k) ? (has(PE.KINDS, k) ? "pcb" : "schematic") : null;
     kinds.forEach((k, i) => {
-      const on = board.has(k) ? "pcb" : sheet(k) ? "schematic" : null;
+      const on = board.has(k) ? "pcb" : sheet(k) ? "schematic" : group(k);
       if (on) by[on] ??= arg(i) + " " + JSON.stringify(k);
     });
     if (by.pcb && by.schematic) fail(by.pcb + " goes on a PCB layout and " + by.schematic + " on a schematic sheet: send them in separate calls.");
@@ -96,7 +115,10 @@ globalThis.WaffleCommandsHeadless = (() => {
       return d;
     }
     const ids = [typeof a.id === "string" ? a.id : null, ...(a.ids || [])].filter(id => id != null), refs = a.designators || [];
-    const holds = d => ids.every(id => d.items.some(i => i.id === id)) && refs.every(r => d.items.some(i => i.kind === "part" && String(i.ref).toUpperCase() === String(r).toUpperCase()));
+    const holds = d => {
+      const byId = ids.length ? new Set(d.items.map(i => i.id)) : null, byRef = refs.length ? new Set(d.items.filter(i => i.kind === "part").map(i => String(i.ref).toUpperCase())) : null;
+      return ids.every(id => byId.has(id)) && refs.every(r => byRef.has(String(r).toUpperCase()));
+    };
     if (kind || !ids.length && !refs.length)
       return (ids.length || refs.length) && p.documents.find(d => d.kind === kind && holds(d)) || p.documents.find(d => d.kind === (kind || "pcb")) ||
         (!kind && p.documents[0]) || fail("The project has no " + (kind ? named(kind) : "documents") + ".");
@@ -163,11 +185,11 @@ globalThis.WaffleCommandsHeadless = (() => {
     // ---------------------------------------------------------------- selection (read)
     query: {run: (p, a) => need("WaffleQuery", "packages/query/query.js").headless(p, a)},
     select: {run(p, a) {
-      const doc = docOf(p, a, null, a.kinds && impliedKind(a.kinds, i => "kinds[" + i + "]")), defs = defsOf(p), kinds = a.kinds ? new Set(a.kinds) : null;
+      const doc = docOf(p, a, null, a.kinds && impliedKind(a.kinds, i => "kinds[" + i + "]", true)), defs = defsOf(p), kinds = a.kinds ? new Set(a.kinds) : null;
       const box = a.within;
-      const PE = globalThis.WafflePCBEdit;
+      const PE = kinds && need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js");
       const hits = doc.items.filter(i => {
-        if (kinds && !kinds.has(i.kind) && !(PE && kinds.has(PE.kindOf(i, doc.kind)))) return false;
+        if (kinds && !kinds.has(i.kind) && !kinds.has(PE.kindOf(i, doc.kind))) return false;
         if (a.layer != null && (i.layer || (i.kind === "part" ? "Top" : "")) !== a.layer) return false;
         if (a.net != null && i.net !== a.net && !Object.values(i.pinNets || {}).includes(a.net)) return false;
         if (a.locked != null && (i.locked === true) !== a.locked) return false;
@@ -521,9 +543,12 @@ globalThis.WaffleCommandsHeadless = (() => {
           }
           if (c.dnp != null) { if (c.dnp) item.dnp = true; else delete item.dnp; }
           // The board designator's text height (its stroke follows the height, WaffleDesignators.metrics) and whether it shows.
+          // A part with no placed designator gets one where the board draws its reference now, so it stays drawn at the new height.
           if (c.designator_height != null) {
             if (targetDoc.kind !== "pcb") fail("changes[" + idx + "].designator_height sets a PCB designator's text height; " + (item.ref || item.id) + " is on schematic sheet " + targetDoc.name + ". Pass a PCB layout's document_id.");
-            item.designator = {...(item.designator || {}), height: c.designator_height};
+            const placed = Number.isFinite(item.designator?.x) && Number.isFinite(item.designator?.y) ? item.designator :
+              drawnDesignator(targetDoc, item, defs.get(item.def)) || fail("changes[" + idx + "].designator_height: the board draws no designator for " + (item.ref || item.id) + " to resize. Run place_designators first.");
+            item.designator = {...placed, height: c.designator_height};
           }
           if (c.show_ref != null) { if (c.show_ref) delete item.showRef; else item.showRef = false; }
           if (Object.hasOwn(c, "parameters")) {

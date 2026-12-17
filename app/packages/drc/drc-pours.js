@@ -168,9 +168,12 @@ globalThis.WaffleDRCPours = (() => {
 
   // What a pour clears (rules.js extract): copper of every net, and the drills it clears as holes (an
   // unplated hole, or one with no land to carry it), each after its object's copper, in board order.
+  // A hole carries the spans of its pad's lands (lands: extract keeps only lands wider than the drill;
+  // a via cleared as a hole has none), whose own finding covers it.
   function cleared(K, doc, defs, items) {
     const g = K.extract(doc, defs, {planeHoles: true, copperOnly: true, ...(items && {items})}), out = [];
-    const holes = g.holes.filter(h => !(h.ring > 0));
+    const holes = g.holes.filter(h => !(h.ring > 0)), lands = new Map(holes.map(h => [h.obj, h.lands = []]));
+    for (const f of g.copper) if (f.kind === "pad") lands.get(f.obj)?.push(f.span);
     let k = 0;
     for (const f of g.copper) { while (k < holes.length && holes[k].obj < f.obj) out.push(holes[k++]); out.push(f); }
     while (k < holes.length) out.push(holes[k++]);
@@ -186,6 +189,8 @@ globalThis.WaffleDRCPours = (() => {
   function pair(K, C, ties, planeIds, reach, region, idx, pour, rings, grid, f, polygons) {
     const b = region.bounds, hole = f.ck === "hole";
     if (f.net === region.net && !(hole && f.plated === false) || idx < f.span[0] || idx > f.span[1] || ties && ties.skip(pour, f)) return null;
+    // (a hole of another net with a land on this layer: the land's finding covers it)
+    if (hole && f.net !== region.net && f.lands.some(s => s[0] <= idx && idx <= s[1])) return null;
     if (f.box[0] > b[2] + reach || f.box[2] < b[0] - reach || f.box[1] > b[3] + reach || f.box[3] < b[1] - reach) return null;
     const r = C.clearanceRule(pour, f); if (!r) return null;
     // A drilled object passing through an internal plane has no land there: the plane keeps its own

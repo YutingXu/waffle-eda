@@ -615,6 +615,12 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(standalone(), [], "stand-alone DFM tents the via as the export's default does");
     p.outputJobs = [job(film("Opened", .26, {tentVias:false}))];
     assert.deepEqual(standalone().map(i => i.id), ["top", "bottom"], "stand-alone DFM reads the board's own Gerber output settings");
+    // A set for another board is not read; one that cannot be resolved is noted and passed over.
+    const own = job(film("Opened", .26, {tentVias:false}));
+    p.outputJobs = [{...own, name:"Stale", board:"gone-board"}, {name:"Empty"}, {...own, name:"Panel", board:undefined, panel:"P1"}, own];
+    const past = WaffleDFM.headless({document_id:board.id, checks:["silkPad"]}, {project:() => p});
+    assert.deepEqual(past.issues.map(i => i.id), ["top", "bottom"], "stand-alone DFM reads the board's own set past the others");
+    assert.deepEqual(past.notes, ["Mask openings pass over the output job set “Panel”: The project has no panel P1."]);
     delete p.outputJobs;
     via.ipc4761 = "I";
     via.ipcSides = "top";

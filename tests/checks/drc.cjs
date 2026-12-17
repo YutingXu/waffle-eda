@@ -564,6 +564,19 @@ close(R.netLengths(board([blind,track("t","N",[[0,0],[1,0]]),track("u","N",[[0,0
   const fp=(pinNets,rules)=>gaps([{id:"u",kind:"part",def:"F",ref:"U1",x:0,y:0,pinNets}],rules,lib).length;
   const ignore=withRules(c=>{c.list.find(r=>r.type==="clearance").ignoreFootprintPadPairs=true;});
   assert.deepEqual([fp({1:"A",2:"B"}),fp({1:"A"}),fp({}),fp({1:"A",2:"B"},ignore),fp({1:"A"},ignore)],[1,1,0,0,0]);
+  // A footprint's copper of no net is the copper of the part's pad it touches (an antenna leaving its feed pad, a tab
+  // over a pad): it keeps the clearance from the part's other nets; touching no pad, it stays of no net.
+  {
+    const pads=[{number:"1",x:0,y:0,w:1,h:1,shape:"rect",layer:"Top"},{number:"2",x:5,y:0,w:2,h:2,shape:"rect",layer:"Top"}];
+    const part=(...shapes)=>[{id:"u",kind:"part",def:"F",ref:"U1",x:0,y:0,pinNets:{1:"ANT",2:"GND"}},new Map([["F",{id:"F",footprint:{pads,shapes}}]])];
+    const antenna={kind:"track",layer:"Top",width:.5,points:[[0,0],[0,4],[3,4]]},tab={kind:"graphic",layer:"Top",fill:true,points:[[4,-2],[8,-2],[8,2],[4,2]]};
+    const [own,lib]=part(antenna,tab,{kind:"track",layer:"Top",width:.3,points:[[10,3],[12,3]]});
+    assert.deepEqual(gaps([own],base,lib),[],"a shape and the pad it leaves");
+    assert.deepEqual([...new Set(R.kit.extract(board([own]),lib).copper.map(f=>f.net))],["ANT","GND",""]);
+    assert.deepEqual(run([own],base,{types,defs:lib}).notes.filter(n=>/without a net/.test(n)),[NETLESS(1)]);
+    const [near,nearLib]=part({kind:"track",layer:"Top",width:.2,points:[[0,0],[0,-1.25],[6,-1.25]]});
+    assert.deepEqual(gaps([near],base,nearLib),[["u","u",.15]],"a feed passing the part's GND pad");
+  }
   // A drill keeps the hole cell from copper of no net: a via's drill beside an unassigned ball.
   const drilled=withRules(c=>{c.list.find(r=>r.type==="clearance").objects={"smd-hole":.4};});
   assert.deepEqual(of(run([via("v","A",0,0),pad("ball","",.9,0)],drilled,{types}),"clearance").filter(v=>v.what==="Hole clearance").map(v=>[v.id,v.otherId]),[["v","ball"]]);

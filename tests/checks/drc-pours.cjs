@@ -408,6 +408,15 @@ test("every drilled hole keeps the Poly-Hole gap from poured copper the pour did
   const joined = board();
   joined.items.push(hole("pth", 6, {net: "GND", w: 2, h: 2}));
   assert.deepEqual(P.verify(pour(joined, .2), new Map(), rules(.2)).violations, []);
+  // A drilled pad put on a mechanical layer is not copper, as before holes were checked against pours.
+  const mechanical = board();
+  mechanical.items.push(hole("mech", 6, {layer: "Mechanical", w: 2, h: 2, drill: 1}));
+  assert.deepEqual(P.verify(pour(mechanical, .2), new Map(), rules(.2)).violations, []);
+  // Under the pour of another net, one finding per object: an unplated pad's land (its hole is inside it), a via
+  // with no land its hole.
+  const landed = pour(board(), .2);
+  landed.items.push(hole("npth-land", 6, {plated: false, w: 2.4, h: 2.4}), hole("via-land", 12, {kind: "via", diameter: 1.2, drill: 1.2, net: "SIG"}));
+  assert.deepEqual(P.verify(landed, new Map(), rules(.2)).violations.map(v => [v.otherId, v.what]), [["npth-land", "Pour clearance"], ["via-land", "Hole clearance"]]);
 });
 
 test("a pour keeps the rule from copper of no net: the pour engine clears it, the check reads it", () => {

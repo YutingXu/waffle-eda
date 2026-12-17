@@ -89,31 +89,40 @@ globalThis.WaffleQueryService = (() => {
         if (schDocs.length) docs = schDocs;
       }
     }
-    const unknown = unknownFields(project,docs,query.source,fields);
+    const unknown = unknownFields(docs,fields,query.source,{instanceId:where.instanceId,occurrence},options);
     if (unknown) return failure("fields",unknown);
     return {query,docs:document ? docs : docs.sort((a,b) => I.order(a.id,b.id)),fields,instanceId:where.instanceId,occurrence};
   }
   // A field that matches nothing would read null on every row: neither the field catalogue (WaffleQueryFields, as the
   // query context describes it), nor a parameter of the library or these documents, nor a property the rows of the
   // queried kind carry (a pad's number or shape, read as raw() reads them). Refused, naming the fields there are.
-  function unknownFields(project,docs,source,fields) {
+  // Each document's parameter names and row properties per kind stay on its query context, which contextFor keeps
+  // for the revision, and the lookup stops once every key is found.
+  function unknownFields(docs,fields,source,selected,options) {
     if (!fields.length || !docs.length) return null;
-    const D = G.WaffleDesignQueryContext, kind = G.WaffleDesignQueryParser.parse(source)?.kind || "object", ctx = D.context(project,docs[0]);
+    const D = G.WaffleDesignQueryContext, F = G.WaffleQueryFields, kind = G.WaffleDesignQueryParser.parse(source)?.kind || "object";
+    const ctx = contextFor(docs[0],selected,options);
     const declared = key => !["undeclared","unavailable"].includes(ctx.describeField(kind,key)?.type ?? "undeclared");
-    const params = new Set([...(project.library || []),...docs.flatMap(d => d.items)].flatMap(x => Object.keys(x.parameters || {}).map(k => k.toLowerCase())));
-    let missing = fields.filter(key => !declared(key) && !params.has(key.toLowerCase()));
-    if (!missing.length) return null;
-    const carried = new Set();
-    for (const doc of docs) {
-      const c = doc === docs[0] ? ctx : D.context(project,doc);
-      for (const item of doc.items) for (const row of D.projectOwner(doc,item,c,{parent:true,terminals:true})) {
-        if (kind !== "object" && c.kindOf(row) !== kind) continue;
-        for (const x of [row,row.item || {}]) for (const [k,v] of Object.entries(x)) if (["string","number","boolean"].includes(typeof v)) carried.add(k);
+    const namesOf = doc => contextFor(doc,selected,options).fieldNames ??= {rows:new Map(),
+      params:new Set([...(options.project.library || []),...doc.items].flatMap(x => F.parameters(x.parameters).map(p => p.name.toLowerCase())))};
+    const rowKeys = doc => {
+      const rows = namesOf(doc).rows, c = contextFor(doc,selected,options);
+      if (!rows.has(kind)) {
+        const keys = new Set();
+        for (const item of doc.items) for (const row of D.projectOwner(doc,item,c,{parent:true,terminals:true})) {
+          if (kind !== "object" && c.kindOf(row) !== kind) continue;
+          for (const x of [row,row.item || {}]) for (const [k,v] of Object.entries(x)) if (["string","number","boolean"].includes(typeof v)) keys.add(k);
+        }
+        rows.set(kind,keys);
       }
-    }
-    missing = missing.filter(key => !carried.has(key));
+      return rows.get(kind);
+    };
+    let missing = fields.filter(key => !declared(key));
+    for (const doc of docs) if (missing.length) missing = missing.filter(key => !namesOf(doc).params.has(key.toLowerCase()));
+    for (const doc of docs) if (missing.length) missing = missing.filter(key => !rowKeys(doc).has(key));
     if (!missing.length) return null;
-    const known = G.WaffleQueryFields.complete(project,{kind}).filter(f => !["undeclared","unavailable"].includes(f.type)).map(f => f.id);
+    const carried = new Set(docs.flatMap(doc => [...rowKeys(doc)]));
+    const known = F.complete(options.project,{kind}).filter(f => !["undeclared","unavailable"].includes(f.type)).map(f => f.id);
     return "fields: " + missing.map(k => JSON.stringify(k)).join(", ") + " matches no field of " + kind + ", parameter of this design or property its rows carry. Fields of " + kind + ": " +
       known.slice(0,80).join(", ") + (carried.size ? "; row properties: " + [...carried].filter(k => !declared(k)).sort().slice(0,60).join(", ") : "") + "; or a parameter name.";
   }

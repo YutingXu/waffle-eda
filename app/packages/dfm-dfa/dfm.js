@@ -263,16 +263,21 @@ globalThis.WaffleDFM = (() => {
   }
   const openedBy = (...openings) => " Opened: " + [...new Set(openings.map(o => o.decided))].join("; ") + ".";
   // A stand-alone check reads the openings as the board's first own output job set with a Gerber
-  // output plots them, as the release gate reads its set; with none, as the export's defaults.
-  function maskPolicies(project, doc, notes) {
+  // output plots them, as the release gate reads its set; with none, as the export's defaults. A set
+  // for another board is not read; one that cannot be resolved (a missing panel) is passed over, and report(text)
+  // says so in the check's notes.
+  function maskPolicies(project, doc, report) {
     const J = globalThis.WaffleOutputJobs;
     if (!J || !globalThis.WaffleFabOutputs) {
-      if (project?.outputJobs?.length) notes.push("Mask openings follow the Gerber export defaults: the output job sets were not loaded.");
+      if (project?.outputJobs?.length) report("Mask openings follow the Gerber export defaults: the output job sets were not loaded.");
       return [M.DEFAULTS];
     }
     for (const set of J.list(project)) {
-      const artwork = J.gerberMaskContext(project, set);
-      if (artwork?.board === doc) return artwork.settle();
+      if (set.board && set.board !== doc.id || !Array.isArray(set.outputs)) continue;
+      try {
+        const artwork = J.gerberMaskContext(project, set);
+        if (artwork?.board === doc) return artwork.settle();
+      } catch (e) { report("Mask openings pass over the output job set “" + set.name + "”: " + (e?.message || e)); }
     }
     return [M.DEFAULTS];
   }
@@ -342,7 +347,7 @@ globalThis.WaffleDFM = (() => {
     if (want.has("ring")) ringChecks(F, L, add);
     const copperGrid = grid(F.copper, 2);
     if (want.has("drillCopper") || want.has("drillEdge") || want.has("holeToHole")) drills(F, L, add, copperGrid, edges, want);
-    const policies = MASK_CHECKS.some(c => want.has(c)) && F.openings.length ? o.maskPolicies || maskPolicies(o.project, doc, notes) : [];
+    const policies = MASK_CHECKS.some(c => want.has(c)) && F.openings.length ? o.maskPolicies || maskPolicies(o.project, doc, text => notes.push(text)) : [];
     if (policies.length) {
       const {candidates, rules} = maskCandidates(doc, F.openings, o.project);
       for (const policy of policies) {

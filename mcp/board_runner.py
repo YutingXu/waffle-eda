@@ -144,7 +144,7 @@ MODULES = ModuleTable({
     "revision-review": _app("packages/review/revision-review", "model"),
     "board-runner": (HERE / "board-runner.js", ("model", "net-intent", "altium-rules", "rules", "signals", "blocks", "connectivity", "revision-review", "query"), False),
     "variants": _app("packages/editor-tools/variants", "model"),
-    "multichannel": _app("packages/schematic-authoring/multichannel", "model", "sch-objects", "hierarchy", optional=True),
+    "multichannel": _app("packages/schematic-authoring/multichannel", "model", "sch-objects", "hierarchy", "spatial", optional=True),  # spatial: Copy Room Formats screens copies
     "rooms": _app("packages/pcb-editing/rooms", "model", optional=True),
     "core": (None, ("model", "sch-objects", "hierarchy", "altium-rules", "rules", "signals", "blocks", "proposal", "variants", "multichannel", "rooms"), False),
     "parts": _app("packages/library/parts", "model"),

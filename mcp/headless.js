@@ -346,13 +346,15 @@ globalThis.WaffleHeadless = (() => {
     }
     const {doc, out, rows, diagnostics, waived, open} = drcFindings(a, p), byCheck = {};
     for (const v of open) byCheck[v.type] = (byCheck[v.type] || 0) + 1;
-    // max_per_rule lists at most that many findings of each rule; total, matching and the rule counts count them all.
-    const cap = a.max_per_rule ?? Infinity, seen = new Map(), cut = new Set();
+    // max_per_rule lists at most that many findings of each rule, waived ones included; total, matching and the rule counts count
+    // them all. A capped rule's listed counts its open findings listed, as its count counts its open findings.
+    const cap = a.max_per_rule ?? Infinity, seen = new Map(), cut = new Set(), kept = new Map();
     const {items, next_offset} = page(rows.filter(v => {
       const n = (seen.get(v.ruleId) || 0) + 1;
       seen.set(v.ruleId, n);
-      if (n > cap) cut.add(v.ruleId);
-      return n <= cap;
+      if (n > cap) { cut.add(v.ruleId); return false; }
+      if (!waived.has(v)) kept.set(v.ruleId, (kept.get(v.ruleId) || 0) + 1);
+      return true;
     }), a);
     const listed = items.map(v => {
       const row = {type: v.type, rule: v.ruleName, rule_id: v.ruleId, id: v.id ?? null, title: v.title};
@@ -369,7 +371,7 @@ globalThis.WaffleHeadless = (() => {
       return row;
     });
     const less = new Map(); for (const v of waived.keys()) less.set(v.ruleId, (less.get(v.ruleId) || 0) + 1);
-    const rules = out.rules.map(r => ({id: r.id, name: r.name, type: r.type, ...(r.ruleSet ? {rule_set: r.ruleSet} : {}), count: r.count - (less.get(r.id) || 0), ...(less.get(r.id) ? {waived: less.get(r.id)} : {}), ...(cut.has(r.id) ? {listed: cap, capped: true} : {})})).filter(r => r.count || r.waived);
+    const rules = out.rules.map(r => ({id: r.id, name: r.name, type: r.type, ...(r.ruleSet ? {rule_set: r.ruleSet} : {}), count: r.count - (less.get(r.id) || 0), ...(less.get(r.id) ? {waived: less.get(r.id)} : {}), ...(cut.has(r.id) ? {listed: kept.get(r.id) || 0, capped: true} : {})})).filter(r => r.count || r.waived);
     // passed: no open finding and a complete check, as run_erc says it.
     return {document_id: doc.id, passed: !diagnostics.length && !open.length, rules_source: a.rule_set ? "rule_set" : ruleSource(doc, p), rule_set: a.rule_set ? WaffleRuleSets.get(p, a.rule_set).name : globalThis.WaffleRuleSets?.label(p, doc) || null, units: "mm", total: open.length, waived: waived.size, matching: rows.length,
       rules_checked: out.rules.length, rules, by_check: byCheck, notes: out.notes, stats: {objects: out.stats.objects, ms: out.stats.ms}, items: listed, next_offset,
@@ -498,7 +500,7 @@ globalThis.WaffleHeadless = (() => {
     const probe = {...next, ruleSets: undefined, list: next.list.filter(r => scoped.has(r.id)).map(r => ({...r, enabled: true, set: undefined}))};
     const compiled = R.kit.compile(probe, {doc, project: p});
     for (const d of compiled.diagnostics) {
-      fail("changes[" + scoped.get(d.ruleId) + "].set." + (d.side || "scope") + " does not compile: " + d.message +
+      fail((scoped.has(d.ruleId) ? "changes[" + scoped.get(d.ruleId) + "].set." : "A changed rule's ") + (d.side || "scope") + " does not compile: " + d.message +
         (/“where”/.test(d.message) ? " A relation (such as in component U1) is followed by and, not where: pad in component U1 and width < 0.3 mm." : ""));
     }
     // The compiler reads an undeclared field as a parameter; one that no object carries is a misspelling and matches nothing.
@@ -513,9 +515,9 @@ globalThis.WaffleHeadless = (() => {
     }
     R.store(doc, p, set);
     touched();
-    // Where each added or moved rule landed: rules are tried in priority order and the first whose scope matches decides.
-    const priorities = [...placed.keys()].map(id => {
-      const r = next.list.find(x => x.id === id), {before, winner} = R.precedence(next, r);
+    // Where each added or moved rule that stays landed: rules are tried in priority order and the first whose scope matches decides.
+    const priorities = [...placed.keys()].map(id => next.list.find(x => x.id === id)).filter(Boolean).map(r => {
+      const {before, winner} = R.precedence(next, r);
       return {rule: r.name, type: r.type, priority: r.priority, decides_own_scope: winner?.name ?? null, tried_before: before.map(x => x.name)};
     });
     return {document_id: doc.id, target, rules: next.list.length, changes: done, priorities};
@@ -840,7 +842,7 @@ globalThis.WaffleHeadless = (() => {
       reference_not_copied: {total: plan.foreign.length, examples: plan.foreign.slice(0, 20)}, reference_untouched: {leaving_room: plan.leaves.length, examples: plan.leaves.slice(0, 20)},
       rooms: plan.rooms.map(r => ({room: r.name, rotation: r.rotation, mirror: r.mirror, turn: r.turn, ambiguous: r.ambiguous, placed: r.placed, tracks: r.tracks, vias: r.vias, polygons: r.polygons, replaced: r.removed,
         unmatched: r.unmatched, locked: r.locked, different_footprint: r.footprints, not_in_reference: r.extra, unmapped_nets: r.unmappedNets,
-        net_conflicts: r.conflicts, skipped_collisions: r.collisions, skipped: r.skipped,
+        net_conflicts: r.conflicts, skipped_collisions: {total: r.collisions.length, examples: r.collisions.slice(0, 20)}, skipped: r.skipped,
         untouched: {other_channels: r.foreign.length, joined_outside: r.leaving.length, crossing: r.crossing.length, examples: [...r.foreign, ...r.leaving, ...r.crossing].slice(0, 20)}}))};
   }
 

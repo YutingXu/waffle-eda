@@ -549,6 +549,14 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   assert.equal(P.cleanRule({ref: "U803"}), null, "a rule needs a rotation or a centroid");
   // A bare field tag before the centroid is a footprint name, as `fp:+90` has always been.
   assert.deepEqual(P.parseOverrides("fp:centroid=origin"), [{match: "footprint", pattern: "fp", centroid: "origin"}]);
+  // A field tag and a value that ends in digits is the pattern, not a rotation: `fp:0603` is the footprint 0603.
+  const natural = P.parseOverrides("fp:0603:centroid=origin, val:10:centroid=origin, fp:0603:+90:centroid=origin");
+  assert.deepEqual(natural, [
+    {match: "footprint", pattern: "0603", centroid: "origin"},
+    {match: "value", pattern: "10", centroid: "origin"},
+    {match: "footprint", pattern: "0603", offset: 90, mode: "replace", centroid: "origin"}
+  ]);
+  assert.deepEqual(P.parseOverrides(P.formatOverrides(natural)), natural, "the natural form round-trips");
 
   // Project, board and fab-profile settings keep the field, and exports read it from there.
   P.setProjectSettings(proj, {overrides: [{ref: "U1", centroid: "origin", note: "Body centre"}]});
@@ -610,7 +618,7 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   }
 
   // format then parse gives the same rule, for every field, with and without rotation and centroid.
-  const patterns = {ref: ["U803", "J1_2", "U1,U2", "/U\\d+:A/"], footprint: ["QFN-*", "CONN:5", "Package_SO:SOIC-8", "ref:U1", "val", "centroid", "/QFN-.*/", "SOT:23:+5"],
+  const patterns = {ref: ["U803", "J1_2", "U1,U2", "/U\\d+:A/"], footprint: ["QFN-*", "CONN:5", "Package_SO:SOIC-8", "ref:U1", "val", "fp", "0603", "centroid", "/QFN-.*/", "SOT:23:+5"],
     value: ["100", "10k, 1%", "LED:RED", "100nF/50V"], mpn: ["C12345", "LMV358*", "X:9"]};
   const shapes = [{offset: 90, mode: "replace"}, {offset: -45.5, mode: "add"}, {centroid: "origin"}, {offset: 180, mode: "replace", centroid: "pad-mean"}, {offset: 0, mode: "add", centroid: "pad-area"}];
   for (const [match, list] of Object.entries(patterns)) for (const pattern of list) for (const shape of shapes) {
@@ -640,6 +648,16 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   assert.ok(built.files.some(f => f.kind === "gerber") && built.files.some(f => f.kind === "pnp"), "every output builds");
   for (const n of notes) assert.ok(built.warnings.includes(n), "the build warns: " + n);
   assert.ok(notes.every(n => built.files.find(f => f.kind === "readme").content.includes(n)), "the readme names the ignored modes");
+  assert.match(built.files.find(f => f.kind === "readme").content, /Pick and place settings: centroid pad-bbox with per-part overrides, assembler profile none/);
+  const pnpModel = F.analyse(proj, doc), pnpPlan = F.plan(pnpModel, {date: DATE, pnpStyle: "jlc"}), pnpFile = pnpPlan.files.find(f => f.kind === "pnp");
+  F.generate(pnpModel, pnpPlan, pnpFile);
+  F.generate(pnpModel, pnpPlan, pnpFile);
+  assert.deepEqual(pnpPlan.extraWarnings, notes, "a preview that generates again adds no copies");
+  // A stored job rule shows in its row with the bad centroid dropped and noted; only new input throws.
+  const shown = [];
+  assert.equal(P.formatOverrides(proj.pickAndPlace.overrides, shown), "U1:+90, U2:centroid=origin, U3:+10");
+  assert.deepEqual(shown, notes);
+  assert.throws(() => P.formatOverrides(proj.pickAndPlace.overrides), /Unknown centroid mode "body"/);
   const rows = parseCsv(built.files.find(f => f.kind === "pnp").content);
   assert.equal(rows.find(r => r[0] === "U1")[4], "90", "U1 keeps its rotation");
   assert.deepEqual(rows.find(r => r[0] === "U2").slice(1, 3), ["10.0000mm", "10.0000mm"], "U2's \"Origin\" is read as origin");

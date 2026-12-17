@@ -569,8 +569,9 @@ class McpBridgeAndTransplantTests(unittest.TestCase):
         self.assertEqual([b["name"] for b in blocks], ["Pair", "Pair (2)"])
         self.assertEqual([len([i for i in b["items"] if i["kind"] == "part"]) for b in blocks], [1, 2], "Pair now holds U4 alone")
 
-        err = client.tool("extract_layout_block", dict(pair, replace=True), expect_error=True)
-        self.assertIn("save_to_project_blocks", err["message"])
+        for extra in ({"replace": True}, {"source_sha256": saved(target_waffle)[1]}):
+            err = client.tool("extract_layout_block", dict(pair, **extra), expect_error=True)
+            self.assertIn("apply only with save_to_project_blocks", err["message"], extra)
         reader = McpClient(target_waffle, "--read-only")
         self.addCleanup(reader.close)
         self.assertEqual(reader.tool("extract_layout_block", pair)["counts"]["parts"], 2)

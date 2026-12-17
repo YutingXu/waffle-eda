@@ -507,11 +507,13 @@ class Automation:
                               "still compiled). A PCB layout is refused. Omit for the whole project."},
               "classes": {"type": "array", "items": {"enum": ERC_CLASSES}, "minItems": 1, "uniqueItems": True},
               "checks": NAMES, "limit": {"type": "integer", "minimum": 0, "maximum": 500, "description": "Messages listed per class (default 50)."}})
-        tool("run_drc", "Run the design rule check on a PCB. Page violations with locations in mm. Filter by rule type, rule name or rule ID." + UNTRUSTED_NOTE,
+        tool("run_drc", "Run the design rule check on a PCB. Page violations with locations in mm. Filter by rule type, rule name or rule ID. "
+             "Its totals are exact (uncapped), so they can exceed the editor's DRC panel, which keeps at most 2000 findings per rule." + UNTRUSTED_NOTE,
              dict(document_id=DOC, rules={"type": "array", "items": STRING, "minItems": 1, "maxItems": 100},
                   all_checks={"type": "boolean", "description": "Run every enabled native check, ignoring an adopted Altium batch selection. Explicit rule filters also bypass the selection."},
                   max_per_rule={"type": "integer", "minimum": 1, "maximum": 100000, "description": "List at most this many findings of each rule. "
-                                "total, matching, by_check and the rule counts still count every finding; a rule listed in part has listed and capped."},
+                                "Waived findings count against it. total, matching, by_check and the rule counts still count every finding; a rule listed in part has capped "
+                                "and listed, the number of its open findings listed."},
                   rule_set={"type": "string", "maxLength": 128, "description": "Check with this named rule set (list_rule_sets) instead of the board rules. The board is not changed."}, **page))
         tool("drc_waivers", "DRC waivers saved with a PCB (context menu Waive... on a DRC marker): each with its rule, the object IDs it covers, the reviewer's note, "
              "when it was made and whether it still holds (current false: one of its objects changed, so the next edit clears it). run_drc lists waived violations "
@@ -739,7 +741,10 @@ class Automation:
              dict(document_id=DOC, type={"type": "string", "maxLength": 64}, **page))
         tool("get_rule", "Read one rule with its type's editable fields, or omit rule_id to read net classes and differential pairs.",
              {"document_id": DOC, "rule_id": {"type": "string", "maxLength": 256}})
-        tool("propose_rule_change", "Add, update or remove design rules, net classes or differential pairs. Lengths are in mm. The result is validated by the rules engine.",
+        tool("propose_rule_change", "Add, update or remove design rules, net classes or differential pairs. Lengths are in mm. The result is validated by the rules engine. "
+             "Rules are tried in priority order and the first whose scope matches decides. A rule added without a priority goes first (priority 1, as in the editor), "
+             "so a broad rule overrides the more specific rules of its type unless it is given a priority. The result's priorities says, for each rule added or moved, "
+             "where it landed, which rule decides its scope and the rules tried before it. A scope that does not compile, or that reads a field no object has, is refused.",
              dict(document_id=DOC, target={"enum": ["board"], "description": "The board's rules in the project rule book (the only target)."},
                   changes={"type": "array", "items": RULE_CHANGE, "minItems": 1, "maxItems": 100}, **edit), ["changes"], "edit")
         tool("generate_fabrication", "Generate Gerber RS-274X, Excellon drill, IPC-D-356A bare-board test netlist, pick-and-place and assembly drawings into a directory or one ZIP file. Returns paths, sizes and hashes. "
@@ -1341,7 +1346,7 @@ class Automation:
              "passed null means no check ran, or (stale true) an edit followed the last check. "
              "Results read after an edit carry working_copy true: they describe the edited copy, not the saved file their file_revision names. "
              "A step's argument may be {\"$ref\": \"step1.result.def_id\"} (or <id>.result..., with an id on the earlier step): the value at that path in an earlier step's result. "
-             "Each producing tool's description names the field that holds its new ID (def_id for library parts, id for placed objects).",
+             "New IDs come back as def_id (library parts), id (place_part), part_id (place_generic_part) or ids (run_command edits such as add_items and duplicate).",
              dict(steps={"type": "array", "items": step, "minItems": 1, "maxItems": 32}, **edit), ["steps"], "edit")
         tool("notebook_widgets", "Inspect, create, update, toggle or trigger schematic notebook widgets (todo, table, pin-map, power-budget, bode, calculator, link, and trusted ext.* extension widgets)." + UNTRUSTED_NOTE,
              dict(action={"enum": ["types", "list", "get", "add", "update", "toggle_todo", "trigger", "remove"]},
@@ -1629,8 +1634,8 @@ class Automation:
             raise ToolError("This connection has read-only access to the saved project.", "read_only")
         if self.server.read_only and self.tools[name][3] != "read" and not self.read_only_allows(name, args):
             raise ToolError("This connection has read-only access to the saved project.", "read_only")
-        if name == "run_command":
-            __import__("commands").tool_named(self, args)
+        if name in ("run_command", "pipeline"):
+            __import__("commands").tool_named(self, name, args)
         validate(self.schema(name), args)
         if name == "list_commands":
             return self.tool_list_commands(args)

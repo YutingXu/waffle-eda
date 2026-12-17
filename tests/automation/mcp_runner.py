@@ -514,7 +514,7 @@ class BoardRunnerTests(unittest.TestCase):
             self.assertIn("folder_project", server.automation.SLOW_OPS)
             with patch.dict(os.environ, {"ATRIUM_MCP_MEMORY_MB": "3072"}):
                 self.assertEqual(server.automation.limits("import")[1], 3072 << 20)
-            with patch.object(server.automation.runner(), "translate", return_value=({"folder_provenance": {}}, None)) as tr:
+            with patch.object(server.automation.runner(), "translate", return_value=({"folder_provenance": {}, "report": {"kinds": [], "modelObjects": []}}, None)) as tr:
                 server.automation.tool_import_design({"paths": [path.name], "translator": "altium", "mode": "preview"})
                 self.assertEqual(tr.call_args.args[5], 2048 << 20)
 
@@ -526,7 +526,7 @@ class BoardRunnerTests(unittest.TestCase):
             with patch.object(server.folder, "run", wraps=server.folder.run) as frun, \
                  patch.object(server.folder, "export_originals") as f_orig, \
                  patch.object(server.automation, "js", side_effect=[({"modules": []}, None), ({"working": False}, "{}")]), \
-                 patch.object(server.automation.runner(), "translate", return_value=({"files": []}, None)):
+                 patch.object(server.automation.runner(), "translate", return_value=({"files": [], "report": {"kinds": [], "modelObjects": []}}, None)):
                 server.automation.loaded = (server.digest, server.automation.runner().generation)
                 with server.automation.translated_output("kicad", {}):
                     pass

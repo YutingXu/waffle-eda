@@ -600,10 +600,10 @@ globalThis.WaffleEagleExport = (() => {
   // A pin's EAGLE length, rotation, function and visibility. EAGLE draws a pin of an EAGLE length
   // itself, so `drawn` lists the art and name text that reading it back draws, to leave out of the
   // symbol graphics. Any other length is written as a point, its drawn line kept as graphics.
-  const PIN_DIR = {left:[-1,0],right:[1,0],up:[0,-1],down:[0,1]}, PIN_ROT = {down:"R90",right:"R180",up:"R270"};
+  const PIN_ROT = {down:"R90",right:"R180",up:"R270"};
   const shapeKey = shape => JSON.stringify(Object.keys(shape).filter(k=>k !== "part" && k !== "id").sort().map(k=>[k,shape[k]]));
   function pinStyle(pin) {
-    const read = WaffleEagleImport.pins, dir = PIN_DIR[pin.orientation] || PIN_DIR.left;
+    const read = WaffleEagleImport.pins, dir = A.PIN_DIR[pin.orientation] || A.PIN_DIR.left;
     const length = Object.keys(read.LENGTH).find(k=>Math.abs(read.LENGTH[k] - (pin.length ?? 7.62)) < 1e-6);
     const fn = Object.keys(read.FUNCTION).find(k=>!!read.FUNCTION[k].inverted === !!pin.inverted && !!read.FUNCTION[k].clock === !!pin.clock);
     const len = length ? read.LENGTH[length] : 0, inner = [pin.x - dir[0] * len, pin.y - dir[1] * len].map(v=>Math.round(v * 1e4) / 1e4);

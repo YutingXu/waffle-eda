@@ -66,7 +66,7 @@ def tools(edit, plan_mode, output_schema):
         "save_to_project_blocks": {"type": "boolean", "description": "Also store the block in the active project's layoutBlocks, an edit like any other (not with source_project; default false)."},
         "replace": REPLACE,
         "mode": dict(plan_mode, description="With save_to_project_blocks: " + plan_mode["description"]),
-        "source_sha256": edit["source_sha256"],
+        "source_sha256": dict(edit["source_sha256"], description="With save_to_project_blocks: " + edit["source_sha256"]["description"]),
     }
     imp_spec = {
         "type": "object", "additionalProperties": False, "required": ["net"],
@@ -192,8 +192,8 @@ def _run_extract(automation, params):
 
 def extract_layout_block(automation, a):
     save = a.get("save_to_project_blocks")
-    if not save and ("replace" in a or "mode" in a):
-        raise ValueError("replace and mode apply only with save_to_project_blocks.")
+    if not save and {"replace", "mode", "source_sha256"} & set(a):
+        raise ValueError("replace, mode and source_sha256 apply only with save_to_project_blocks.")
     if save and a.get("source_project"):
         raise ValueError("save_to_project_blocks stores a block of the active project; open that project to save one of its blocks.")
     if save and (automation.server.read_only or automation.server.foreign_source):

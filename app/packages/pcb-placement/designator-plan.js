@@ -401,8 +401,14 @@ globalThis.WaffleDesignatorPlan = (() => {
     const t0 = now(), floor = D.textFloor(doc);
     const o = {...DEFAULTS, ...options, height: Math.max(options.height ?? DEFAULTS.height, floor)};
     if (o.minHeight > 0) o.minHeight = Math.max(o.minHeight, floor);
-    // A part keeps a height set on it (by hand or a command) unless the call sets one.
-    const heightOf = r => options.height == null && r.item.designator?.height > 0 ? Math.max(r.item.designator.height, floor) : o.height;
+    // A part keeps a height set on it (by hand or a command) unless the call sets one. A height the planner
+    // writes itself (its default or its shrink step, with or without the floor) is not kept: shrunk text
+    // grows back once there is room.
+    const planned = new Set([DEFAULTS.height, DEFAULTS.minHeight, o.height, o.minHeight]);
+    const heightOf = r => {
+      const h = r.item.designator?.height;
+      return options.height == null && h > 0 && !planned.has(h) ? Math.max(h, floor) : o.height;
+    };
     if (doc.kind !== "pcb") return {moves: [], unplaced: [], issues: [], stats: {parts: 0, ms: 0, note: "Designator placement works on board layouts."}};
     const E = engine(doc, defs, o);
     const wanted = relayoutIds ? new Set(relayoutIds) : options.ids ? new Set(options.ids) : null;

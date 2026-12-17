@@ -315,24 +315,25 @@ globalThis.WaffleLayoutTransplant = (() => {
   // name stay two nets when the instances sit side by side on one sheet.
   const SHEET_GAP = 25.4;
   const onWire = (p, w) => w.points.some((b, n) => n > 0 && A().nearSegment(p, w.points[n - 1], b) < 1e-4);
-  // The wires on a path between terminals: one that touches a single wire or terminal leads nowhere the block keeps.
+  // The wires on a path between terminals: one that meets kept wires and terminals at a single point (a branch
+  // off a T counts once) leads nowhere the block keeps.
   function pathWires(wires, terminals) {
-    const links = new Map(wires.map(w => [w, []]));
+    const key = A().pointKey, links = new Map(wires.map(w => [w, []]));
     for (let i = 0; i < wires.length; i++) {
       for (let j = i + 1; j < wires.length; j++) {
         const a = wires[i], b = wires[j];
-        if (A().wireVertices(a.points).some(p => onWire(p, b)) || A().wireVertices(b.points).some(p => onWire(p, a))) {
-          links.get(a).push(b);
-          links.get(b).push(a);
-        }
+        const at = [...A().wireVertices(a.points).filter(p => onWire(p, b)), ...A().wireVertices(b.points).filter(p => onWire(p, a))].map(key);
+        if (!at.length) continue;
+        links.get(a).push([b, at]);
+        links.get(b).push([a, at]);
       }
     }
-    const ends = new Map(wires.map(w => [w, terminals.filter(t => onWire(t, w)).length]));
+    const ends = new Map(wires.map(w => [w, terminals.filter(t => onWire(t, w)).map(key)]));
     const kept = new Set(wires);
     for (let changed = true; changed;) {
       changed = false;
       for (const w of kept) {
-        if (ends.get(w) + links.get(w).filter(o => kept.has(o)).length > 1) continue;
+        if (new Set([...ends.get(w), ...links.get(w).flatMap(([o, at]) => kept.has(o) ? at : [])]).size > 1) continue;
         kept.delete(w);
         changed = true;
       }
@@ -404,14 +405,26 @@ globalThis.WaffleLayoutTransplant = (() => {
         for (const w of wires) for (const p of w.points) keys.add(A().pointKey(p));
         return p => keys.has(A().pointKey(p)) || wires.some(w => onWire(p, w));
       };
-      const onAttached = near(attached), tags = live.filter(i => A().isNetTag(i) && onAttached([i.x, i.y]));
-      const wires = pathWires(attached, [...pins, ...tags.map(t => [t.x, t.y])]), touches = near(wires);
-      const picked = [...symbols.keys(), ...wires], skipped = {};
+      const onAttached = near(attached), wireAt = p => attached.find(w => onWire(p, w));
+      const tags = live.filter(i => A().isNetTag(i) && onAttached([i.x, i.y]));
+      // Objects on the captured nets that a block cannot carry (bus entries, sheet entries, harnesses). A group
+      // with no net tag keeps its wires to the first of them, and a label there keeps the net's compiled name.
+      const named = new Set(tags.map(t => conn.byWire.get(wireAt([t.x, t.y])?.id))), stops = [], skipped = {};
       for (const i of live) {
-        if (i.kind === "part" || i.kind === "wire") continue;
-        if (carried.has(i.kind)) { if (touches([i.x, i.y])) picked.push(i); }
-        else if ((globalThis.WaffleSchObjects?.hotspots(i) || []).some(touches)) skipped[i.kind] = (skipped[i.kind] || 0) + 1;
+        if (i.kind === "part" || i.kind === "wire" || carried.has(i.kind)) continue;
+        const at = (globalThis.WaffleSchObjects?.hotspots(i) || []).filter(onAttached);
+        if (!at.length) continue;
+        skipped[i.kind] = (skipped[i.kind] || 0) + 1;
+        for (const p of at) {
+          const w = wireAt(p), net = w && conn.byWire.get(w.id), text = w && names.byWire.get(w.id);
+          if (!text || named.has(net)) continue;
+          named.add(net);
+          stops.push({kind: "netlabel", text, x: p[0], y: p[1], angle: 0});
+        }
       }
+      const wires = pathWires(attached, [...pins, ...[...tags, ...stops].map(t => [t.x, t.y])]), touches = near(wires);
+      const picked = [...symbols.keys(), ...wires, ...stops];
+      for (const i of live) if (carried.has(i.kind) && touches([i.x, i.y])) picked.push(i);
       grid ??= sheet.grid || 2.54;
       const box = boxOfPoints(picked.flatMap(i => A().itemPoints(i, defs.get(i.def), "schematic")));
       const ox = Math.floor(box[0] / grid) * grid, oy = Math.floor(box[1] / grid) * grid;

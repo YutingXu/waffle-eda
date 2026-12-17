@@ -109,6 +109,21 @@ const clone = x => JSON.parse(JSON.stringify(x));
   console.log("ok - dense clearance results match full DRC in the reversed board order");
 }
 
+{
+  // A footprint's copper of no net takes the net of the part's pad it touches, in the store as in the batch DRC.
+  const doc = Waffle.sheet("pcb", "Footprint copper"), rules = R.defaults(), pads = [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}, {number: "2", x: 5, y: 0, w: 2, h: 2, shape: "rect", layer: "Top"}];
+  const defs = new Map([["F", {id: "F", footprint: {pads, shapes: [{kind: "track", layer: "Top", width: .2, points: [[0, 0], [0, -1.25], [6, -1.25]]},
+    {kind: "graphic", layer: "Top", fill: true, points: [[4, .5], [8, .5], [8, 2], [4, 2]]}]}}]]);
+  const part = {id: "u", kind: "part", def: "F", ref: "U1", x: 0, y: 0, pinNets: {1: "ANT", 2: "GND"}};
+  doc.items = [part];
+  const store = C.create(doc, defs, rules);
+  assert.equal(same(store, doc, defs, rules, "footprint copper"), 1, "the feed passing the GND pad, and no finding against its own pads");
+  part.pinNets = {1: "ANT", 2: "ANT"};
+  store.update(new Set(["u"]), new Map([["u", part]]));
+  assert.equal(same(store, doc, defs, rules, "footprint copper after a pin net edit"), 0);
+  console.log("ok - footprint copper of no net takes its pad's net in the store and the batch DRC");
+}
+
 function fuzz(seed0, edits) {
   let seed = seed0;
   const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345 >>> 0) % 2147483648) / 2147483648;

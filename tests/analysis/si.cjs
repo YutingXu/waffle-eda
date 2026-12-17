@@ -154,6 +154,21 @@ for (const layers of [S.preset("6").layers, S.build(["Signal", "Signal", "Signal
   assert.deepEqual(hop.returns.map(r => [r.from, r.to, r.kind]), [["Inner 1", "Bottom", "missing-via"]]);
 }
 
+// Ground or supply copper under at least half of a track's length is its reference, however little of
+// the board it covers: a gap in it under the track is a void, and the impedance is solved over it. An
+// island the track only passes over is not.
+{
+  const local = onStack(S.build(["Signal", "Signal"]).layers)([poly("a", "GND", "Bottom", 0, 0, 15, 20), poly("b", "GND", "Bottom", 15.5, 0, 30, 20),
+    track("t1", "SIG", "Top", .3, [[2, 5], [28, 5]])]).n;
+  assert.deepEqual(findings(local), [["void", "Bottom", .5]], "a gap in a local pour under the track");
+  assert.ok(local.zMin > 0, "the impedance is solved over the local pour");
+  const six = onStack(S.build(Array(6).fill("Signal")).layers), sig = track("t1", "SIG", "Inner 2", .15, [[5, 5], [35, 5]]);
+  const planes = [poly("g1", "GND", "Inner 1", 0, 0, 60, 40), poly("g4", "GND", "Inner 4", 0, 0, 60, 40)];
+  assert.deepEqual(findings(six([...planes, poly("i3", "VCC", "Inner 3", 10, 0, 16, 10), sig]).n), [], "an island under a fifth of the track");
+  const under = six([...planes, poly("i3", "VCC", "Inner 3", 0, 0, 25, 10), sig]).n;
+  assert.deepEqual([findings(under), [...under.results.values()].flat()[0].refs], [[["void", "Inner 3", 10]], ["Inner 1", "Inner 3"]], "an island under two thirds of it");
+}
+
 // ---- 3. return-path vias ------------------------------------------------------------------
 {
   const base = [poly("g1", "GND", "Inner 1", 0, 0, 60, 40), poly("g2", "GND", "Inner 2", 0, 0, 60, 40),

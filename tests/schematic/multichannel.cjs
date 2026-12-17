@@ -189,10 +189,14 @@ var world = fourChannels();
   assert.ok(!move.copper.includes(via.id), "a room move leaves another channel's via");
   // The rooms' nets and the copper islands are built once per plan, not per room.
   const calls = {islands:0, roomCopper:0}, spy = (o, k) => {const f = o[k]; o[k] = (...a) => {calls[k]++; return f(...a);}; return () => {o[k] = f;};};
-  const undo = [spy(WaffleConnectivity, "islands"), spy(RM, "roomCopper")];
+  // The screen extracts copper alone (rules.js extract copperOnly), not silk and text.
+  const rules = WaffleRules, extracted = [];
+  globalThis.WaffleRules = {...rules, kit:{...rules.kit, extract:(d, x, o) => {extracted.push(o); return rules.kit.extract(d, x, o);}}};
+  const undo = [spy(WaffleConnectivity, "islands"), spy(RM, "roomCopper"), () => {globalThis.WaffleRules = rules;}];
   let plan;
   try {plan = M.replicatePlan(p, board.id, defs, {reference:"CH1"});} finally {undo.forEach(f => f());}
   assert.deepEqual(calls, {islands:1, roomCopper:1}, "one pass for the reference and the three targets");
+  assert.ok(extracted.length && extracted.every(o => JSON.stringify(o) === '{"copperOnly":true}'), JSON.stringify(extracted));
   assert.ok(!plan.remove.includes(via.id) && !plan.remove.includes(supply.id), "another channel's via and a supply through the room stay");
   assert.ok(!plan.add.some(i => i.kind === "via" && /^VOUT_/.test(i.net)), "another channel's via is not stamped into the targets");
   assert.deepEqual(plan.foreign.map(c => c.id), ["ch3-via"], "it is reported instead");

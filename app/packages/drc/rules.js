@@ -1578,6 +1578,9 @@ globalThis.WaffleRules = (() => {
     }
     return best;
   }
+  // Copper features that meet: on a shared layer, at no gap (what Clearance reports as 0 mm).
+  const touching=(a,b)=>a.span[0]<=b.span[1]&&b.span[0]<=a.span[1]&&
+    a.box[0]<=b.box[2]+EPS&&b.box[0]<=a.box[2]+EPS&&a.box[1]<=b.box[3]+EPS&&b.box[1]<=a.box[3]+EPS&&pieceGap(a,b,EPS).d<=EPS;
   function feature(base,core,radius){
     const b=A.bounds(core);
     return {...base,core,edges:edges(core),radius,box:[b[0]-radius,b[1]-radius,b[2]+radius,b[3]+radius]};
@@ -1737,10 +1740,6 @@ globalThis.WaffleRules = (() => {
     return o;
   }
   const SILK=new Set(["Silk","Bottom silk"]);
-  // The copper Clearance measures: all of it. Copper of no net (an unconnected or free pad, a netless track,
-  // via or copper graphic, text on a copper layer) carries the net "": it keeps the clearance from every net's
-  // copper and is not measured against other copper of no net, whose conductors are unknown.
-  const clearanceCopper=f=>typeof f.net==="string";
   // A stroked path as features on base: a piece per segment (a dot for a single point).
   function inkStroke(out,base,points,width,closed=false){
     const r=width/2;
@@ -1764,7 +1763,10 @@ globalThis.WaffleRules = (() => {
   }
 
   // One pass over the board: copper features for clearance, tracks, vias,
-  // holes, pad mask openings and overlay features. options.copperOnly: the copper and the holes alone (pour clearance).
+  // holes, pad mask openings and overlay features. Copper of no net (a free pad, a netless track, via or copper
+  // graphic, text on a copper layer) carries the net "": Clearance measures it against every net's copper and
+  // not against other copper of no net, whose conductors are unknown.
+  // options.copperOnly: the copper and the holes alone (pour clearance).
   // options.project: the project text resolves its fields in (copper text).
   function extract(doc,defs,options={}){
     const geo={copper:[],tracks:[],vias:[],holes:[],pads:[],testpoints:[],silk:[],unassigned:0,excluded:0,silkText:0,overlay:0,objects:0};
@@ -1778,8 +1780,10 @@ globalThis.WaffleRules = (() => {
     const stackedPad=i=>i.padStack&&(i.stackMode==="tmb"||i.stackMode==="full");
     function copper(i,parent,slot,padCount){
       if(holesOnly&&!(i.drill>0))return;
-      // A drill goes through the board whatever layer its pad names: a drilled pad on no copper layer is its hole alone.
-      const named=layerSpan(i,parent),sp=named||(i.kind==="pad"&&i.drill>0?[0,127]:null);if(!sp)return;
+      // A drilled pad on a layer the board does not have (an import's "Multi-Layer") is a hole through it; one
+      // put on a non-copper layer of the board (a mechanical layer) is not copper.
+      const PCB=globalThis.WafflePCBAppearance,named=layerSpan(i,parent);
+      const sp=named||(i.kind==="pad"&&i.drill>0&&!PCB.layerKeys([]).includes(PCB.padLayer(parent,i))?[0,127]:null);if(!sp)return;
       const obj=geo.objects++;
       const subject=copperSubject(i,parent),{id,net}=subject;
       if(!named)subject.span=sp;
@@ -1796,7 +1800,6 @@ globalThis.WaffleRules = (() => {
         if(i.closed&&!A.same(pts[0],pts.at(-1)))geo.copper.push(feature(base,[pts.at(-1),pts[0]],i.width/2));
         return;
       }
-      const PCB=globalThis.WafflePCBAppearance;
       const center=PCB.padCenter(i,parent);base.at=center;
       if(!holesOnly&&options.planeHoles&&i.drill>0){
         base.planeHole=feature({},PCB.padDrillCore(i,parent,center),i.drill/2);
@@ -1950,12 +1953,20 @@ globalThis.WaffleRules = (() => {
         else copperTexts(item);
       }
       else if(item.kind==="part") {
-        const fp=A.placedFootprint(defs,item,doc);
+        const fp=A.placedFootprint(defs,item,doc),first=geo.copper.length;
         (fp?.pads||[]).forEach((p,n,pads)=>{if(!holesOnly||p.drill>0)copper({...p,kind:"pad"},item,n,pads.length);});
         if(holesOnly)continue;
         // Net-tie bridge copper (net-ties.js) carries the tie's first net, so other nets keep their clearance from it.
-        const tie=globalThis.WaffleNetTies?.bridgeNet(item,defs);
-        (fp?.shapes||[]).forEach((s,j)=>shape(tie&&!s.net&&s.layer?{...s,net:tie}:s,item,j));
+        // Other footprint copper of no net is the copper of the part's pad it touches (an antenna leaving its feed pad,
+        // a tab over a pad), as connectivity joins them; touching none, it stays of no net.
+        const tie=globalThis.WaffleNetTies?.bridgeNet(item,defs),lands=geo.copper.slice(first).filter(f=>f.net);
+        (fp?.shapes||[]).forEach((s,j)=>{
+          if(tie||s.net||!s.layer||!lands.length)return shape(tie&&!s.net&&s.layer?{...s,net:tie}:s,item,j);
+          const {objects,unassigned,excluded}=geo,at=geo.copper.length;
+          shape(s,item,j);
+          const net=lands.find(p=>geo.copper.slice(at).some(f=>touching(f,p)))?.net;
+          if(net){Object.assign(geo,{objects,unassigned,excluded});geo.copper.length=at;shape({...s,net},item,j);}
+        });
         copperTexts(item);
       }
     }
@@ -2441,10 +2452,11 @@ globalThis.WaffleRules = (() => {
     for(const e of empty)notes.push(coverageNote(e));
     const best=(map,key,v)=>{const p=map.get(key);if(!p||v.actual<p.actual)map.set(key,v);};
     const pairKey=(a,b)=>Math.min(a,b)*67108864+Math.max(a,b);
+    const pairedClearance=active("clearance")&&needsClearancePairs(R.byType.clearance);
     if(active("clearance")){
       const CR=R.byType.clearance;
-      if(needsClearancePairs(CR)){
-        const F=geo.copper.filter(clearanceCopper),found=new Map(),reach=Math.max(...CR.map(clearanceMax));
+      if(pairedClearance){
+        const F=geo.copper,found=new Map(),reach=Math.max(...CR.map(clearanceMax));
         stats.candidates+=pairs(F,reach,(a,b)=>{
           if(a.net===b.net||(netSet&&!netSet.has(a.net)&&!netSet.has(b.net))||a.span[1]<b.span[0]||b.span[1]<a.span[0]||ties&&ties.skip(a,b))return;
           const r=R.clearanceRule(a,b);if(!r)return;
@@ -2730,7 +2742,7 @@ globalThis.WaffleRules = (() => {
     if((!only||only.has("routingTopology"))&&R.byType.routingTopology.some(r=>TOPO_CHECKED.has(r.topology))){const T=globalThis.WaffleTopology;if(T)T.drc(doc,defs,{R,flag,notes,project:options.project});else notes.push("Routing topology checks need the topology module (topology.js).");}
     if(active("parallelSegment")){const P=globalThis.WaffleParallelSegment;if(P)stats.candidates+=P.drc(doc,defs,{R,rules:R.byType.parallelSegment,flag,notes})||0;else notes.push("Parallel segment checks need the parallel segment module (parallel-segment.js).");}
     if(active("returnPath")){const RP=globalThis.WaffleReturnPath;if(RP)RP.drc(doc,defs,{R,rules:R.byType.returnPath,flag,notes,project:options.project,boardNetsDoc:options.scopeDoc||doc});else notes.push("Return path checks need the return path module (return-path.js).");}
-    if(geo.unassigned&&active("clearance"))notes.push(geo.unassigned+" copper objects without a net were checked for clearance against copper of a net, not against each other.");
+    if(geo.unassigned&&pairedClearance)notes.push(geo.unassigned+" copper objects without a net were checked for clearance against copper of a net, not against each other.");
     if(geo.excluded)notes.push(geo.excluded+" copper objects with unsupported shapes were not checked.");
     if((doc.pcbDrawing?.pours||[]).some(p=>!p.polygon)||(doc.notes||[]).some(n=>/polygon|pour|region/i.test(n)))notes.push("Imported copper pours and regions are not checked; Waffle polygon pours are checked for clearance and starved thermals.");
     const diagnostics=R.diagnostics.concat([...R.measurementIssues.values()]).filter(d=>!only||only.has(d.type));
@@ -2754,7 +2766,7 @@ globalThis.WaffleRules = (() => {
     let holes=[];try{holes=(globalThis.WaffleBoardShape?.holes?.(doc)||[]).filter(h=>h.length>=3);}catch{holes=[];}
     const E=[];
     [ol,...holes].forEach((ring,k)=>{for(let n=0;n<ring.length;n++)E.push(feature({obj:-1,id:null,net:"",span:[0,127],label:k?"Board cutout":"Board edge"},[ring[n],ring[(n+1)%ring.length]],0));});
-    const C=geo.copper.concat(geo.pads.filter(p=>!p.net));
+    const C=geo.copper;
     const reach=Math.max(...R.byType.boardOutlineClearance.map(r=>r.gap)),found=new Map(),off=new Map();
     for(const c of C){
       if(off.has(c.obj))continue;const at=c.at||c.core[0],cutout=holes.some(h=>inRing(at,h)),out=cutout||!inRing(at,ol);off.set(c.obj,out);
@@ -4740,7 +4752,7 @@ globalThis.WaffleRules = (() => {
     }
     return {update,touches,digest};
   }
-  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,clearanceCopper,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
+  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,

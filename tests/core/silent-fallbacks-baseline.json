@@ -362,7 +362,7 @@
   "packages/pcb-editing/pin-swap.js|catch": 3,
   "packages/pcb-editing/rooms.js|catch": 5,
   "packages/pcb-editing/teardrops.js|catch": 6,
-  "packages/pcb-editing/via-fence.js|catch": 19,
+  "packages/pcb-editing/via-fence.js|catch": 18,
   "packages/pcb-placement/arrange.js|catch": 2,
   "packages/pcb-placement/autoplace.js|catch": 5,
   "packages/pcb-placement/designator-place.js|.catch": 1,

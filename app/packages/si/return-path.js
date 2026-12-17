@@ -345,7 +345,7 @@ globalThis.WaffleReturnPath = (() => {
       obsQuery ??= buildObstacles(doc, defs);
       obsQuery(p, r, visit);
     }
-    const copper = new Map(), cache = new Map(), nomCache = new Map(), ruleCache = new Map(), segCache = new Map();
+    const copper = new Map(), cache = new Map(), profileOf = new Map(), ruleCache = new Map(), segCache = new Map();
     let boardNets = null;
     const getBoardNets = () => (boardNets ??= St.boardNets(doc));
     function layer(key) {
@@ -359,19 +359,20 @@ globalThis.WaffleReturnPath = (() => {
     const ctx = {rev, proj, psig, defs, itemsLen, stackSig, outlineLen, rules: rulesRef, rKey, opts, doc, stack, keys, order, layerOf, typeOf, subs, regions, cache,
       vias, holes, caps, tracksByNet, near, holesNear, obstaclesNear, layer, segCache,
       clearRuleCache: () => ruleCache.clear()};
-    function nominalFor(net, key, stackId = null) {
-      const ck = net + "\u0001" + key + "\u0001" + (stackId || "");
-      if (nomCache.has(ck)) return nomCache.get(ck);
-      const pair = pairOf.get(net);
-      let prof = null;
-      try {
-        const c = pair ? q?.("diffPairsRouting", {pairName: pair.name, layer: key, stack: stackId || undefined}) : q?.("width", {net, layer: key, stack: stackId || undefined});
-        prof = c?.impedance?.profile || null;
-      } catch { /* fallback to stack geometry */ }
-      const nr = SI.nominalRefs(ctx, key, stackId, prof);
-      const res = {refs: nr.refs, checks: nr.checks, geom: nr.geom, isDiff: !!pair};
-      nomCache.set(ck, res);
-      return res;
+    // The references of a net on a layer (SI.nominalRefs), for a piece of track a→b when given.
+    function nominalFor(net, key, stackId = null, a = null, b = null) {
+      const ck = net + "\u0001" + key + "\u0001" + (stackId || ""), pair = pairOf.get(net);
+      let prof = profileOf.get(ck);
+      if (prof === undefined) {
+        prof = null;
+        try {
+          const c = pair ? q?.("diffPairsRouting", {pairName: pair.name, layer: key, stack: stackId || undefined}) : q?.("width", {net, layer: key, stack: stackId || undefined});
+          prof = c?.impedance?.profile || null;
+        } catch { /* fallback to stack geometry */ }
+        profileOf.set(ck, prof);
+      }
+      const nr = SI.nominalRefs(ctx, key, stackId, prof, a, b);
+      return {refs: nr.refs, checks: nr.checks, geom: nr.geom, isDiff: !!pair};
     }
     const solveZ = (key, up, down, w, gap, nominal = null, stackId = null) =>
       globalThis.WaffleImpedance ? SI.solvePiece(ctx, key, stackId, up, down, w, gap, nominal).z : null;
@@ -508,7 +509,7 @@ globalThis.WaffleReturnPath = (() => {
       for (let ri = 0; ri < regPieces.length; ri++) {
         const rp = regPieces[ri], rpLen = dist(rp.a, rp.b);
         if (rpLen <= EPS) continue;
-        const nom = ctx.nominalFor(s.net, s.layer, rp.stack), [up, down] = nom.refs;
+        const nom = ctx.nominalFor(s.net, s.layer, rp.stack, rp.a, rp.b), [up, down] = nom.refs;
         if (!up && !down) {
           segIssues.push({kind: "no-reference", severity: "warn", net: s.net, layer: s.layer, a: rp.a, b: rp.b, at: lerp(rp.a, rp.b, .5), len: r3(rpLen), ref: null,
             detail: "No reference plane adjacent to " + s.layer});

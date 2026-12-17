@@ -98,6 +98,7 @@ TOOLS = [
     ("inspect_board", "Inspect a PCB layout's board outline, exact boardShape (with flattened cutout_polygons in mm), bounds, grid, origin, rooms, component classes and counts. document_id accepts ID or name and defaults to the first PCB." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING), []),
     ("list_items", "Page the primitive items (tracks, arcs, vias, pads, labels, graphics, keepouts, polygons, parts, wires, junctions, net labels, power ports, ports, etc.) on a document "
      "as their model fields; add_items takes an item back unchanged once its id is removed. Polygon pour geometry is left out unless include_pour_geometry is true; "
+     "a polygon read with it carries its certified copperBasis, which add_items refuses (a pasted basis could pass as certified copper): add it back without. "
      "island_counts gives each listed polygon's poured islands. To read a whole board in few calls, filter by kinds, layer or net, choose fields "
      "(id and kind always come) and set limit up to 1000; a page also ends near 200 KB, so continue with offset = next_offset until it is null. "
      "For expression search, use the query tool. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE,

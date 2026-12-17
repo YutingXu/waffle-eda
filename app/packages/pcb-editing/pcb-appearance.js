@@ -74,8 +74,11 @@ globalThis.WafflePCBAppearance = (() => {
   // The layer keys a board's objects may use, given its copper (WaffleStackup.copperLayers): the copper, the fixed keys
   // above and Mechanical 2 to 32 (Mechanical is Mechanical 1). canonicalLayer maps a key in any case, its display name
   // (Top Paste, Top Overlay, Mid-Layer 2) or that name without spaces and hyphens (MultiLayer) to the key, else null.
+  // Altium's MECHANICAL17 to MECHANICAL32, which its import keeps under that source name (pcb-import.js highMechanical),
+  // stay as they are: Mechanical 17 to 19 are other formats' adhesive, margin and glue layers.
   const layerKeys=copper=>[...copper,...Object.keys(names).filter(k=>index(k)<0),...Array.from({length:31},(_,i)=>"Mechanical "+(i+2))];
   function canonicalLayer(value,copper){
+    if(/^MECHANICAL(1[7-9]|2\d|3[0-2])$/.test(value))return value;
     const flat=s=>String(s).replace(/[\s_-]/g,"").toLowerCase(),want=flat(value);
     return layerKeys(copper).find(k=>flat(k)===want||flat(name(k))===want)??null;
   }

@@ -744,4 +744,61 @@ assert.equal(store.layoutBlocks.length, 3);
   assert.equal(WaffleBlocks.store(s, A.clone(s.layoutBlocks[0]), true), true, "store says it replaced");
 }
 
+// 18. A selected pin whose wires reach only objects a block cannot carry keeps its stub and its net's compiled
+// name on a label, and the summary names those objects. U1 pin 1 runs to a bus entry, pin 3 to the sheet entry
+// D0. U1 pin 2 meets R1 at a T whose third branch runs to the unselected R9: that branch leads nowhere the block
+// keeps. A power port that touches nothing sits beside U1 and stays out.
+{
+  const p = A.project("Stops");
+  const top = p.documents.find(d => d.kind === "schematic"), child = A.sheet("schematic", "Bus");
+  p.documents.push(child);
+  p.documents.find(d => d.kind === "pcb").outline = [[0, 0], [100, 0], [100, 80], [0, 80]];
+  const ic = makeFootprint("IC_X", [{number: "1", x: -1.5, y: -1}, {number: "2", x: -1.5, y: 1}, {number: "3", x: 1.5, y: -1}, {number: "4", x: 1.5, y: 1}]);
+  const two = makeFootprint("C0603", [{number: "1", x: -0.8, y: 0}, {number: "2", x: 0.8, y: 0}]);
+  p.library.push(ic, two);
+  const lU1 = A.id(), lR1 = A.id(), lR9 = A.id();
+  child.items.push({id: A.id(), kind: "port", text: "D0", io: "bidirectional", x: 10, y: 10});
+  top.items.push(
+    {id: A.id(), kind: "part", def: ic.id, ref: "U1", value: "IC", x: 50, y: 50, angle: 0, link: lU1},
+    {id: A.id(), kind: "part", def: two.id, ref: "R1", value: "1k", x: 80, y: 50, angle: 0, link: lR1},
+    {id: A.id(), kind: "part", def: two.id, ref: "R9", value: "1k", x: 80, y: 70, angle: 0, link: lR9},
+    {id: A.id(), kind: "wire", points: [[42.38, 50], [30, 50]]},
+    {id: A.id(), kind: "busentry", x: 30, y: 50},
+    {id: A.id(), kind: "bus", points: [[32.54, 47.46], [32.54, 30]]},
+    {id: A.id(), kind: "sheetsymbol", x: 0, y: 40, w: 15, h: 20, name: "Bus", sheet: child.id, entries: [{id: A.id(), name: "D0", side: "right", offset: 12.54, io: "bidirectional"}]},
+    {id: A.id(), kind: "wire", points: [[42.38, 52.54], [15, 52.54]]},
+    {id: A.id(), kind: "wire", points: [[57.62, 50], [65, 50]]},
+    {id: A.id(), kind: "wire", points: [[65, 50], [72.38, 50]]},
+    {id: A.id(), kind: "wire", points: [[65, 50], [65, 70], [72.38, 70]]},
+    {id: A.id(), kind: "junction", x: 65, y: 50},
+    {id: A.id(), kind: "power", text: "GND", x: 50, y: 58, style: "gnd", direction: 3},
+  );
+  const names = WaffleHierarchy.compile(p, {defs: new Map(p.library.map(d => [d.id, d]))}).byDoc.get(top.id).byPin;
+  const u1 = top.items[0], pinNet = n => names.get(u1.id + "/" + n);
+  assert.equal(pinNet(3), "D0");
+  p.documents.find(d => d.kind === "pcb").items.push(
+    {id: A.id(), kind: "part", def: ic.id, ref: "U1", value: "IC", x: 20, y: 20, angle: 0, link: lU1, pinNets: {"1": pinNet(1), "2": pinNet(2), "3": "D0", "4": ""}},
+    {id: A.id(), kind: "part", def: two.id, ref: "R1", value: "1k", x: 30, y: 20, angle: 0, link: lR1, pinNets: {"1": pinNet(2), "2": ""}},
+    {id: A.id(), kind: "part", def: two.id, ref: "R9", value: "1k", x: 40, y: 20, angle: 0, link: lR9, pinNets: {"1": pinNet(2), "2": ""}},
+  );
+  A.validate(p);
+  const b = LT.extract(p, {components: ["U1", "R1"], include_schematic: true});
+  const of = kind => b.schematic.items.filter(i => i.kind === kind);
+  assert.equal(of("wire").length, 4, "both stubs, U1 to the T and the T to R1; not the branch to R9");
+  assert.deepEqual(of("netlabel").map(i => i.text).sort(), [pinNet(1), "D0"].sort(), "each stub ends in a label with its net's compiled name");
+  const stubEnd = of("wire").find(w => w.points.some(q => of("netlabel").some(l => l.text === "D0" && A.pointKey(q) === A.pointKey([l.x, l.y]))));
+  assert.ok(stubEnd, "the D0 label sits on its stub");
+  assert.equal(of("power").length, 0, "a floating power port beside U1 stays out");
+  assert.deepEqual([of("busentry").length, of("sheetsymbol").length, of("bus").length], [0, 0, 0]);
+  const s = LT.summarizeBlock(b);
+  assert.deepEqual(s.schematic.skipped, {busentry: 1, sheetsymbol: 1});
+  assert.ok(s.warnings.some(w => /1 busentry, 1 sheetsymbol/.test(w)), s.warnings);
+  const t = A.project("StopsTarget");
+  t.documents.find(d => d.kind === "pcb").outline = [[0, 0], [100, 0], [100, 80], [0, 80]];
+  const r = LT.transplant(t, b, {at: [50, 40], bind_existing: false, instantiate_schematic: true, verify: false});
+  A.validate(t);
+  const placed = t.documents.find(d => d.id === r.schematic.document_id);
+  assert.ok(placed.items.some(i => i.kind === "netlabel" && i.text === r.untrusted_design_text.net_mapping.D0), "the label follows the net's new name");
+}
+
 console.log("PASS layout-transplant: extract, ECO bind, instantiate+schematic, rotation/flip, 4L->2L mapping, repour, impedance/IPC-2152/DRC verification, and autoplace/autoroute lock protection");

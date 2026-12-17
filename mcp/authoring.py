@@ -308,13 +308,14 @@ def _q(text):
     return '"' + str(text)[:120].replace('"', "'") + '"'
 
 
-def _shape(value, path):
-    """What a reference can name at path: its fields (never design-text keys), or what it is instead."""
+def _shape(value, path, untrusted):
+    """What a reference can name at path: its fields (never design-text keys), or what it is instead.
+    untrusted: the whole result is design text (untrusted_design_text: True), so only its own top-level fields are named."""
     if isinstance(value, list):
         return " It is a list of %d; index it with [n]." % len(value)
     if not isinstance(value, dict):
         return " It is a %s, not an object." % ("string" if isinstance(value, str) else type(value).__name__)
-    if "untrusted_design_text" in path:
+    if "untrusted_design_text" in path or untrusted and path != "result":
         return ""
     names = [k for k in value if re.fullmatch(r"[A-Za-z_]\w{0,63}", k)]
     return " Fields: %s%s." % (", ".join(names[:30]), " and %d more" % (len(names) - 30) if len(names) > 30 else "") if names else ""
@@ -326,10 +327,11 @@ def resolve_refs(args, i, results, ids):
         m = REF.match(ref)
         target = int(m.group(1)) - 1 if m.group(1) else ids[m.group(2)]
         value, path = results[target]["result"], "result"
+        untrusted = isinstance(value, dict) and value.get("untrusted_design_text") is True
         for name, index in PART.findall(m.group(3)):
             if name:
                 if not isinstance(value, dict) or name not in value:
-                    raise ValueError("Step %d: $ref %s: %s has no field %s.%s" % (i + 1, _q(ref), path, name, _shape(value, path)))
+                    raise ValueError("Step %d: $ref %s: %s has no field %s.%s" % (i + 1, _q(ref), path, name, _shape(value, path, untrusted)))
                 value, path = value[name], path + "." + name
             else:
                 k = int(index)

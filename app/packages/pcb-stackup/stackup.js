@@ -429,7 +429,8 @@ globalThis.WaffleStackup = (() => {
   // regions or such objects of a net isNet accepts (a reference net: a supply or ground,
   // WaffleNetIntent.isSupply); given the board outline, only those where that copper is plane-like:
   // it covers at least half the outline's area (a poured region counts as its polygon, else its bounds),
-  // so that a small supply island leaves a routing layer no reference.
+  // so that a small supply island leaves a routing layer no reference (a track over such copper for
+  // most of its length still takes it as its own: WaffleSI.nominalRefs). With no outline, any area counts.
   // references(layers, key, copper): [above, below], on each side of copper layer key the first copper
   // layer outward that is a Plane layer or in copper, null for none.
   const copperFill = i => Array.isArray(i.points) && i.points.length >= 3 &&

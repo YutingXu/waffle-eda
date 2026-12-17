@@ -474,9 +474,12 @@ globalThis.WafflePickAndPlace = (() => {
 
   // `pattern:+90`, `pattern=+90`, `pattern+=-90`, and an optional field tag (`val:10k:+90`).
   const OFFSET_ENTRY = /^(.+?)\s*(\+=|[:=])\s*([+-]?\d+(?:\.\d+)?)\s*(?:°|deg)?$/i;
-  const FIELD_TAG = /^(ref|refdes|designator|fp|footprint|pkg|package|mpn|val|value)\s*:\s*(.+)$/i;
+  const FIELD_TAGS = "ref|refdes|designator|fp|footprint|pkg|package|mpn|val|value";
+  const FIELD_TAG = new RegExp("^(" + FIELD_TAGS + ")\\s*:\\s*(.+)$", "i");
+  const TAG_LEAD = new RegExp("^(?:" + FIELD_TAGS + ")\\s*:\\s*", "i"), TAG_ONLY = new RegExp("^(?:" + FIELD_TAGS + ")\\s*:$", "i");
   // A trailing `:centroid=<mode>` on an entry that is not already a rotation entry sets the part's centroid
-  // mode: `U803:centroid=origin`, `U803:+90:centroid=origin`. A centroid-only pattern may be quoted
+  // mode: `U803:centroid=origin`, `U803:+90:centroid=origin`. Before the suffix, a field tag and one value
+  // (`fp:0603:centroid=origin`) is the pattern, not a rotation. A centroid-only pattern may be quoted
   // (`"CONN:5":centroid=origin`) when it would otherwise read as a rotation.
   const CENTROID_SUFFIX = /\s*:\s*centroid\s*=([^:]*)$/i;
   const QUOTED = /^".*"$/;
@@ -486,7 +489,8 @@ globalThis.WafflePickAndPlace = (() => {
     if (!s) return null;
     const c = OFFSET_ENTRY.test(s) ? null : CENTROID_SUFFIX.exec(s);
     const body = c ? s.slice(0, c.index) : s;
-    const m = OFFSET_ENTRY.exec(body);
+    const tag = c && FIELD_TAG.exec(body);
+    const m = tag && !OFFSET_ENTRY.test(tag[2]) ? null : OFFSET_ENTRY.exec(body);
     if (!m && !c) return null;
     let match = null, pattern = (m ? m[1] : body).trim();
     const tagged = FIELD_TAG.exec(pattern);
@@ -519,12 +523,12 @@ globalThis.WafflePickAndPlace = (() => {
       // Split by semicolons, newlines, or commas not inside /regex/ or comma-containing patterns.
       const isRegexStart = s => {
         const t = s.trim();
-        return !t || /^(?:ref|refdes|designator|fp|footprint|pkg|package|mpn|val|value)\s*:$/i.test(t);
+        return !t || TAG_ONLY.test(t);
       };
       const hasCompleteEntry = s => {
         const t = s.trim();
         if (!t) return false;
-        const body = t.replace(/^(?:ref|refdes|designator|fp|footprint|pkg|package|mpn|val|value)\s*:\s*/i, "");
+        const body = t.replace(TAG_LEAD, "");
         return /^.+\s*(?:\+=|[:=])\s*[+-]?\d+(?:\.\d+)?\s*(?:°|deg)?$/i.test(body) || CENTROID_SUFFIX.test(body);
       };
       let cur = "", inRegex = false, inClass = false;
@@ -577,11 +581,12 @@ globalThis.WafflePickAndPlace = (() => {
     return out;
   }
 
-  function formatOverrides(rules) {
-    const list = parseOverrides(rules);
+  // Stored rules pass notes, as cleanSettings does: a bad centroid is dropped and noted, never thrown.
+  function formatOverrides(rules, notes) {
+    const list = parseOverrides(rules, notes);
     const sep = list.some(r => r.pattern.includes(",")) ? "; " : ", ";
     return list.map(r => {
-      const prefix = r.match === "footprint" && inferMatchKind(r.pattern) === "footprint" && !FIELD_TAG.test(r.pattern) ? ""
+      const prefix = r.match === "footprint" && inferMatchKind(r.pattern) === "footprint" && !TAG_LEAD.test(r.pattern + ":") ? ""
         : r.match === "ref" && inferMatchKind(r.pattern) === "ref" ? ""
         : (r.match === "footprint" ? "fp" : r.match === "value" ? "val" : r.match) + ":";
       if (r.offset !== undefined) return prefix + r.pattern + (r.mode === "add" ? "+=" : ":") + (r.offset > 0 ? "+" : "") + trim(r.offset, 4) + (r.centroid ? ":centroid=" + r.centroid : "");

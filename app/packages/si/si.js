@@ -681,23 +681,51 @@ globalThis.WaffleSI = (() => {
   }
   // The layers of the board whose power and ground copper is plane-like (WaffleStackup.referenceCopper).
   const returnCopper = ctx => ctx.returnCopper ??= S().referenceCopper(ctx.doc.pcbDrawing?.pours, ctx.doc.items, POWER.test, ctx.doc.outline);
+  // The part of the centre line a→b over power or ground copper on layer k (0 to 1).
+  function underTrack(ctx, k, a, b) {
+    const C = ctx.layer(k);
+    if (!C || C.empty) return 0;
+    const ts = [0, 1];
+    C.cuts(a[0], a[1], b[0], b[1], ts);
+    ts.sort((x, y) => x - y);
+    let f = 0;
+    for (let i = 1; i < ts.length; i++) {
+      const m = lerp(a, b, (ts[i - 1] + ts[i]) / 2), net = C.net(C.at(m[0], m[1]));
+      if (net != null && POWER.test(net)) f += ts[i] - ts[i - 1];
+    }
+    return f;
+  }
+  // A reference pair and the sides of it that control the return current (nominalRefs' checks).
+  function referred(layers, key, refs, geom, profile) {
+    const g = refs[0] && refs[1] ? I().geometry(layers, key, refs) : null;
+    const checks = g?.structure === "stripline" ? [g.h1 <= 2 * g.h2, g.h2 <= 2 * g.h1] : refs.map(Boolean);
+    return geom ? {refs, checks, geom, profile} : {refs, checks, geom: null};
+  }
   // Nominal references [up, down] of a layer: those the impedance profile names, else on each side the
-  // first copper layer outward that carries return copper (WaffleStackup.references). checks: the sides
-  // whose reference controls the return current, read for voids, splits and layer changes: both of a
-  // profile's, else the nearer by dielectric distance, and the farther too while it lies within twice
-  // that (past it, nearly all the return current flows in the nearer).
-  function nominalRefs(ctx, key, stack, profile) {
-    return memo(ctx, "r\u0001" + key + "\u0001" + (stack || "") + "\u0001" + (profile || ""), () => {
-      const St = S(), layers = subOf(ctx, stack).layers;
+  // first copper layer outward that carries plane-like return copper (WaffleStackup.references). For a
+  // piece of track a→b, a nearer layer whose power or ground copper lies under at least half of it is its
+  // reference on that side instead (a local pour under a controlled track; an island it only passes is
+  // not). checks: the sides whose reference controls the return current, read for voids, splits and layer
+  // changes: both of a profile's, else the nearer by dielectric distance, and the farther too while it
+  // lies within twice that (past it, nearly all the return current flows in the nearer).
+  function nominalRefs(ctx, key, stack, profile, a = null, b = null) {
+    const id = "r\u0001" + key + "\u0001" + (stack || "") + "\u0001" + (profile || ""), layers = subOf(ctx, stack).layers;
+    const nom = memo(ctx, id, () => {
+      const St = S();
       let p = null;
       if (profile) { try { p = St.profileValues(ctx.doc, profile, key, ctx.defs, stack || undefined); } catch { /* stack */ } }
       const geom = p && !p.error && p.geometry ? p.geom : null;
       const named = geom && St.impedanceProfiles(ctx.doc, ctx.defs).find(x => x.id === profile || x.name === profile)?.layers?.[key]?.reference;
-      if (named?.every(k => k == null || layers.some(l => l.key === k))) { const refs = [p.geometry.refTop, p.geometry.refBottom]; return {refs, checks: refs.map(Boolean), geom, profile}; }
-      const refs = St.references(layers, key, returnCopper(ctx)), g = refs[0] && refs[1] ? I().geometry(layers, key, refs) : null;
-      const checks = g?.structure === "stripline" ? [g.h1 <= 2 * g.h2, g.h2 <= 2 * g.h1] : refs.map(Boolean);
-      return geom ? {refs, checks, geom, profile} : {refs, checks, geom: null};
+      if (named?.every(k => k == null || layers.some(l => l.key === k))) { const refs = [p.geometry.refTop, p.geometry.refBottom]; return {refs, checks: refs.map(Boolean), geom, profile, named: true}; }
+      return referred(layers, key, St.references(layers, key, returnCopper(ctx)), geom, profile);
     });
+    const cu = layers.filter(S().isCopper), at = cu.findIndex(l => l.key === key);
+    if (!a || nom.named || at < 0) return nom;
+    const refs = nom.refs.map((ref, side) => {
+      for (let j = side ? at + 1 : at - 1; j >= 0 && j < cu.length && cu[j].key !== ref; j += side ? 1 : -1) if (underTrack(ctx, cu[j].key, a, b) >= .5) return cu[j].key;
+      return ref;
+    });
+    return refs[0] === nom.refs[0] && refs[1] === nom.refs[1] ? nom : memo(ctx, id + "\u0001" + refs.join("\u0001"), () => referred(layers, key, refs, nom.geom, profile));
   }
   // Solve one piece: {z, model, delay, eeff, structure} or {z:null, model}. (The profile is part of
   // the key: two profiles' etch and coplanar gap give two answers. The width and gap are solved as
@@ -826,7 +854,7 @@ globalThis.WaffleSI = (() => {
   function analyzeSegment(ctx, s, endHoles) {
     const o = ctx.opts, pair = ctx.pairOf.get(s.net), out = [];
     for (const rp of regionPieces(ctx, s)) {
-      const T = targetFor(ctx, s.net, s.layer, rp.stack), nom = nominalRefs(ctx, s.layer, rp.stack, T.profile), [up, down] = nom.refs;
+      const T = targetFor(ctx, s.net, s.layer, rp.stack), nom = nominalRefs(ctx, s.layer, rp.stack, T.profile, rp.a, rp.b), [up, down] = nom.refs;
       for (const sp of segmentSpans(ctx, rp.a, rp.b, s.w, up, down, pair ? {s, T, mate: pair.mate} : null)) {
         sp.stack = rp.stack; sp.T = T; sp.nom = nom; sp.ra = rp.a; sp.rb = rp.b;
         out.push(sp);
@@ -1072,31 +1100,32 @@ globalThis.WaffleSI = (() => {
   }
   function classifyReturn(ctx, at, A, B, opts = ctx.opts) {
     if (!A.length || !B.length) return {status: "warn", kind: "no-reference"};
-    for (const a of A) for (const b of B) {
-      if (a.layer === b.layer && a.net === b.net) return {status: "ok", kind: "shared", shared: a};
-    }
+    // A reference both sides read carries its share of the return across; the share in a reference one side
+    // reads alone must cross to the other side's (a symmetric stripline returns in both its planes). Only the
+    // pairs with such a reference need a via, a chain or a capacitor.
+    const has = (L, x) => L.some(y => y.layer === x.layer && y.net === x.net);
+    const pairs = [];
+    for (const a of A) for (const b of B) if (!has(B, a) || !has(A, b)) pairs.push([a, b]);
+    if (!pairs.length) return {status: "ok", kind: "shared", shared: A[0]};
     // Same net on different layers: a stitching via or chain spanning both, nearest within the radius.
     const isRef = S().isReferenceNet;
     const retR = opts?.returnRadius ?? ctx.opts?.returnRadius ?? DEFAULTS.returnRadius;
     const capR = opts?.capRadius ?? ctx.opts?.capRadius ?? DEFAULTS.capRadius;
     let best = null, sameRefNet = null, hasRealPair = false;
-    for (const a of A) {
-      const aRef = isRef(a.net);
-      for (const b of B) {
-        if (!aRef || !isRef(b.net)) continue;
-        hasRealPair = true;
-        if (a.net !== b.net) continue;
-        sameRefNet ||= a.net;
-        const ia = ctx.order.get(a.layer), ib = ctx.order.get(b.layer), lo = Math.min(ia, ib), hi = Math.max(ia, ib);
-        ctx.holesNear(at, retR, h => {
-          if (h.net !== a.net || h.span[0] > lo || h.span[1] < hi) return;
-          const d = dist(h.at, at);
-          if (d <= retR + EPS && (!best || d < best.d)) best = {d, id: h.id, at: h.at, net: a.net};
-        });
-      }
+    for (const [a, b] of pairs) {
+      if (!isRef(a.net) || !isRef(b.net)) continue;
+      hasRealPair = true;
+      if (a.net !== b.net) continue;
+      sameRefNet ||= a.net;
+      const ia = ctx.order.get(a.layer), ib = ctx.order.get(b.layer), lo = Math.min(ia, ib), hi = Math.max(ia, ib);
+      ctx.holesNear(at, retR, h => {
+        if (h.net !== a.net || h.span[0] > lo || h.span[1] < hi) return;
+        const d = dist(h.at, at);
+        if (d <= retR + EPS && (!best || d < best.d)) best = {d, id: h.id, at: h.at, net: a.net};
+      });
     }
     if (!best && sameRefNet) {
-      for (const a of A) for (const b of B) {
+      for (const [a, b] of pairs) {
         if (best || a.net !== b.net || !isRef(a.net)) continue;
         const ia = ctx.order.get(a.layer), ib = ctx.order.get(b.layer);
         const c = refChain(ctx, at, retR, a.net, Math.min(ia, ib), Math.max(ia, ib));
@@ -1108,7 +1137,7 @@ globalThis.WaffleSI = (() => {
     if (!hasRealPair) return {status: "warn", kind: "unassigned-plane"};
     // Different reference nets: a stitching capacitor between them nearby.
     let cap = null;
-    for (const c of ctx.caps) for (const a of A) for (const b of B) {
+    for (const c of ctx.caps) for (const [a, b] of pairs) {
       if (!isRef(a.net) || !isRef(b.net) || !c.nets.has(a.net) || !c.nets.has(b.net)) continue;
       const d = dist(c.at, at);
       if (d <= capR + EPS && (!cap || d < cap.d)) cap = {d, id: c.id, ref: c.ref, at: c.at};
