@@ -44,6 +44,23 @@ function cases(page) {
   }, action);
 
   const button = (root, name) => root.getByRole("button", {name, exact:true});
+  // Library buttons keep the library's height (24 px, 44 px on touch), measured on a button outside the editor: the
+  // editors' own stylesheets set none.
+  const libraryButtons = async dialog => {
+    const sizes = await dialog.evaluate(root => {
+      const reference = root.ownerDocument.createElement("button");
+      reference.className = "ui-button"; reference.textContent = "Apply";
+      reference.style.cssText = "position:fixed;inset:0 auto auto -10000px";
+      root.ownerDocument.body.append(reference);
+      try {
+        const height = reference.getBoundingClientRect().height;
+        return [...root.querySelectorAll("button.ui-button:not([data-size])")].filter(node => node !== reference && node.getClientRects().length)
+          .map(node => ({label:node.getAttribute("aria-label") || node.textContent.trim(), height:node.getBoundingClientRect().height, library:height}));
+      } finally { reference.remove(); }
+    });
+    assert.ok(sizes.length);
+    for (const {label, height, library} of sizes) assert.ok(Math.abs(height - library) <= 0.5, `${label} is ${height} px; the library's button is ${library} px`);
+  };
   // The datasheet reader (Labs) with a PDF the user chose, referenced by the saved notebook.
   const reader = page.locator(".panel-datasheet");
   const openDatasheet = async () => {
@@ -85,11 +102,13 @@ function cases(page) {
       const dialog = await itemEditor("review-todo", "Edit checklist", "To-do list");
       const row = dialog.getByRole("group").filter({has:page.getByRole("checkbox", {name:"Confirm the rail", exact:true})});
       assert.equal(await row.getByRole("textbox", {name:"Assignee", exact:true}).inputValue(), "Reviewer");
+      await libraryButtons(dialog);
     }},
     {name:"Edit an image attachment and its crop", async open() {
       const dialog = await itemEditor("photo", "Edit image…", "Edit image");
       assert.equal(await dialog.getByRole("textbox", {name:"Caption", exact:true}).inputValue(), "Reference photograph");
       assert.equal(await dialog.getByRole("spinbutton", {name:"Right %", exact:true}).inputValue(), "95");
+      await libraryButtons(dialog);
       await page.waitForFunction(() => {
         const canvas = document.querySelector(".notebook-image-dialog[open] .notebook-image-preview canvas");
         return canvas?.getContext("2d").getImageData(0, 0, 1, 1).data[3] === 255;

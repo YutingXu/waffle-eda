@@ -867,6 +867,8 @@ globalThis.WaffleVSCode = (() => {
       ".vsc-swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:4px}.vsc-sw{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}" +
       ".vsc-sw i{flex:none;width:18px;height:18px;border:1px solid var(--swatch-line,#8888)}.vsc-report{margin:0;padding-left:18px;font-size:12px;max-height:150px;overflow:auto}" +
       ".vsc-warn{color:var(--warn-ink)}.vsc-table{width:100%;border-collapse:collapse;font-size:12px}.vsc-table td,.vsc-table th{padding:2px 6px;border-bottom:1px solid var(--line);text-align:left}" +
+      // The Waffle command and the result are sentences: they wrap, so the preview fits the dialog.
+      ".vsc-table td:nth-child(n+3){white-space:normal}" +
       ".vsc-dialog .vsc-status{margin:0;padding:6px 14px;font-size:12px;color:var(--muted);min-height:16px}.vsc-dialog .work-actions{margin:0;padding:8px 14px;border-top:1px solid var(--line);display:flex;gap:6px;justify-content:flex-end}" +
       // No dead band under the checkbox: empty preview blocks and an empty status take no space.
       ".vsc-body>.vsc-swatches:empty,.vsc-body>.vsc-report:empty{display:none}.vsc-dialog .vsc-status:empty{padding:0;min-height:0}" +

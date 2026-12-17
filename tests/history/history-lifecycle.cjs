@@ -38,7 +38,9 @@ require("../support/async-suite.cjs")(async()=>{
   // A failed visual load keeps the same sides and shared-review action for Retry.
   const before = {project:{}, label:"Shared project now"}, after = {project:{}, label:"Checkpoint"};
   const reviewAction = {label:"Restore for everyone…", run() {}}, calls = [], notices = [];
-  globalThis.WaffleNavCommon = {el: (_, text) => text};
+  // A minimal element: its tag, its text and its attributes.
+  const element = (tag, text, _, attrs = {}) => ({tag, text, attrs});
+  globalThis.WaffleNavCommon = {el: element, elWithAttributes: element};
   globalThis.WaffleShell = {dialog(spec) {
     let choose;
     const done = new Promise(resolve => { choose = resolve; });
@@ -57,6 +59,9 @@ require("../support/async-suite.cjs")(async()=>{
   }};
   const compareShared = WaffleGit.compare(before, after, {reviewAction}); await pause();
   assert.deepEqual(notices[0].spec.actions.map(action => action.label), ["Cancel", "Retry"]);
+  // The notice says what failed, as an alert, before the retry sentence.
+  assert.deepEqual(notices[0].spec.body.map(({text, attrs}) => [text, attrs]),
+    [["Load failed", {role:"alert"}], ["Retry to open the same comparison.", {}]]);
   assert.equal(calls.length, 0);
   fail = false; notices[0].choose("Retry");
   const [left, right, options] = await compareShared;

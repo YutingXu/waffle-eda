@@ -179,8 +179,8 @@ globalThis.WaffleLogo = (() => {
     const body = el("div", null, "logo-body");
     const stage = el("div", null, "logo-stage"), canvas = el("canvas", null, "logo-preview");
     canvas.setAttribute("aria-label", "Traced preview"); canvas.setAttribute("role", "img");
-    const empty = el("div", null, "ui-empty logo-empty");
-    empty.append(el("strong", "No image loaded"), el("span", "PNG, JPEG or SVG"));
+    const empty = el("div", null, "ui-empty logo-empty"); empty.dataset.centred = "";
+    empty.append(el("p", "No image loaded", "ui-empty-title"), el("p", "PNG, JPEG or SVG"));
     stage.append(canvas, empty);
     const controls = el("div", null, "logo-controls");
     const status = el("p", null, "logo-stats"), warnings = el("ul", null, "logo-warnings");
@@ -345,8 +345,9 @@ globalThis.WaffleLogo = (() => {
       canvas.width = W * dpr; canvas.height = H * dpr; canvas.style.width = W + "px"; canvas.style.height = H + "px";
       const g = canvas.getContext("2d");
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      g.fillStyle = PCB?.system?.board || "#000"; g.fillRect(0, 0, W, H);
+      // Until an image loads the stage shows its own field behind the empty state.
       if (!loaded) return;
+      g.fillStyle = PCB?.system?.board || "#000"; g.fillRect(0, 0, W, H);
       const img = loaded.image, k = Math.min((W - 24) / img.width, (H - 24) / img.height), ox = (W - img.width * k) / 2, oy = (H - img.height * k) / 2;
       const mirror = result && (state.mode === "color" ? false : state.mirror);
       g.save(); g.translate(ox, oy); g.scale(k, k);

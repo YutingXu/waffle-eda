@@ -60,6 +60,9 @@
 .gp-confirm {width:min(560px,92vw)}
 .gp-confirm ul {margin:0 0 0 var(--s-16);padding:0}
 .gp-confirm pre {max-block-size:35vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+/* The library trims a button's labels to their cap height (text-box), so a label cut with an ellipsis would clip its
+   descenders at the trimmed box: symmetric padding gives them room and keeps the label optically centred. */
+@supports (text-box: trim-both cap alphabetic) {.gp-slot-value,.gp-side-label {padding-block:calc((1lh - 1cap) / 2)}}
 @media (max-width:720px) { .gp-body {grid-template-columns:1fr} .gp-side {max-height:140px} }
 
 /* ---- File history ---- */

@@ -1,5 +1,6 @@
 "use strict";
 
+const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
@@ -147,6 +148,8 @@ function cases(page, profile = "light") {
         const target = dialog("Could not open comparison");
         await button(target, "Cancel").waitFor();
         await button(target, "Retry").waitFor();
+        // The body says what failed, as History could not open does.
+        assert.match(await target.getByRole("alert").textContent(), /diff-view\.js/);
       } finally {
         await restoreLoader.evaluate(restore => restore());
         await restoreLoader.dispose();
