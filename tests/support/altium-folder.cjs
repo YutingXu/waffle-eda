@@ -20,6 +20,9 @@ function reopenAltium(project, original, previous, {loadModels=true}={}) {
   const native = M.fromEditor(imported);
   const entry = previous || {scopeId:"altium-fixture", documents, names:provenance.files.map(f=>f.name), adopted:true,
     report:project.report || {translator:"altium",version:1,kinds:[]}, provenance, residuals:native.residuals};
+  // As the product does once a draft binds an import (foreign-drafts.js begin): the entry's residuals now hold
+  // the import's precision rows, so a later conversion of this project proves only what it holds itself.
+  if (!previous) delete provenance.precision;
   const index = S.prepareSync([entry]);
   const root = F.edit(native.manifest,{put:index.refs});
   const manifest = M.parse(F.serialize(root));
