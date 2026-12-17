@@ -278,9 +278,9 @@ details.ui-section:not([open]) > summary.ui-section-head {border-block-end:0}
 :is(.ui-prop-row)[data-top] > :first-child {padding-block-start:calc((var(--field-height) - 1lh) / 2)}
 :is(.ui-prop-row) > :is(.ui-button) {justify-self:start;min-inline-size:0;max-inline-size:100%}
 :is(.ui-prop-row)[data-stacked] {grid-template-columns:minmax(0,1fr);row-gap:var(--s-2)}
-:is(.ui-prop-row) > :is(.ui-prop-error,.ui-prop-help) {grid-column:2;color:var(--error);font-size:var(--fs-11)}
+:is(.ui-prop-row) > :is(.ui-prop-error) {grid-column:2;color:var(--error);font-size:var(--fs-11)}
 /* One sentence about one field sits under it, in the value column, where an error about it would. */
-:is(.ui-prop-row) > :is(.ui-prop-help) {color:var(--muted)}
+:is(.ui-prop-row) > :is(.ui-prop-help) {grid-column:2;color:var(--muted);font-size:var(--fs-11)}
 /* A headline value (a calculator's result) and a read-only code value. */
 :is(.ui-prop-row) > :is(.ui-prop-value)[data-headline] {color:var(--ink);font-size:var(--fs-20);font-weight:var(--fw-semibold);line-height:var(--lh-tight)}
 :is(.ui-prop-row) > :is(.ui-prop-value)[data-code] {font-family:var(--mono);font-size:var(--fs-11)}
@@ -387,17 +387,19 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 /* ---- List row and tree row --------------------------------------------------------------------- */
 /* One row: [leading icon] title + optional detail line, [meta], [actions shown on hover or focus]. */
 :is(.ui-list) {display:grid;align-content:start;gap:0;min-inline-size:0;margin:0;padding:0;list-style:none}
-/* A plain list lends its columns to its rows (subgrid), so the meta and action columns line up from row to row. Trees
-   and reorderable lists keep their own columns; anything else in the list spans the whole row. */
-.ui-list:not([data-layout],[data-reorder],[role=tree]) {grid-template-columns:auto minmax(0,1fr) auto auto}
-.ui-list:not([data-layout],[data-reorder],[role=tree]) > * {grid-column:1 / -1}
-.ui-list:not([data-layout],[data-reorder],[role=tree]) > .ui-row:not(.ui-tree-row) {grid-template-columns:subgrid}
-.ui-list:not([data-layout],[data-reorder],[role=tree]) > .ui-row:not(.ui-tree-row) > :is(.ui-badge,.ui-count,.ui-dot) {justify-self:start}
-.ui-list:not([data-layout],[data-reorder],[role=tree]) > .ui-row:not(.ui-tree-row) > .ui-row-meta {justify-self:end}
+/* A list of K.rows (K.list, data-columns) lends its columns to its rows (subgrid), so the meta and action columns line
+   up from row to row, whether a row has actions or not; a row with nothing before its text (no icon, box or handle)
+   starts the text on the row's 8 px inset, under a section head's text. Trees and reorderable lists keep their own
+   columns; anything else in the list spans the whole row. A list a feature builds by hand keeps its own layout. */
+.ui-list[data-columns]:not([data-layout],[data-reorder],[role=tree]) {display:grid;grid-template-columns:auto minmax(0,1fr) auto auto}
+.ui-list[data-columns]:not([data-layout],[data-reorder],[role=tree]) > * {grid-column:1 / -1}
+.ui-list[data-columns]:not([data-layout],[data-reorder],[role=tree]) > .ui-row:not(.ui-tree-row) {grid-template-columns:subgrid}
+.ui-list[data-columns]:not([data-layout],[data-reorder],[role=tree]) > .ui-row:not(.ui-tree-row) > .ui-row-text:first-child {grid-column:1 / 3}
+.ui-list[data-columns]:not([data-layout],[data-reorder],[role=tree]) > .ui-row:not(.ui-tree-row) > :is(.ui-badge,.ui-count,.ui-dot) {justify-self:start}
+.ui-list[data-columns]:not([data-layout],[data-reorder],[role=tree]) > .ui-row:not(.ui-tree-row) > .ui-row-meta {justify-self:end}
 /* A picker's list of fixed height (K.list(rows, {fixed})): eight rows that scroll inside the plain dialog's body, so the
    frame stays plain. Its rows keep their own height: a two-line row never shrinks to fit. */
 .ui-list[data-fixed] {block-size:calc(8 * var(--chrome-row-height));overflow:auto;grid-auto-rows:max-content}
-.ui-list[data-fixed] > * {flex:none}
 @media (any-pointer:coarse) {.ui-list[data-fixed] {block-size:calc(8 * var(--ctl-h-lg))}}
 .ui-list[data-layout=flush] {display:var(--ui-list-display,block)}
 .ui-list[data-layout=stacked] {display:flex;flex-direction:column;gap:var(--s-2)}
@@ -426,9 +428,6 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-row-icons) > .icon {inline-size:var(--chrome-glyph-dense);block-size:var(--chrome-glyph-dense)}
 :is(.ui-row-icons) > .icon[data-absent] {opacity:.22;color:var(--muted)}
 :is(.ui-row) > :is(.ui-row-text) {grid-column:2;display:grid;min-inline-size:0}
-/* A row with nothing before its text (no icon, box or handle) starts the text on the row's 8 px inset, under a section
-   head's text: the text spans the empty icon column and its gap. */
-:is(.ui-row) > :is(.ui-row-text):first-child {grid-column:1 / 3}
 :is(.ui-row-title,.ui-row-detail) {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 :is(.ui-row-detail,.ui-row-subtitle) {color:var(--muted);font-size:var(--fs-11)}
 :is(.ui-row) > :is(.ui-row-meta) {grid-column:3;color:var(--muted);font-size:var(--fs-11);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -665,7 +664,7 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
   background:var(--chrome);border-inline-end:1px solid var(--line);
 }
 :is(.ui-manager-side-list) {
-  display:grid;align-content:start;gap:var(--s-2);flex:1 1 auto;min-block-size:0;
+  display:flex;flex-direction:column;gap:var(--s-2);flex:1 1 auto;min-block-size:0;
   overflow:auto;overscroll-behavior:contain;padding:var(--s-8) var(--s-6);
 }
 :is(.ui-manager-side-sep) {flex:none;block-size:1px;margin:var(--s-4) var(--s-6);background:var(--line)}

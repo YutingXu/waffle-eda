@@ -13,14 +13,16 @@
   --button-face-pressed:color-mix(in srgb, var(--ink) 19%, transparent);
   --button-face-line:transparent;
 }
-/* A button that holds an icon centres it and its label on the button's centre line, 4 px apart. */
-:where(.ui-button:is(button,a):has(> .icon):not(.ui-stepper-button)) {display:inline-flex;gap:var(--s-4)}
+/* A button that holds an icon beside its label centres both on the button's centre line, 4 px apart. A button that is
+   only an icon, named by its aria-label, keeps its own layout (the dock strip's ⋯, the Start page's ×). */
+:where(.ui-button:is(button,a):has(> .icon):not(.ui-stepper-button,[aria-label]:has(> .icon:only-child))) {display:inline-flex;gap:var(--s-4)}
 /* Adopted buttons share a face with ordinary controls in older dialogs. A tool surface adopts its
    plain buttons the same way, but leaves the library controls that carry their own face (icon button,
-   close, row, chip) alone; the older dialogs keep the rule they always had. */
+   close, row, chip) alone; the older dialogs keep the rule they always had. A menu opened from a control in a dialog
+   or tool is placed in it (WaffleContextMenu.popup): its items keep the menu's own face, as everywhere else. */
 :where(.ui-button,
-  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog) button:not(.ui-tab,.ui-segment,.icon-button),
-  .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip)):is(button,a) {
+  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.nav-menu-item),
+  .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip,.nav-menu-item)):is(button,a) {
   box-sizing:border-box;
   /* A button a feature lays out as flex keeps its icon and label on the button's centre line. */
   align-items:center;
@@ -35,8 +37,8 @@
   transition:background-color var(--motion-instant) linear,color var(--motion-instant) linear,border-color var(--motion-instant) linear;
 }
 :where(.ui-button,
-  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog) button:not(.ui-tab,.ui-segment,.icon-button),
-  .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip)):hover:not(:disabled) {
+  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.nav-menu-item),
+  .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip,.nav-menu-item)):hover:not(:disabled) {
   background:var(--ui-button-hover,var(--button-secondary-hover,var(--button-hover)));
 }
 :where(.ui-button:not([data-variant]),.ui-button:is([data-variant=secondary],[data-variant=primary],[data-variant=danger])):active:not(:disabled) {
@@ -49,7 +51,7 @@
   --ui-button-hover:var(--button-selected-hover,color-mix(in srgb, var(--selection), var(--focus-edge-dark) 12%));
   --ui-button-active:var(--button-selected-active,color-mix(in srgb, var(--selection), var(--focus-edge-dark) 24%));
 }
-:where(.ui-button, :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog) button, .ui-tool-surface button:not(.ui-icon-button,.ui-close)):is(button,a):disabled {opacity:.45;cursor:default}
+:where(.ui-button, :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog) button:not(.nav-menu-item), .ui-tool-surface button:not(.ui-icon-button,.ui-close,.nav-menu-item)):is(button,a):disabled {opacity:.45;cursor:default}
 :where(.ui-button[data-variant=primary], .message-dialog button[type=submit]:not([data-variant]),
   :is(.work-actions,.lib-actions,.dialog-actions) button.is-primary:not([data-variant]),
   .work-actions:not(:has(button:is(.is-primary,[data-variant]))) button:last-child) {
@@ -320,7 +322,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   /* A button that holds an icon (a leading glyph, a menu button's chevron) lays its label out as a flex item with a
      full line box, so the cap-height padding above would make it 26 or 28 px tall: it paints at its size instead,
      its label and icon centred, like every other button. */
-  .ui-button:is(button,a):has(> .icon):not(.ui-stepper-button) {padding-block:0}
+  .ui-button:is(button,a):has(> .icon):not(.ui-stepper-button,[aria-label]:has(> .icon:only-child)) {padding-block:0}
   /* The severity letter sits on its cell's centre by its cap height. A grid would centre an anonymous, untrimmed
      line box, so the cell is a block whose padding leaves exactly one cap height inside its 1 px border. */
   .ui-severity-cell[data-severity] {display:inline-block;text-align:center;text-box:trim-both cap alphabetic;padding-block:calc((var(--ctl-h) - 2px - 1cap) / 2)}
@@ -331,11 +333,13 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
    --motion-fast and appear at once with Reduced motion. Growing them with background-size is the motion
    contract's one input-glyph exception (docs/motion.md; tests/support/motion-css.cjs names this selector).
    Full-cell grid checkboxes keep their own face. Beside text (a table cell, running text) the box centres on the
-   capitals and digits it is read with, not on the x-height that middle uses; it takes the text's font only so that
-   1cap and 1lh measure that text. */
+   capitals and digits it is read with, not on the x-height that middle uses: the UI fonts' capitals are about .72em
+   tall, and where the engine has the cap unit it measures the font itself. The box takes the text's font only so
+   that em, 1cap and 1lh measure that text. */
 :where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,.ui-tool-surface,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input),.ui-radio) {
   --ui-check-time:calc(var(--motion-fast) * var(--motion-move));--ui-check-size:14px;
-  appearance:none;-webkit-appearance:none;flex:none;box-sizing:border-box;display:inline-block;font:inherit;vertical-align:middle;
+  appearance:none;-webkit-appearance:none;flex:none;box-sizing:border-box;display:inline-block;font:inherit;
+  vertical-align:calc(.36em - var(--ui-check-size) / 2);
   inline-size:var(--ui-check-size);block-size:var(--ui-check-size);margin:0;border:1px solid var(--input-line);
   background:center/0 0 no-repeat var(--field);cursor:default;
   transition:background-color var(--ui-check-time) var(--ease-decelerate),border-color var(--ui-check-time) var(--ease-decelerate),

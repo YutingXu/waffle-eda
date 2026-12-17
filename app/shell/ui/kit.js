@@ -546,6 +546,9 @@ globalThis.WaffleUIKit = (() => {
     }
     return row;
   }
+  // A row the focus can come back to (after its menu, after naming it): a div row takes tabindex -1, so focus never
+  // falls to the document body, outside the dialog. A row the list already makes focusable keeps its tabindex.
+  const focusable = r => { if (r.tagName !== "BUTTON" && !r.hasAttribute("tabindex")) r.tabIndex = -1; return r; };
   // A row's context menu: a right-click or a touch hold (the contextmenu event) opens it at the pointer, the menu key or
   // Shift+F10 under the row, through WaffleContextMenu.popup, which hands the focus back to the row.
   function rowMenu(r, menu, heading) {
@@ -555,6 +558,7 @@ globalThis.WaffleUIKit = (() => {
       G.WaffleLazy.need("WaffleContextMenu").then(m => m.popup({host: G.WaffleNavHost}, typeof menu === "function" ? menu() : menu, heading, x, y, r, {pointer}),
         error => G.WaffleNavHost.info(error.message));
     };
+    focusable(r);
     r.addEventListener("contextmenu", event => open(event, true));
     r.addEventListener("keydown", event => {
       if (!event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) open(event, false);
@@ -568,9 +572,9 @@ globalThis.WaffleUIKit = (() => {
     const tree = depth != null || expanded != null;
     const r = el(run ? "button" : "div", "ui-row" + (tree ? " ui-tree-row" : ""));
     if (run) { /** @type {HTMLButtonElement} */ (r).type = "button"; r.addEventListener("click", run); }
+    else if (role) r.setAttribute("role", tree ? "treeitem" : role);
     if (press) r.dataset.press = "";
     if (menu) rowMenu(r, menu, title);
-    else if (role) r.setAttribute("role", tree ? "treeitem" : role);
     if (depth) r.style.setProperty("--ui-depth", String(depth));
     if (expanded != null) r.setAttribute("aria-expanded", String(!!expanded));
     if (selected != null) r.setAttribute(run ? "aria-pressed" : "aria-selected", String(!!selected));
@@ -595,7 +599,7 @@ globalThis.WaffleUIKit = (() => {
   function nameRow(row, {value, label, validate} = {}) {
     const title = row.querySelector(":scope > .ui-row-text > .ui-row-title"), before = title.textContent;
     const input = /** @type {HTMLInputElement} */ (field({value: value ?? before, label, doc: docOf(row) || doc}));
-    row.dataset.editing = "";
+    focusable(row).dataset.editing = "";
     title.replaceWith(input);
     input.focus(); input.select();
     return new Promise(resolve => {
@@ -606,7 +610,7 @@ globalThis.WaffleUIKit = (() => {
         title.textContent = name ?? before;
         input.replaceWith(title);
         delete row.dataset.editing;
-        row.focus?.({preventScroll: true});
+        if (row.isConnected) row.focus({preventScroll: true});
         resolve(name);
       };
       const refuse = why => { input.setAttribute("aria-invalid", "true"); input.dataset.tooltip = why; input.setAttribute("aria-description", why); };
@@ -628,10 +632,11 @@ globalThis.WaffleUIKit = (() => {
       input.addEventListener("blur", () => commit(false));
     });
   }
-  /** A list container for rows (listbox or tree). fixed gives a picker's list its fixed height of eight rows, which
-   *  scrolls inside the dialog's body. */
+  /** A list container for rows (listbox or tree). It lends its rows its columns (data-columns), so their meta and
+   *  actions line up. fixed gives a picker's list its fixed height of eight rows, which scrolls inside the dialog's body. */
   function list(rows, {label, role = "listbox", fixed} = {}) {
     const l = el("div", "ui-list"); l.setAttribute("role", role); if (label) l.setAttribute("aria-label", label);
+    l.dataset.columns = "";
     if (fixed) l.dataset.fixed = "";
     l.append(...rows); return l;
   }
@@ -944,13 +949,14 @@ globalThis.WaffleUIKit = (() => {
     return r;
   }
   let popovers = 0;
-  /** A popover: the head with its title and × (onClose, which removes the popover unless given, runs on the × and on
-   *  Escape inside it; an outside press is the feature's), the body, and for a popover that commits, the footer
-   *  groups: status at the start, actions (its buttons, never a Cancel) at the end. table lets a popover whose body is
-   *  a table grow from 340 to 480 px. The feature places it. */
-  function popover({title, body = [], headActions = [], actions = [], status, table, onClose} = {}) {
+  /** A popover: the head with its title and × (onClose runs on the × and on Escape inside it; an outside press is the
+   *  feature's), the body, and for a popover that commits, the footer groups: status at the start, actions (its
+   *  buttons, never a Cancel) at the end. table lets a popover whose body is a table grow from 340 to 480 px. The
+   *  feature places it. Without onClose, closing removes it and gives the focus back to its opener: the element that
+   *  had the focus when it was built, or opener. */
+  function popover({title, body = [], headActions = [], actions = [], status, table, onClose, opener = doc.activeElement} = {}) {
     const p = el("div", "ui-popover"), head = el("div", "ui-section-head ui-popover-head"), h = el("h2", "ui-section-title", title);
-    const close = onClose || (() => p.remove());
+    const close = onClose || (() => { p.remove(); if (opener?.isConnected) opener.focus({preventScroll: true}); });
     p.setAttribute("role", "dialog");
     p.addEventListener("keydown", event => {
       if (event.key !== "Escape" || event.defaultPrevented) return;

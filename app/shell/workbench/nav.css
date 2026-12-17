@@ -79,11 +79,7 @@ dialog [hidden] + .palette-insert-launch {display:none}
 .nav-menu {position:fixed;z-index:var(--z-float);min-width:200px;max-width:min(340px,90vw);padding:4px;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--menu-bg);color:var(--ink);box-shadow:var(--elev-2)}
 .nav-menu {inline-size:calc-size(max-content, round(up,size,1px));max-inline-size:round(down,min(340px,90vw),1px)}
 .nav-menu-item {display:flex;align-items:center;justify-content:space-between;gap:18px;width:100%;min-height:calc(24px + var(--d-row));padding:2px 8px;text-align:left;font-size:var(--fs-12);color:inherit}
-/* A menu item has no button face of its own, wherever the menu opens: a menu opened from a control in a dialog, popover
-   or tool is placed in that surface, whose plain buttons take the soft fill and medium weight (controls.css). The
-   active item's highlight (components.css) is the only fill. Dropdown and context menus alike. */
-.nav-menu .nav-menu-item:is(button) {border:0;background:transparent;font-weight:inherit;transition:none}
-.nav-menu-item:disabled {color:var(--faint);opacity:1}
+.nav-menu-item:disabled {color:var(--faint)}
 .nav-menu-item > .ui-shortcut {flex:none}
 .nav-menu hr {border:0;border-top:1px solid var(--line);margin:4px 4px}
 .nav-flyout[data-flyout="widgets"] {min-width:248px;max-width:min(296px,90vw);padding:var(--s-4)}
