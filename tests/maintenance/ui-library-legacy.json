@@ -51,7 +51,6 @@
   "dialog | app/packages/notebook-authoring/math-editor.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/notebook-authoring/notebook-image-ui.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/onboarding-compat/vscode-keys.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/onboarding-compat/vscode-theme.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-autorouter/autorouter.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-autorouter/fanout.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-editing/board-shape-ui.js |  | hand-built <dialog>": 1,

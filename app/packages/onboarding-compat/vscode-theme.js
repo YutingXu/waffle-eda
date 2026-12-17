@@ -856,48 +856,41 @@ globalThis.WaffleVSCode = (() => {
   // ------------------------------------------------------------------ dialogs
   const doc = globalThis.document;
   const el = (tag, cls, text) => WaffleNavCommon.classedElement(doc, tag, cls, text);
-  const btn = (text, fn, cls) => { const b = el("button", cls, text); b.type = "button"; b.onclick = fn; return b; };
+  // The JSON box fills its section in the code face; the colour preview's swatch grid and report list have no
+  // library part yet: they keep this layout of their own.
   function style() {
     if (doc.getElementById("vsc-style")) return;
     const s = el("style"); s.id = "vsc-style";
-    s.textContent = ".vsc-dialog{width:min(760px,calc(100vw - 32px));max-height:min(720px,90vh);padding:0;color:var(--ink);background:var(--panel);border:1px solid var(--line-strong);display:flex;flex-direction:column}" +
-      ".vsc-dialog:not([open]){display:none}.vsc-dialog h2{margin:0;padding:10px 14px;font-size:14px;background:var(--panel-head);border-bottom:1px solid var(--line)}" +
-      ".vsc-body{padding:10px 14px;overflow:auto;display:flex;flex-direction:column;gap:8px}.vsc-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}" +
-      ".vsc-dialog textarea{width:100%;box-sizing:border-box;min-height:120px;font:12px var(--mono,monospace);color:var(--ink);background:var(--field);border:1px solid var(--input-line)}" +
-      ".vsc-swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:4px}.vsc-sw{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}" +
-      ".vsc-sw i{flex:none;width:18px;height:18px;border:1px solid var(--swatch-line,#8888)}.vsc-report{margin:0;padding-left:18px;font-size:12px;max-height:150px;overflow:auto}" +
-      ".vsc-warn{color:var(--warn-ink)}.vsc-table{width:100%;border-collapse:collapse;font-size:12px}.vsc-table td,.vsc-table th{padding:2px 6px;border-bottom:1px solid var(--line);text-align:left}" +
-      // The Waffle command and the result are sentences: they wrap, so the preview fits the dialog.
-      ".vsc-table td:nth-child(n+3){white-space:normal}" +
-      ".vsc-dialog .vsc-status{margin:0;padding:6px 14px;font-size:12px;color:var(--muted);min-height:16px}.vsc-dialog .work-actions{margin:0;padding:8px 14px;border-top:1px solid var(--line);display:flex;gap:6px;justify-content:flex-end}" +
-      // No dead band under the checkbox: empty preview blocks and an empty status take no space.
-      ".vsc-body>.vsc-swatches:empty,.vsc-body>.vsc-report:empty{display:none}.vsc-dialog .vsc-status:empty{padding:0;min-height:0}" +
-      ".vsc-pick[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent)}";
+    s.textContent = "textarea.vsc-json{inline-size:100%;font-family:var(--mono)}.vsc-swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:4px}.vsc-swatches:empty{display:none}" +
+      ".vsc-sw{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}.vsc-sw i{flex:none;width:18px;height:18px;border:1px solid var(--swatch-edge)}" +
+      ".vsc-report{margin:0;padding-inline-start:18px}";
     doc.head.append(s);
-  }
-  function shell(title) {
-    style();
-    const d = el("dialog", "work-dialog vsc-dialog"), h = el("h2", null, title), body = el("div", "vsc-body"), st = el("p", "vsc-status"), actions = el("div", "work-actions");
-    st.setAttribute("role", "status"); d.setAttribute("aria-label", title);
-    d.append(h, body, st, actions);
-    d.addEventListener("close", () => d.remove());
-    doc.body.append(d);
-    return {d, title:h, body, actions, status:(t, bad) => { st.textContent = t || ""; st.classList.toggle("vsc-warn", !!bad); }};
   }
   function fileInput(accept, onText) {
     const f = el("input"); f.type = "file"; f.accept = accept; f.hidden = true;
     f.onchange = () => { const x = f.files?.[0]; f.value = ""; if (x) onText(x); };
     return f;
   }
-  function themeDialog(start) {
+  // The JSON box both importers paste into: the dialog sizes it, so it has rows and no grip.
+  function jsonBox(label, placeholder) {
+    style();
+    const area = el("textarea", "ui-field vsc-json"); area.setAttribute("aria-label", label); area.spellcheck = false; area.rows = 8;
+    if (placeholder) area.placeholder = placeholder;
+    return area;
+  }
+  // The dialog's status line; bad gives it the warning tone.
+  const statusOf = (K, d) => (text, bad) => d.update({status:text ? K.statusLine(text, {tone:bad ? "warning" : undefined}) : null});
+  async function themeDialog(start) {
     if (!doc?.body) return null;
-    const ui = shell("Import VS Code colour theme"), Th = T();
+    const K = await WaffleLazy.need("WaffleUIKit"), Th = T();
     const before = Th.get();
     const intro = el("p", null, "Paste a VS Code colour theme (JSON with comments is fine), open a .json or .vsix, or start from an example. Workbench colours map onto Waffle; text is checked for WCAG contrast.");
-    intro.style.margin = "0";
-    const picks = el("div", "vsc-row");
-    const area = el("textarea", "ui-field"); area.setAttribute("aria-label", "VS Code theme JSON"); area.spellcheck = false;
-    const vsixPick = el("select"); vsixPick.hidden = true; vsixPick.setAttribute("aria-label", "Theme in this extension");
+    // Start from: the built-in examples, then the recent themes; picking one fills the box.
+    const sources = [...EXAMPLES.map(x => ({...x, title:"Built-in example (" + /"type":\s*"(\w+)"/.exec(x.json)[1] + ")"})), ...recent().slice(0, 4)];
+    const from = K.select([["", "Paste or open a theme"], ...sources.map((x, i) => [i, x.name])], {value:"", onChange:v => { if (v) { area.value = sources[+v].json; preview(); } }});
+    sources.forEach((x, i) => { if (x.title) from.options[i + 1].title = x.title; });
+    const area = jsonBox("VS Code theme JSON");
+    const vsixPick = K.select([], {label:"Theme in this extension"}); vsixPick.hidden = true;
     let vsix = [];
     const file = fileInput(".json,.jsonc,.vsix,application/json", async f => {
       try {
@@ -907,102 +900,98 @@ globalThis.WaffleVSCode = (() => {
           vsixPick.replaceChildren(...vsix.map((x, i) => { const o = el("option", null, x.label); o.value = String(i); return o; }));
           vsixPick.hidden = vsix.length < 2; area.value = JSON.stringify(vsix[0].json, null, 2);
         } else { vsix = []; vsixPick.hidden = true; area.value = await f.text(); }
-        mark(null); preview();
-      } catch (e) { ui.status(e.message, true); }
+        from.value = ""; preview();
+      } catch (e) { status(e.message, true); }
     });
     vsixPick.onchange = () => { area.value = JSON.stringify(vsix[+vsixPick.value].json, null, 2); preview(); };
-    const exampleButtons = EXAMPLES.map(x => { const b = btn(x.name, () => { area.value = x.json; mark(b); preview(); }, "vsc-pick"); b.setAttribute("aria-pressed", "false"); b.title = "Built-in example (" + /"type":\s*"(\w+)"/.exec(x.json)[1] + ")"; return b; });
-    const mark = b => exampleButtons.forEach(x => x.setAttribute("aria-pressed", String(x === b)));
-    picks.append(el("span", null, "Examples:"), ...exampleButtons);
-    for (const r of recent().slice(0, 4)) picks.append(btn(r.name, () => { area.value = r.json; mark(null); preview(); }));
-    picks.append(btn("Open file…", () => file.click()), file, vsixPick);
-    const canvasRow = el("label", "vsc-row"), canvasBox = el("input", "ui-checkbox"); canvasBox.type = "checkbox";
-    canvasRow.append(canvasBox, el("span", null, "Also recolour the canvas from the syntax colours (PCB layers, board and workspace backgrounds)"));
-    canvasBox.onchange = () => preview();
+    const canvas = K.checkbox("Also recolour the canvas from the syntax colours (PCB layers, board and workspace backgrounds)", {onChange:() => preview()});
+    const canvasBox = canvas.querySelector("input");
     const swatches = el("div", "vsc-swatches"), layers = el("div", "vsc-swatches"), list = el("ul", "vsc-report");
-    ui.body.append(intro, picks, area, canvasRow, swatches, layers, list);
+    list.hidden = true;
+    const json = K.section("Theme JSON", {quiet:true, actions:[vsixPick, K.button("Open file…", {variant:"quiet", size:"sm", run:() => file.click()}), file]}, area, canvas, swatches, layers, list);
     let current = null, timer = 0;
-    area.addEventListener("input", () => { mark(null); clearTimeout(timer); timer = setTimeout(preview, 250); });
+    area.addEventListener("input", () => { from.value = ""; clearTimeout(timer); timer = setTimeout(preview, 250); });
     function sw(parent, label, color) { const s = el("span", "vsc-sw"); const i = el("i"); i.style.setProperty("--swatch", color); s.append(i, el("span", null, label)); s.title = label + " " + color; parent.append(s); }
     function preview() {
       swatches.replaceChildren(); layers.replaceChildren(); list.replaceChildren(); current = null;
-      if (!area.value.trim()) { ui.status(""); return; }
+      list.hidden = true;
+      if (!area.value.trim()) { status(""); return; }
       try {
         const r = convert(area.value, {canvas:canvasBox.checked}); current = r;
         for (const k of ["app", "chrome", "panel", "panel-head", "field", "ink", "muted", "accent", "selection", "primary", "focus", "line"]) sw(swatches, k, r.tokens[k]);
         if (r.canvas) for (const [k, v] of Object.entries({...r.canvas.pcb.colors, board:r.canvas.pcb.system.board, workspace:r.canvas.pcb.system.workspace})) sw(layers, k, v);
         const rep = r.report, lines = [];
-        lines.push([rep.name + ": " + rep.kind + " theme on Waffle's " + Th.PRESETS[rep.preset].label + " base; " + Object.keys(rep.mapped).length + " colours mapped, " + rep.derived.length + " derived, " + rep.adjusted.length + " adjusted for contrast.", false]);
-        for (const w of rep.warnings) lines.push([w, true]);
-        for (const w of r.canvas?.warnings || []) lines.push(["Canvas: " + w, true]);
+        lines.push(rep.name + ": " + rep.kind + " theme on Waffle's " + Th.PRESETS[rep.preset].label + " base; " + Object.keys(rep.mapped).length + " colours mapped, " + rep.derived.length + " derived, " + rep.adjusted.length + " adjusted for contrast.");
+        for (const w of rep.warnings) lines.push(w);
+        for (const w of r.canvas?.warnings || []) lines.push("Canvas: " + w);
         const worst = rep.contrast.reduce((m, x) => x.ratio / x.min < m.ratio / m.min ? x : m, {ratio:99, min:1});
-        if (worst.token) lines.push(["Lowest text contrast: " + worst.token + " on " + worst.on + " " + worst.ratio + ":1 (needs " + worst.min + ":1).", worst.ratio < worst.min]);
-        if (rep.unused.length) lines.push([rep.unused.length + " VS Code colours have no Waffle counterpart (editor syntax, terminal, minimap…).", false]);
-        for (const [t, bad] of lines) { const li = el("li", bad ? "vsc-warn" : null, t); list.append(li); }
-        ui.status(rep.warnings.length ? rep.warnings.length + " contrast warning" + (rep.warnings.length === 1 ? "" : "s") + "; the colours were adjusted." : "Ready to apply.");
-      } catch (e) { ui.status(e.message, true); }
+        if (worst.token) lines.push("Lowest text contrast: " + worst.token + " on " + worst.on + " " + worst.ratio + ":1 (needs " + worst.min + ":1).");
+        if (rep.unused.length) lines.push(rep.unused.length + " VS Code colours have no Waffle counterpart (editor syntax, terminal, minimap…).");
+        list.append(...lines.map(t => el("li", null, t)));
+        list.hidden = false;
+        status(rep.warnings.length ? rep.warnings.length + " contrast warning" + (rep.warnings.length === 1 ? "" : "s") + "; the colours were adjusted." : "Ready to apply.", rep.warnings.length > 0);
+      } catch (e) { status(e.message, true); }
     }
-    ui.actions.append(btn("Apply", () => {
-      if (!current) { preview(); if (!current) return; }
-      importAsTheme(area.value, {canvas:canvasBox.checked}).then(r => ui.status("Saved and applied " + r.report.name + " as one of your themes (View › Theme › Colour theme… lists it; Customise theme… edits it)."),
-        e => ui.status(e.message, true));
-    }), btn("Undo", () => { try { Th.set(before); ui.status("Restored the previous appearance."); } catch (e) { ui.status(e.message, true); } }), btn("Close", () => ui.d.close()));
-    const apply = ui.actions.querySelector("button");
-    apply.dataset.variant = "primary"; apply.dataset.uiDefault = "false";
-    ui.actions.append(apply);
-    WaffleShell.adoptDialog(ui.d, {title:ui.title, body:ui.body, actions:ui.actions, initialFocus:area});
+    const d = WaffleShell.dialog({title:"Import VS Code colour theme", labelWidth:120, body:[intro, K.propRow("Start from", from), json], initialFocus:area, actions:[
+      {label:"Undo", role:"utility", run() { try { Th.set(before); status("Restored the previous appearance."); } catch (e) { status(e.message, true); } return false; }},
+      {label:"Close", role:"dismiss"},
+      {label:"Apply", role:"primary", default:false, run() {
+        if (!current) { preview(); if (!current) return false; }
+        importAsTheme(area.value, {canvas:canvasBox.checked}).then(r => status("Saved and applied " + r.report.name + " as one of your themes (View › Theme › Colour theme… lists it; Customise theme… edits it)."),
+          e => status(e.message, true));
+        return false;
+      }}]});
+    const status = statusOf(K, d);
     if (start) { area.value = start; preview(); }
-    ui.d.showModal?.();
-    return ui.d;
+    return d;
   }
-  function keysDialog(start) {
+  async function keysDialog(start) {
     if (!doc?.body) return null;
-    const ui = shell("Import VS Code keybindings");
-    const intro = el("p", null, "Paste your keybindings.json (Preferences: Open Keyboard Shortcuts (JSON) in VS Code) or open the file. Commands with a Waffle equivalent are added; nothing changes until you apply.");
-    intro.style.margin = "0";
-    const area = el("textarea", "ui-field"); area.setAttribute("aria-label", "VS Code keybindings JSON"); area.spellcheck = false;
-    area.placeholder = '[\n  { "key": "ctrl+shift+p", "command": "workbench.action.showCommands" },\n  { "key": "ctrl+s", "command": "workbench.action.files.save" }\n]';
+    const K = await WaffleLazy.need("WaffleUIKit");
+    const intro = el("p", null, "Paste your keybindings.json (Preferences: Open Keyboard Shortcuts (JSON) in VS Code) or open the file. Commands with a Waffle equivalent are added; nothing changes until you import.");
+    const area = jsonBox("VS Code keybindings JSON", '[\n  { "key": "ctrl+shift+p", "command": "workbench.action.showCommands" },\n  { "key": "ctrl+s", "command": "workbench.action.files.save" }\n]');
     const file = fileInput(".json,.jsonc,application/json", f => f.text().then(t => { area.value = t; preview(); }));
-    const skipRow = el("label", "vsc-row"), skip = el("input", "ui-checkbox"); skip.type = "checkbox"; skip.checked = true;
-    skipRow.append(skip, el("span", null, "Skip bindings that conflict with an existing Waffle key"));
-    const table = el("table", "ui-table vsc-table");
-    ui.body.append(intro, el("div", "vsc-row"), area, skipRow, table);
-    ui.body.children[1].append(btn("Open file…", () => file.click()), file);
+    const skip = K.checkbox("Skip bindings that conflict with an existing Waffle key", {checked:true}).querySelector("input");
+    const table = el("table", "ui-table"), previewSection = K.section("Preview", {}, table);
+    previewSection.hidden = true;
     let plan = null, timer = 0;
     area.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(preview, 250); });
     const LABEL = {ok:"Add", conflict:"Conflict", same:"Already set", remove:"Remove", unmapped:"No equivalent", invalid:"Invalid"};
     function preview() {
-      table.replaceChildren(); plan = null;
-      if (!area.value.trim()) { ui.status(""); return; }
+      table.replaceChildren(); plan = null; previewSection.hidden = true;
+      if (!area.value.trim()) { status(""); return; }
       try {
         plan = planKeybindings(area.value);
-        const head = el("tr"); for (const h of ["VS Code command", "Key", "Waffle command", "Result"]) head.append(el("th", null, h)); table.append(head);
+        const head = el("tr"); for (const h of ["VS Code command", "Key", "Waffle command", "Result"]) head.append(el("th", null, h));
+        const body = el("tbody");
         for (const r of plan.rows) {
-          const tr = el("tr", r.status === "conflict" || r.status === "invalid" ? "vsc-warn" : null);
+          const tr = el("tr");
           const key = el("td", null, r.atrium ? null : r.key);
           if (r.atrium) key.append(WaffleShortcut.render(r.atrium, {variant:"inline"}));
           tr.append(el("td", null, r.vscode), key, el("td", null, r.title || "—"), el("td", null, LABEL[r.status] + (r.detail ? " · " + r.detail : "")));
-          table.append(tr);
+          body.append(tr);
         }
+        const thead = el("thead"); thead.append(head);
+        table.append(thead, body);
+        previewSection.hidden = false;
         const n = s => plan.rows.filter(r => r.status === s).length;
-        ui.status(n("ok") + " to add, " + n("conflict") + " conflicting, " + n("remove") + " removals, " + n("unmapped") + " without a Waffle equivalent" + (plan.mac ? " (macOS file: Cmd is Mod)." : " (Ctrl is Mod: ⌘ on a Mac)."), n("conflict") > 0);
-      } catch (e) { ui.status(e.message, true); }
+        status(n("ok") + " to add, " + n("conflict") + " conflicting, " + n("remove") + " removals, " + n("unmapped") + " without a Waffle equivalent" + (plan.mac ? " (macOS file: Cmd is Mod)." : " (Ctrl is Mod: ⌘ on a Mac)."), n("conflict") > 0);
+      } catch (e) { status(e.message, true); }
     }
-    ui.actions.append(btn("Apply", () => {
-      if (!plan) { preview(); if (!plan) return; }
-      try {
-        const r = applyKeybindings(plan, {skipConflicts:skip.checked});
-        ui.status(r.applied.length + " applied, " + r.skipped.length + " skipped" + (r.conflicts.length ? "; " + r.conflicts.length + " conflict" + (r.conflicts.length === 1 ? "" : "s") + " remain: " + r.conflicts.map(c => c.message).slice(0, 3).join(" ") : ".") + " Keyboard shortcuts… can undo any of them.", r.conflicts.length > 0);
-        plan = null;
-      } catch (e) { ui.status(e.message, true); }
-    }), btn("Close", () => ui.d.close()));
-    const apply = ui.actions.querySelector("button");
-    apply.dataset.variant = "primary"; apply.dataset.uiDefault = "false";
-    ui.actions.append(apply);
-    WaffleShell.adoptDialog(ui.d, {title:ui.title, body:ui.body, actions:ui.actions, initialFocus:area});
+    const d = WaffleShell.dialog({title:"Import VS Code keybindings", size:"large", frame:"banded", initialFocus:area,
+      body:[intro, K.section("Keybindings", {quiet:true, actions:[K.button("Open file…", {variant:"quiet", size:"sm", run:() => file.click()}), file]}, area, skip.parentElement), previewSection],
+      actions:[{label:"Close", role:"dismiss"}, {label:"Import", role:"primary", default:false, run() {
+        if (!plan) { preview(); if (!plan) return false; }
+        try {
+          const r = applyKeybindings(plan, {skipConflicts:skip.checked});
+          status(r.applied.length + " applied, " + r.skipped.length + " skipped" + (r.conflicts.length ? "; " + r.conflicts.length + " conflict" + (r.conflicts.length === 1 ? "" : "s") + " remain: " + r.conflicts.map(c => c.message).slice(0, 3).join(" ") : ".") + " Keyboard shortcuts… can undo any of them.", r.conflicts.length > 0);
+          plan = null;
+        } catch (e) { status(e.message, true); }
+        return false;
+      }}]});
+    const status = statusOf(K, d);
     if (start) { area.value = start; preview(); }
-    ui.d.showModal?.();
-    return ui.d;
+    return d;
   }
 
   return Object.freeze({parseJSONC, stripJSONC, convert, applyTheme, toDocument, importAsTheme, canvasFrom, syntax, readVsix, keyText, planKeybindings, applyKeybindings,
