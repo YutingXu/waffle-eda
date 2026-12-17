@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const {existsSync} = require("node:fs");
 const path = require("node:path");
+const {assertLauncher} = require("./dialog-geometry.cjs");
 
 const workshop = path.join(__dirname, "../fixtures/format-2/workshop");
 const manifest = "Reference.waffle";
@@ -183,6 +184,7 @@ function cases(page) {
         // The Symbol Editor's inspector views are a tab strip (role tab).
         await target.getByRole("tab", {name:"Pin table", exact:true}).click();
         await target.locator(".se-table input").first().waitFor();
+        await assertLauncher(target);
       },
     },
     {
@@ -191,6 +193,7 @@ function cases(page) {
         const target = await openFor("pcb", "part", "edit-footprint", /^Footprint Editor/);
         await target.locator(".fe-props input").first().waitFor();
         await assertMeasures(target);
+        await assertLauncher(target);
       },
     },
     {
@@ -201,6 +204,7 @@ function cases(page) {
         await family.press("ArrowDown");
         await target.getByRole("option").first().waitFor();
         await assertMeasures(target);
+        await assertLauncher(target);
         const widths = await target.locator(".fw-row input.ui-field-number:visible").evaluateAll(inputs => inputs.map(input => input.getBoundingClientRect().width));
         assert.ok(widths.length > 3 && widths.every(width => width === 80), "the IPC dimension table keeps its 80px numeric fields");
       },
