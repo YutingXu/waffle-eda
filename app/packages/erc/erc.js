@@ -177,6 +177,37 @@ globalThis.WaffleERC = (() => {
   const isPortItem = i => SO()?.isPort ? SO().isPort(i) : !!i && (i.kind === "port" || i.kind === "netlabel" && i.schPaint?.type === "port");
   const pushMap = (m, k, v) => { let a = m.get(k); if (!a) m.set(k, a = []); a.push(v); };
   const POINT_OFFGRID_KINDS = new Set(["junction", "netlabel", "power", "port", "offsheet", "busentry", "directive"]);
+  // The offGrid check, for ERC and the authoring commands that warn instead of snapping: a point is off the sheet grid
+  // (doc.grid, 1.27 mm unset) when a coordinate is more than 0.1 µm from a multiple. Electrical parts are judged by
+  // the pins pinsOf gives (by their origin without any), wires and buses by their vertices, the point kinds by their
+  // point; skip(point) exempts a point. -> [{item, at, pins?: the off-grid pins}]
+  const offGridOf = doc => doc.grid ?? 1.27;
+  const offGridPoint = (grid, pt) => Math.abs(pt[0] - Math.round(pt[0] / grid) * grid) > 1e-4 || Math.abs(pt[1] - Math.round(pt[1] / grid) * grid) > 1e-4;
+  function offGrid(doc, items, defs, /** @type {{pinsOf?: (item: any) => any[] | undefined, skip?: (pt: number[]) => boolean}} */ {pinsOf = i => A.pins(i, defs.get(i.def), "schematic").filter(q => !q.hidden), skip = () => false} = {}) {
+    const grid = offGridOf(doc), off = pt => offGridPoint(grid, pt) && !skip(pt), out = [];
+    if (!(grid > 0)) return out;
+    for (const i of items) {
+      if (i.kind === "part") {
+        if (SO()?.notElectrical?.(i, defs.get(i.def))) continue;
+        const pins = pinsOf(i), bad = pins?.filter(q => off(q.at));
+        if (bad?.length) out.push({item: i, at: bad[0].at, pins: bad});
+        else if (!pins?.length && Number.isFinite(i.x) && Number.isFinite(i.y) && off([i.x, i.y])) out.push({item: i, at: [i.x, i.y]});
+      } else if ((i.kind === "wire" || i.kind === "bus") && Array.isArray(i.points)) {
+        const bad = i.points.find(off);
+        if (bad) out.push({item: i, at: bad});
+      } else if (POINT_OFFGRID_KINDS.has(i.kind) && Number.isFinite(i.x) && Number.isFinite(i.y) && off([i.x, i.y])) out.push({item: i, at: [i.x, i.y]});
+    }
+    return out;
+  }
+  // The warning an authoring command gives for the objects it placed off the grid (it keeps exact mm), or null.
+  function offGridWarning(doc, items, defs) {
+    const hits = offGrid(doc, items, defs), at = q => q.map(v => Math.round(v * 1e4) / 1e4).join(", ");
+    if (!hits.length) return null;
+    const what = ({item: i, pins}) => i.kind === "part" ? (i.ref || i.id) + (pins ? " pin " + pins.map(q => q.number).slice(0, 4).join(", ") : "") : i.kind + " " + (i.text || i.id);
+    return hits.length + " object" + (hits.length === 1 ? " is" : "s are") + " off the " + Math.round(offGridOf(doc) * 1e4) / 1e4 + " mm grid of " + doc.name + ": " +
+      hits.slice(0, 12).map(h => what(h) + " at " + at(h.at)).join("; ") + (hits.length > 12 ? " and " + (hits.length - 12) + " more" : "") +
+      ". ERC reports them as off-grid objects, and an off-grid end may miss what it should connect to.";
+  }
   const suppressedBy = (rules, checkId, detail) => !!rules?.some(s => s === null || (checkId && (s.has(checkId) || (detail && s.has(checkId + ":" + detail)))));
   const suppressSig = rules => rules?.length ? rules.map(s => s === null ? "*" : [...s].sort().join("+")).join("|") : "0";
   function graph(doc, defs) {
@@ -781,29 +812,18 @@ globalThis.WaffleERC = (() => {
       }
       // Off-grid electrical objects.
       if (grid > 0) {
-        const offPt = pt => (Math.abs(pt[0] - Math.round(pt[0] / grid) * grid) > 1e-4 || Math.abs(pt[1] - Math.round(pt[1] / grid) * grid) > 1e-4) && !g.suppresses(A.pointKey(pt), "offGrid");
+        const skip = pt => g.suppresses(A.pointKey(pt), "offGrid");
         const gridLabel = Math.round(grid * 1e4) / 1e4 + " mm";
         const flagOff = (msg, i, pt, sig = i.id) => report("offGrid", doc, msg + " (grid " + gridLabel + ")", i, pt, {sig:"offGrid:" + sig});
         const visiblePinsByPart = new Map();
         for (const c of g.contacts) if (!c.pin.hidden) pushMap(visiblePinsByPart, c.i.id, c.pin);
-        for (const i of doc.items) {
-          if (g.masked?.has(i.id)) continue;
-          if (i.kind === "part") {
-            if (quiet(i)) continue;
-            const visiblePins = visiblePinsByPart.get(i.id);
-            if (visiblePins?.length) {
-              const bad = visiblePins.filter(pin => offPt(pin.at));
-              if (bad.length) report("offGrid", doc, "Off-grid pin" + (bad.length > 1 ? "s" : "") + " on " + (i.ref || "part") + " (" + list(bad.map(p => p.number), 4) + "; grid " + gridLabel + ")", i, bad[0].at, {sig:"offGrid:" + i.id});
-            } else if (Number.isFinite(i.x) && Number.isFinite(i.y) && offPt([i.x, i.y]))
-              flagOff("Off-grid component " + (i.ref || i.id), i, [i.x, i.y]);
-          } else if ((i.kind === "wire" || i.kind === "bus") && Array.isArray(i.points)) {
-            const badPt = i.points.find(offPt);
-            if (badPt) flagOff("Off-grid " + i.kind + " vertex", i, badPt);
-          } else if (POINT_OFFGRID_KINDS.has(i.kind) && Number.isFinite(i.x) && Number.isFinite(i.y) && offPt([i.x, i.y])) {
-            flagOff("Off-grid " + (i.text ? i.kind + " " + i.text : i.kind), i, [i.x, i.y]);
-          }
+        for (const {item: i, at, pins} of offGrid(doc, doc.items.filter(i => !g.masked?.has(i.id)), defs, {pinsOf: i => visiblePinsByPart.get(i.id), skip})) {
+          if (pins) report("offGrid", doc, "Off-grid pin" + (pins.length > 1 ? "s" : "") + " on " + (i.ref || "part") + " (" + list(pins.map(p => p.number), 4) + "; grid " + gridLabel + ")", i, at, {sig:"offGrid:" + i.id});
+          else if (i.kind === "part") flagOff("Off-grid component " + (i.ref || i.id), i, at);
+          else if (i.kind === "wire" || i.kind === "bus") flagOff("Off-grid " + i.kind + " vertex", i, at);
+          else flagOff("Off-grid " + (i.text ? i.kind + " " + i.text : i.kind), i, at);
         }
-        for (const ec of g.entryContacts) if (offPt(ec.at))
+        for (const ec of g.entryContacts) if (offGridPoint(grid, ec.at) && !skip(ec.at))
           flagOff("Off-grid sheet entry " + ec.name + " on " + (ec.i.name || "sheet symbol"), ec.i, ec.at, ec.i.id + ":" + (ec.entry.id || ec.name));
       }
       // Sheet-local Connection Matrix for Ports and Sheet Entries (Pins ↔ Ports, Pins ↔ Sheet Entries, Ports ↔ Sheet Entries).
@@ -1526,6 +1546,6 @@ globalThis.WaffleERC = (() => {
     render(); d.showModal();
   }
   return {CHECKS, LEVELS, PIN_TYPES, MATRIX_TYPES, MATRIX, SCOPES, entryMatrixType, portMatrixType, scopeOf, usesBoardScopes, scopedRules, defaults, settings, fromStored, stored, save, graph, run, runAsync, steps, compile,
-    options, pinType, loadCalculations, prepareCalculations,
+    options, pinType, loadCalculations, prepareCalculations, offGrid, offGridWarning,
     open:compile};
 })();

@@ -29,7 +29,7 @@ MODULES.update({
     "multi-route": (APP / "packages/pcb-routing/multi-route.js", ("headless", "router"), True),
     "bus-route": (APP / "packages/pcb-routing/bus-route.js", ("headless", "router", "multi-route", "length", "pin-swap", "query"), True),
     "pin-swap": (APP / "packages/pcb-editing/pin-swap.js", ("headless", "connectivity", "component-match"), True),
-    "authoring": (HERE / "authoring.js", ("headless", "sch-author", "starter-library", "netlist", "eco"), False),
+    "authoring": (HERE / "authoring.js", ("headless", "sch-author", "starter-library", "netlist", "eco", "erc"), False),
 })
 
 NEW_TOOLS = ("find_parts", "add_library_part", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")
@@ -63,7 +63,7 @@ def tools(T, edit, author, page):
                 dict(query=query, match=match, sources=sources, placeable_only={"type": "boolean", "description": "Only parts with a schematic symbol (default true)."}, **page),
                 [], "read"))
     out.append(("add_library_part", "Copy a part from the starter library or built-in parts into the project library by def (ID or name), query, or match, without placing it on a schematic sheet. "
-                "Idempotent when the definition is already in the project library." + note,
+                "Idempotent when the definition is already in the project library. Returns the definition ID as def_id." + note,
                 dict(**{"def": {"type": "string", "minLength": 1, "maxLength": 256}}, query=query, match=match, **author),
                 [AU.needs("def", "query", "match")], "edit"))
     old = next(t for t in T if t[0] == "place_part")
@@ -72,13 +72,14 @@ def tools(T, edit, author, page):
                 "or a built-in part std-r, std-c, std-opamp, std-j2, std-j3, std-tp), or find it with query and/or match (value, footprint, part number): "
                 "the best match from the project library, then the starter library, then the built-in parts is copied into the project library and placed. "
                 "Use an exact definition ID to choose between matching family packages. matched lists the chosen definition and the runners-up. Positions in mm snap to the sheet grid unless the sheet's snap is off (see snap). Reusing a multi-gate part's designator "
-                "places its next gate. Returns the designator and every pin's position. Writes a reviewable proposal unless mode is write; chain steps with "
+                "places its next gate. Returns the new part's id, def (the definition ID), the designator as untrusted_design_text.ref and every pin's position. Writes a reviewable proposal unless mode is write; chain steps with "
                 "pipeline and pass IDs on with $ref." + note, props, ["x", "y", AU.needs("def", "query", "match")], "edit"))
     pin_ref = {"type": "object", "additionalProperties": False, "required": ["designator", "pin"], "properties": {
         "designator": {"type": "string", "maxLength": 64}, "pin": {"type": ["string", "integer"], "maxLength": 64, "description": "Pin number or name."}}}
     out.append(("connect", "Put schematic pins on a net by name. style label (net labels), power (power ports), wire (wires pin to pin, plus one label or "
                 "power port naming the net) or auto (default: power ports for names such as GND, VCC, +3V3, VBUS; labels otherwise). stub draws a short "
-                "wire outward from each pin and puts the label at its end. Returns the new objects and any pin that ended on another name (a conflict)." + note,
+                "wire outward from each pin, along the pin's own direction, and puts the label at its end. Returns the new objects (objects[].id, and wire_id for a stub) "
+                "and any pin that ended on another name (a conflict). Labels and stubs keep the pins' exact mm, with a warning naming any off the sheet grid." + note,
                 dict(sheet=AU.SHEET, net={"type": "string", "minLength": 1, "maxLength": 256},
                      pins={"type": "array", "items": pin_ref, "minItems": 1, "maxItems": 500},
                      style={"enum": ["auto", "label", "power", "wire"]}, stub={"type": "number", "minimum": 0, "maximum": 50, "description": "Stub length in mm (default 0: on the pin)."},
@@ -103,7 +104,7 @@ def tools(T, edit, author, page):
                      document_id={"type": "string", "maxLength": 256, "description": "Schematic sheet or PCB layout, by ID or name; omitted source then follows its kind (as File › Export Netlist does). Default: the first board for source pcb. "
                                   "A board's schematic netlist lists the sheets it implements (its stored scope, else every sheet no other board's stored scope "
                                   "claims); the result's scope is the stored sheet IDs or * for none, sheets the sheets listed, both null for pad nets."},
-                     output_dir=AU.OUTPUT, date=AU.DATE), [], "output"))
+                     output_dir=AU.OUTPUT, date=AU.DATE, report_page=AU.REPORT_PAGE), [], "output"))
     out.append(("import_netlist", "Import a KiCad (.net), Protel or CSV netlist: its components are drawn on a new placeholder schematic sheet with a net "
                 "label on every connected pin (library parts whose footprint and pins match, else starter parts by package, else a generic box symbol that "
                 "names the footprint), then Update PCB creates the footprints and pad nets on the board (a board is added if there is none). Give the "
@@ -206,7 +207,7 @@ def validate_netlist(au, a):
 def export_netlist(au, a):
     options = {k: a[k] for k in ("source", "date") if k in a}
     options.update(documentId=a.get("document_id"), nameStyle="command")
-    with au.translated_output("netlist-" + a.get("format", "kicad"), options) as (head, payload):
+    with au.translated_output("netlist-" + a.get("format", "kicad"), options, report_page=a.get("report_page")) as (head, payload):
         folder = au.output_dir(a, "netlist")
         f, = head["files"]
         saved = au.save_file(folder, f["name"], payload(f))
@@ -307,16 +308,30 @@ def _q(text):
     return '"' + str(text)[:120].replace('"', "'") + '"'
 
 
+def _shape(value, path, untrusted):
+    """What a reference can name at path: its fields (never design-text keys), or what it is instead.
+    untrusted: the whole result is design text (untrusted_design_text: True), so only its own top-level fields are named."""
+    if isinstance(value, list):
+        return " It is a list of %d; index it with [n]." % len(value)
+    if not isinstance(value, dict):
+        return " It is a %s, not an object." % ("string" if isinstance(value, str) else type(value).__name__)
+    if "untrusted_design_text" in path or untrusted and path != "result":
+        return ""
+    names = [k for k in value if re.fullmatch(r"[A-Za-z_]\w{0,63}", k)]
+    return " Fields: %s%s." % (", ".join(names[:30]), " and %d more" % (len(names) - 30) if len(names) > 30 else "") if names else ""
+
+
 def resolve_refs(args, i, results, ids):
     """A copy of step i's args with every reference replaced by the value it names."""
     def lookup(ref):
         m = REF.match(ref)
         target = int(m.group(1)) - 1 if m.group(1) else ids[m.group(2)]
         value, path = results[target]["result"], "result"
+        untrusted = isinstance(value, dict) and value.get("untrusted_design_text") is True
         for name, index in PART.findall(m.group(3)):
             if name:
                 if not isinstance(value, dict) or name not in value:
-                    raise ValueError("Step %d: $ref %s: %s has no field %s." % (i + 1, _q(ref), path, name))
+                    raise ValueError("Step %d: $ref %s: %s has no field %s.%s" % (i + 1, _q(ref), path, name, _shape(value, path, untrusted)))
                 value, path = value[name], path + "." + name
             else:
                 k = int(index)

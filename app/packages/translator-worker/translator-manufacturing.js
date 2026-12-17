@@ -174,9 +174,10 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       if (f.layer?.key === "outline" && fm.outline.length) sink.add("Board profile", "kept", ref(doc.name, doc.id + "/outline"));
       if (f.kind === "pnp" || f.kind === "assembly") for (const part of fm.parts) {
         if (f.side && part.side !== f.side) continue;
-        const omitted = f.kind === "pnp" && fm.dnp.has(part.item);
+        const omitted = f.kind !== "pnp" ? undefined : fm.dnp.has(part.item) ? "This assembly variant marks the component as unfitted."
+          : part.notInBOM ? "The component is not in the BOM, so it is not placed." : undefined;
         sink.add(f.kind === "pnp" ? "Placement" : "Assembly placement", omitted ? "dropped" : "kept",
-          ref(doc.name, part.item.id + (part.instance == null ? "" : "/instance/" + part.instance)), omitted ? "This assembly variant marks the component as unfitted." : undefined);
+          ref(doc.name, part.item.id + (part.instance == null ? "" : "/instance/" + part.instance)), omitted);
       }
       if (f.kind === "drillmap" || f.kind === "drillreport") sink.add(f.kind === "drillmap" ? "Drill drawing" : "Drill report", "kept", ref(doc.name, doc.id + "/drill table"));
       if (f.kind === "ipc356") sink.add("IPC-D-356A test netlist", "kept", ref(doc.name, f.name));

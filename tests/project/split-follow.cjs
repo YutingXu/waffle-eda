@@ -198,7 +198,7 @@ function fakePane(cam,{w=800,h=600}={}){
 // ---------------------------------------------------------------- multichannel & hierarchical split-follow
 {
   const {appFile} = require("../support/app-source-paths.cjs");
-  for (const m of ["sch-objects", "hierarchy", "multichannel", "rooms"]) require(appFile(m + ".js"));
+  for (const m of ["sch-objects", "hierarchy", "multichannel", "rooms", "rules"]) require(appFile(m + ".js")); // copies keep clearance (rules.js)
   const S = WaffleSchObjects, H = WaffleHierarchy, M = WaffleMultichannel;
   const mc = WaffleParts.example(), child = mc.documents[0], board = mc.documents[1];
   const top = A.sheet("schematic", "Top"); mc.documents.unshift(top);

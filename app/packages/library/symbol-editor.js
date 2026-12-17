@@ -22,7 +22,7 @@ globalThis.WaffleSymbolEditor = (() => {
   const clone = v => JSON.parse(JSON.stringify(v));
   const G = 2.54;
   const ORIENT = ["left", "up", "right", "down"];
-  const DIR = {left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1]};
+  const DIR = A.PIN_DIR;
 
   // ------------------------------------------------------------------ pure geometry helpers
   function arcPoints(x, y, r, start, end) {

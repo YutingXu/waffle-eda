@@ -353,7 +353,7 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       return {grid, unmeasured};
     }
 
-    async function prepareSpatial({signal, isCurrent} = {}) {
+    async function prepareSpatial({signal, isCurrent, yieldTask} = {}) {
       if (signal?.aborted || isCurrent?.() === false) return false;
       const snapshot = sync(), current = () => !signal?.aborted && isCurrent?.() !== false && snapshot === sync();
       if (!snapshot) return false;
@@ -363,8 +363,8 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       let until = now() + 4, i = 0;
       for (const {item} of owners.values()) {
         pending.grid.insert(item, i++);
-        if ((i & 31) === 0 && now() >= until && typeof setTimeout === "function") {
-          await new Promise(resolve => setTimeout(resolve, 0));
+        if ((i & 31) === 0 && yieldTask && now() >= until) {
+          await yieldTask();
           if (!current()) return false;
           if (index) return true;
           until = now() + 4;

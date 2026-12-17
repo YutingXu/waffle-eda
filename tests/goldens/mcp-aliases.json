@@ -114,7 +114,8 @@
   "notes": [],
   "preset": "jlcpcb-2l",
   "truncated": false,
-  "warnings": 6
+  "warnings": 6,
+  "passed": false
  },
  "drc_waivers": {
   "current": 0,
@@ -548,7 +549,12 @@
   "total": 4,
   "units": "mm",
   "waived": 0,
-  "untrusted_design_text": true
+  "untrusted_design_text": true,
+  "by_check": {
+   "unrouted": 3,
+   "width": 1
+  },
+  "passed": false
  },
  "run_erc": {
   "by_check": {

@@ -283,13 +283,20 @@ globalThis.WaffleFabOutputs = (() => {
   }
   // Board parts marked do-not-populate, with the BOM's rules (item flags,
   // DNP/fitted parameters and comment marks, schematic mates) when loaded.
+  // Parts the BOM excludes as "Not in BOM" are marked notInBOM: like Altium,
+  // only Standard components are placed. The BOM counts a designator once.
   function dnpParts(project, doc, parts, collect = globalThis.WaffleBOM?.collect) {
     const out = new Set();
     if (collect) {
       try {
-        const c = collect(project, {source: "pcb", board: doc.id}), ids = new Set();
+        const c = collect(project, {source: "pcb", board: doc.id}), ids = new Set(), {upper} = A.partParameters;
+        const designator = (ref, id) => ref && !String(ref).includes("?") ? "ref:" + upper(ref) : "id:" + id;
         for (const e of c.dnp || []) for (const x of e.instances || [e]) ids.add(x.id ?? x.item?.id);
-        for (const p of parts) if (ids.has(p.item.id)) out.add(p.item);
+        const notInBOM = new Set((c.excluded || []).filter(e => e.reason === "Not in BOM").map(e => designator(e.ref, e.id)));
+        for (const p of parts) {
+          if (ids.has(p.item.id)) out.add(p.item);
+          if (notInBOM.has(designator(p.item.ref, p.item.id))) p.notInBOM = true;
+        }
         return out;
       } catch { out.clear(); }
     }
@@ -694,8 +701,9 @@ globalThis.WaffleFabOutputs = (() => {
       }
     }
     const dnp = dnpParts(project, doc, parts, options?.collectBOM);
-    if (dnp.size) note("Do-not-populate components are left out of the pick and place file: " + parts.filter(x => dnp.has(x.item)).map(x => x.item.ref || "?")
-      .sort((a, b) => a.localeCompare(b, "en", {numeric: true})).join(", ") + ".");
+    const refs = keep => parts.filter(keep).map(x => x.item.ref || "?").sort((a, b) => a.localeCompare(b, "en", {numeric: true})).join(", ") + ".";
+    if (dnp.size) note("Do-not-populate components are left out of the pick and place file: " + refs(x => dnp.has(x.item)));
+    if (parts.some(x => x.notInBOM)) note("Components not in the BOM are left out of the pick and place file: " + refs(x => x.notInBOM));
     if (pours === "current" && bigLands.length && globalThis.WafflePolygonPour?.protectStoredLands) {
       const safe = WafflePolygonPour.protectStoredLands(doc, cu.regions, bigLands, {project, defs});
       if (safe !== cu.regions) {
@@ -850,14 +858,13 @@ globalThis.WaffleFabOutputs = (() => {
     if (o.drillOrigin !== "shared" && !ORIGINS.includes(o.drillOrigin)) throw Error("Choose a valid NC drill origin.");
     if (!["altium", "jlc", "macrofab", "eurocircuits"].includes(o.pnpStyle)) o.pnpStyle = "altium";
     if (o.pnpCentroid != null && o.pnpCentroid !== "") {
-      if (!["pad-bbox", "pad-mean", "pad-area", "origin"].includes(o.pnpCentroid)) delete o.pnpCentroid;
+      if (!WafflePickAndPlace.CENTROID_MODES.some(m => m[0] === o.pnpCentroid)) delete o.pnpCentroid;
     } else delete o.pnpCentroid;
     if (o.pnpPadFilter != null && o.pnpPadFilter !== "") {
       if (!["electrical", "smd", "all"].includes(o.pnpPadFilter)) delete o.pnpPadFilter;
     } else delete o.pnpPadFilter;
     if (o.pnpAssembler != null && o.pnpAssembler !== "") {
-      if (globalThis.WafflePickAndPlace) o.pnpAssembler = WafflePickAndPlace.assembler(o.pnpAssembler).id;
-      else if (typeof o.pnpAssembler !== "string") delete o.pnpAssembler;
+      o.pnpAssembler = WafflePickAndPlace.assembler(o.pnpAssembler).id;
     } else delete o.pnpAssembler;
     if (o.pnpBottomConvention != null && o.pnpBottomConvention !== "") {
       if (!["top-view", "bottom-view-mirror", "bottom-view-x", "top-view-add180"].includes(o.pnpBottomConvention)) delete o.pnpBottomConvention;
@@ -1790,41 +1797,10 @@ globalThis.WaffleFabOutputs = (() => {
     if (/^[=+\-@\t\r]/.test(s) && !/^[+-]?\d+(\.\d+)?$/.test(s)) s = "'" + s;
     return "\"" + s.replace(/"/g, "\"\"") + "\"";
   }
-  const fittedPlacements = model => model.parts.filter(p => !model.dnp?.has(p.item))
-    .sort((a, b) => a.item.ref.localeCompare(b.item.ref, "en", {numeric: true}));
   function pickPlace(model, o, prepared) {
-    const rows = prepared?.placements(model) ?? fittedPlacements(model);
-    const P = globalThis.WafflePickAndPlace;
-    const camOrigin = originFor(model, o);
-    if (P) {
-      const computed = P.computePlacements(model, {...o, originPoint: camOrigin, projectCam: projectCam(camOrigin)}, rows);
-      return P.formatCsv(model, o, computed, {comment, originText: originText(model, o, 1)});
-    }
-    const jlc = o.pnpStyle === "jlc", mil = !jlc && o.pnpUnits === "mil", unit = mil ? "mil" : "mm";
-    const locate = projectCam(camOrigin, mm => mil ? fixed(mm * (1 / .0254), 2) : fixed(mm, 4) + (jlc ? "mm" : ""));
-    const pad = n => String(n).padStart(2, "0"), d = o.date;
-    const alternateDescription = !jlc && globalThis.WaffleVariants?.appliedDescription(model.project, model.defs);
-    // Fallback without WafflePickAndPlace: footprint origin and raw CCW rotation.
-    const lines = jlc ? ["Designator,Mid X,Mid Y,Layer,Rotation"] :
-      ["Waffle Pick and Place Locations", csvCell(comment(model.doc.name)), "",
-        "=".repeat(120), "File Design Information:", "",
-        "Date:       " + pad(d.getDate()) + "/" + pad(d.getMonth() + 1) + "/" + pad(d.getFullYear() % 100),
-        "Time:       " + pad(d.getHours()) + ":" + pad(d.getMinutes()),
-        "Revision:   " + (typeof model.project?.revision?.letter === "string" && model.project.revision.letter || "Not in VersionControl"), "Variant:    " + (model.project?.variantApplied?.name || "No variations"), "Units used: " + unit,
-        "Origin:     " + originText(model, o, 1), "",
-        ["Designator", "Comment", "Layer", "Footprint", "Center-X(" + unit + ")", "Center-Y(" + unit + ")", "Rotation", "Description"].map(csvCell).join(",")];
-    for (const {item, def, fp, side} of rows) {
-      const layer = side === "Bottom" ? "Bottom" : "Top";
-      const [x, y] = locate([item.x, item.y]), rotation = trim(norm360(-(item.angle || 0)), 2);
-      if (jlc) lines.push([csvCell(item.ref), x, y, layer, rotation].join(","));
-      else {
-        const p = def.parameters || {};
-        const description = alternateDescription?.(item) ?? p.Description ?? p.DESCRIPTION ?? def.description ?? def.name ?? "";
-        lines.push([item.ref, item.value ?? "", layer + "Layer", fp.name || def.footprintName || "",
-          x, y, rotation, description].map(csvCell).join(","));
-      }
-    }
-    return {content: lines.join("\r\n") + "\r\n", stats: {components: rows.length, dnp: model.parts.length - rows.length}};
+    const P = WafflePickAndPlace, camOrigin = originFor(model, o);
+    const computed = P.computePlacements(model, {...o, originPoint: camOrigin, projectCam: projectCam(camOrigin)}, prepared?.placements(model));
+    return P.formatCsv(model, o, computed, {comment, originText: originText(model, o, 1)});
   }
 
   // ---------------------------------------------------------------------------
@@ -1976,7 +1952,7 @@ globalThis.WaffleFabOutputs = (() => {
         return units.get(metric);
       },
       placements(model) {
-        if (!placements.has(model)) placements.set(model, fittedPlacements(model));
+        if (!placements.has(model)) placements.set(model, WafflePickAndPlace.fittedPlacements(model));
         return placements.get(model);
       }
     };
@@ -2007,7 +1983,8 @@ globalThis.WaffleFabOutputs = (() => {
     if (o.readme) files.push({name: board + "-Fabrication-Readme.txt", kind: "readme", title: "File list and settings"});
     const seen = new Set();
     for (const f of files) { const k = f.name.toLowerCase(); if (seen.has(k)) throw Error("Two outputs would both be written as " + f.name + "."); seen.add(k); }
-    return {options: o, files, sourceDrill};
+    // Notes on stored pick and place rules, once per plan: the readme and the package both report them.
+    return {options: o, files, sourceDrill, ...(o.pnp ? {extraWarnings: [...WafflePickAndPlace.resolveProjectSettings(model, o).notes]} : {})};
   }
   const warnings = model => [...model.notes].map(([m, n]) => m + (n > 1 ? " (" + n + " instances)" : ""));
   // Copper and solder mask are always plotted by default: an empty mask file
@@ -2015,10 +1992,9 @@ globalThis.WaffleFabOutputs = (() => {
   const plotByDefault = l => !l.optIn && (l.count > 0 || l.group === "Copper" || l.group === "Solder mask");
   function readme(model, p) {
     const o = p.options, shared = o.drillOrigin === "shared";
-    const P = globalThis.WafflePickAndPlace;
-    const pnpCfg = P?.resolveProjectSettings ? P.resolveProjectSettings(model, o) : null;
+    const pnpCfg = WafflePickAndPlace.resolveProjectSettings(model, o);
     const pnpRotLine = (() => {
-      if (!pnpCfg || (pnpCfg.bottomConvention === "top-view" && pnpCfg.direction === "ccw")) {
+      if (pnpCfg.bottomConvention === "top-view" && pnpCfg.direction === "ccw") {
         return "Pick and place rotation: degrees counter-clockwise viewed from the top, for both sides (Altium's convention). Bottom-side parts are mirrored about their Y axis; in IPC-7351B's bottom-view convention a bottom part's rotation is (360 - value) mod 360. X is always the top-view X.";
       }
       const dir = pnpCfg.direction === "cw" ? "degrees clockwise" : "degrees counter-clockwise";
@@ -2033,17 +2009,15 @@ globalThis.WaffleFabOutputs = (() => {
       }
       return "Pick and place rotation: " + dir + " viewed from the top, for both sides. X is always the top-view X.";
     })();
-    const pnpNonDefault = pnpCfg
-      ? (pnpCfg.assembler !== "none" || pnpCfg.centroidMode !== "pad-bbox" || pnpCfg.padFilter !== "electrical"
-        || pnpCfg.bottomConvention !== "top-view" || pnpCfg.direction !== "ccw" || pnpCfg.angleRange !== "[0,360)"
-        || pnpCfg.provenance || pnpCfg.rotationOverrides.length || pnpCfg.projectOverrides.length || pnpCfg.profileOverrides.length)
-      : ((o.pnpAssembler && o.pnpAssembler !== "none") || (o.pnpCentroid && o.pnpCentroid !== "pad-bbox")
-        || (o.pnpRotationOverrides && (Array.isArray(o.pnpRotationOverrides) ? o.pnpRotationOverrides.length : String(o.pnpRotationOverrides).trim())));
+    const pnpNonDefault = pnpCfg.assembler !== "none" || pnpCfg.centroidMode !== "pad-bbox" || pnpCfg.padFilter !== "electrical"
+      || pnpCfg.bottomConvention !== "top-view" || pnpCfg.direction !== "ccw" || pnpCfg.angleRange !== "[0,360)"
+      || pnpCfg.provenance || pnpCfg.rotationOverrides.length || pnpCfg.projectOverrides.length || pnpCfg.profileOverrides.length;
     const pnpSettingsLines = pnpNonDefault
-      ? ["Pick and place settings: centroid " + (pnpCfg ? pnpCfg.centroidMode : (o.pnpCentroid || "pad-bbox"))
-        + (pnpCfg && pnpCfg.padFilter !== "electrical" ? " (" + pnpCfg.padFilter + " pads)" : "")
-        + ", assembler profile " + (pnpCfg ? pnpCfg.assembler : (o.pnpAssembler || "none"))
-        + (pnpCfg ? " (bottom: " + pnpCfg.bottomConvention + (pnpCfg.direction === "cw" ? ", CW" : "") + ")" : (o.pnpBottomConvention ? " (bottom: " + o.pnpBottomConvention + ")" : ""))
+      ? ["Pick and place settings: centroid " + pnpCfg.centroidMode
+        + (pnpCfg.padFilter !== "electrical" ? " (" + pnpCfg.padFilter + " pads)" : "")
+        + ([pnpCfg.rotationOverrides, pnpCfg.projectOverrides, pnpCfg.profileOverrides].some(rules => rules.some(r => r.centroid)) ? " with per-part overrides" : "")
+        + ", assembler profile " + pnpCfg.assembler
+        + " (bottom: " + pnpCfg.bottomConvention + (pnpCfg.direction === "cw" ? ", CW" : "") + ")"
         + "."]
       : [];
     const lines = ["Fabrication outputs for " + model.doc.name, "Generated by Waffle " + VERSION + " on " + isoDate(o.date), "",
@@ -2187,15 +2161,14 @@ globalThis.WaffleFabOutputs = (() => {
     // the analysis refreshes by itself when the fill lands, and downloads wait for it.
     function load(fill) {
       if (!options) {
-        const P = globalThis.WafflePickAndPlace;
-        const pnpInit = P?.resolveProjectSettings ? P.resolveProjectSettings({project: ctx.project, doc}, {}) : null;
-        const pnpSeed = pnpInit ? {
+        const pnpInit = WafflePickAndPlace.resolveProjectSettings({project: ctx.project, doc}, {});
+        const pnpSeed = {
           pnpCentroid: pnpInit.centroidMode,
           pnpPadFilter: pnpInit.padFilter,
           pnpAssembler: pnpInit.assembler,
           pnpBottomConvention: pnpInit.bottomConvention,
           pnpProvenance: pnpInit.provenance
-        } : {};
+        };
         options = {...defaults(), ...pnpSeed, fileStem: defaultStem(ctx.project, doc), ...(boardOptions.get(doc.id) || {})};
       }
       try { model = analyse(ctx.project, doc, {pourFill:fill ? undefined : "defer", omitUnconnectedMidLayerPads:options.omitUnconnectedMidLayerPads}); modelVersion = version(); }
@@ -2329,15 +2302,15 @@ globalThis.WaffleFabOutputs = (() => {
       units.onchange = change(t => { options.pnpUnits = t.value; });
       const style = select([["altium", "Altium-style CSV"], ["jlc", "JLCPCB CPL format (mm)"], ["macrofab", "MacroFab CSV"], ["eurocircuits", "Eurocircuits CPL (mm)"]], options.pnpStyle || "altium", "Pick and place layout");
       style.onchange = change(t => { options.pnpStyle = t.value; });
-      const P = globalThis.WafflePickAndPlace;
-      const centroid = select(P ? P.CENTROID_MODES : [["pad-bbox", "Pad extents (IPC-7351)"], ["origin", "Footprint origin"]], options.pnpCentroid || "pad-bbox", "Pick and place centroid");
+      const P = WafflePickAndPlace;
+      const centroid = select(P.CENTROID_MODES, options.pnpCentroid || "pad-bbox", "Pick and place centroid");
       centroid.onchange = change(t => { options.pnpCentroid = t.value; });
-      const asm = select(P ? P.ASSEMBLER_OPTIONS : [["none", "None (footprint orientation)"]], options.pnpAssembler || "none", "Pick and place assembler");
+      const asm = select(P.ASSEMBLER_OPTIONS, options.pnpAssembler || "none", "Pick and place assembler");
       asm.onchange = change(t => {
         options.pnpAssembler = t.value;
-        if (P) options.pnpBottomConvention = P.assembler(t.value).bottomConvention;
+        options.pnpBottomConvention = P.assembler(t.value).bottomConvention;
       });
-      const overridesBtn = P ? button("Overrides & preview…", () => {
+      const overridesBtn = button("Overrides & preview…", () => {
         P.openOverridesDialog(ctx, model, options, next => {
           Object.assign(options, next);
           choice++;
@@ -2345,7 +2318,7 @@ globalThis.WaffleFabOutputs = (() => {
           status.textContent = "";
           renderAssembly(); renderFiles();
         });
-      }) : null;
+      });
       const top = el("input", null, "ui-checkbox"); top.type = "checkbox"; top.checked = options.assemblyTop; top.setAttribute("aria-label", "Top assembly drawing");
       top.onchange = change(t => { options.assemblyTop = t.checked; });
       const bottom = el("input", null, "ui-checkbox"); bottom.type = "checkbox"; bottom.checked = options.assemblyBottom; bottom.setAttribute("aria-label", "Bottom assembly drawing");
@@ -2353,11 +2326,11 @@ globalThis.WaffleFabOutputs = (() => {
       const readmeBox = el("input", null, "ui-checkbox"); readmeBox.type = "checkbox"; readmeBox.checked = options.readme; readmeBox.setAttribute("aria-label", "Readme");
       readmeBox.onchange = change(t => { options.readme = t.checked; });
       const bottoms = model.parts.filter(x => x.side === "Bottom").length;
-      const resolvedPnp = P ? P.resolveProjectSettings(model, options) : null;
-      const ruleCount = resolvedPnp ? resolvedPnp.rotationOverrides.length + resolvedPnp.projectOverrides.length : 0;
+      const resolvedPnp = P.resolveProjectSettings(model, options);
+      const ruleCount = resolvedPnp.rotationOverrides.length + resolvedPnp.projectOverrides.length;
       p.append(row("Pick and place", pnp, "True pad centroids with per-assembler rotation offsets"), row("Units", units), row("Layout", style),
         row("Centroid", centroid), row("Assembler", asm),
-        ...(overridesBtn ? [row("Rotation rules", overridesBtn, ruleCount ? ruleCount + " custom override" + (ruleCount === 1 ? "" : "s") + " active" : "Inspect centroid deltas and per-part rotation overrides")] : []),
+        row("Part overrides", overridesBtn, ruleCount ? ruleCount + " custom override" + (ruleCount === 1 ? "" : "s") + " active" : "Inspect centroid deltas and set per-part rotation and centroid overrides"),
         row("Top drawing", top, model.parts.length - bottoms + " components"), row("Bottom drawing", bottom, bottoms ? bottoms + " components, mirrored view" : "No bottom-side components"),
         row("Readme", readmeBox, "File list and settings for the fabricator"));
     }

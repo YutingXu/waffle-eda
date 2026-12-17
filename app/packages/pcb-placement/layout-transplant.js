@@ -307,40 +307,64 @@ globalThis.WaffleLayoutTransplant = (() => {
   }
 
   // ------------------------------------------------------------------ schematic sub-circuit extraction
-  function extractSchematicSubcircuit(project, pcbParts, defs) {
-    const links = new Set(pcbParts.map(p => p.sourceLink || (typeof p.link === "string" ? p.link.split("@")[0] : null)).filter(Boolean));
-    const refs = new Set(pcbParts.map(p => p.ref));
-    const schSheets = project.documents.filter(d => d.kind === "schematic");
-    const matchedParts = [];
-    const sheetCounts = new Map();
-    for (const sheet of schSheets) {
-      for (const item of sheet.items) {
-        if (item.kind !== "part") continue;
-        const hit = (item.link && links.has(item.link)) || refs.has(item.ref);
-        if (hit) {
-          matchedParts.push({sheet, item});
-          sheetCounts.set(sheet, (sheetCounts.get(sheet) || 0) + 1);
-        }
+  // The symbols of the selected parts in every sheet instance (all units, one copy per channel of a repeated
+  // sheet), with the circuitry on their pins: the wires of each group that touches a selected pin, trimmed to
+  // those on a path between selected pins and net tags, and the junctions, net tags and No ERC markers on them.
+  // Groups are joined by wires alone, so a group ends at its labels and ports. Every net tag takes the compiled
+  // name of its net (WaffleHierarchy, as the board's nets are named), so two sheet-local labels that share a
+  // name stay two nets when the instances sit side by side on one sheet.
+  const SHEET_GAP = 25.4;
+  const onWire = (p, w) => w.points.some((b, n) => n > 0 && A().nearSegment(p, w.points[n - 1], b) < 1e-4);
+  // The wires on a path between terminals: one that meets kept wires and terminals at a single point (a branch
+  // off a T counts once) leads nowhere the block keeps.
+  function pathWires(wires, terminals) {
+    const key = A().pointKey, links = new Map(wires.map(w => [w, []]));
+    for (let i = 0; i < wires.length; i++) {
+      for (let j = i + 1; j < wires.length; j++) {
+        const a = wires[i], b = wires[j];
+        const at = [...A().wireVertices(a.points).filter(p => onWire(p, b)), ...A().wireVertices(b.points).filter(p => onWire(p, a))].map(key);
+        if (!at.length) continue;
+        links.get(a).push([b, at]);
+        links.get(b).push([a, at]);
       }
     }
-    if (!matchedParts.length) return null;
-    // Choose the primary schematic sheet that holds the extracted parts.
-    let bestSheet = null, bestCount = 0;
-    for (const [sheet, count] of sheetCounts) if (count > bestCount) { bestSheet = sheet; bestCount = count; }
-    const sheetParts = matchedParts.filter(m => m.sheet === bestSheet).map(m => m.item);
-    const partPts = [];
-    for (const sp of sheetParts) {
-      const def = defs.get(sp.def);
-      partPts.push(...A().itemPoints(sp, def, "schematic"));
+    const ends = new Map(wires.map(w => [w, terminals.filter(t => onWire(t, w)).map(key)]));
+    const kept = new Set(wires);
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const w of kept) {
+        if (new Set([...ends.get(w), ...links.get(w).flatMap(([o, at]) => kept.has(o) ? at : [])]).size > 1) continue;
+        kept.delete(w);
+        changed = true;
+      }
     }
-    const baseBox = boxOfPoints(partPts);
-    if (!baseBox) return null;
-    const pad = 12.7; // 500 mil padding around extracted schematic sub-circuit
-    const box = [baseBox[0] - pad, baseBox[1] - pad, baseBox[2] + pad, baseBox[3] + pad];
-    const pickedIds = new Set(sheetParts.map(p => p.id));
-    const items = [];
-    const usedDefs = new Map();
-    const ox = baseBox[0], oy = baseBox[1];
+    return wires.filter(w => kept.has(w));
+  }
+
+  function extractSchematicSubcircuit(project, board, pcbParts, defs) {
+    // A symbol stands for the selected part its link (with the channel's instance) names. Only a symbol whose
+    // link names no part on the board falls back to its designator.
+    const byLink = new Map(), byBase = new Map(), byRef = new Map(), boardLinks = new Set();
+    for (const p of board.items) {
+      if (p.kind === "part" && typeof p.link === "string") boardLinks.add(p.sourceLink || p.link.split("@")[0]);
+    }
+    for (const p of pcbParts) {
+      if (typeof p.link === "string") {
+        const base = p.sourceLink || p.link.split("@")[0];
+        byLink.set(p.link, p.ref);
+        byBase.set(base, byBase.has(base) ? null : p.ref);
+      }
+      byRef.set(String(p.ref).toUpperCase(), p.ref);
+    }
+    const symbolRef = (i, inst) => {
+      const linked = i.link && (byLink.get(inst.suffix ? i.link + "@" + inst.id : i.link) || (!inst.suffix && byBase.get(i.link)));
+      if (linked || (i.link && boardLinks.has(i.link))) return linked || null;
+      return byRef.get(String(inst.designator ? inst.designator(i) : i.ref + inst.suffix).toUpperCase()) || null;
+    };
+    const compiled = WaffleHierarchy.compile(project, {defs});
+    const carried = new Set(["junction", "noerc", ...A().NET_TAG_KINDS]);
+    const items = [], usedDefs = new Map(), sourceSheets = [], taken = new Set(), wiring = new Map();
+    let grid = null, left = 0;
 
     const addDef = defId => {
       if (!usedDefs.has(defId)) {
@@ -354,31 +378,81 @@ globalThis.WaffleLayoutTransplant = (() => {
       return usedDefs.get(defId)?.id || defId;
     };
 
-    for (const src of bestSheet.items) {
-      if (src.kind === "part") {
-        if (!pickedIds.has(src.id)) continue;
-      } else if (["wire", "junction", "netlabel", "power", "noerc", "label"].includes(src.kind)) {
-        const b = boxOfPoints(A().itemPoints(src, null, "schematic"));
-        if (!b || !boxWithin(b, box, 1e-4)) continue;
-      } else {
-        continue;
+    for (const inst of compiled.instances) {
+      const sheet = inst.doc, names = compiled.byInstance.get(inst.id);
+      const masked = globalThis.WaffleSchObjects?.maskedIds?.(sheet, defs);
+      const live = masked?.size ? sheet.items.filter(i => !masked.has(i.id)) : sheet.items;
+      const symbols = new Map();
+      for (const i of live) {
+        const ref = i.kind === "part" && symbolRef(i, inst);
+        if (ref && !taken.has(i.id + "|" + ref)) { taken.add(i.id + "|" + ref); symbols.set(i, ref); }
       }
-      const copy = A().clone(src);
-      stripSourceIds(copy);
-      copy.id = "sch-item-" + (items.length + 1);
-      if (copy.kind === "part") {
-        copy.def = addDef(src.def);
-        copy._blockRef = src.ref;
+      if (!symbols.size) continue;
+      if (!wiring.has(sheet)) {
+        const view = live.filter(i => i.kind === "part" || i.kind === "junction" || i.kind === "wire").map(i => i.net ? {...i, net: undefined} : i);
+        wiring.set(sheet, A().connectivity({...sheet, items: view}, defs));
       }
-      A().moveItem(copy, -ox, -oy);
-      items.push(copy);
+      const conn = wiring.get(sheet), nets = new Set(), pins = [];
+      for (const part of symbols.keys()) {
+        for (const pin of A().pins(part, defs.get(part.def), "schematic")) {
+          if (conn.byPin.has(part.id + "/" + pin.number)) nets.add(conn.byPin.get(part.id + "/" + pin.number));
+          pins.push(pin.at);
+        }
+      }
+      const attached = live.filter(i => i.kind === "wire" && nets.has(conn.byWire.get(i.id)));
+      const near = wires => {
+        const keys = new Set(pins.map(A().pointKey));
+        for (const w of wires) for (const p of w.points) keys.add(A().pointKey(p));
+        return p => keys.has(A().pointKey(p)) || wires.some(w => onWire(p, w));
+      };
+      const onAttached = near(attached), wireAt = p => attached.find(w => onWire(p, w));
+      const tags = live.filter(i => A().isNetTag(i) && onAttached([i.x, i.y]));
+      // Objects on the captured nets that a block cannot carry (bus entries, sheet entries, harnesses). A group
+      // with no net tag keeps its wires to the first of them, and a label there keeps the net's compiled name.
+      const named = new Set(tags.map(t => conn.byWire.get(wireAt([t.x, t.y])?.id))), stops = [], skipped = {};
+      for (const i of live) {
+        if (i.kind === "part" || i.kind === "wire" || carried.has(i.kind)) continue;
+        const at = (globalThis.WaffleSchObjects?.hotspots(i) || []).filter(onAttached);
+        if (!at.length) continue;
+        skipped[i.kind] = (skipped[i.kind] || 0) + 1;
+        for (const p of at) {
+          const w = wireAt(p), net = w && conn.byWire.get(w.id), text = w && names.byWire.get(w.id);
+          if (!text || named.has(net)) continue;
+          named.add(net);
+          stops.push({kind: "netlabel", text, x: p[0], y: p[1], angle: 0});
+        }
+      }
+      const wires = pathWires(attached, [...pins, ...[...tags, ...stops].map(t => [t.x, t.y])]), touches = near(wires);
+      const picked = [...symbols.keys(), ...wires, ...stops];
+      for (const i of live) if (carried.has(i.kind) && touches([i.x, i.y])) picked.push(i);
+      grid ??= sheet.grid || 2.54;
+      const box = boxOfPoints(picked.flatMap(i => A().itemPoints(i, defs.get(i.def), "schematic")));
+      const ox = Math.floor(box[0] / grid) * grid, oy = Math.floor(box[1] / grid) * grid;
+      for (const src of picked) {
+        const copy = A().clone(src);
+        stripSourceIds(copy);
+        copy.id = "sch-item-" + (items.length + 1);
+        if (copy.kind === "part") {
+          copy.def = addDef(src.def);
+          copy._blockRef = symbols.get(src);
+        }
+        const net = src.kind === "wire" ? names.byWire.get(src.id) : names.byTag.get(src.id);
+        if (net && A().netTagName(src)) copy.text = net;
+        if (net && copy.net) copy.net = net;
+        A().moveItem(copy, left - ox, -oy);
+        items.push(copy);
+      }
+      const size = [round(box[2] - ox, 3), round(box[3] - oy, 3)];
+      sourceSheets.push({name: sheet.name + (inst.channel ? " " + inst.label : ""), documentId: sheet.id, at: [round(left, 3), 0], size,
+        parts: [...new Set(symbols.values())].sort(natural), wires: attached.length, ...(Object.keys(skipped).length ? {skipped} : {})});
+      left = Math.ceil((left + size[0] + SHEET_GAP) / grid) * grid;
     }
     return {
-      sourceSheet: bestSheet.name,
-      grid: bestSheet.grid || 2.54,
-      size: [round(baseBox[2] - baseBox[0], 3), round(baseBox[3] - baseBox[1], 3)],
+      grid: grid || 2.54,
+      size: [round(Math.max(0, ...sourceSheets.map(s => s.at[0] + s.size[0])), 3), round(Math.max(0, ...sourceSheets.map(s => s.size[1])), 3)],
       items,
       library: [...usedDefs.values()],
+      sourceSheets,
     };
   }
 
@@ -524,8 +598,22 @@ globalThis.WaffleLayoutTransplant = (() => {
     }
 
     const pickedPartIds = new Set(pickedParts.map(p => p.id));
-    const blockNets = new Set();
-    for (const part of pickedParts) for (const n of itemNets(part)) blockNets.add(n);
+    // Copper follows the nets of the selection itself, fixed before any item is taken.
+    const selNets = new Set();
+    for (const part of pickedParts) for (const n of itemNets(part)) selNets.add(n);
+    for (const item of doc.items) if (queryMatchedItemIds.has(item.id)) for (const n of itemNets(item)) selNets.add(n);
+    // Stitching vias ride ground and power copper: the nets of pours and negative planes.
+    const stitchNets = new Set();
+    if (includeStitching) {
+      for (const item of doc.items) if (item.kind === "polygon" && !item.cutout && !item.teardrop && item.net) stitchNets.add(item.net);
+      for (const r of doc.pcbDrawing?.pours || []) if (r.net) stitchNets.add(r.net);
+      const S = ST();
+      for (const l of S ? S.get(doc, defs).layers : []) {
+        if (l.type !== "Plane") continue;
+        const net = S.planeNet(doc, defs, l.key, l);
+        if (S.isReferenceNet(net)) stitchNets.add(net);
+      }
+    }
 
     // Collect non-part PCB objects inside the region.
     const selectedItems = [...pickedParts];
@@ -534,6 +622,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     const pourBox = [regionBox[0] - pourPad, regionBox[1] - pourPad, regionBox[2] + pourPad, regionBox[3] + pourPad];
     const outlineBox = doc.outline?.length >= 3 ? boxOfPoints(doc.outline) : null;
     const outlineArea = outlineBox ? Math.max(1, (outlineBox[2] - outlineBox[0]) * (outlineBox[3] - outlineBox[1])) : Infinity;
+    const strict = includeMode === "strict";
 
     for (const item of doc.items) {
       if (!PCB_TYPES.has(item.kind) || item.kind === "part") continue;
@@ -547,36 +636,32 @@ globalThis.WaffleLayoutTransplant = (() => {
       const strictlyIn = boxWithin(b, regionBox, 0.05);
       const inPadded = boxWithin(b, expandedBox, 0.05);
       const touchesRegion = boxOverlaps(b, regionBox, 0.05);
-      const onBlockNet = item.net && blockNets.has(item.net);
+      const netOk = !item.net || selNets.has(item.net) || !selNets.size;
 
       let take = false;
       if (item.kind === "via") {
-        const inViaZone = boxWithin(b, pourBox, 0.05);
-        take = includeMode === "strict" ? strictlyIn : ((inPadded || (inViaZone && onBlockNet)) && (includeStitching || onBlockNet || !blockNets.size));
+        const inZone = strict ? strictlyIn : inPadded || (boxWithin(b, pourBox, 0.05) && selNets.has(item.net));
+        take = inZone && (netOk || stitchNets.has(item.net));
       } else if (item.kind === "polygon") {
         // Keep local pours/cutouts associated with the block without grabbing a full-board GND plane.
         const area = Math.max(0, (b[2] - b[0]) * (b[3] - b[1]));
-        const localSize = area < outlineArea * 0.5;
-        if (item.cutout) take = inPadded || (boxWithin(b, pourBox, 0.05) && localSize);
-        else take = strictlyIn || (includeMode !== "strict" && localSize && boxWithin(b, pourBox, 0.05) && touchesRegion && (onBlockNet || !blockNets.size));
-      } else if (item.kind === "track") {
-        if (includeMode === "strict") take = strictlyIn;
-        else if (includeMode === "connected") take = touchesRegion && (onBlockNet || !blockNets.size);
-        else take = strictlyIn || (inPadded && (onBlockNet || !blockNets.size));
+        const local = !strict && area < outlineArea * 0.5 && boxWithin(b, pourBox, 0.05);
+        if (item.cutout) take = strict ? strictlyIn : inPadded || local;
+        else take = netOk && (strictlyIn || (local && touchesRegion));
+      } else if (item.kind === "track" || item.kind === "pad") {
+        take = netOk && (strict ? strictlyIn : includeMode === "connected" ? touchesRegion : inPadded);
       } else if (item.kind === "graphic") {
         // Keepouts and mechanical/silk artwork inside the block.
         take = strictlyIn || (item.keepout && inPadded);
       } else {
-        // Free pads, labels
         take = strictlyIn;
       }
-      if (take) {
-        selectedItems.push(item);
-        for (const n of itemNets(item)) blockNets.add(n);
-      }
+      if (take) selectedItems.push(item);
     }
 
     if (!selectedItems.length) fail("No PCB objects found in the requested layout block selection.");
+    const blockNets = new Set();
+    for (const item of selectedItems) for (const n of itemNets(item)) blockNets.add(n);
 
     // Determine block origin: anchor_component if provided, else top-left of extracted items.
     const allPts = [];
@@ -675,7 +760,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     const stackup = captureStackup(doc, defs);
     const blockRefs = new Set(pickedParts.map(p => p.ref));
     const localRules = extractLocalRules(project, doc, blockNets, blockRefs, stackup);
-    const schematic = o.include_schematic ? extractSchematicSubcircuit(project, pickedParts, defs) : null;
+    const schematic = o.include_schematic ? extractSchematicSubcircuit(project, doc, pickedParts, defs) : null;
 
     const componentsSummary = itemsOut.filter(i => i.kind === "part").map(p => {
       const d = libOut.find(x => x.id === p.def), fp = Waffle.resolveFootprint(d, p);
@@ -718,7 +803,27 @@ globalThis.WaffleLayoutTransplant = (() => {
     return block;
   }
 
+  // The schematic sub-circuit against the PCB parts it should hold: what each sheet gave, what has no symbol,
+  // and the objects on the captured nets that a block cannot carry.
+  function schematicReport(block) {
+    const sch = block.schematic, sheets = sch.sourceSheets || [];
+    const found = new Set(sheets.flatMap(s => s.parts)), refs = (block.components || []).map(c => c.ref);
+    const missing = refs.filter(r => !found.has(r));
+    const skipped = {};
+    for (const s of sheets) for (const [k, n] of Object.entries(s.skipped || {})) skipped[k] = (skipped[k] || 0) + n;
+    const warnings = [];
+    if (missing.length) warnings.push(missing.length + " of " + refs.length + " selected parts have no schematic symbol (untrusted_design_text.schematic.missing).");
+    if (Object.keys(skipped).length) warnings.push("The captured nets also reach objects a block cannot carry: " + Object.entries(skipped).map(([k, n]) => n + " " + k).join(", ") + ".");
+    return {
+      counts: {parts_expected: refs.length, parts_found: refs.length - missing.length, parts_missing: missing.length,
+        wires_attached: sheets.reduce((n, s) => n + s.wires, 0), wires_captured: sch.items.filter(i => i.kind === "wire").length, sheets: sheets.length, skipped},
+      warnings,
+      text: {sheets: sheets.map(s => ({name: s.name, parts: s.parts, wires: s.wires, ...(s.skipped ? {skipped: s.skipped} : {})})), missing},
+    };
+  }
+
   function summarizeBlock(block) {
+    const sch = block.schematic ? schematicReport(block) : null;
     return {
       format: block.format,
       version: block.version,
@@ -740,18 +845,21 @@ globalThis.WaffleLayoutTransplant = (() => {
         diff_pairs: (block.rules?.diffPairs || []).length,
         impedance_specs: (block.rules?.impedanceSpecs || []).length,
       },
-      has_schematic: !!block.schematic,
+      has_schematic: !!block.schematic?.items.length,
       schematic_counts: block.schematic ? {
         parts: block.schematic.items.filter(i => i.kind === "part").length,
         wires: block.schematic.items.filter(i => i.kind === "wire").length,
         net_labels: block.schematic.items.filter(i => i.kind === "netlabel").length,
         power_ports: block.schematic.items.filter(i => i.kind === "power").length,
       } : null,
+      ...(sch ? {schematic: sch.counts} : {}),
+      warnings: sch?.warnings || [],
       untrusted_design_text: {
         source_project: block.source?.project || "",
         source_document: block.source?.document || "",
         components: block.components,
         nets: block.nets,
+        ...(sch ? {schematic: sch.text} : {}),
       },
     };
   }
@@ -948,6 +1056,11 @@ globalThis.WaffleLayoutTransplant = (() => {
     const stackupWarnings = [...(plan.layerInfo.warnings || [])];
     const impedanceItems = [];
     const currentItems = [];
+    // One rule: a check that was requested or applies and could not run is a warning and fails ok; a check
+    // whose result was not needed is not.
+    const warnings = [];
+    const report = (check, why) => warnings.push(check + " did not run: " + (why?.message || why) + ".");
+    if (!S) report("Stack-up and impedance comparison", "WaffleStackup is not loaded");
 
     // 1. Compare source vs target stackup on every mapped copper layer (dielectric height & copper weight).
     const srcCopperByKey = new Map((sourceStack?.copper || []).map(c => [c.key, c]));
@@ -1029,15 +1142,15 @@ globalThis.WaffleLayoutTransplant = (() => {
           const srcLayer = sampleTrack?.sourceLayer || dstLayer;
           const srcSolved = width ? solveTrackZ(sourceStack, srcLayer, width, entry.spec) : null;
           const dstSolved = width ? solveTrackZ(targetStack, dstLayer, width, entry.spec) : null;
-          let planned = null;
-          if (IP?.plan) {
-            try {
-              planned = IP.plan(targetStack, {target: entry.spec.target, kind: entry.spec.kind, structure: entry.spec.structure,
-                tolerance: entry.spec.tolerance, layers: [dstLayer]}, {limits: S?.fabLimits?.(targetDoc)});
-            } catch {}
-          }
-          const planRow = planned?.layers?.[0] || null;
           const actualZ = dstSolved?.z ?? null;
+          // The plan decides a row only when no impedance was measured; otherwise it adds the recommended width.
+          let planned = null;
+          try {
+            if (!IP?.plan) fail("WaffleImpedancePlan is not loaded");
+            planned = IP.plan(targetStack, {target: entry.spec.target, kind: entry.spec.kind, structure: entry.spec.structure,
+              tolerance: entry.spec.tolerance, layers: [dstLayer]}, {limits: S?.fabLimits?.(targetDoc)});
+          } catch (err) { if (actualZ == null) report("Impedance planning", err); }
+          const planRow = planned?.layers?.[0] || null;
           const errPct = actualZ != null ? round(Math.abs(actualZ - entry.spec.target) / entry.spec.target * 100, 1) : null;
           const within = actualZ != null ? errPct <= entry.spec.tolerance + 1e-6 : !!planRow?.reachable;
           impedanceItems.push({
@@ -1076,7 +1189,8 @@ globalThis.WaffleLayoutTransplant = (() => {
     let currentChecked = 0;
     const effRules = globalThis.WaffleRules?.effective?.(targetDoc, targetProject) || targetProject.rules;
     const hasCurrentRules = (effRules?.list || []).some(r => r.type === "currentCapacity" && r.enabled !== false);
-    if (IPC?.check && (Object.keys(currents).length || hasCurrentRules)) {
+    if ((Object.keys(currents).length || hasCurrentRules) && !IPC?.check) report("IPC-2152 current capacity", "WaffleIPC2152 is not loaded");
+    else if (Object.keys(currents).length || hasCurrentRules) {
       try {
         const seenRows = new Set();
         const collectIpc = rep => {
@@ -1107,13 +1221,14 @@ globalThis.WaffleLayoutTransplant = (() => {
         if (hasCurrentRules && Object.keys(currents).length) {
           collectIpc(IPC.check(targetDoc, defs, {currents, max_rise: options.max_rise_c ?? 10, ignore_rules: true}, targetProject));
         }
-      } catch {}
+      } catch (err) { report("IPC-2152 current capacity", err); }
     }
 
     // 4. Real-copper Signal Integrity verification via WaffleSI (reference-plane voids, split crossings, return-path vias).
     let siSummary = {checked: false, nets: 0, reference_voids: 0, return_path_issues: 0, diff_pair_issues: 0, items: []};
     const SI = globalThis.WaffleSI;
-    if (SI?.analyze && plan.transplantedNets.size) {
+    if (plan.transplantedNets.size && !SI?.analyze) report("Signal integrity", "WaffleSI is not loaded");
+    else if (plan.transplantedNets.size) {
       try {
         const rep = SI.analyze(targetDoc, defs, {project: targetProject, nets: [...plan.transplantedNets]});
         const voids = (rep.events || []).filter(e => e.kind === "void" || e.kind === "split-crossing" || e.kind === "split" || e.kind === "no-reference" || e.kind === "partial");
@@ -1132,7 +1247,7 @@ globalThis.WaffleLayoutTransplant = (() => {
           diff_pair_issues: pairIssues.length,
           items,
         };
-      } catch {}
+      } catch (err) { report("Signal integrity", err); }
     }
 
     // 5. Scoped DRC check via shared drcOf callback (adopts sourceFill pours + respects WaffleDRCWaivers).
@@ -1172,14 +1287,15 @@ globalThis.WaffleLayoutTransplant = (() => {
             ...(v.at ? {at: [round(v.at[0], 3), round(v.at[1], 3)]} : {}),
           })),
         };
-      }
-    } catch {}
+      } else report("DRC", "no DRC result");
+    } catch (err) { report("DRC", err); }
 
     const failingImpedance = impedanceItems.filter(x => !x.within_tolerance);
-    const ok = failingImpedance.length === 0 && currentItems.length === 0 && drcSummary.block_violations === 0 &&
+    const ok = warnings.length === 0 && failingImpedance.length === 0 && currentItems.length === 0 && drcSummary.block_violations === 0 &&
       siSummary.reference_voids === 0 && siSummary.return_path_issues === 0 && siSummary.diff_pair_issues === 0 && stackupWarnings.length === 0;
     return {
       ok,
+      warnings,
       stackup_warnings: stackupWarnings,
       impedance: {checked: impedanceItems.length, failing: failingImpedance.length, items: impedanceItems},
       si: siSummary,
@@ -1293,7 +1409,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       library,
       items,
     };
-    return globalThis.WaffleBlocks?.validate ? WaffleBlocks.validate(out) : out;
+    return WaffleBlocks.validate(out);
   }
 
   function validateBlock(raw) {
@@ -1838,26 +1954,24 @@ globalThis.WaffleLayoutTransplant = (() => {
           copy.ref = componentMapping[blockRef] || copy.ref;
           if (partLinks.has(blockRef)) copy.link = partLinks.get(blockRef);
           counts.schematic_parts++;
-        } else if (copy.kind === "netlabel" && copy.text) {
-          const tn = resolveNet(copy.text);
-          if (tn) copy.text = tn;
-        } else if (copy.kind === "power") {
-          const rawNet = copy.text || copy.net;
-          if (rawNet) {
-            const tn = resolveNet(rawNet);
-            if (tn) {
-              if (copy.text != null) copy.text = tn;
-              if (copy.net != null) copy.net = tn;
-            }
+        } else if (A().isNetTag(copy) || copy.kind === "wire") {
+          // Net tags and named wires carry their net's block name: each takes the name the net maps to.
+          for (const key of ["text", "net"]) {
+            const tn = copy[key] && (key === "net" || A().netTagName(copy)) && resolveNet(copy[key]);
+            if (tn) copy[key] = tn;
           }
-        } else if (copy.kind === "wire") {
-          counts.schematic_wires++;
+          if (copy.kind === "wire") counts.schematic_wires++;
         }
         A().moveItem(copy, offset[0], offset[1]);
         sheet.items.push(copy);
       }
       schematicResult = {document_id: sheet.id, name: sheet.name, parts: counts.schematic_parts, wires: counts.schematic_wires};
     }
+    // A created PCB part with no symbol on the new sheet stays unlinked from the schematic.
+    const symbolRefs = new Set(schematicResult ? block.schematic.items.map(i => i._blockRef) : []);
+    const unlinkedParts = toCreate.filter(c => !symbolRefs.has(c.src.ref)).map(c => c.targetRef);
+    const warnings = unlinkedParts.length
+      ? [unlinkedParts.length + " created PCB parts have no schematic symbol and stay unlinked (untrusted_design_text.unlinked_parts)."] : [];
 
     // 10b. Opt-in impedance trace-width adaptation on target stack-up (before repour & DRC verification).
     const adaptedTraces = [];
@@ -1938,20 +2052,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       }
     }
 
-    // Optional persistence into project.layoutBlocks (lossless Format 2.0 waffle-block v2).
-    let savedBlock = null;
-    if (o.save_to_project_blocks) {
-      const wb = toWaffleBlock(block);
-      if (wb) {
-        const usedNames = new Set((targetProject.layoutBlocks || []).map(b => b.name));
-        let nm = wb.name, n = 2;
-        while (usedNames.has(nm)) nm = wb.name + " (" + (n++) + ")";
-        wb.name = nm;
-        wb.id = A().id();
-        (targetProject.layoutBlocks ||= []).push(wb);
-        savedBlock = {id: wb.id, name: wb.name, format: wb.format, version: wb.version};
-      }
-    }
+    const savedBlock = o.save_to_project_blocks ? saveToProject(targetProject, block, !!o.replace) : null;
 
     // Validate full target project after transplant.
     A().validate(targetProject);
@@ -1994,6 +2095,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       ...(savedBlock ? {saved_block: savedBlock} : {}),
       ...(schematicResult ? {schematic: schematicResult} : {}),
       ...(verification ? {verification} : {}),
+      warnings,
       untrusted_design_text: {
         component_mapping: componentMapping,
         net_mapping: Object.fromEntries([...netMap.entries()].sort((a, b) => natural(a[0], b[0]))),
@@ -2001,10 +2103,20 @@ globalThis.WaffleLayoutTransplant = (() => {
         net_conflicts: netConflicts,
         skipped_components: skippedParts,
         footprint_mismatches: footprintMismatches,
+        unlinked_parts: unlinkedParts,
       },
     };
   }
 
-  return Object.freeze({extract, summarizeBlock, transplant, verifyTransplant, validateBlock, normalizeBlock, toWaffleBlock, compareFootprints});
+  // Store a block in project.layoutBlocks as a lossless waffle-block v2 (WaffleBlocks.store): replace overwrites
+  // the stored block of the same name, otherwise the name is numbered.
+  function saveToProject(project, block, replace) {
+    const wb = toWaffleBlock(block);
+    if (!wb) fail("The layout block has no PCB objects to save.");
+    const replaced = WaffleBlocks.store(project, wb, replace);
+    return {id: wb.id, name: wb.name, format: wb.format, version: wb.version, replaced};
+  }
+
+  return Object.freeze({extract, summarizeBlock, transplant, saveToProject, verifyTransplant, validateBlock, normalizeBlock, toWaffleBlock, compareFootprints});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleLayoutTransplant;

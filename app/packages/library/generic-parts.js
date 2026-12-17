@@ -784,14 +784,13 @@ globalThis.WaffleGenericParts = (() => {
     for (const [k] of after) if (mine(k) && !before.has(k) && b.get(netOf(after, k)).some(q => before.has(q))) return false;
     return true;
   }
-  const DIRS = {left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1]};
   function labelMoved(d, movedPins, connBefore, def) {
     let n = 0;
     for (const [i, p, next] of movedPins) {
       const net = connBefore.byPin.get(i.id + "/" + p.number);
       if (!net) continue;
       const name = A().isAutoNetName(net, connBefore) ? String(i.ref + "_" + p.number).replace(/[^A-Za-z0-9_+-]/g, "_") : net;
-      const pin = def.symbol.pins.find(q => String(q.number) === String(p.number)), dir = DIRS[pin?.orientation] || [-1, 0];
+      const pin = def.symbol.pins.find(q => String(q.number) === String(p.number)), dir = A().PIN_DIR[pin?.orientation] || [-1, 0];
       const end = A().world([pin.x + dir[0] * G, pin.y + dir[1] * G], i).map(r6);
       d.items.push({id: A().id(), kind: "netlabel", text: name, x: r6(p.at[0]), y: r6(p.at[1])},
         {id: A().id(), kind: "wire", points: [next.map(r6), end]}, {id: A().id(), kind: "netlabel", text: name, x: end[0], y: end[1]});
@@ -1010,7 +1009,9 @@ globalThis.WaffleGenericParts = (() => {
       const spec = {...(a.parameters_of_family || {}), ...a};
       const {def, part, wired} = place(p, doc, [a.x ?? 0, a.y ?? 0], {...spec, parameters: a.parameters, splitWire: a.split_wire === true});
       ctx.touched();
-      return {document_id: doc.id, ...row(p, def, [part]), ...(wired?.some(x => x.kind === "wire") ? {split_wire: true} : {}), untrusted_design_text: partRow(part, def)};
+      // The part's ID is the server's (WaffleUUID), not design text: trusted at the top level too.
+      return {document_id: doc.id, ...row(p, def, [part]), ...(globalThis.WaffleUUID.isV7(part.id) ? {part_id: part.id} : {}),
+        ...(wired?.some(x => x.kind === "wire") ? {split_wire: true} : {}), untrusted_design_text: partRow(part, def)};
     }
     if (op === "edit") {
       const part = findPart(p, a);

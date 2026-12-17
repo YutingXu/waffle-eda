@@ -1282,7 +1282,7 @@ globalThis.WaffleChecks = (() => {
       const p = env.project(), r = checkRun(p, a, env), counts = {fatal: 0, error: 0, warning: 0, hint: 0}, byCheck = {};
       for (const v of r.items) { counts[v.severity]++; byCheck[v.check] = (byCheck[v.check] || 0) + 1; }
       const off = Math.max(0, a.offset | 0), lim = Math.min(500, Math.max(1, a.limit || 100));
-      return {total: r.items.length, counts, by_check: byCheck, waived: r.waived, examined: r.examined, units: "mm",
+      return {passed: !counts.fatal && !counts.error && !r.diagnostics.length, total: r.items.length, counts, by_check: byCheck, waived: r.waived, examined: r.examined, units: "mm",
         items: r.items.slice(off, off + lim).map(v => plainViolation(v, r.docs)), next_offset: off + lim < r.items.length ? off + lim : null,
         stale_waivers: r.stale.map(w => ({id: w.id, check: w.check, holds: w.holds, note: w.note, objects: w.objects.map(o => o.id), document_id: w.doc})), notes: r.notes,
         ...(r.diagnostics.length ? {complete:false, diagnostics:r.diagnostics.slice(0, lim)} : {}),

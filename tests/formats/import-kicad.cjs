@@ -116,6 +116,20 @@ const file = (name, text) => ({name, bytes: enc.encode(text)});
   assert.deepEqual(rows.filter(r => r.kind === "graphic").map(r => r.status), ["kept", "kept", "kept", "kept", "kept", "kept"], JSON.stringify(rows.filter(r => r.kind === "graphic")));
   console.log("PASS KiCad sheet, board and footprint curves import as exact curves");
 }
+// A footprint excluded from position files is reported as still placed, unless it is also excluded from
+// the BOM: parts the BOM leaves out are not in the pick-and-place file.
+{
+  const rows = [], fidelity = {add() {}, track: (kind, status, source, object, reason) => rows.push({kind, ref: object?.ref, reason}), produced() {}, note() {}};
+  const fp = (ref, attr, x) => `(footprint "X:R" (layer "F.Cu") (at ${x} 5) (property "Reference" "${ref}" (at 0 0 0) (layer "F.SilkS")) (attr ${attr})
+   (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask")))`;
+  const pcb = `(kicad_pcb (version 20240108) (generator test) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user)) (net 0 "")
+  ${fp("TP1", "smd exclude_from_pos_files exclude_from_bom", 5)} ${fp("TP2", "smd exclude_from_pos_files", 10)})`;
+  I.readSet([file("pos.kicad_pcb", pcb)], {fidelity});
+  const reason = ref => rows.find(r => r.kind === "part" && r.ref === ref)?.reason || "";
+  assert.doesNotMatch(reason("TP1"), /position files/, "excluded from the BOM too: the part is not in the pick-and-place file");
+  assert.match(reason("TP2"), /exclusion from position files is not kept: the footprint is in the pick-and-place file/);
+  console.log("PASS KiCad position-file exclusion is reported only for parts still placed");
+}
 // The exact arc an import keeps is the arc a saved project reads back (format-2-values.js), so outputs
 // made before the first save match those made after it: a placed semicircle stays 180°, not 180.00000000001°.
 {

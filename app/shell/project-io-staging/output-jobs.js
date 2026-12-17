@@ -97,7 +97,7 @@ globalThis.WaffleOutputJobs = (() => {
       ["padFilter", "Pads used", "select", [["electrical", "Electrical pads (SMD + plated THT)"], ["smd", "Prefer SMD pads"], ["all", "All pads (including mechanical)"]]],
       ["assembler", "Assembler offsets", "select", [["none", "None (footprint orientation)"], ["jlcpcb", "JLCPCB SMT"], ["pcbway", "PCBWay SMT"], ["macrofab", "MacroFab (IPC-7351B)"], ["eurocircuits", "Eurocircuits (IPC-7351B)"], ["ipc-7351", "Generic IPC-7351B"], ["custom", "Custom"]]],
       ["bottomConvention", "Bottom-side rotation", "select", [["", "From assembler profile"], ["top-view", "Top-view CCW (Altium / JLCPCB / PCBWay)"], ["bottom-view-mirror", "Bottom-view CCW mirrored (IPC-7351B / Eurocircuits / MacroFab)"], ["bottom-view-x", "Bottom-view X-mirror (180° − top CCW)"], ["top-view-add180", "Top-view + 180°"]]],
-      ["rotationOverrides", "Rotation overrides", "text", "", "e.g. U1:+90, SOT-23*:+180, QFN-*:+270"],
+      ["rotationOverrides", "Part overrides", "text", "", "e.g. U1:+90, SOT-23*:+180, fp:0603:centroid=origin"],
       ["provenance", "Include provenance columns", "bool", false, "Adds centroid delta and rotation offset columns to the CSV"],
       ["name", "File name", "text", "", "Template; empty uses the default name"]]},
     assembly: {label: "Assembly drawings", folder: "Assembly", fields: [["top", "Top drawing", "bool", true], ["bottom", "Bottom drawing", "bool", true]]},
@@ -414,7 +414,7 @@ globalThis.WaffleOutputJobs = (() => {
     const F = WaffleFabOutputs, model = fabModel(ctx,options.omitUnconnectedMidLayerPads === true);
     const writers = preparation(ctx), plan = F.plan(model,options,undefined,writers);
     const files = plan.files.filter(f => kinds.includes(f.kind) && (opt.profileOnly !== true || f.layer?.key === "outline"));
-    return finish({files:files.map(f => ({name:f.name, data:F.generate(model,plan,f,writers).content})), warnings:F.warnings(model), parts:model.parts.length - (model.dnp?.size || 0)});
+    return finish({files:files.map(f => ({name:f.name, data:F.generate(model,plan,f,writers).content})), warnings:F.warnings(model), parts:WafflePickAndPlace.fittedPlacements(model).length});
   }
   const translatedBy = (translator, generate) => Object.assign(generate, {translator});
   const stepFormat = opt => opt.format === "glb" ? "glb" : "step";

@@ -490,6 +490,10 @@ class McpBridgeAndTransplantTests(unittest.TestCase):
         self.assertGreaterEqual(ver["si"]["nets"], 1)
         self.assertGreaterEqual(ver["current_capacity"]["failing"], 1, ver["current_capacity"])
         self.assertTrue(ver["drc"]["checked"])
+        self.assertEqual(ver["warnings"], [], "every check that applies ran")
+        # The created C20 and L20 have no schematic symbol: the summary says so.
+        self.assertEqual(sorted(result["untrusted_design_text"]["unlinked_parts"]), ["C20", "L20"])
+        self.assertTrue(any("no schematic symbol" in w for w in result["warnings"]), result["warnings"])
 
         # Inspect saved board on disk before autoplace + autoroute (including persisted project.layoutBlocks waffle-block v2!)
         saved_before, _ = saved(target_waffle)
@@ -535,6 +539,54 @@ class McpBridgeAndTransplantTests(unittest.TestCase):
             track_after = next((i for i in pcb_after["items"] if i["id"] == tid), None)
             self.assertIsNotNone(track_after, "locked transplanted track must not be ripped up by autoroute")
             self.assertEqual(track_after["points"], pts)
+
+    def test_extract_layout_block_saves_and_replaces_project_blocks(self):
+        """extract_layout_block stores a block of the active project without a transplant: numbered by default,
+        replaced on request, previewed in plan mode and refused read-only. Its summary warns of parts with no symbol."""
+        target_dir = self.ws / "my-board"
+        target_dir.mkdir()
+        target_waffle = make_target_project(target_dir)
+        client = McpClient(target_waffle, "--allow-write", "--workspace-root", str(self.ws))
+        self.addCleanup(client.close)
+        pair = {"components": ["U4", "R9"], "name": "Pair"}
+
+        checked = client.tool("extract_layout_block", dict(pair, include_schematic=True))
+        self.assertEqual(checked["schematic"]["parts_missing"], 2)
+        self.assertEqual(checked["untrusted_design_text"]["schematic"]["missing"], ["R9", "U4"])
+        self.assertTrue(any("2 of 2 selected parts" in w for w in checked["warnings"]), checked["warnings"])
+
+        first = client.tool("extract_layout_block", dict(pair, save_to_project_blocks=True, mode="write"))
+        self.assertTrue(first["written"])
+        second = client.tool("extract_layout_block", dict(pair, save_to_project_blocks=True, mode="write"))
+        self.assertEqual((first["saved_block"]["name"], second["saved_block"]["name"]), ("Pair", "Pair (2)"))
+        before, _ = saved(target_waffle)
+        planned = client.tool("extract_layout_block", dict(pair, components=["U4"], save_to_project_blocks=True, replace=True, mode="plan"))
+        self.assertTrue(planned["saved_block"]["replaced"])
+        self.assertEqual(saved(target_waffle)[0], before, "plan writes nothing")
+        replaced = client.tool("extract_layout_block", dict(pair, components=["U4"], save_to_project_blocks=True, replace=True, mode="write"))
+        self.assertEqual((replaced["saved_block"]["id"], replaced["saved_block"]["replaced"]), (first["saved_block"]["id"], True))
+        blocks = saved(target_waffle)[0]["layoutBlocks"]
+        self.assertEqual([b["name"] for b in blocks], ["Pair", "Pair (2)"])
+        self.assertEqual([len([i for i in b["items"] if i["kind"] == "part"]) for b in blocks], [1, 2], "Pair now holds U4 alone")
+
+        for extra in ({"replace": True}, {"source_sha256": saved(target_waffle)[1]}):
+            err = client.tool("extract_layout_block", dict(pair, **extra), expect_error=True)
+            self.assertIn("apply only with save_to_project_blocks", err["message"], extra)
+        reader = McpClient(target_waffle, "--read-only")
+        self.addCleanup(reader.close)
+        self.assertEqual(reader.tool("extract_layout_block", pair)["counts"]["parts"], 2)
+        denied = reader.tool("extract_layout_block", dict(pair, save_to_project_blocks=True), expect_error=True)
+        self.assertEqual(denied["code"], "read_only")
+        # A bound source design takes no edits on a connection that may propose them: no proposal appears beside its files.
+        kicad_dir = self.ws / "kicad-demo"
+        kicad_dir.mkdir()
+        for name in ("demo.kicad_pro", "root.kicad_sch", "child.kicad_sch", "demo.kicad_pcb"):
+            shutil.copyfile(FIXTURES / "import" / name, kicad_dir / name)
+        foreign = McpClient(kicad_dir / "demo.kicad_pro", "--workspace-root", str(self.ws))
+        self.addCleanup(foreign.close)
+        region = {"region": [-1000, -1000, 1000, 1000], "name": "All"}
+        self.assertEqual(foreign.tool("extract_layout_block", dict(region, save_to_project_blocks=True), expect_error=True)["code"], "read_only")
+        self.assertEqual(sorted(os.listdir(kicad_dir)), ["child.kicad_sch", "demo.kicad_pcb", "demo.kicad_pro", "root.kicad_sch"])
 
     def test_workspace_only_startup_and_dynamic_project_binding(self):
         """Server can start with --workspace-root alone (no --project), extract from eval kits, and bind a target via open_project."""
@@ -592,6 +644,55 @@ class McpBridgeAndTransplantTests(unittest.TestCase):
         })
         self.assertEqual(plan["mode"], "plan")
         self.assertEqual(plan["counts"]["parts_created"], 3)
+
+    def test_open_project_creates_a_project_from_a_template(self):
+        """open_project create writes a new native project inside a workspace root and binds it; refusals write nothing."""
+        designs = self.ws / "designs"
+        designs.mkdir()
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        client = McpClient(None, "--workspace-root", str(self.ws))
+        self.addCleanup(client.close)
+
+        created = client.tool("open_project", {"path": "designs/Sensor board", "create": True})
+        self.assertEqual((created["created"], created["template"], created["kind"], created["format"]), (True, "blank", "native", "waffle:2.0"))
+        self.assertEqual(Path(created["path"]).parent, designs / "Sensor board")
+        self.assertTrue(any(n.get("method") == "notifications/tools/list_changed" for n in client.drain_notifications()))
+        documents = client.tool("list_documents")["documents"]
+        self.assertEqual(sorted(d["kind"] for d in documents), ["pcb", "schematic"])
+        plan = client.tool("run_command", {"command": "add_document", "args": {"kind": "schematic", "name": "Power"}, "mode": "plan"})
+        self.assertEqual(plan["mode"], "plan")
+        self.assertEqual(len(client.tool("list_documents")["documents"]), 2)
+
+        refusals = [
+            ({"path": "designs/Sensor board"}, "already exists"),
+            ({"path": "designs/SENSOR BOARD"}, "already exists"),
+            ({"path": str(Path(outside.name) / "Elsewhere")}, "outside the allowed workspace roots"),
+            ({"path": "missing/Board"}, "not found"),
+            ({"path": "designs/Board", "template": "nope"}, "blank"),
+            ({"path": "designs/Board", "source_files": ["a.SchDoc"]}, "source_files"),
+            ({"path": "designs/.hidden"}, "folder name"),
+        ]
+        for args, words in refusals:
+            with self.subTest(args=args):
+                error = client.tool("open_project", {**args, "create": True}, expect_error=True)
+                self.assertIn(words, error["message"])
+        self.assertEqual(os.listdir(designs), ["Sensor board"])
+        self.assertEqual(os.listdir(outside.name), [])
+        # A bare name is a folder in the workspace root, never inside the bound project's folder.
+        bound = sorted(os.listdir(designs / "Sensor board"))
+        second = client.tool("open_project", {"path": "Second", "create": True})
+        self.assertEqual(Path(second["path"]).parent, self.ws / "Second")
+        self.assertEqual(sorted(os.listdir(designs / "Sensor board")), bound)
+        for extra in ({"template": "blank"}, {"name": "Board"}):
+            with self.subTest(without_create=extra):
+                error = client.tool("open_project", {"path": "designs/Sensor board", **extra}, expect_error=True)
+                self.assertIn("only with create", error["message"])
+
+        reader = McpClient(None, "--trust", "read-only", "--workspace-root", str(self.ws))
+        self.addCleanup(reader.close)
+        self.assertEqual(reader.tool("open_project", {"path": "designs/Board", "create": True}, expect_error=True)["code"], "read_only")
+        self.assertEqual(os.listdir(designs), ["Sensor board"])
 
     def test_diff_designs_supports_foreign_eda_sources(self):
         """diff_designs compares foreign KiCad/Altium designs inside workspace roots without requiring conversion to .waffle."""

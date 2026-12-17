@@ -5,7 +5,7 @@
 // Fixture: synthetic, built from the built-in example (WaffleParts.example) — the analog
 // front end sheet repeated four times by one sheet symbol, Repeat(CH,1,4).
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "pcb-draw", "connectivity"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, S = WaffleSchObjects, H = WaffleHierarchy, M = WaffleMultichannel, RM = WaffleRooms;
 // The integration patch (multichannel-integration.py) wires these modules into the shared
 // files; without it only the module-level checks run.
@@ -127,7 +127,7 @@ var world = fourChannels();
 // 5. Copy Room Formats: CH1's placement and routing onto CH2–CH4, one plan.
 {
   const {p, board, defs} = world;
-  const ref = RM.list(board).find(r => r.name === "CH1"), refTracks = RM.copperIn(board, ref);
+  const ref = RM.list(board).find(r => r.name === "CH1"), refTracks = RM.roomCopper(board).get(ref).owned;
   assert.ok(refTracks.length >= 10, "the reference room holds the routing");
   byRef(board, "R2_CH4").locked = true;
   const plan = M.replicatePlan(p, board.id, defs, {reference:"CH1"});
@@ -145,7 +145,7 @@ var world = fourChannels();
       assert.ok(Math.abs((b.x - o[0]) - (a.x - o1[0])) < 1e-9 && Math.abs((b.y - o[1]) - (a.y - o1[1])) < 1e-9, base + " CH" + k);
       assert.equal(b.angle || 0, a.angle || 0);
     }
-    const copper = RM.copperIn(board, room);
+    const copper = RM.roomCopper(board).get(room).owned;
     assert.equal(copper.length, refTracks.length);
     assert.ok(copper.some(i => i.net === "VIN_CH" + k) && !copper.some(i => i.net === "VIN_CH1"), "nets map to the channel");
     assert.ok(copper.some(i => i.net === "GND"), "shared nets stay shared");
@@ -157,7 +157,7 @@ var world = fourChannels();
   delete r2.locked;
   const second = M.replicatePlan(p, board.id, defs, {reference:"CH1"});
   M.applyReplicate(p, second, defs);
-  for (const k of [2, 3, 4]) assert.equal(RM.copperIn(board, RM.list(board).find(r => r.name === "CH" + k)).length, refTracks.length);
+  for (const k of [2, 3, 4]) assert.equal(RM.roomCopper(board).get(RM.list(board).find(r => r.name === "CH" + k)).owned.length, refTracks.length);
   assert.equal(RM.check(board, defs).length, 0);
   // Placement only leaves copper alone; an unknown channel-local net is reported, not copied.
   const lone = {id:"lone", kind:"track", layer:"Top", net:"ONLY_HERE", width:.2, points:[[ref.points[0][0] + .5, ref.points[0][1] + .5], [ref.points[0][0] + 1, ref.points[0][1] + .5]]};
@@ -167,21 +167,82 @@ var world = fourChannels();
   assert.ok(M.replicateIssues(third).some(t => /ONLY_HERE/.test(t)));
   const placeOnly = M.replicatePlan(p, board.id, defs, {reference:"CH1", routing:false});
   assert.equal(placeOnly.add.length + placeOnly.remove.length, 0);
+  assert.ok(!M.replicateIssues(placeOnly).some(t => /untouched|not copied|uncopied/.test(t)), "no copper report for placement only");
   board.items.splice(board.items.indexOf(lone), 1);
   assert.throws(() => M.replicatePlan(p, board.id, defs, {reference:"nope"}), /no room nope/);
+}
+
+// 5b. Other channels' copper in a room is not the room's: Copy Room Formats keeps it and copies around it (and around
+// the pads of parts that stay), a room move leaves it. A CH1 via inside CH2 whose track leaves the room, a supply
+// routed through CH1 and CH2 where copies land, a part in no room inside CH2, and a CH3 via inside the reference room.
+{
+  const {p, board, defs} = fourChannels();
+  M.applySync(p, M.syncPlan(p, board.id, defs));
+  const room = n => RM.list(board).find(r => r.name === n), add = i => {board.items.push(i); return i;};
+  const via = add({id:"ch1-via", kind:"via", net:"VOUT_CH1", layer:"Multi", x:45, y:3, diameter:.6, drill:.3});
+  add({id:"ch1-run", kind:"track", net:"VOUT_CH1", layer:"Top", width:.25, points:[[45, 3], [38, 3]]});
+  const supply = add({id:"supply", kind:"track", net:"VSUP", layer:"Bottom", width:.3, points:[[34.5, 0], [34.5, 10], [34.5, 20], [38, 20], [38, 5.55], [50, 5.55], [75, 5.55]]});
+  add({id:"ch3-via", kind:"via", net:"VOUT_CH3", layer:"Multi", x:30, y:14, diameter:.6, drill:.3});
+  // A resistor in no room, where CH1's VIN track lands in CH2 (y 11 - 6.05).
+  const r1 = byRef(board, "R1_CH1"), lone = add({...A.clone(r1), id:"lone", ref:"R99", link:undefined, channel:undefined, x:46.5, y:4.95, pinNets:{1:"XNET", 2:"XNET"}});
+  const move = RM.movePlan(board, room("CH2"), 5, 0);
+  assert.ok(!move.copper.includes(via.id), "a room move leaves another channel's via");
+  // The rooms' nets and the copper islands are built once per plan, not per room.
+  const calls = {islands:0, roomCopper:0}, spy = (o, k) => {const f = o[k]; o[k] = (...a) => {calls[k]++; return f(...a);}; return () => {o[k] = f;};};
+  // The screen extracts copper alone (rules.js extract copperOnly), not silk and text.
+  const rules = WaffleRules, extracted = [];
+  globalThis.WaffleRules = {...rules, kit:{...rules.kit, extract:(d, x, o) => {extracted.push(o); return rules.kit.extract(d, x, o);}}};
+  const undo = [spy(WaffleConnectivity, "islands"), spy(RM, "roomCopper"), () => {globalThis.WaffleRules = rules;}];
+  let plan;
+  try {plan = M.replicatePlan(p, board.id, defs, {reference:"CH1"});} finally {undo.forEach(f => f());}
+  assert.deepEqual(calls, {islands:1, roomCopper:1}, "one pass for the reference and the three targets");
+  assert.ok(extracted.length && extracted.every(o => JSON.stringify(o) === '{"copperOnly":true}'), JSON.stringify(extracted));
+  assert.ok(!plan.remove.includes(via.id) && !plan.remove.includes(supply.id), "another channel's via and a supply through the room stay");
+  assert.ok(!plan.add.some(i => i.kind === "via" && /^VOUT_/.test(i.net)), "another channel's via is not stamped into the targets");
+  assert.deepEqual(plan.foreign.map(c => c.id), ["ch3-via"], "it is reported instead");
+  const ch2 = plan.rooms.find(r => r.name === "CH2");
+  assert.deepEqual(ch2.foreign.map(c => [c.net, c.kind, c.at]), [["VOUT_CH1", "via", [45, 3]]]);
+  assert.deepEqual(ch2.crossing.map(c => c.net).sort(), ["VOUT_CH1", "VSUP"]);
+  assert.deepEqual([...new Set(ch2.collisions.map(c => c.with))].sort(), ["VOUT_CH1", "VSUP", "XNET"], "copies onto the supply, the kept via or a pad that stays are left out");
+  assert.ok(ch2.collisions.some(c => c.with === "XNET" && c.other === lone.id && c.net === "VIN_CH2"));
+  assert.deepEqual(plan.leaves.map(c => c.net), ["VSUP"], "routing that leaves the reference room, of any net, is reported");
+  assert.equal(plan.totals.problems, 1 + plan.rooms.reduce((n, r) => n + r.collisions.length, 0), "problems: the foreign via and the collisions, not the copper left untouched");
+  const issues = M.replicateIssues(plan);
+  assert.ok(issues.includes("CH2: left untouched: 1 copper object of other channels, 2 tracks over the outline") && issues.some(t => /CH2: .*not copied/.test(t)), issues.join("\n"));
+  M.applyReplicate(p, plan, defs); A.validate(p);
+  assert.ok(board.items.includes(via) && board.items.includes(supply), "the source channel keeps its via");
+  const added = new Set(plan.add.map(i => i.id)), drc = WaffleRules.drc(board, defs);
+  assert.deepEqual(drc.violations.filter(v => /^(short|clearance)$/.test(v.type) && (added.has(v.id) || added.has(v.otherId))).map(v => v.title), [], "no copy shorts or crowds what stays");
+}
+
+// 5c. A room move takes a shared net's fan-out that joins copper outside the room (as Altium does); Copy Room
+// Formats leaves it in place and says so.
+{
+  const {p, board, defs} = fourChannels();
+  M.applySync(p, M.syncPlan(p, board.id, defs));
+  const ch3 = RM.list(board).find(r => r.name === "CH3"), b = RM.bbox(ch3.points), c2 = byRef(board, "C2_CH3");
+  const pad = A.pins(c2, defs.get(c2.def), "pcb").find(q => c2.pinNets[q.number] === "GND").at, v = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+  board.items.push({id:"fan", kind:"track", net:"GND", layer:"Top", width:.25, points:[pad, v]}, {id:"fvia", kind:"via", net:"GND", layer:"Multi", x:v[0], y:v[1], diameter:.6, drill:.3},
+    {id:"out", kind:"track", net:"GND", layer:"Bottom", width:.25, points:[v, [b[2] + 5, v[1]]]});
+  const move = RM.movePlan(board, ch3, 5, 0);
+  assert.ok(move.copper.includes("fan") && move.copper.includes("fvia") && !move.copper.includes("out"), "the fan-out moves with its pad");
+  const own = RM.roomCopper(board, {defs, project:p}).get(ch3);
+  assert.deepEqual(own.leaving.map(i => i.id).sort(), ["fan", "fvia"], "joined to copper outside the room");
+  const plan = M.replicatePlan(p, board.id, defs, {reference:"CH1", targets:["CH3"]});
+  assert.ok(!plan.remove.includes("fan") && M.replicateIssues(plan).some(t => /CH3: left untouched: 2 copper objects of shared nets joined to copper outside, 1 track over the outline/.test(t)), M.replicateIssues(plan).join("\n"));
 }
 
 // 6. Moving a room moves its parts and its copper.
 {
   const {board, defs} = world;
   const room = RM.list(board).find(r => r.name === "CH3"), u1 = byRef(board, "U1_CH3"), at = [u1.x, u1.y];
-  const copper = RM.copperIn(board, room).length, o = RM.origin(room);
+  const copper = RM.roomCopper(board).get(room).owned.length, o = RM.origin(room);
   const plan = RM.movePlan(board, room, 5, -2);
   assert.equal(plan.parts.length, 7); assert.equal(plan.copper, plan.copper); assert.equal(plan.copper.length, copper);
   RM.applyMove(board, plan, defs);
   assert.deepEqual([u1.x, u1.y], [at[0] + 5, at[1] - 2]);
   assert.deepEqual(RM.origin(room), [o[0] + 5, o[1] - 2]);
-  assert.equal(RM.copperIn(board, room).length, copper);
+  assert.equal(RM.roomCopper(board).get(room).owned.length, copper);
   assert.equal(RM.check(board, defs).length, 0);
   const fit = RM.fitPlan(board, defs, 1); assert.equal(fit.length, 4);
 }
@@ -687,7 +748,7 @@ if (integrated) {
     {id:"in1", kind:"track", layer:"Inner 1", net:"GND", width:.2, points:[[x0 + 2, y1 + 1.5], [x0 + 6.5, y1 + 1.5]]},
     {id:"pour1", kind:"polygon", layer:"Bottom", net:"GND", points:polyPts, regionShape:{...moved, sig:BS.signature(polyPts)}});
   assert.ok(A.pathArc(board.items.at(-4)) && BS.regionOf(board.items.at(-1)), "the fixture's arc and curved pour are current");
-  const refCopper = RM.copperIn(board, ch1);
+  const refCopper = RM.roomCopper(board).get(ch1).owned;
   assert.ok(["arc1", "bv1", "in1", "pour1"].every(id => refCopper.some(i => i.id === id)), "the leg's copper is in CH1");
   // The target rooms: CH1's outline turned 90° and 270° and mirrored, far from the board.
   const turns = {CH2:[90, false], CH3:[270, false], CH4:[0, true]};
@@ -723,7 +784,7 @@ if (integrated) {
       if (mirror) assert.equal(defs.get(b.def).mirrorOf, a.def, base + " " + n + " uses the mirrored footprint");
       else assert.equal(b.def, a.def);
     }
-    const copper = RM.copperIn(board, t);
+    const copper = RM.roomCopper(board).get(t).owned;
     assert.equal(copper.length, refCopper.length, n + " copper");
     assert.ok(board.items.filter(i => /^(track|via|polygon)$/.test(i.kind) && i.net && /_CH/.test(i.net) && i.net.endsWith("_CH" + k)).every(i => copper.includes(i)), n + ": no copied copper outside the room");
     const arcCopy = copper.find(i => i.arc), pour = copper.find(i => i.kind === "polygon"), bv = copper.find(i => i.kind === "via" && i.fromLayer);
@@ -938,6 +999,29 @@ if (integrated) {
     const left = E.plan(p, {board:board.id}).changes.filter(c => c.action === "channel");
     assert.ok(left.length && left.every(c => c.before === "(removed channel)"), left.map(c => c.before).join());
   }
+}
+
+// 15. A ground plane joins no island for room ownership (it is refilled after the copy): a GND pad-to-via fan-out inside a
+// room on a board with a poured board-wide GND plane is the room's and is copied; a GND via whose track leaves the room is not.
+// (CH1 is the room on the board; the other channels sit beside it, outside the plane.)
+if (integrated) {
+  require(require("../support/app-source-paths.cjs").appFile("polygon-pour.js"));
+  const {p, board, defs} = fourChannels();
+  M.applySync(p, M.syncPlan(p, board.id, defs));
+  const ch1 = RM.list(board).find(r => r.name === "CH1"), b = RM.bbox(ch1.points), c2 = byRef(board, "C2_CH1"), out = RM.bbox(board.outline);
+  board.items.push({id:"plane", kind:"polygon", layer:"Bottom", net:"GND", points:RM.rectPoints(out[0] - 1, out[1] - 1, out[2] + 1, out[3] + 1)});
+  const pad = A.pins(c2, defs.get(c2.def), "pcb").find(q => c2.pinNets[q.number] === "GND").at, v = [pad[0] + 2, pad[1] - 1], w = [b[2] - .8, b[1] + 1.2];
+  board.items.push({id:"fan", kind:"track", net:"GND", layer:"Top", width:.25, points:[pad, v]}, {id:"fvia", kind:"via", net:"GND", layer:"Multi", x:v[0], y:v[1], diameter:.6, drill:.3},
+    {id:"wvia", kind:"via", net:"GND", layer:"Multi", x:w[0], y:w[1], diameter:.6, drill:.3}, {id:"out", kind:"track", net:"GND", layer:"Top", width:.25, points:[w, [b[2] + 3, w[1]]]});
+  WafflePolygonPour.apply(board, defs, {project:p});
+  const links = new Set(board.pcbDrawing.pours.filter(r => r.polygon === "plane").flatMap(r => (r.links || []).map(l => l[0])));
+  assert.ok(links.has("fvia") && links.has("wvia"), "the plane is poured and joins both vias");
+  const own = RM.roomCopper(board, {defs, project:p}).get(ch1);
+  assert.ok(own.owned.some(i => i.id === "fan") && own.owned.some(i => i.id === "fvia"), "the fan-out on the plane is the room's");
+  assert.deepEqual(own.leaving.map(i => i.id), ["wvia"], "a via whose track leaves the room is not");
+  const plan = M.replicatePlan(p, board.id, defs, {reference:"CH1", targets:["CH3"]});
+  assert.equal(plan.add.filter(i => i.kind === "via" && i.net === "GND").length, own.owned.filter(i => i.kind === "via" && i.net === "GND").length, "CH1's GND fan-out vias are copied");
+  assert.deepEqual(plan.leaves.map(c => c.id).sort(), ["out", "wvia"]);
 }
 
 console.log("Multichannel tests passed" + (integrated ? "" : " (module checks only; integration patch not applied)") +

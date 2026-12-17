@@ -66,7 +66,7 @@ function compareGitHead(request) {
 
 globalThis.WaffleBoardReport = function(requestText, committed, saved) {
   const request = JSON.parse(requestText);
-  const {tool, document, library, projectRules} = request;
+  const {tool, document, library, projectRules, signals} = request;
   if(tool==="load_git_comparison"){
     clearComparison();
     const baseline = JSON.parse(committed);
@@ -80,15 +80,17 @@ globalThis.WaffleBoardReport = function(requestText, committed, saved) {
     const lines=WaffleAltiumRules.validate(document.sourceRules||[]);
     return JSON.stringify({rules:lines.map((line,source_index)=>({source_index,...WaffleAltiumRules.describe(line)}))});
   }
-  Waffle.validate({format:"atrium",version:1,name:"Inspection",documents:[document],library});
+  // The rule book and signals travel with the board: pour currency, net classes and
+  // rule scopes are all judged against the project, as the editor and run_drc do.
+  const project = {format:"atrium",version:1,name:"Inspection",documents:[document],library};
+  if(projectRules)project.rules = projectRules;
+  if(signals)project.signals = signals;
+  Waffle.validate(project);
   const definitions = new Map(library.map(d=>[d.id,d]));
-  if(tool === "board_connectivity")return JSON.stringify(WaffleConnectivity.inspect(document,definitions));
-  if(tool === "check_board_rules"){
-    // The board's rules: its view of the project rule book (project-rules.js).
-    const rules=projectRules ? WaffleProjectRules.forBoard({documents:[document],rules:projectRules},document,projectRules) : WaffleRules.defaults();
-    return JSON.stringify({...WaffleRules.check(document,definitions,rules),
+  if(tool === "board_connectivity")return JSON.stringify(WaffleConnectivity.inspect(document,definitions,undefined,{project}));
+  if(tool === "check_board_rules")
+    return JSON.stringify({...WaffleRules.check(document,definitions,projectRules ? WaffleRules.stored(document,project) : WaffleRules.defaults()),
       rules_source:projectRules?"project":"defaults"});
-  }
   throw Error("Unknown board inspection.");
 };
 

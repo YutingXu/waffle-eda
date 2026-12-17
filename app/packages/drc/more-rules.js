@@ -138,7 +138,7 @@ globalThis.WaffleMoreRules = (() => {
     const K = kit(), R = ctx.R, geo = ctx.geo, eps = EPS(), defExp = DEFAULT_SOLDER();
     const rules = R.byType.solderMaskSliver || [], reach = K && rules.length ? Math.max(0, ...rules.map(r => +r.min || 0)) : 0;
     if (!(reach > 0)) return 0;
-    const L = G.WaffleResolvedLand, VS = G.WaffleViaStack, openings = [];
+    const L = G.WaffleResolvedLand, openings = [];
 
     for (const p of geo.pads || []) {
       for (const side of outerSides(p.span)) {
@@ -154,23 +154,18 @@ globalThis.WaffleMoreRules = (() => {
       }
     }
 
+    // Via openings are the export's (WaffleMaskOpenings), with its default output settings.
+    const M = G.WaffleMaskOpenings;
     if (rules.some(r => r.includeVias !== false)) {
       for (const v of geo.vias || []) {
-        const i = v.item;
         for (const side of outerSides(v.span)) {
-          const layer = side === 0 ? "Top" : "Bottom", sideKey = side === 0 ? "top" : "bottom";
-          const mask = R.first("solderMask", {...v, layer, span: [side, side]});
-          const viaOpen = VS?.maskOpening?.(i, sideKey, 0);
-          if (viaOpen?.open === false) continue;
-          const ownTent = i.tent?.[sideKey], ruleTent = mask?.[side === 0 ? "tentTop" : "tentBottom"];
-          const tent = typeof ownTent === "boolean" ? ownTent : viaOpen?.open === true ? false : Number.isFinite(i.maskExpansion) ? false : typeof ruleTent === "boolean" ? ruleTent : true;
-          if (tent) continue;
-          const land = VS?.padOn?.(i, layer) ?? {diameter: i.diameter, shape: i.shape || "round"};
-          const dia = viaOpen?.land || land.diameter;
-          if (!(dia > 0)) continue;
-          const exp = Number.isFinite(i.maskExpansion) ? i.maskExpansion : (mask?.expansion ?? defExp);
-          const shape = land.shape && land.shape !== "round" ? K.padCore({w: dia, h: dia, shape: land.shape}, v.at, 0, exp) : (dia / 2 + exp > 0 ? {core: [v.at], radius: dia / 2 + exp} : null);
-          if (shape) openings.push({...K.feature({...v, layer, span: [side, side], pieces: undefined}, shape.core, shape.radius), side, isVia: true});
+          const layer = side === 0 ? "Top" : "Bottom", find = () => R.first("solderMask", {...v, layer, span: [side, side]});
+          for (const {mask, land} of M.maskSeeds(v.item, null, [layer], {find})) {
+            const geom = M.aperture(mask, land, M.DEFAULTS, defExp);
+            if (!(geom?.w > 0)) continue;
+            const {core, r} = M.openingShape(geom, v.at);
+            openings.push({...K.feature({...v, layer, span: [side, side], pieces: undefined}, core, r), side, isVia: true});
+          }
         }
       }
     }

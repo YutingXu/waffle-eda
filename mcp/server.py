@@ -14,6 +14,7 @@ from tempfile import TMP_MAX
 
 sys.dont_write_bytecode = True  # Keep signed app resources untouched.
 from board_runner import BoardRunner, WorkerStopped, translator_table
+import confined_files
 from folder_files import FolderFiles, is_folder_selection
 from folder_design import FolderProject
 from foreign_design import (
@@ -34,7 +35,9 @@ VERSION = "2025-11-25"
 INSTRUCTIONS = (
     "Waffle EDA MCP stdio server (NDJSON: one JSON-RPC 2.0 object per line; notifications/initialized is a notification without an id). "
     "Units & coordinates: millimetres (mm), +X right, +Y down, PCB rotation CCW in degrees; canonical layer names are "
-    "\"Top\", \"Bottom\", \"Inner 1\", \"Silk\" (top silkscreen), \"Bottom silk\" (bottom silkscreen), \"Keepout\", \"Multi\"; "
+    "\"Top\", \"Bottom\", \"Inner N\" (the board's stack), \"Multi\", \"Silk\" (top silkscreen), \"Bottom silk\" (bottom silkscreen), \"Top mask\", \"Bottom mask\", "
+    "\"Top paste\", \"Bottom paste\", \"Keepout\", \"Mechanical\", \"Mechanical 2\" to \"Mechanical 32\", \"Drill guide\", \"Drill drawing\"; "
+    "add_items stores an Altium name (\"Top Layer\", \"Top Overlay\", \"Top Paste\", \"Multi-Layer\") as its key; "
     "PCB label uses size for height and width for stroke width. "
     "Inspection tools: query, project_summary, list_documents, list_sheets, inspect_board, list_items, inspect_item, inspect_library_def, "
     "list_components, inspect_component, list_notebook, notebook_widgets(action=\"list\"|\"get\"|\"types\"), list_extensions, "
@@ -44,14 +47,17 @@ INSTRUCTIONS = (
     "Altium/KiCad/Eagle/EasyEDA files (.PrjPcb, .PcbDoc, .kicad_pro, .kicad_pcb, .brd, .epro) inside allowed workspace roots or "
     "client-declared MCP roots without restarting the server. Bound foreign sources run all inspection, query, DRC/ERC, SI/PDN, "
     "diff_designs, render and manufacturing outputs directly in memory (read-only); call round_trip_report before editing and exporting back. "
+    "open_project with create: true makes a new native project from a template (default blank) and opens it. "
     "Eval-kit layout transplant: extract_layout_block (by components, sheet, query, room, or region from the active or another workspace project) "
     "and transplant_layout_block (ECO bind or instantiate + optional schematic sheet, layer mapping, locked room, impedance/SI/IPC-2152/DRC verification). "
     "Design queries: query is the first-class Design Query Language tool — search, count, plan, lint, inspect rule_applicability, and manage saved queries "
     "(e.g. track where width < 0.2 mm, part where value = \"10k\", via in net GND); run_command edits, delete_items and extract_layout_block take the same "
     "expression as where / query. "
     "Editing & extensions: mode \"proposal\" (default, writes a reviewable .waffle-ai file), mode \"write\" (requires --allow-write or --trust write/full), "
-    "mode \"plan\" (dry-run), pipeline to batch edits atomically using $ref, run_command edit_components for multi-field component edits, "
+    "mode \"plan\" (dry-run), pipeline to batch edits atomically using $ref, "
     "and run_extension_command for built-in, --extension, or --trust-extension pinned commands. "
+    "Manual edits are run_command commands: add_items for explicit tracks, vias and polygons, slide_track, route_gloss, via_fence, "
+    "align and distribute, and edit_components for multi-field component edits; list_commands gives each command's kind and schema. "
     "Outputs: output_dir is a relative subdirectory inside <project>-outputs/, never an absolute path or '..'."
 )
 PERFORMANCE_METHOD = "waffle/diagnostics/performance"
@@ -81,16 +87,27 @@ TOOLS = [
         "max_depth": {"type": "integer", "minimum": 1, "maximum": 6},
         "query": STRING,
     }, []),
-    ("open_project", "Switch or bind the active project in this MCP session to a native Waffle folder or foreign EDA design (.PrjPcb, .PcbDoc, .SchDoc, .kicad_pro, .kicad_pcb, .brd, .epro, ...) inside the allowed workspace roots without restarting the server. Automatically discovers companions for .PrjPcb and .kicad_pro projects. Foreign sources always open read-only for safe inspection, query, analysis, checks and outputs." + UNTRUSTED_TEXT_NOTE, {
+    ("open_project", "Switch or bind the active project in this MCP session to a native Waffle folder or foreign EDA design (.PrjPcb, .PcbDoc, .SchDoc, .kicad_pro, .kicad_pcb, .brd, .epro, ...) inside the allowed workspace roots without restarting the server. Automatically discovers companions for .PrjPcb and .kicad_pro projects. Foreign sources always open read-only for safe inspection, query, analysis, checks and outputs. "
+     "create: true makes path a new native project folder (its parent must exist; never an existing folder) from an editor template "
+     "(default blank: one schematic sheet and an empty board; an unknown template lists the others), named name (default the folder name), then opens it." + UNTRUSTED_TEXT_NOTE, {
         "path": STRING,
         "source_files": {"type": "array", "items": STRING, "maxItems": 199, "uniqueItems": True},
         "source_rules": {"enum": ["keep", "use"]},
+        "create": BOOL, "name": {"type": "string", "minLength": 1, "maxLength": 200}, "template": {"type": "string", "minLength": 1, "maxLength": 100},
     }, ["path"]),
     ("inspect_board", "Inspect a PCB layout's board outline, exact boardShape (with flattened cutout_polygons in mm), bounds, grid, origin, rooms, component classes and counts. document_id accepts ID or name and defaults to the first PCB." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING), []),
-    ("list_items", "Page full primitive items (tracks, arcs, vias, pads, labels, graphics, keepouts, polygons, parts, wires, junctions, net labels, power ports, ports, etc.) on a document. Strips heavy polygon pour geometry unless include_pour_geometry is true. For filtered search, use the query tool. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE,
+    ("list_items", "Page the primitive items (tracks, arcs, vias, pads, labels, graphics, keepouts, polygons, parts, wires, junctions, net labels, power ports, ports, etc.) on a document "
+     "as their model fields; add_items takes an item back unchanged once its id is removed. Polygon pour geometry is left out unless include_pour_geometry is true; "
+     "a polygon read with it carries its certified copperBasis, which add_items refuses (a pasted basis could pass as certified copper): add it back without. "
+     "island_counts gives each listed polygon's poured islands. To read a whole board in few calls, filter by kinds, layer or net, choose fields "
+     "(id and kind always come) and set limit up to 1000; a page also ends near 200 KB, so continue with offset = next_offset until it is null. "
+     "For expression search, use the query tool. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE,
      dict(document_id=STRING, kinds={"type": "array", "items": STRING, "maxItems": 40, "uniqueItems": True},
-          layer=STRING, net=STRING, include_pour_geometry=BOOL, **PAGES), []),
-    ("inspect_item", "Inspect one primitive item by ID, returning its full model fields. Strips heavy polygon pour geometry unless include_pour_geometry is true." + UNTRUSTED_TEXT_NOTE,
+          layer=STRING, net=STRING, include_pour_geometry=BOOL,
+          fields={"type": "array", "items": STRING, "minItems": 1, "maxItems": 100, "uniqueItems": True},
+          **dict(PAGES, limit={"type": "integer", "minimum": 1, "maximum": 1000})), []),
+    ("inspect_item", "Inspect one primitive item by ID, returning its model fields. Polygon pour geometry is left out unless include_pour_geometry is true; "
+     "island_count gives a polygon's poured islands." + UNTRUSTED_TEXT_NOTE,
      dict(item_id=STRING, document_id=STRING, include_pour_geometry=BOOL), ["item_id"]),
     ("inspect_library_def", "Inspect one library definition by ID or exact case-insensitive name, including symbol pins/shapes, footprint pads/shapes/courtyard/height, pinMap and parameters (with 3D STEP/zlib payloads replaced by compact metadata)." + UNTRUSTED_TEXT_NOTE,
      dict(def_id=STRING), ["def_id"]),
@@ -271,11 +288,19 @@ def tool_result(server, params):
         return error_result(e)
 
 
-def page(items, a):
+def page(items, a, most=200, budget=None):
+    """One page of items. With a byte budget the page ends before the item that would take its JSON past it."""
     offset, limit = a.get("offset", 0), a.get("limit", 50)
-    if type(offset) is not int or type(limit) is not int or offset < 0 or not 1 <= limit <= 200:
+    if type(offset) is not int or type(limit) is not int or offset < 0 or not 1 <= limit <= most:
         raise ValueError("Invalid page offset or limit.")
-    end = offset + limit
+    end = min(offset + limit, len(items))
+    if budget is not None:
+        size = 0
+        for n in range(offset, end):
+            size += len(json.dumps(items[n], ensure_ascii=False).encode())
+            if size > budget and n > offset:
+                end = n
+                break
     return {"items": items[offset:end], "total": len(items), "next_offset": end if end < len(items) else None}
 
 
@@ -336,12 +361,18 @@ def _item_layer(item, doc_kind):
     return "Top"
 
 
+# A polygon's stored pour: the poured copper and the basis a save certifies it with.
+POUR_GEOMETRY = frozenset(("poured", "regions", "islands", "copperBasis"))
+
+
 def _format_item(item, include_pour_geometry=False):
     if item.get("kind") == "polygon" and not include_pour_geometry:
-        out = {k: v for k, v in item.items() if k not in ("poured", "regions", "islands")}
-        out["island_count"] = len(item.get("islands") or item.get("regions") or item.get("poured") or ())
-        return out
+        return {k: v for k, v in item.items() if k not in POUR_GEOMETRY}
     return item
+
+
+def _island_count(polygon):
+    return len(polygon.get("islands") or polygon.get("regions") or polygon.get("poured") or ())
 
 
 def _strip_model_slot(slot):
@@ -627,14 +658,23 @@ class Server:
         if not roots:
             raise ValueError("No workspace roots are configured. Pass --workspace-root DIR or connect from an MCP harness advertising roots.")
         base_dir = self.path.parent if self.path is not None else roots[0]
-        target = resolve_workspace_path(a["path"], roots, base_dir=base_dir)
         source_files = a.get("source_files") or []
         if not isinstance(source_files, list) or any(not isinstance(s, str) for s in source_files):
             raise ValueError("source_files must be a list of relative file names.")
         source_rules = a.get("source_rules", "keep")
         if source_rules not in ("keep", "use"):
             raise ValueError("source_rules must be keep or use.")
-        self._bind_project(target, source_files=source_files, source_rules=source_rules, initial=False)
+        if not a.get("create") and ("template" in a or "name" in a):
+            raise ToolError("template and name apply only with create.", "invalid_arguments")
+        created = self._create_project(a, roots) if a.get("create") else None
+        target = created or resolve_workspace_path(a["path"], roots, base_dir=base_dir)
+        try:
+            self._bind_project(target, source_files=source_files, source_rules=source_rules, initial=False)
+        except Exception as error:
+            if created is None:
+                raise
+            raise ToolError("Created " + str(created) + " but could not open it: " + str(error) + " Call open_project with that path.",
+                            getattr(error, "code", "tool_failed")) from error
         out = {
             "path": str(self.path),
             "name": self.path.name,
@@ -650,7 +690,31 @@ class Server:
             out["format"] = "foreign:" + (info["translator"] or "unknown")
         else:
             out["format"] = "waffle:2.0"
+        if created:
+            out.update(created=True, template=a.get("template", "blank"))
         return out
+
+    def _create_project(self, a, roots):
+        """A new native project from an editor template, written as import_design save-as writes (never over a folder)."""
+        if self.read_only:
+            raise ToolError("This connection has read-only access. Creating a project needs --trust proposal, write or full.", "read_only")
+        if a.get("source_files"):
+            raise ToolError("source_files accompany a foreign design; a new project takes none.", "invalid_arguments")
+        from project_archive import portable
+        raw = Path(a["path"])
+        try:
+            if self.automation.segment(raw.name) != portable(raw.name):
+                raise ValueError
+        except ValueError:
+            raise ToolError("Choose a portable new project folder name.", "invalid_arguments") from None
+        # Relative to the workspace roots: the bound project's own folder is no place for another project.
+        parent = resolve_workspace_path(str(raw.parent), roots)
+        root = next(r for r in roots if r == parent or r in parent.parents)
+        _, body = self.automation.js("folder_project", {"action": "template", "id": a.get("template", "blank"), "name": a.get("name") or raw.name},
+                                     modules=("folder-project-mcp", "templates"))
+        with confined_files.directory(root, parent.relative_to(root).parts) as folder:
+            saved = self.automation.save_import_folder(folder.path, {"report": None}, {}, body.encode("utf-8"), [], raw.name)
+        return Path(saved["path"])
 
     def tool_list_sheets(self, p):
         sheets = []
@@ -801,7 +865,7 @@ class Server:
     def tool_list(self):
         visible = [
             dict(zip(("description", "inputSchema"), published(desc, object_schema(props, required))), name=name,
-                 annotations={"readOnlyHint": name not in ("propose_component_edits", "git_commit"), "destructiveHint": False, "openWorldHint": False})
+                 annotations={"readOnlyHint": name not in ("propose_component_edits", "git_commit", "open_project"), "destructiveHint": False, "openWorldHint": False})
             for name, desc, props, required in TOOLS
             if self._server_tool_allowed(name, TOOL_SCOPE[name])
         ]
@@ -969,6 +1033,7 @@ class Server:
                                 ("inspect_item takes an item ID; " + str(a["item_id"])[:64] + " is a component designator: use inspect_component, or the ID " +
                                  " or ".join(i["id"] for _, i in parts[:5]) + "." if parts else "list_items lists the items with their IDs."), "not_found")
             return {"document_id": doc["id"], "item": _format_item(item, include_pour), "untrusted_design_text": True,
+                    **({"island_count": _island_count(item)} if item["kind"] == "polygon" else {}),
                     **self._provenance(member_id=doc["id"], doc=doc)}
         if name == "propose_component_edits":
             return self.propose(a["changes"])
@@ -998,18 +1063,30 @@ class Server:
             layer = a.get("layer")
             net = a.get("net")
             include_pour = bool(a.get("include_pour_geometry"))
-            rows = []
-            for i in d["items"]:
-                if kinds is not None and i["kind"] not in kinds:
-                    continue
+            fields = a.get("fields")
+            of_kinds = [i for i in d["items"] if kinds is None or i["kind"] in kinds]
+            if fields is not None:
+                known = {k for i in of_kinds for k in _format_item(i, include_pour)}
+                unknown = sorted(set(fields) - known)
+                if unknown and of_kinds:
+                    raise ToolError("Unknown field(s) " + ", ".join(unknown)[:300] + ". The items " + ("of these kinds " if kinds else "") +
+                                    "have: " + ", ".join(sorted(known)) + ".", "invalid_arguments")
+            rows, islands = [], {}
+            for i in of_kinds:
                 if layer is not None and _item_layer(i, d.get("kind")) != layer:
                     continue
                 if net is not None:
                     pin_nets = (i.get("pinNets") or {}).values()
                     if i.get("net") != net and net not in pin_nets and not (net and net_tag_name(i) == net):
                         continue
-                rows.append(_format_item(i, include_pour))
-            return {"document_id": d["id"], "untrusted_design_text": True, **self._provenance(member_id=d["id"], doc=d), **page(rows, a)}
+                row = _format_item(i, include_pour)
+                rows.append(row if fields is None else {k: row[k] for k in ("id", "kind", *fields) if k in row})
+                if i["kind"] == "polygon":
+                    islands[i["id"]] = _island_count(i)
+            result = page(rows, a, 1000, 200_000)
+            counts = {i["id"]: islands[i["id"]] for i in result["items"] if i["id"] in islands}
+            return {"document_id": d["id"], "untrusted_design_text": True, **self._provenance(member_id=d["id"], doc=d), **result,
+                    **({"island_counts": counts} if counts else {})}
         if name in ("board_connectivity", "check_board_rules", "list_source_rules"):
             return self.board_report(name, d, a)
         if name == "list_components":
@@ -1099,7 +1176,7 @@ class Server:
             else:
                 needed = {item["def"] for item in document["items"] if item["kind"] == "part"}
                 library = [self.defs[k] for k in sorted(needed)]
-                self.board_reports[key] = self.board_runner.report(name, document, library, self.project.get("rules"))
+                self.board_reports[key] = self.board_runner.report(name, document, library, self.project.get("rules"), self.project.get("signals"))
         report = self.board_reports[key]
         common = {"document_id":document["id"], "file_revision":self.digest, "untrusted_design_text":True}
         if self.folder and self.scoped_paths:

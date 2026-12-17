@@ -75,6 +75,10 @@ MODULES = ModuleTable({
     "folder-project-mcp": (HERE / "folder-project.js", ("headless", "table-format", "format-2-closure"), False),
     "collab-crdt": _app("kernel/collab/collab-crdt", "geometry"),
     "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "collab-crdt", "format-2-models"), False),
+    # Project templates (open_project create) with every module the built-in templates need; net ties before
+    # parts, as the editor loads them, so the parts catalogue a new project starts from has its net tie.
+    "templates": _app("packages/editor-tools/templates", "net-ties", "parts", "stackup", "viastack", "rules", "fab-profiles", "impedance",
+                      "rigid-flex", "starter-library", "sch-place", "erc"),
     # The format registry and native editor validation are shared with the desktop.
     "uuid-v7": _app("shared/encoding-crypto/uuid-v7"),
     "pour-marker": _app("kernel/geometry/pour-marker"),
@@ -135,11 +139,12 @@ MODULES = ModuleTable({
     "net-ties": _app("kernel/model/net-ties", "geometry"),
     # Rust/WebAssembly kernels (app/engine-core.js); connectivity.js falls back to JS without them.
     "engine-core": _app("engine-core", optional=True),
-    "connectivity": _app("packages/connectivity/connectivity", "model", "pcb-appearance", "net-ties", "engine-core"),
+    # Stored pour islands join copper only while WafflePolygonPour is loaded (connectivity.js contactRegions).
+    "connectivity": _app("packages/connectivity/connectivity", "model", "pcb-appearance", "net-ties", "engine-core", "polygon-pour"),
     "revision-review": _app("packages/review/revision-review", "model"),
     "board-runner": (HERE / "board-runner.js", ("model", "net-intent", "altium-rules", "rules", "signals", "blocks", "connectivity", "revision-review", "query"), False),
     "variants": _app("packages/editor-tools/variants", "model"),
-    "multichannel": _app("packages/schematic-authoring/multichannel", "model", "sch-objects", "hierarchy", optional=True),
+    "multichannel": _app("packages/schematic-authoring/multichannel", "model", "sch-objects", "hierarchy", "spatial", optional=True),  # spatial: Copy Room Formats screens copies
     "rooms": _app("packages/pcb-editing/rooms", "model", optional=True),
     "core": (None, ("model", "sch-objects", "hierarchy", "altium-rules", "rules", "signals", "blocks", "proposal", "variants", "multichannel", "rooms"), False),
     "parts": _app("packages/library/parts", "model"),
@@ -922,8 +927,8 @@ class BoardRunner:
         return self.comparison_loaded and self.alive()
 
     # ------------------------------------------------------------ inspections
-    def report(self, tool, document, library, project_rules=None):
-        payload = {"tool":tool, "document":document, "library":library, "projectRules":project_rules}
+    def report(self, tool, document, library, project_rules=None, signals=None):
+        payload = {"tool":tool, "document":document, "library":library, "projectRules":project_rules, "signals":signals}
         try:
             return self.run(payload)
         except WorkerStopped:

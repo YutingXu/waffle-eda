@@ -399,7 +399,7 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
     mkPart(otherU, "U1", 0, 0, {link: "l-u1"}),
     mkPart(quad, "U2", 10, 0, {unit: 1, link: "l-u2"}),
     mkPart(quad, "U2", 20, 0, {unit: 1, link: "l-u2"}),
-    mkPart(quad, "U4", 30, 0, {unit: 1, value: "74HC00-custom", link: "l-u4"}),
+    mkPart(quad, "U4", 30, 0, {unit: 1, value: "74HC00-custom", link: "l-u4", parameters: {MPN: "SN74HC00D"}}),
     mkPart(quad, "U4", 40, 0, {unit: 3, value: "74HC00-custom", link: "l-u4"})
   );
   s3.items.push(mkPart(quad, "U5", 0, 0, {unit: 1, value: "74HC00-s2", link: "l-u5"}));
@@ -415,6 +415,7 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   P.beginPart(quad); P.setTemplate({ref: "U4B"});
   const q4b = putPart(p2, s2, quad, [70, 0]), q4d = putPart(p2, s2, quad, [80, 0]);
   assert.deepEqual([q4b.ref, q4b.unit, q4b.link, q4b.value], ["U4", 2, "l-u4", "74HC00-custom"]);
+  assert.deepEqual(q4b.parameters, {MPN: "SN74HC00D"}, "a later gate takes the package's parameters (Altium: they belong to the component)");
   assert.deepEqual([q4d.ref, q4d.unit, q4d.link], ["U4", 4, "l-u4"]);
   // Explicitly naming U5B joins U5 on Sheet2, then continues U5C -> U5D -> U7A (skipping U6).
   P.beginPart(quad); P.setTemplate({ref: "U5B"});

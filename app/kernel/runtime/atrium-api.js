@@ -1021,7 +1021,7 @@ globalThis.WaffleAPI = (() => {
     // One net's routed copper with what a channel model needs. Modules load on first use.
     function simulationChannel(name, o = {}) {
       if (typeof name !== "string" || !name) throw Error("simulation.channel expects a net name.");
-      const d = board(o.doc), need = ["WaffleStackup", "WaffleImpedance", "WaffleRules"].filter(g => !globalThis[g]);
+      const d = board(o.doc), need = ["WaffleStackup", "WaffleImpedance", "WaffleRules", "WaffleNetIntent"].filter(g => !globalThis[g]);
       const go = () => channelOf(d, name, o);
       const L = globalThis.WaffleLazy, wantStubs = !globalThis.WaffleViaStubs && L?.modules?.().includes("WaffleViaStubs");
       if (L?.need && (need.length || wantStubs)) {
@@ -1032,17 +1032,19 @@ globalThis.WaffleAPI = (() => {
       return go();
     }
     function channelOf(d, name, o) {
-      const D = defs(), ST = globalThis.WaffleStackup, IM = globalThis.WaffleImpedance;
+      const D = defs(), ST = globalThis.WaffleStackup, IM = globalThis.WaffleImpedance, NI = globalThis.WaffleNetIntent;
       const round = x => Math.round(x * 1e6) / 1e6;
       let stackup = null;
       if (ST) {
-        const st = ST.get(d, D), layers = st.layers || [];
+        if (!NI) throw Error("simulation.channel needs the net intent module (net-intent.js) for the reference layers.");
+        // (each layer's references: the layers that carry return copper on either side, as si_analysis reads them)
+        const st = ST.get(d, D), layers = st.layers || [], copper = ST.referenceCopper(d.pcbDrawing?.pours, d.items, NI.isSupply, d.outline);
         let z = 0, er = 0, h = 0;
         const out = [];
         for (const l of layers) {
           const t = Number(l.thickness) || 0;
           if (l.type === "Signal" || l.type === "Plane") {
-            const g = IM?.geometry ? IM.geometry(layers, l.key) : null;
+            const g = IM?.geometry ? IM.geometry(layers, l.key, ST.references(layers, l.key, copper)) : null;
             out.push({key: l.key, name: l.name, type: l.type, z: round(z + t / 2), t, geometry: g ? toPlain(g) : null});
           } else if (l.type === "Dielectric" || l.type === "Adhesive") { er += (Number(l.dk) || 4.2) * t; h += t; }
           z += t;

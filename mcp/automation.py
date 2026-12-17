@@ -76,6 +76,11 @@ LIMIT = {"type": "integer", "minimum": 1, "maximum": 200}
 OUTPUT = {"type": "string", "maxLength": 1024, "description": "Relative subdirectory inside <project>-outputs/ (defaults to <kind>, e.g. fabrication, bom, render). Must be a relative path with no '..' or leading '.'."}
 DATE = {"type": "string", "maxLength": 40, "description": "ISO 8601 timestamp written into the outputs, for reproducible builds. Defaults to now."}
 BOOL = {"type": "boolean"}
+REPORT_PAGE = {"type": "object", "additionalProperties": False, "required": ["kind"], "properties": {
+    "kind": {"type": "string", "minLength": 1, "maxLength": 128}, "offset": OFFSET, "limit": LIMIT,
+    "status": {"enum": ["kept", "approximated", "dropped", "notApplicable"]}},
+    "description": "List the object references of one fidelity report kind as report.referencePage {items, total, nextOffset}; "
+                   "status lists only those references. limit defaults to 100. In an output job, each translationReports entry has its own page."}
 SNAP = {"type": "boolean", "description": "true snaps to the sheet grid even when the sheet's snap is off; false keeps exact mm. Default: follow the sheet."}
 NUMBER = {"type": "number"}
 NAMES = {"type": "array", "items": STRING, "minItems": 1, "maxItems": 5000, "uniqueItems": True}
@@ -119,9 +124,13 @@ STEP_TOOLS = STEP_TOOLS + ("export_altium", "export_design")  # Registered trans
 STEP_TOOLS = STEP_TOOLS + ("create_symbol_from_table",)  # Symbol Wizard (app/packages/library/symbol-wizard.js)
 STEP_TOOLS = STEP_TOOLS + ("place_generic_part", "edit_generic_part")  # generic parts (app/packages/library/generic-parts.js)
 STEP_TOOLS = STEP_TOOLS + ("find_parts", "add_library_part", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")  # authoring v2, netlists, multi-route (authoring.py)
-STEP_TOOLS = STEP_TOOLS + ("dfm_check", "check", "list_insights", "constraints", "signals", "waivers", "mcad_status")  # inspection, checks, signals, mcad
+STEP_TOOLS = STEP_TOOLS + ("apply_fab_preset", "dfm_check", "check", "list_insights", "constraints", "signals", "waivers", "mcad_status")  # inspection, checks, signals, mcad
 STEP_TOOLS = STEP_TOOLS + ("notebook_widgets", "list_extensions", "run_extension_command")  # notebook widgets & sandboxed extensions
 STEP_TOOLS = STEP_TOOLS + ("query", "extract_layout_block", "transplant_layout_block", "round_trip_report")  # query, bridge & eval-kit transplant
+STEP_TOOLS = STEP_TOOLS + ("si_analysis", "si_simulate", "pdn_analyze", "thermal_map", "current_capacity_check", "field_solve")  # analyses of the edited copy
+# The checks a pipeline reports under verification, each with the count of its blocking findings (errors).
+CHECK_ERRORS = {"run_drc": lambda r: sum(r["by_check"].values()), "run_erc": lambda r: r["counts"]["Fatal"] + r["counts"]["Error"],
+                "dfm_check": lambda r: r["errors"], "check": lambda r: r["counts"]["fatal"] + r["counts"]["error"]}
 SHEET = {"type": "string", "maxLength": 256, "description": "Schematic sheet ID or name. Defaults to the first sheet."}
 PIN = {"type": ["string", "integer"], "maxLength": 64, "description": "Pin number (or pin name)."}
 PIN_REF = {"type": "object", "additionalProperties": False, "required": ["designator", "pin"], "properties": {
@@ -160,6 +169,38 @@ class ToolError(ValueError):
 
 def _hash(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def verification(steps=(), last_edit=-1):
+    """What the check steps ({tool, result}) found; the last run of each check decides. ran [] and passed None: nothing was checked.
+    An edit after any of those runs (step index last_edit) makes the block stale: passed None, as that check did not see the final design.
+    run_drc on an edited copy adds the findings it introduced and resolved against the saved project, or why there is no comparison."""
+    at = {step["tool"]: i for i, step in enumerate(steps) if step["tool"] in CHECK_ERRORS}
+    if not at:
+        return {"ran": [], "passed": None}
+    last = {tool: steps[i]["result"] for tool, i in at.items()}
+    drc, stale = last.get("run_drc", {}), last_edit > min(at.values())
+    return {"ran": list(last), "passed": None if stale else all(r["passed"] for r in last.values()), **({"stale": True} if stale else {}),
+            "errors": sum(CHECK_ERRORS[t](r) for t, r in last.items()), "by_check": {t: r["by_check"] for t, r in last.items()},
+            **{k: drc[k] for k in ("introduced", "resolved", "comparison") if k in drc}}
+
+
+def fidelity_summary(report):
+    """A translator fidelity report for a tool result: per-kind counts and the count of every reason an object
+    was not kept. The object references stay out of the result; report_page lists them."""
+    kinds = []
+    for row in report["kinds"]:
+        reasons = {}
+        for ref in row["references"]:
+            if ref["status"] != "kept":
+                key = (ref["status"], ref.get("reason"))
+                reasons[key] = reasons.get(key, 0) + ref["count"]
+        kinds.append({"kind": row["kind"], "referenceCount": row["referenceCount"],
+                      **{status: row[status] for status in ("kept", "approximated", "dropped")},
+                      **({"notApplicable": row["notApplicable"]} if row.get("notApplicable") else {}),
+                      "reasons": [{"status": status, **({"reason": reason} if reason else {}), "count": count}
+                                  for (status, reason), count in reasons.items()]})
+    return dict(report, kinds=kinds, modelObjects=[{k: row[k] for k in ("documentKind", "kind", "count")} for row in report["modelObjects"]])
 
 
 def publish_proposal(parent, prefix, data, *, token=None, attempts=1):
@@ -430,12 +471,14 @@ class Automation:
                  "lint checks for contradictory bounds/layers/nets, unknown entities/fields with did-you-mean suggestions, redundant clauses, and classic-syntax tips; "
                  "rule_applicability previews what a design rule (rule_id) targets; list_saved / get_saved / save_query / delete_saved manage saved smart groups. "
                  "Each search match has its document, id and kind, plus the fields you name (a quantity comes as magnitude and unit). "
+                 "pad where component = \"U1\" with fields x, y, side, net, width, height, rotation returns world-space pad centres, each pad's world rotation and its own width and height. "
                  "Edit commands (run_command, delete_items) take the same expression as where, with a document_id." + UNTRUSTED_NOTE,
                  dict(action={"enum": query_actions, "description": "Operation to run (default: search, or count when count_only is true)."},
                       query=dict(search_props["source"], description="Design Query Language expression, e.g. track where width < 0.2 mm."),
                       saved_query_id=dict(search_props["savedQueryId"], description="UUID of a saved query to run (alternative to query for search/count/plan)."),
                       document_id={"type": "string", "minLength": 1, "maxLength": 256,
-                                   "description": "Document ID or name to scope to (see project_summary / list_sheets). Defaults to every document."},
+                                   "description": "Document ID or name to scope to (see project_summary / list_sheets). Defaults to every document. "
+                                                  "near a designator needs the PCB's document ID: without it, near U3 cannot find U3."},
                       instance_id=dict(search_props["instanceId"], description="Optional schematic hierarchy instance ID."),
                       context={"enum": ["read", "edit", "rule"], "description": "Lint context for action: \"lint\" (default: \"read\")."},
                       fields=dict(search_props["fields"], description="Fields to return for each match, e.g. [\"designator\", \"value\"] or [\"name\", \"length\"]."),
@@ -464,10 +507,13 @@ class Automation:
                               "still compiled). A PCB layout is refused. Omit for the whole project."},
               "classes": {"type": "array", "items": {"enum": ERC_CLASSES}, "minItems": 1, "uniqueItems": True},
               "checks": NAMES, "limit": {"type": "integer", "minimum": 0, "maximum": 500, "description": "Messages listed per class (default 50)."}})
-        tool("run_drc", "Run the design rule check on a PCB. Page violations with locations in mm. Filter by rule type, rule name or rule ID." + UNTRUSTED_NOTE,
+        tool("run_drc", "Run the design rule check on a PCB. Page violations with locations in mm. Filter by rule type, rule name or rule ID. "
+             "Its totals are exact (uncapped), so they can exceed the editor's DRC panel, which keeps at most 2000 findings per rule." + UNTRUSTED_NOTE,
              dict(document_id=DOC, rules={"type": "array", "items": STRING, "minItems": 1, "maxItems": 100},
                   all_checks={"type": "boolean", "description": "Run every enabled native check, ignoring an adopted Altium batch selection. Explicit rule filters also bypass the selection."},
-                  max_per_rule={"type": "integer", "minimum": 1, "maximum": 100000},
+                  max_per_rule={"type": "integer", "minimum": 1, "maximum": 100000, "description": "List at most this many findings of each rule. "
+                                "Waived findings count against it. total, matching, by_check and the rule counts still count every finding; a rule listed in part has capped "
+                                "and listed, the number of its open findings listed."},
                   rule_set={"type": "string", "maxLength": 128, "description": "Check with this named rule set (list_rule_sets) instead of the board rules. The board is not changed."}, **page))
         tool("drc_waivers", "DRC waivers saved with a PCB (context menu Waive... on a DRC marker): each with its rule, the object IDs it covers, the reviewer's note, "
              "when it was made and whether it still holds (current false: one of its objects changed, so the next edit clears it). run_drc lists waived violations "
@@ -695,7 +741,10 @@ class Automation:
              dict(document_id=DOC, type={"type": "string", "maxLength": 64}, **page))
         tool("get_rule", "Read one rule with its type's editable fields, or omit rule_id to read net classes and differential pairs.",
              {"document_id": DOC, "rule_id": {"type": "string", "maxLength": 256}})
-        tool("propose_rule_change", "Add, update or remove design rules, net classes or differential pairs. Lengths are in mm. The result is validated by the rules engine.",
+        tool("propose_rule_change", "Add, update or remove design rules, net classes or differential pairs. Lengths are in mm. The result is validated by the rules engine. "
+             "Rules are tried in priority order and the first whose scope matches decides. A rule added without a priority goes first (priority 1, as in the editor), "
+             "so a broad rule overrides the more specific rules of its type unless it is given a priority. The result's priorities says, for each rule added or moved, "
+             "where it landed, which rule decides its scope and the rules tried before it. A scope that does not compile, or that reads a field no object has, is refused.",
              dict(document_id=DOC, target={"enum": ["board"], "description": "The board's rules in the project rule book (the only target)."},
                   changes={"type": "array", "items": RULE_CHANGE, "minItems": 1, "maxItems": 100}, **edit), ["changes"], "edit")
         tool("generate_fabrication", "Generate Gerber RS-274X, Excellon drill, IPC-D-356A bare-board test netlist, pick-and-place and assembly drawings into a directory or one ZIP file. Returns paths, sizes and hashes. "
@@ -715,12 +764,13 @@ class Automation:
               "pnp_bottom_convention": {"enum": ["top-view", "bottom-view-mirror", "bottom-view-x", "top-view-add180"]},
               "pnp_rotation_overrides": {"type": ["string", "array"], "maxLength": 2000, "maxItems": 256,
                                          "items": {"type": ["string", "object"], "maxLength": 200, "maxProperties": 8},
-                                         "description": "Rotation override rules as a comma/semicolon string (e.g. \"U1:+90, SOT-23*:+180\") or array of rule objects."},
+                                         "description": "Per-part rotation and centroid rules as a comma/semicolon string (e.g. \"U1:+90, SOT-23*:+180, U803:centroid=origin, J2:+90:centroid=pad-mean\") "
+                                                        "or array of rule objects ({\"ref\": \"U803\", \"centroid\": \"origin\"}). A rule's centroid (pad-bbox, pad-mean, pad-area, origin) replaces pnp_centroid for the parts it matches; a centroid-only rule leaves rotation alone."},
               "pnp_provenance": BOOL,
               "assembly_top": BOOL, "assembly_bottom": BOOL, "ipc356": BOOL, "readme": BOOL,
               "drill_drawing": BOOL, "drill_report": BOOL,
               "file_stem": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Start of every file name (default: the project name slugified)."},
-              "variant": VARIANT}, (), "output")
+              "variant": VARIANT, "report_page": REPORT_PAGE}, (), "output")
         tool("generate_bom", "Write the bill of materials as CSV, Excel or HTML. Choose the source, grouping, columns and sort.",
              {"formats": {"type": "array", "items": {"enum": ["csv", "xlsx", "html"]}, "minItems": 1, "uniqueItems": True},
               "source": {"enum": ["schematic", "pcb"]}, "board": {"type": "string", "maxLength": 256},
@@ -850,7 +900,9 @@ class Automation:
                   variant=VARIANT, output_dir=OUTPUT, date=DATE), (), "output")
         tool("replicate_layout", "Copy Room Formats for a multichannel design: apply a reference room's component placement and routing "
              "(tracks, vias, polygon pours) to the other channel rooms, turned and mirrored as each room's outline shows or as transforms gives. Locked rooms, components and copper are skipped; "
-             "the result lists what could not be mapped. plan (default) changes nothing.",
+             "another channel's copper in a room, shared-net copper joined to copper outside it and tracks over its outline are left untouched and not copied (counts in untouched and reference_untouched; informational). "
+             "totals.problems counts what could not be done: unmatched parts, unmapped or conflicting nets, locked parts, footprint differences, another channel's copper in the reference "
+             "(reference_not_copied) and copies left out because they would come within clearance of copper that stays (skipped_collisions). plan (default) changes nothing.",
              dict(document_id=DOC, reference={"type": "string", "maxLength": 256, "description": "Reference room name or ID. Defaults to the room with the most copper."},
                   targets={"type": "array", "items": STRING, "minItems": 1, "maxItems": 1024, "uniqueItems": True,
                            "description": "Target room names or IDs. Defaults to every other room of the reference's sheet."},
@@ -973,7 +1025,8 @@ class Automation:
         tool("import_design", "Translate explicitly selected source files (see list_translators). Include a project's manifest, sheets and board to resolve links. "
              "For Altium, KiCad, Eagle and EasyEDA choose mode preview, save-as or export. Preview returns the import report. Save-as (also target_format 2.0) creates a new native sibling with retained originals. "
              "Export requires a fresh destination and uses the source format unless target_format explicitly selects another design writer. "
-             "Returns per-document counts, a fidelity report with object references, and source identities. For standalone mechanical exchange with no Waffle design, path is null. "
+             "Returns per-document counts, a fidelity report (per object kind: kept, approximated and dropped counts, and the count of each reason an object was not kept), "
+             "and source identities. report_page lists one kind's object references. For standalone mechanical exchange with no Waffle design, path is null. "
              "Runs in a separate process with a time limit (time_limit_s, default 120) and the configured worker memory limit (default 2 GiB). "
              "An Altium board keeps its design rules as source records unless source_rules is \"use\"." + UNTRUSTED_NOTE,
              {"paths": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 1024}, "minItems": 1, "maxItems": 200, "uniqueItems": True},
@@ -989,11 +1042,12 @@ class Automation:
                                "stores them as source records and keeps Waffle's default rules, as the editor's Keep Waffle defaults; \"use\" converts the "
                                "supported ones (Rules › Altium Source Rules › Replace with supported rules) and repours the pours they make out of date."},
               "discover_companions": {"type": "boolean", "description": "Automatically discover companion schematics, boards, rules and libraries referenced by a .PrjPcb or .kicad_pro manifest in the same directory."},
-              "output_dir": OUTPUT}, [] if self.server.foreign_source else ["paths"], "output")
+              "output_dir": OUTPUT, "report_page": REPORT_PAGE}, [] if self.server.foreign_source else ["paths"], "output")
         if self.server.foreign_source:
             tool("export_design", "Export the selected source to a new destination. Uses the source vendor unless translator explicitly selects another design writer. "
                  "Returns output hashes and the actual writer's fidelity report." + UNTRUSTED_NOTE,
-                 {"translator": {"enum": vendor_ids}, "edition": edition, "destination": destination, "output_dir": destination}, (), "output")
+                 {"translator": {"enum": vendor_ids}, "edition": edition, "destination": destination, "output_dir": destination,
+                  "report_page": REPORT_PAGE}, (), "output")
         else:
             tool("export_design", "Export the current project with a registered translator, including formats without a dedicated tool. "
                  "See list_translators. Returns paths, hashes and a fidelity report. For a source copy, pass the original file's path inside the project folder. "
@@ -1001,12 +1055,12 @@ class Automation:
                  {"translator": TRANSLATOR_ID, "document_id": {"type": "string", "maxLength": 256}, "output_dir": OUTPUT,
                   "source_path": {"type": "string", "minLength": 1, "maxLength": 1024, "description": "Original file for a source-copy translator, inside the project folder."},
                   "options": {"type": "object", "maxProperties": 32, "description": "Options accepted by the selected translator, such as scope (project, document, schlib, pcblib, kicad-sym, kicad-mod, libraries), date, or variant."},
-                  "source_sha256": SHA}, ["translator"], "output")
+                  "source_sha256": SHA, "report_page": REPORT_PAGE}, ["translator"], "output")
         tool("export_kicad", "Export PCB layouts to .kicad_pcb (with .kicad_pro net classes and .kicad_dru design rules) and schematic sheets to .kicad_sch (all documents, or one).",
-             {"document_id": {"type": "string", "maxLength": 256}, "output_dir": OUTPUT}, (), "output")
+             {"document_id": {"type": "string", "maxLength": 256}, "output_dir": OUTPUT, "report_page": REPORT_PAGE}, (), "output")
         tool("export_altium", "Preview: export the project as an Altium Designer project in ASCII form (.PrjPcb with ASCII .SchDoc and .PcbDoc files). "
              "Written from public format knowledge and checked by re-importing into Waffle; not verified in Altium Designer.",
-             {"output_dir": OUTPUT}, (), "output")
+             {"output_dir": OUTPUT, "report_page": REPORT_PAGE}, (), "output")
         tool("export_step", "Export a PCB layout as a 3D model: STEP AP214 (board solid with true-arc holes and cutouts, one product per designator) "
              "for MCAD, or binary glTF (.glb). Components use embedded STEP models (footprint.model3d) or extruded bodies from the body or courtyard outline.",
              {"document_id": {"type": "string", "maxLength": 256, "description": "PCB document ID. Defaults to the first PCB layout."},
@@ -1015,7 +1069,7 @@ class Automation:
               "min_hole": {"type": "number", "minimum": 0, "maximum": 50, "description": "Omit holes smaller than this diameter in mm."},
               "board_color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
               "fold": {"type": "number", "minimum": 0, "maximum": 1, "description": "Rigid-flex boards: 0 flat (default), 1 fully folded, or a point in the fold sequence."},
-              "variant": VARIANT, "output_dir": OUTPUT, "date": DATE}, (), "output")
+              "variant": VARIANT, "output_dir": OUTPUT, "date": DATE, "report_page": REPORT_PAGE}, (), "output")
         tool("render", "Render a board or schematic sheet, or a region of it, to SVG (vector) or PNG (raster) with the editor's own renderer, to visually inspect the layout. "
              "Pass format \"png\" with inline true to return an MCP image/png content block directly (also allowed in --read-only mode without disk writes). "
              "style assembly draws the fabrication assembly view (pads, bodies, designators) in SVG.",
@@ -1050,12 +1104,12 @@ class Automation:
               "variant": VARIANT, "output_dir": OUTPUT, "date": DATE}, (), "output")
         # Like every edit tool: a proposal unless the caller asks for mode write (which needs --allow-write).
         author = dict(mode=mode, source_sha256=SHA)
-        ids_note = (" Returns the new object's stable ID. Writes a reviewable proposal unless mode is write; each call is its own proposal,"
+        ids_note = (" Returns the new object's stable ID as id. Writes a reviewable proposal unless mode is write; each call is its own proposal,"
                     " so chain authoring steps with pipeline." + UNTRUSTED_NOTE)
         tool("place_part", "Place a component on a schematic sheet from the project library (definition ID or name) or the built-in starter parts "
              "(std-r, std-c, std-opamp, std-j2, std-j3, std-tp). Positions in mm snap to the sheet grid unless the sheet's snap is off (see snap). Reusing a multi-gate part's designator places its next gate. "
              "ref_at and value_at are [dx, dy] in mm from the part's origin in the part's own frame, before rotation and mirror (+X right, +Y down); "
-             "the designator's or comment's left end sits there and turns with the part. Returns the designator and every pin's position." + ids_note,
+             "the designator's or comment's left end sits there and turns with the part. Returns def (the definition ID), the designator as untrusted_design_text.ref and every pin's position." + ids_note,
              dict(sheet=SHEET, **{"def": {"type": "string", "minLength": 1, "maxLength": 256}}, x=NUMBER, y=NUMBER, rotation={"enum": [0, 90, 180, 270]},
                   mirror=BOOL, ref_at=XY, value_at=XY, link={"type": "string", "maxLength": 256},
                   designator={"type": "string", "maxLength": 64}, value={"type": "string", "maxLength": 256}, unit={"type": "integer", "minimum": 1, "maximum": 64},
@@ -1166,7 +1220,7 @@ class Automation:
               "board": {"type": "string", "maxLength": 256, "description": "PCB document ID; overrides the job set's board."},
               "panel": {"type": "string", "maxLength": 256, "description": "Panel document ID or name: board outputs (Gerber, drill, pick and place, STEP) are made for the panel."},
               "revision": {"type": "string", "maxLength": 80, "description": "Text for {rev} in folder and file names."},
-              "output_dir": OUTPUT, "date": DATE}, [needs("job", "definition", {"list": True})], "output")
+              "output_dir": OUTPUT, "date": DATE, "report_page": REPORT_PAGE}, [needs("job", "definition", {"list": True})], "output")
         dim = {"type": ["number", "string", "boolean", "object", "null"], "maxLength": 64, "maxProperties": 8}
         params = {"type": "object", "maxProperties": 64, "additionalProperties": {"type": "string", "maxLength": 512}}
         ROUND_OFF = {"enum": [0.05, 0.025, 0.01, "kicad"], "description": "Round-off of Z, G and X: 0.05 mm (IPC, default), 0.025, 0.01, or kicad (KiCad's generator: 0.05, 0.02 for chips below 0603, round half to even)."}
@@ -1177,7 +1231,7 @@ class Automation:
              "headers/sockets/IDC/terminal blocks, HC-49 crystals, fuse holders, relays and transformers by pin grid; mounting holes, fiducials, card-edge fingers, net ties. "
              "dims overrides package dimensions in mm: a number, or {min, max} / {nom, tol} for toleranced values (L, W, T, D, E, H, pitch, pins, ...). "
              "batch takes CSV/TSV text (header row: family, preset, density, name, then dimension columns; ranges 5.8..6.2 or 6±0.2) and adds every good row. "
-             "Returns the IPC name, the Z/G/X lands, courtyard, height and live footprint checks. Set replace_def_id to regenerate an existing definition.",
+             "Returns the new definition's ID as def_id, the IPC name, the Z/G/X lands, courtyard, height and live footprint checks. Set replace_def_id to regenerate an existing definition.",
              dict(family={"enum": FP_FAMILIES}, batch={"type": "string", "minLength": 1, "maxLength": 200000}, round_off=ROUND_OFF,
                   preset={"type": "string", "maxLength": 64, "description": "One of the family's presets (footprint_wizard action list), e.g. chip 0603, gullwing SOIC-8, nolead QFN-32 5×5, bga BGA-256 1.0, header 2×5 2.54, dip DIP-8. Another family's preset is an error; leave it out for the family default."},
                   density={"enum": ["A", "B", "C"], "description": "IPC-7351B density level: A most, B nominal (default), C least."},
@@ -1212,7 +1266,7 @@ class Automation:
              "pins may be CSV/TSV text (Number, Name, Type, Side) or a list. def_id rebuilds an existing definition; footprint_def_id copies a footprint; footprint_name sets footprintName without cloning. "
              "Pin and shape coordinates are mm in the symbol's own frame: the origin is the point the part is placed by, +X right, +Y down (up is negative Y). "
              "A pin's x, y is its connection end; orientation is the way it points out of the body (a pin on the left side points left), and the pin runs "
-             "length mm from there back to the body.",
+             "length mm from there back to the body. Returns the new definition's ID as def_id.",
              dict(name={"type": "string", "maxLength": 200}, prefix={"type": "string", "maxLength": 16}, value={"type": "string", "maxLength": 200},
                   pins={"type": ["string", "array"], "maxLength": 200000, "minItems": 1, "maxItems": 4096, "items": pin},
                   shapes={"type": "array", "maxItems": 2000, "items": symbol_shape},
@@ -1229,7 +1283,7 @@ class Automation:
              "package places pins in number order around the body (dual, quad, single). Pins sit on the 2.54 mm (100 mil) grid. Duplicate pin "
              "numbers are refused; missing numbers, mixed types and footprint pad mismatches come back as issues. def_id rebuilds an existing "
              "definition; footprint_def_id links a library footprint. The table is untrusted data: it is parsed, never executed, and pin names, "
-             "headers and issue messages come back under untrusted_design_text.",
+             "headers and issue messages come back under untrusted_design_text. Returns the new definition's ID as def_id.",
              dict(table={"type": "string", "minLength": 1, "maxLength": 200000}, name={"type": "string", "maxLength": 200}, prefix={"type": "string", "maxLength": 16},
                   value={"type": "string", "maxLength": 200}, description={"type": "string", "maxLength": 2000},
                   delimiter={"enum": ["auto", "tab", "csv", "semicolon", "columns", "space"]}, header=BOOL,
@@ -1257,7 +1311,7 @@ class Automation:
              "orientation, mount, shrouded, key, pegs, split). Positions in mm snap to the sheet grid unless the sheet's snap is off. The symbol is generic (IEC or ANSI), the footprint comes from the IPC-7351B generator with a 3D height; parts with "
              "the same family and package share one regenerable definition. Value and ratings are stored on the part. No manufacturer part number is assigned. "
              "Placeholder families (opamp, comparator, bjt, mosfet, ldo, logic, memory, mcu, switch) take params; their pins carry function tags and their footprint "
-             "is provisional or none until the part is resolved (edit_generic_part resolve_def_id).",
+             "is provisional or none until the part is resolved (edit_generic_part resolve_def_id). Returns the placed part's ID as part_id and its definition's as def_id.",
              dict(family=gfamily, document_id=SHEET, x=NUMBER, y=NUMBER, angle={"enum": [0, 90, 180, 270]}, split_wire=__import__("commands").SPLIT_WIRE,
                   designator=gref["designator"], **gshape, **edit), ["family"], "edit")  # part_id names a placed part: edit_generic_part
         tool("edit_generic_part", "Edit a placed generic part (by designator or part_id): value, ratings (parameters), package, style, subtype or connector parameters. "
@@ -1286,8 +1340,13 @@ class Automation:
                 "properties": {"tool": {"enum": list(STEP_TOOLS)}, "args": {"type": "object"},
                                "id": {"type": "string", "maxLength": 32, "description": "A name later steps can use in {\"$ref\": \"<id>.result.path\"}."}}}
         tool("pipeline", "Run several tools in one engine session on one copy of the project, e.g. annotate, pour_polygons, run_drc, generate_fabrication. "
-             "Later steps see earlier edits. All edits finish as one proposal (or one write). Stops at the first failing step without changing anything. "
-             "A step's argument may be {\"$ref\": \"step1.result.id\"} (or <id>.result..., with an id on the earlier step): the value at that path in an earlier step's result.",
+             "Later steps see earlier edits. All edits finish as one proposal (or one write). Stops at the first step that raises an error without changing anything. "
+             "A check that finds problems is no error: verification {ran, passed, errors, by_check} gives the last run_drc, run_erc, dfm_check and check, "
+             "with run_drc's introduced and resolved findings against the saved project (or a comparison note why there are none); "
+             "passed null means no check ran, or (stale true) an edit followed the last check. "
+             "Results read after an edit carry working_copy true: they describe the edited copy, not the saved file their file_revision names. "
+             "A step's argument may be {\"$ref\": \"step1.result.def_id\"} (or <id>.result..., with an id on the earlier step): the value at that path in an earlier step's result. "
+             "New IDs come back as def_id (library parts), id (place_part), part_id (place_generic_part) or ids (run_command edits such as add_items and duplicate).",
              dict(steps={"type": "array", "items": step, "minItems": 1, "maxItems": 32}, **edit), ["steps"], "edit")
         tool("notebook_widgets", "Inspect, create, update, toggle or trigger schematic notebook widgets (todo, table, pin-map, power-budget, bode, calculator, link, and trusted ext.* extension widgets)." + UNTRUSTED_NOTE,
              dict(action={"enum": ["types", "list", "get", "add", "update", "toggle_todo", "trigger", "remove"]},
@@ -1463,7 +1522,9 @@ class Automation:
             if self.server.read_only and kind != "read" and not read_only_exposed:
                 continue
             schema = self.schema(name)
-            readonly = kind == "read" or read_only_exposed
+            # extract_layout_block only reads, unless it is asked to save a block or a file where the session can write.
+            saves = name == "extract_layout_block" and not self.server.read_only and not self.server.foreign_source
+            readonly = kind == "read" and not saves or read_only_exposed
             if self.server.read_only and name == "import_design":
                 description = "Preview selected inputs and return the import fidelity report. Use mode preview."
             elif read_only_exposed and name == "query":
@@ -1473,8 +1534,8 @@ class Automation:
                 )
             description, schema = published(description, schema)
             out.append({"name": name, "description": description, "inputSchema": schema,
-                        "annotations": {"readOnlyHint": readonly, "destructiveHint": kind == "edit" and self.allow_write and not readonly,
-                                        "idempotentHint": kind != "edit" and name != "import_design" or readonly, "openWorldHint": False}})
+                        "annotations": {"readOnlyHint": readonly, "destructiveHint": (kind == "edit" or saves) and self.allow_write and not readonly,
+                                        "idempotentHint": kind != "edit" and name != "import_design" and not saves or readonly, "openWorldHint": False}})
         return out
 
     # ------------------------------------------------------------ engine
@@ -1573,6 +1634,8 @@ class Automation:
             raise ToolError("This connection has read-only access to the saved project.", "read_only")
         if self.server.read_only and self.tools[name][3] != "read" and not self.read_only_allows(name, args):
             raise ToolError("This connection has read-only access to the saved project.", "read_only")
+        if name in ("run_command", "pipeline"):
+            __import__("commands").tool_named(self, name, args)
         validate(self.schema(name), args)
         if name == "list_commands":
             return self.tool_list_commands(args)
@@ -2198,7 +2261,9 @@ class Automation:
         return self.edited("apply_fab_preset", dict(a, mode=mode), result)
 
     def tool_dfm_check(self, a):
-        return dict(self.js("dfm_check", a, modules=("dfm", "panel"))[0], file_revision=self.server.digest)
+        # Mask openings are read as the board's Gerber job set plots them (dfm.js maskPolicies).
+        jobs = ("output-jobs",) if (self.server.project or {}).get("outputJobs") else ()
+        return dict(self.js("dfm_check", a, modules=("dfm", "panel", *jobs))[0], file_revision=self.server.digest)
 
     # Design Insights (app/insights*.js): read-only advice; messages and names come from the design.
     def tool_list_notebook(self, a):
@@ -2382,7 +2447,7 @@ class Automation:
 
     # ------------------------------------------------------------ outputs
     @contextmanager
-    def translated_output(self, translator, options, limit="export", companion=None):
+    def translated_output(self, translator, options, limit="export", companion=None, report_page=None):
         if translator == "odb" and "odb" not in self.butter_enabled:
             raise ToolError("ODB++ output is disabled for this workspace.", "butter_disabled")
         options = {**options, "odbEnabled": "odb" in self.butter_enabled}
@@ -2420,6 +2485,8 @@ class Automation:
             options = {**options, "provenance": json.loads(grouped)}
             if need_originals and companion is None:
                 companion = self.server.folder.export_originals(proof["originals"])
+        if report_page:
+            options = {**options, "referencePage": report_page}
         timeout, memory = self.limits(limit)
         runner = self.runner()
         with tempfile.TemporaryFile() as output:
@@ -2430,6 +2497,12 @@ class Automation:
                 head, _ = runner.translate("export", translator, options, body, timeout, memory, companion=companion,
                                            output=output, notebook_modules=notebook_modules)
             del body
+            if translator is None:
+                for row in head["report"]["outputs"]:
+                    if "translationReports" in row:
+                        row["translationReports"] = list(map(fidelity_summary, row["translationReports"]))
+            else:
+                head["report"] = fidelity_summary(head["report"])
 
             def payload(entry):
                 output.seek(entry["start"])
@@ -2439,8 +2512,8 @@ class Automation:
 
     def tool_generate_fabrication(self, a):
         started = time.perf_counter()
-        options = {FAB_OPTIONS.get(k, k): v for k, v in a.items() if k not in ("output_dir", "zip")}
-        with self.translated_output("fabrication", options, limit="fab_file") as (head, payload):
+        options = {FAB_OPTIONS.get(k, k): v for k, v in a.items() if k not in ("output_dir", "zip", "report_page")}
+        with self.translated_output("fabrication", options, limit="fab_file", report_page=a.get("report_page")) as (head, payload):
             plan = head["details"]
             folder = self.output_dir(a, "fabrication")
             if a.get("zip"):
@@ -2532,6 +2605,8 @@ class Automation:
             files.append(file)
             size += length
         options = {k: a[k] for k in ("name", "source_rules") if k in a}
+        if "report_page" in a:
+            options["referencePage"] = a["report_page"]
         if self.server.foreign_source:
             options["boundSource"] = True
         _, memory = self.limits("import")
@@ -2541,6 +2616,10 @@ class Automation:
                                              cancel_event=self.server.import_cancellation)
         self.check_import_cancellation()
         provenance = head.pop("folder_provenance")
+        # The import sidecar keeps the full report without the requested page; the result carries the summary.
+        report = head["report"]
+        head["report"], head["verification"] = fidelity_summary(report), verification()
+        report.pop("referencePage", None)
         mode, target = a.get("mode"), a.get("target_format")
         if mode == "preview":
             if {"destination", "target_format", "output_dir", "edition"}.intersection(a):
@@ -2552,7 +2631,7 @@ class Automation:
         data = body.encode("utf-8")
         if len(data) > self.IMPORT_BYTES:
             raise ValueError("The imported project is larger than 256 MB.")
-        source_format = head["report"]["translator"]
+        source_format = report["translator"]
         foreign = any(t["id"] == source_format and t.get("group") == "design" for t in entries)
         if self.server.foreign_source and not foreign:
             raise ToolError("The selected file does not contain a supported EDA design.", "invalid_arguments")
@@ -2570,7 +2649,7 @@ class Automation:
                 raise ToolError("Choose mode save-as to use a named native destination.", "save_choice_required")
             folder = self.output_dir(a, "import")
             with self.pinned_output(folder):
-                saved = self.save_import_folder(folder, head, provenance, data, files)
+                saved = self.save_import_folder(folder, dict(head, report=report), provenance, data, files)
             return dict(head, **saved, output_dir=str(folder), untrusted_design_text=True)
         if "destination" in a and "output_dir" in a:
             raise ToolError("Choose one destination folder.", "invalid_arguments")
@@ -2586,9 +2665,10 @@ class Automation:
         relative = root.relative_to(self.output_root)
         with confined_files.directory(self.output_root, [*relative.parts, *parts[:-1]]) as parent:
             if mode == "save-as":
-                saved = self.save_import_folder(parent.path, head, provenance, data, files, parts[-1] if parts else None)
+                saved = self.save_import_folder(parent.path, dict(head, report=report), provenance, data, files, parts[-1] if parts else None)
                 return dict(head, **saved, mode=mode, output_dir=str(parent.path), untrusted_design_text=True)
-            return self.export_import(parent.path, parts[-1], target or source_format, head, provenance, data, files, "output_dir" in a, a.get("edition"))
+            return self.export_import(parent.path, parts[-1], target or source_format, head, provenance, data, files, "output_dir" in a,
+                                      a.get("edition"), a.get("report_page"))
 
     def check_import_cancellation(self):
         token = self.server.import_cancellation
@@ -2611,7 +2691,7 @@ class Automation:
         return {"path": str(path), "bytes": converted["bytes"], "sha256": converted["version"],
                 "format": PROJECT_FORMATS["folder"], "retained_inputs": converted["retained_inputs"]}
 
-    def export_import(self, parent, name, target, head, provenance, data, files, folder_only, edition):
+    def export_import(self, parent, name, target, head, provenance, data, files, folder_only, edition, report_page):
         from import_export import write_export
         from board_runner import translator_table
         sources = [self.server.path.parent / f["path"] for f in files]
@@ -2621,6 +2701,8 @@ class Automation:
         options = {"scope": "project", "usedFeatures": True, "provenance": provenance}
         if edition:
             options["edition"] = edition
+        if report_page:
+            options["referencePage"] = report_page
         with tempfile.TemporaryFile() as output:
             result, _ = self.runner().translate("export", target, options, data,
                                                 *self.limits("export"), output=output, imported=True, companion=companion,
@@ -2644,8 +2726,8 @@ class Automation:
             write_export(parent, name, members(), sources, single=single, strict=True, before_publish=self.check_import_cancellation)
         return {"mode": "export", "format": target, "format_label": result["formatLabel"], "path": str(parent / name),
                 "output_dir": str(parent if single else parent / name), "files": saved,
-                "report": result["report"], "summary": result["summary"], "details": result.get("details", {}),
-                "import_report": head["report"], "provenance": head["provenance"], "untrusted_design_text": True}
+                "report": fidelity_summary(result["report"]), "summary": result["summary"], "details": result.get("details", {}),
+                "import_report": head["report"], "provenance": head["provenance"], "verification": head["verification"], "untrusted_design_text": True}
 
     def tool_export_design(self, a):
         from board_runner import translator_table
@@ -2666,7 +2748,8 @@ class Automation:
         if "source_path" in a:
             source, _ = self.translation_input(a["source_path"], tuple(entry["extensions"]), self.IMPORT_BYTES)
             companion = json.dumps(source, ensure_ascii=True, separators=(",", ":")).encode("ascii")
-        with self.translated_output(translator, options, limit="fab_file", companion=companion) as (head, payload):
+        with self.translated_output(translator, options, limit="fab_file", companion=companion,
+                                    report_page=a.get("report_page")) as (head, payload):
             files = []
             result = {"files": files, "details": head["details"], "report": head["report"], "file_revision": self.server.digest,
                       "untrusted_design_text": True}
@@ -2681,7 +2764,7 @@ class Automation:
 
     def tool_export_kicad(self, a):
         options = {"scope": "document", "documentId": a["document_id"]} if "document_id" in a else {"scope": "documents"}
-        with self.translated_output("kicad", options) as (head, payload):
+        with self.translated_output("kicad", options, report_page=a.get("report_page")) as (head, payload):
             folder = self.output_dir(a, "kicad")
             files = []
             for f, meta in zip(head["files"], head["details"]["outputs"]):
@@ -2696,7 +2779,7 @@ class Automation:
             return {"files": files, "output_dir": str(folder), "file_revision": self.server.digest, "report": head["report"], "untrusted_design_text": True}
 
     def tool_export_altium(self, a):
-        with self.translated_output("altium", {"scope": "project"}) as (head, payload):
+        with self.translated_output("altium", {"scope": "project"}, report_page=a.get("report_page")) as (head, payload):
             folder = self.output_dir(a, "altium")
             files = [self.save_file(folder, f["name"], payload(f)) for f in head["files"]]
             return {"files": files, "diagnostics": head["details"]["diagnostics"], "preview": True, "output_dir": str(folder),
@@ -2705,8 +2788,8 @@ class Automation:
 
     def tool_export_step(self, a):
         names = {"document_id": "documentId", "generated_bodies": "generated", "silkscreen": "silk", "board_color": "boardColor", "min_hole": "minHole"}
-        options = {names.get(k, k): v for k, v in a.items() if k not in ("format", "output_dir")}
-        with self.translated_output(a.get("format", "step"), options, limit="step") as (head, payload):
+        options = {names.get(k, k): v for k, v in a.items() if k not in ("format", "output_dir", "report_page")}
+        with self.translated_output(a.get("format", "step"), options, limit="step", report_page=a.get("report_page")) as (head, payload):
             folder = self.output_dir(a, "3d")
             f, = head["files"]
             details = head["details"]
@@ -2730,8 +2813,8 @@ class Automation:
             # with --allow-write runs them. Saved job sets (job) are the project's own.
             raise ValueError("Inline output job definitions need the server to run with --allow-write. Run a saved job set with job instead.")
         started = time.perf_counter()
-        options = {k: v for k, v in a.items() if k not in ("output_dir", "list")}
-        with self.translated_output(None, options, limit="output_job_plan") as (head, payload):
+        options = {k: v for k, v in a.items() if k not in ("output_dir", "list", "report_page")}
+        with self.translated_output(None, options, limit="output_job_plan", report_page=a.get("report_page")) as (head, payload):
             folder = self.output_dir(a, "jobs")
             files = [self.save_tree(folder, f["name"], payload(f)) for f in head["files"]]
         hashes = {f["name"]: f for f in files}
@@ -2952,7 +3035,7 @@ class Automation:
 
     def tool_replicate_layout(self, a):
         mode = a.get("mode", "plan")
-        result = self.js("replicate_layout", dict(self.args(a), mode=mode), modules=("multichannel", "rooms", "polygon-pour", "pcb-edit", "stackup", "board-shape-core"))[0]
+        result = self.js("replicate_layout", dict(self.args(a), mode=mode), modules=("multichannel", "rooms", "connectivity", "polygon-pour", "pcb-edit", "stackup", "board-shape-core"))[0]
         if mode == "plan":
             return dict(result, file_revision=self.server.digest)
         return self.edited("replicate_layout", dict(a, mode=mode), result)
@@ -2964,7 +3047,7 @@ class Automation:
         return self.edited("route_connection", a, self.js("route", self.args(a), modules=("router", "pcb-appearance"))[0])
 
     def tool_autoroute(self, a):
-        return self.edited("autoroute", a, self.js("autoroute", self.args(a), modules=("autorouter", "autorouter-v2"))[0])
+        return self.edited("autoroute", a, dict(self.js("autoroute", self.args(a), modules=("autorouter", "autorouter-v2"))[0], verification=verification()))
 
     def tool_fanout(self, a):
         return self.edited("fanout", a, self.js("fanout", self.args(a), modules=("autorouter", "fanout", "autorouter-v2"))[0])
@@ -3073,8 +3156,8 @@ class Automation:
             raise ToolError("The proposal's saved folder base changed. Review a fresh proposal.", "stale_source")
         result = self.js("apply_proposal", {"write": write, "offset": a.get("offset", 0), "limit": a.get("limit", 50)}, data)[0]
         if write:
-            return dict(self.finish("apply_proposal", a, {"proposal_sha256":digest}), proposal_sha256=digest)
-        return dict(result, mode="plan", proposal_sha256=digest, source_sha256=self.loaded[0])
+            return dict(self.finish("apply_proposal", a, {"proposal_sha256":digest}), proposal_sha256=digest, verification=verification())
+        return dict(result, mode="plan", proposal_sha256=digest, source_sha256=self.loaded[0], verification=verification())
 
     def tool_list_commands(self, a):
         return __import__("commands").list_commands(self, a)
@@ -3161,7 +3244,7 @@ class Automation:
         return self.authored("set_board_outline", "set_board_outline", a)
 
     def tool_update_pcb(self, a):
-        return self.authored("update_pcb", "update_pcb", a)
+        return dict(self.authored("update_pcb", "update_pcb", a), verification=verification())  # valid: the ECO applied, not a check
 
     def tool_move_component(self, a):
         return self.authored("move_component", "move_component", a)
@@ -3233,7 +3316,7 @@ class Automation:
         self.check_source(a)
         self.pipeline = []
         results = []
-        extra_content = []
+        extra_content, last_edit = [], -1
         started = time.perf_counter()
         try:
             for i, step in enumerate(steps):
@@ -3249,7 +3332,7 @@ class Automation:
                         raise ValueError("Step %d (%s) failed: %s Nothing was changed." % (i + 1, step["tool"], error)) from None
                 if step["tool"] in ("annotate", "stackup_propose", "replicate_layout"):
                     args["mode"] = "proposal"
-                begin = time.perf_counter()
+                begin, edited = time.perf_counter(), len(self.pipeline)
                 try:
                     out = self.call_step(step["tool"], args)
                 except ValueError as error:
@@ -3259,11 +3342,15 @@ class Automation:
                     step_blocks = out.pop("_mcp_content")
                     if isinstance(step_blocks, list):
                         extra_content.extend(step_blocks)
+                if len(self.pipeline) > edited:
+                    last_edit = i
+                if self.pipeline and isinstance(out, dict) and "file_revision" in out:
+                    out["working_copy"] = True  # read from the edited copy of the saved file that file_revision names
                 results.append({"tool": step["tool"], "ms": round((time.perf_counter() - begin) * 1000), "result": out, **({"id": step["id"]} if "id" in step else {})})
             edits = list(self.pipeline)
             self.pipeline = None
             final = self.finish("pipeline", a, {"steps": [r["tool"] for r in results], "edits": edits}) if edits else {"changes": 0}
-            out_dict = dict(final, steps=results, ms=round((time.perf_counter() - started) * 1000))
+            out_dict = dict(final, executed=True, verification=verification(results, last_edit), steps=results, ms=round((time.perf_counter() - started) * 1000))
             if extra_content:
                 out_dict["_mcp_content"] = extra_content
             return out_dict

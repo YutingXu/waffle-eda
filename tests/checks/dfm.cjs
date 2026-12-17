@@ -10,7 +10,9 @@ for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pc
 const D = WaffleDFM, FP = WaffleFabPresets, PP = WafflePolygonPour;
 const L = FP.limits("jlcpcb-2l");
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
-const board = (items, extra = {}) => ({id: "b", kind: "pcb", name: "DFM", items, outline: rect(0, 0, 50, 40), grid: .25, notes: [], ...extra});
+// The preset's mask rule opens pads 1:1, as on a board the preset was applied to: DFM reads the openings the export plots.
+const presetRules = () => { const r = WaffleRules.create(); r.list.find(x => x.type === "solderMask").expansion = L.maskExpansion; return r; };
+const board = (items, extra = {}) => ({id: "b", kind: "pcb", name: "DFM", items, outline: rect(0, 0, 50, 40), grid: .25, notes: [], rules: presetRules(), ...extra});
 const track = (id, points, net = "A", width = .25, layer = "Top") => ({id, kind: "track", points, width, layer, net});
 const via = (id, x, y, diameter = .6, drill = .3, net = "A") => ({id, kind: "via", x, y, diameter, drill, layer: "Multi", net});
 const smd = (id, x, y, w = 1, h = 1, net = "A") => ({id, kind: "pad", number: "1", x, y, w, h, shape: "rect", layer: "Top", net});
@@ -81,11 +83,27 @@ pair("silkPad", [smd("p", 10, 10), silk("s", [[9, 10], [11, 10]])], [smd("p", 10
 // 5. mask web: SMD pads 0.05 mm apart (web below 0.1 mm); good at 0.5 mm.
 pair("maskWeb", [smd("p1", 10, 10), {...smd("p2", 11.05, 10), net: "B"}], [smd("p1", 10, 10), {...smd("p2", 11.5, 10), net: "B"}]);
 {
-  const blind={...via("blind",10,10),fromLayer:"Inner 1",toLayer:"Bottom",maskExpansion:0};
-  const plated={...via("plated",10.65,10),maskExpansion:0};
+  const open={top:false,bottom:false};
+  const blind={...via("blind",10,10),fromLayer:"Inner 1",toLayer:"Bottom",maskExpansion:0,tent:open};
+  const plated={...via("plated",10.65,10),maskExpansion:0,tent:open};
   const findings=run([blind,plated],"maskWeb");
   assert.deepEqual(findings.map(issue=>[issue.maskSide,Math.round(issue.actual*100)]),[["bottom",5]],"the blind via opens only on its occupied outer face");
   assert.deepEqual(run([{...blind,tent:{bottom:true}},plated],"maskWeb"),[],"explicit physical tenting covers the opening");
+}
+//    a via with no tent flag is covered as the Gerber export covers it, unless the output settings or a
+//    mask rule open it; each finding names what decided the opening.
+{
+  const near=[via("v1",10,10),via("v2",10.65,10,.6,.3,"B")].map(v=>({...v,maskExpansion:0})), sides=found=>found.map(issue=>issue.maskSide).sort();
+  assert.deepEqual(run(near,"maskWeb"),[],"the export's default tents both vias");
+  const exported=run(near,"maskWeb",{},{maskPolicies:[{...WaffleMaskOpenings.DEFAULTS,tentVias:false}]});
+  assert.deepEqual(sides(exported),["bottom","top"],"output settings that open vias");
+  assert.match(exported[0].text,/the Gerber output setting/);
+  const rules=WaffleRules.create();
+  rules.list.push({...rules.list.find(rule=>rule.type==="solderMask"),id:"open",name:"Open vias",priority:0,tentTop:false,tentBottom:false});
+  const ruled=run(near,"maskWeb",{rules});
+  assert.deepEqual(sides(ruled),["bottom","top"],"a mask rule that opens vias");
+  assert.match(ruled[0].text,/Via by rule “Open vias”/);
+  assert.match(run(near.map(v=>({...v,tent:{top:false,bottom:false}})),"maskWeb")[0].text,/the via's own tenting/);
 }
 //    mask sliver: an opening 0.05 mm from the board edge.
 pair("maskSliver", [smd("p", 49.45, 10)], [smd("p", 45, 10)]);

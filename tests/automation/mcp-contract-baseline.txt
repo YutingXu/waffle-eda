@@ -205,7 +205,6 @@ run_command:dynamic_symbol	C7.id	document_id	# does not name the argument docume
 run_command:export_dxf	C6.bound	document_id	# refuses the optional argument alone without naming the argument
 run_command:export_dxf	C7.id	document_id	# does not name the argument document_id; does not quote what was received ("no-such-id-7")
 run_command:find_replace	C6.bound	scope	# refuses the enum value selection, which the declaration allows
-run_command:find_similar	C7.id	id	# does not name the argument document_id
 run_command:flip_side	C6.bound	document_id expect_count ids	# refuses the optional argument alone without naming the argument
 run_command:hdi_report	C6.bound	document_id	# refuses the optional argument alone without naming the argument
 run_command:hdi_setup	C6.bound	build_up document_id	# refuses the optional argument alone without naming the argument

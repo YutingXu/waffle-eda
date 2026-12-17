@@ -235,5 +235,9 @@ globalThis.WaffleQueryFields=(()=>{
     declareVersion++;
     return {...owner,name,parameterId:id};
   }
-  return Object.freeze({describe,complete,fieldValue,adapt,declare,parameters});
+  // The object kinds only one document kind holds: a query for one searches only those documents (query-filter.js,
+  // query-service.js), and a headless command given a board-only one goes to a PCB layout (commands-headless.js).
+  const PCB_ONLY_KINDS=new Set(["track","via","pad","polygon","region","fill","keepout","room","hole"]);
+  const SCH_ONLY_KINDS=new Set(["wire","bus","busentry","netlabel","port","offsheet","power","powerport","sheetsymbol","junction","pin"]);
+  return Object.freeze({describe,complete,fieldValue,adapt,declare,parameters,PCB_ONLY_KINDS,SCH_ONLY_KINDS});
 })();

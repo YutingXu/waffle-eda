@@ -1452,7 +1452,7 @@
    "menus": [
     "file"
    ],
-   "reason": "the server binds one saved project (--project) for its lifetime; projects are closed in the editor.",
+   "reason": "the server keeps a project bound until open_project switches to another; closing one is an editor action.",
    "sources": [
     "index.html",
     "shell/workbench/context-menu.js registerAction",
@@ -5953,12 +5953,12 @@
    "menus": [
     "file"
    ],
-   "reason": "the server binds one saved project (--project); create projects in the editor, or convert with import_design.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
    ],
-   "status": "interactive"
+   "status": "tool",
+   "target": "open_project"
   },
   {
    "action": "new-from-template",
@@ -5972,12 +5972,12 @@
    "menus": [
     "file"
    ],
-   "reason": "the server binds one saved project; templates are applied in the editor.",
    "sources": [
     "shell/prefs-theme-i18n/prefs.js menuItem",
     "shell/prefs-theme-i18n/prefs.js"
    ],
-   "status": "interactive"
+   "status": "tool",
+   "target": "open_project"
   },
   {
    "action": "next-project",
@@ -6060,12 +6060,12 @@
     "file",
     "toolbar"
    ],
-   "reason": "the server binds one saved project (--project); other formats convert with import_design.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
    ],
-   "status": "interactive"
+   "status": "tool",
+   "target": "open_project"
   },
   {
    "action": "output-jobs",
@@ -6709,7 +6709,7 @@
    "menus": [
     "tools"
    ],
-   "reason": "interactive selection boolean merge; headless polygon outlines are edited with edit_items / delete_items and repoured with pour_polygons.",
+   "reason": "interactive selection boolean merge; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -6747,7 +6747,7 @@
    "menus": [
     "tools"
    ],
-   "reason": "interactive canvas polyline slice tool; headless polygon outlines are edited with edit_items / add_items and repoured with pour_polygons.",
+   "reason": "interactive canvas polyline slice tool; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -6765,7 +6765,7 @@
    "menus": [
     "tools"
    ],
-   "reason": "interactive selection boolean subtraction; headless polygon outlines or cutouts are edited with edit_items / add_items and repoured with pour_polygons.",
+   "reason": "interactive selection boolean subtraction; headless, replace polygon outlines or add cutouts with delete_items and run_command add_items, then repour with pour_polygons.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -11452,10 +11452,10 @@
  ],
  "summary": {
   "command": 138,
-  "headless": 314,
-  "interactive": 345,
+  "headless": 317,
+  "interactive": 342,
   "missing": 0,
-  "tool": 176,
+  "tool": 179,
   "total": 659
  }
 }

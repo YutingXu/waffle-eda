@@ -203,7 +203,29 @@ async function main() {
   ruleParity();
   await narrowPartitions();
   await securityAndWorkerRegressions(live);
+  await fieldNames(live);
   console.log("Butter query plan, streaming, authorization, Undo journal, applicability and native records passed");
+}
+
+// A requested field that is only a row property is looked up once a revision, not projected again on every
+// query or page; one that matches nothing is still refused.
+async function fieldNames(live) {
+  const D = globalThis.WaffleDesignQueryContext;
+  let projected = 0;
+  globalThis.WaffleDesignQueryContext = {...D, projectOwner(...args) { projected++; return D.projectOwner(...args); }};
+  try {
+    const count = async fields => {
+      projected = 0;
+      const r = await Q.search("pad",{...live(),fields,limit:1});
+      assert.equal(r.complete,true,JSON.stringify(r.diagnostic));
+      return projected;
+    };
+    await count(["number"]);
+    assert.equal(await count(["number"]),await count(["layer"]),"a row property already found this revision costs no projection");
+    const refused = await Q.search("pad",{...live(),fields:["layer","nosuchfield"]});
+    assert.equal(refused.diagnostic.code,"fields");
+    assert.match(refused.diagnostic.message,/"nosuchfield" matches no field of pad/);
+  } finally { globalThis.WaffleDesignQueryContext = D; }
 }
 
 async function securityAndWorkerRegressions(live) {

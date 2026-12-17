@@ -142,11 +142,12 @@ globalThis.WaffleSchPlace = (() => {
     else delete item.unit;
     if (part.displayMode > 0) { item.displayMode = part.displayMode; if (part.displayMode === 1) item.alt = true; else delete item.alt; }
     else { delete item.displayMode; delete item.alt; }
-    if (part.value != null) item.value = part.value;
-    else if (plan.packagePart?.value != null) item.value = plan.packagePart.value;
-    if (plan.packagePart?.link) item.link = plan.packagePart.link;
     // Generic parts (generic-parts-ui.js): the per-part ratings and description go with the value.
-    if (part.parameters) item.parameters = JSON.parse(JSON.stringify(part.parameters));
+    if (plan.packagePart) Waffle.joinGate(item, plan.packagePart, {value: part.value ?? undefined, parameters: part.parameters});
+    else {
+      if (part.value != null) item.value = part.value;
+      if (part.parameters) item.parameters = JSON.parse(JSON.stringify(part.parameters));
+    }
     if (part.mirror) item.mirror = true;
     // The next copy continues from this one (R10 -> R11) once a designator was typed,
     // or completes remaining gates of the current placement run's multi-part package.

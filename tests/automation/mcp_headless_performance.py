@@ -3,7 +3,8 @@
 Each scenario runs a fresh server process over stdio and reports:
   cold_start_ms        process start to the initialize reply
   first_drc_ms         first run_drc: engine, lazily loaded modules, project parse and the check
-  warm_drc_ms          median run_drc with other options: every rule rechecked, project and connectivity reused
+  warm_drc_ms          median run_drc of every enabled rule type but one, a different one each run (the
+                       rules filter is part of the cached result's key): project and connectivity reused
   cached_page_ms       median run_drc page served from the cached result
   fabrication_ms       generate_fabrication streamed into one ZIP
   peak_rss_mib         the server's peak resident set size
@@ -79,8 +80,10 @@ def measure(path, runs):
     call("initialize", {"protocolVersion": "2025-06-18"})
     cold = (time.perf_counter() - started) * 1000
     first, first_ms = tool("run_drc", {"limit": 50})
-    warm = [tool("run_drc", {"limit": 50, "max_per_rule": 2000 - i})[1] for i in range(runs)]
-    cached = [tool("run_drc", {"limit": 50, "offset": 50, "max_per_rule": 2000 - runs + 1})[1] for _ in range(runs)]
+    types = sorted({rule["type"] for rule in tool("list_rules", {"limit": 200})[0]["items"] if rule["enabled"]})
+    filters = [[t for t in types if t != types[i % len(types)]] for i in range(runs)]
+    warm = [tool("run_drc", {"limit": 50, "rules": rules})[1] for rules in filters]
+    cached = [tool("run_drc", {"limit": 50, "offset": 50, "rules": filters[-1]})[1] for _ in range(runs)]
     fab, fab_ms = tool("generate_fabrication", {"zip": True, "date": "2026-01-01T00:00:00Z"})
     proc.stdin.close()
     proc.wait(timeout=60)

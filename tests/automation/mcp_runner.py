@@ -192,6 +192,37 @@ class BoardRunnerTests(unittest.TestCase):
         self.assertEqual(engines[0].report("board_connectivity",self.doc,[])["shorts"][0]["nets"],["USB+","USB-"])
         self.assertRaises(ValueError,engines[0].report,"unknown",self.doc,[])
 
+    def test_board_connectivity_joins_current_pours_under_the_project_rules(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "Pour.waffle"
+            pad = lambda ident, x: {"id":ident, "kind":"pad", "number":ident, "shape":"rect", "layer":"Top", "w":1, "h":1, "x":x, "y":10, "net":"GND"}
+            board = {"id":"pcb", "kind":"pcb", "name":"Board", "grid":0.25, "outline":[[0,0],[30,0],[30,20],[0,20]], "notes":[],
+                     "items":[pad("a", 5), pad("b", 25),
+                              {"id":"pour", "kind":"polygon", "layer":"Top", "net":"GND", "closed":True, "connectStyle":"direct",
+                               "points":[[2,2],[28,2],[28,18],[2,18]]}]}
+            write_design(path, {"name":"Pour", "documents":[board], "library":[]})
+
+            def airwires():
+                server = Server(path, read_only=True)
+                try:
+                    return server.call("board_connectivity", {"section":"airwires"})["totals"]["airwires"]
+                finally:
+                    server.close()
+
+            self.assertEqual(airwires(), 1)
+            server = Server(path, allow_write=True)
+            try:
+                # A rule book that differs from the defaults: the pour is then current only under the project's rules.
+                server.call("propose_rule_change", {"mode":"write", "changes":[{"action":"update", "rule_id":"width-1", "set":{"min":0.04}}]})
+                self.assertEqual([p["state"] for p in server.call("pour_polygons", {"mode":"write"})["pours"]], ["current"])
+            finally:
+                server.close()
+            self.assertEqual(airwires(), 0)
+            design = read_design(path)
+            next(i for i in design["documents"][0]["items"] if i["kind"] == "polygon")["points"][0] = [3,3]
+            write_design(path, design)
+            self.assertEqual(airwires(), 1, "a stale pour joins nothing")
+
     def test_first_nearby_query_uses_real_copper_on_both_runtimes(self):
         backends = []
         if load_jsc():
@@ -257,6 +288,30 @@ class BoardRunnerTests(unittest.TestCase):
                     finally:
                         server.close()
                     self.assertEqual(authored_files(temp), before)
+
+    def test_query_tool_builds_a_large_nearby_index_on_both_javascriptcore_engines(self):
+        # The jsc helper's timers never fire between calls: a build that paused on one waited out the tool limit.
+        backends = (["jsc"] if load_jsc() else []) + (["jsc-cli"] if jsc_cli_path() else [])
+        if not backends:
+            self.skipTest("JavaScriptCore is required")
+        anchor = {"id":"anchor", "name":"Anchor", "footprint":{"shapes":[], "courtyard":[-1,-1,1,1],
+                  "pads":[{"number":"1", "shape":"rect", "x":0, "y":0, "w":0.8, "h":0.8, "layer":"Top"}]}}
+        vias = [{"id":"v%d" % i, "kind":"via", "layer":"Multi", "x":i % 64 * 2, "y":i // 64 * 2 + 2, "diameter":0.4, "drill":0.2}
+                for i in range(4096)]
+        board = {**self.doc, "items":[{"id":"u3", "kind":"part", "def":"anchor", "ref":"U3", "value":"", "x":0, "y":0,
+                                       "angle":0, "layer":"Top"}, *vias]}
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"ATRIUM_MCP_TIMEOUT_S":"10"}):
+            path = write_design(Path(temp)/"Vias.waffle", {"name":"Vias", "format":"atrium", "version":1,
+                                                           "library":[anchor], "documents":[board]})
+            for backend in backends:
+                with self.subTest(backend=backend):
+                    server = Server(path, read_only=True)
+                    server.board_runner = BoardRunner(backend)
+                    try:
+                        result = server.call("query", {"query":"via near U3 within 1.5 mm", "document_id":"pcb"})
+                        self.assertEqual([row["id"] for row in result["untrusted_design_text"]["rows"]], ["v0", "v1"])
+                    finally:
+                        server.close()
 
     def test_packaged_mcp_resolves_sibling_app_scripts(self):
         ensure_native_host()
@@ -459,7 +514,7 @@ class BoardRunnerTests(unittest.TestCase):
             self.assertIn("folder_project", server.automation.SLOW_OPS)
             with patch.dict(os.environ, {"ATRIUM_MCP_MEMORY_MB": "3072"}):
                 self.assertEqual(server.automation.limits("import")[1], 3072 << 20)
-            with patch.object(server.automation.runner(), "translate", return_value=({"folder_provenance": {}}, None)) as tr:
+            with patch.object(server.automation.runner(), "translate", return_value=({"folder_provenance": {}, "report": {"kinds": [], "modelObjects": []}}, None)) as tr:
                 server.automation.tool_import_design({"paths": [path.name], "translator": "altium", "mode": "preview"})
                 self.assertEqual(tr.call_args.args[5], 2048 << 20)
 
@@ -471,7 +526,7 @@ class BoardRunnerTests(unittest.TestCase):
             with patch.object(server.folder, "run", wraps=server.folder.run) as frun, \
                  patch.object(server.folder, "export_originals") as f_orig, \
                  patch.object(server.automation, "js", side_effect=[({"modules": []}, None), ({"working": False}, "{}")]), \
-                 patch.object(server.automation.runner(), "translate", return_value=({"files": []}, None)):
+                 patch.object(server.automation.runner(), "translate", return_value=({"files": [], "report": {"kinds": [], "modelObjects": []}}, None)):
                 server.automation.loaded = (server.digest, server.automation.runner().generation)
                 with server.automation.translated_output("kicad", {}):
                     pass

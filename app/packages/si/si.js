@@ -11,8 +11,11 @@ if (!globalThis.WaffleNetIntent && typeof require === "function") require("../in
 //    microstrip 0.2 %, symmetric stripline 0.5 %, offset stripline 2-5 %, coupled stripline
 //    0.6 %, coupled microstrip about 1.2 %). Geometry per piece of track: its width, its layer,
 //    the substack of the rigid-flex region it runs through (WaffleRigidFlex.piecesAlong) and
-//    the reference planes actually under it. A net with an impedance profile (Width or
-//    Differential Pairs Routing rule) uses the profile's references, etch and coplanar gap.
+//    the reference planes actually under it. The nominal references are on each side the first
+//    copper layer that carries return copper (a Plane layer, or poured, polygon or filled copper
+//    of a supply or ground net), never a routing layer for being adjacent. A net with an impedance
+//    profile (Width or Differential Pairs Routing rule) uses the profile's etch and coplanar gap,
+//    and the references it names.
 //    Where the nominal reference has a void, the next copper layer outward that does have
 //    copper there becomes the reference (the impedance rises); none at all reads "no model".
 //    Antipads around the net's own vias are recognised and not counted as deviations.
@@ -127,8 +130,7 @@ globalThis.WaffleSI = (() => {
   // ------------------------------------------------------------------ copper index
   // What makes the reference copper of each layer: its poured regions, and the board objects that
   // count as copper there (polygons, filled shapes) plus cutouts on Plane layers. Read once for all layers.
-  const isFill = i => Array.isArray(i.points) && i.points.length >= 3 &&
-    (i.kind === "polygon" ? !(i.cutout || i.shelved || i.keepout) : (i.kind === "track" || i.kind === "graphic") && !!i.fill && i.closed !== false && !i.keepout);
+  const isFill = i => S().copperFill(i);
   const isCutout = i => i.kind === "polygon" && !!i.cutout && !i.shelved && Array.isArray(i.points) && i.points.length >= 3;
   function copperSources(doc, planeDoc) {
     const pours = new Map(), fills = new Map(), cutouts = new Map(), add = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
@@ -655,8 +657,9 @@ globalThis.WaffleSI = (() => {
     if (o.diffTarget === null) out.diffTarget = null;
     return out;
   }
-  // Answers worked out once per context. Those that read the layer stack alone (references,
-  // impedances, coupling: keys r, z, mg, k) go to the board's pure memo when it keeps one, and
+  // Answers worked out once per context. Those that read the layer stack and the layers that carry
+  // return copper (references, impedances, coupling: keys r, z, mg, k) go to the board's pure memo
+  // when it keeps one (a kept analysis, which ends when that copper moves to other layers), and
   // stand for every later context of the board; those that read the rules (targets t, supplies)
   // are the context's own.
   const ruled = k => k.charCodeAt(0) === 116 /* t */ || k.startsWith("supply/");
@@ -676,13 +679,66 @@ globalThis.WaffleSI = (() => {
         gapMax: c?.gapMax ?? null, gap: c?.gapPreferred ?? c?.gapMin ?? null, maxUncoupled: c?.maxUncoupled ?? null};
     });
   }
-  // Nominal references [up, down] of a layer (the profile's, else the neighbouring copper).
-  function nominalRefs(ctx, key, stack, profile) {
-    return memo(ctx, "r\u0001" + key + "\u0001" + (stack || "") + "\u0001" + (profile || ""), () => {
-      if (profile) { try { const p = S().profileValues(ctx.doc, profile, key, ctx.defs, stack || undefined); if (p && !p.error && p.geometry) return {refs: [p.geometry.refTop, p.geometry.refBottom], geom: p.geom, profile}; } catch { /* stack */ } }
-      const g = I().geometry(subOf(ctx, stack).layers, key);
-      return {refs: g ? [g.refTop, g.refBottom] : [null, null], geom: null};
+  // The layers of the board whose power and ground copper is plane-like (WaffleStackup.referenceCopper).
+  const returnCopper = ctx => ctx.returnCopper ??= S().referenceCopper(ctx.doc.pcbDrawing?.pours, ctx.doc.items, POWER.test, ctx.doc.outline);
+  // The part of the centre line a→b over power or ground copper on layer k (0 to 1).
+  function underTrack(ctx, k, a, b) {
+    const C = ctx.layer(k);
+    if (!C || C.empty) return 0;
+    const ts = [0, 1];
+    C.cuts(a[0], a[1], b[0], b[1], ts);
+    ts.sort((x, y) => x - y);
+    let f = 0;
+    for (let i = 1; i < ts.length; i++) {
+      const m = lerp(a, b, (ts[i - 1] + ts[i]) / 2), net = C.net(C.at(m[0], m[1]));
+      if (net != null && POWER.test(net)) f += ts[i] - ts[i - 1];
+    }
+    return f;
+  }
+  // A run of track (a net's segments on one layer, with a run it extends): its length, and its length over power
+  // or ground copper on layer k.
+  function run(ctx, segs, base = null) {
+    const over = new Map(), len = segs.reduce((t, s) => t + dist(s.a, s.b), base?.len || 0);
+    return {len, over: k => over.get(k) ?? over.set(k, segs.reduce((t, s) => t + dist(s.a, s.b) * underTrack(ctx, k, s.a, s.b), base?.over(k) || 0)).get(k)};
+  }
+  // A net's run on a layer, read once per context (netRun: every segment of the net where the context holds only some).
+  function runOf(ctx, net, layer) {
+    const runs = ctx.runs ??= new Map(), key = net + "\u0001" + layer;
+    let r = runs.get(key);
+    if (!r) runs.set(key, r = run(ctx, (ctx.netRun?.(net) ?? ctx.byNet.get(net) ?? []).filter(s => s.layer === layer)));
+    return r;
+  }
+  // A reference pair and the sides of it that control the return current (nominalRefs' checks).
+  function referred(layers, key, refs, geom, profile) {
+    const g = refs[0] && refs[1] ? I().geometry(layers, key, refs) : null;
+    const checks = g?.structure === "stripline" ? [g.h1 <= 2 * g.h2, g.h2 <= 2 * g.h1] : refs.map(Boolean);
+    return geom ? {refs, checks, geom, profile} : {refs, checks, geom: null};
+  }
+  // Nominal references [up, down] of a layer: those the impedance profile names, else on each side the
+  // first copper layer outward that carries plane-like return copper (WaffleStackup.references). For a
+  // run of track (along: run()), a nearer layer whose power or ground copper lies under at least half of it
+  // is its reference on that side instead, however the run is cut into segments (a local pour under a
+  // controlled track; an island it only passes is not). checks: the sides whose reference controls the
+  // return current, read for voids, splits and layer changes: both of a profile's, else the nearer by dielectric distance, and the farther too while it
+  // lies within twice that (past it, nearly all the return current flows in the nearer).
+  function nominalRefs(ctx, key, stack, profile, along = null) {
+    const id = "r\u0001" + key + "\u0001" + (stack || "") + "\u0001" + (profile || ""), layers = subOf(ctx, stack).layers;
+    const nom = memo(ctx, id, () => {
+      const St = S();
+      let p = null;
+      if (profile) { try { p = St.profileValues(ctx.doc, profile, key, ctx.defs, stack || undefined); } catch { /* stack */ } }
+      const geom = p && !p.error && p.geometry ? p.geom : null;
+      const named = geom && St.impedanceProfiles(ctx.doc, ctx.defs).find(x => x.id === profile || x.name === profile)?.layers?.[key]?.reference;
+      if (named?.every(k => k == null || layers.some(l => l.key === k))) { const refs = [p.geometry.refTop, p.geometry.refBottom]; return {refs, checks: refs.map(Boolean), geom, profile, named: true}; }
+      return referred(layers, key, St.references(layers, key, returnCopper(ctx)), geom, profile);
     });
+    const cu = layers.filter(S().isCopper), at = cu.findIndex(l => l.key === key);
+    if (!(along?.len > 0) || nom.named || at < 0) return nom;
+    const refs = nom.refs.map((ref, side) => {
+      for (let j = side ? at + 1 : at - 1; j >= 0 && j < cu.length && cu[j].key !== ref; j += side ? 1 : -1) if (along.over(cu[j].key) >= along.len / 2) return cu[j].key;
+      return ref;
+    });
+    return refs[0] === nom.refs[0] && refs[1] === nom.refs[1] ? nom : memo(ctx, id + "\u0001" + refs.join("\u0001"), () => referred(layers, key, refs, nom.geom, profile));
   }
   // Solve one piece: {z, model, delay, eeff, structure} or {z:null, model}. (The profile is part of
   // the key: two profiles' etch and coplanar gap give two answers. The width and gap are solved as
@@ -811,7 +867,7 @@ globalThis.WaffleSI = (() => {
   function analyzeSegment(ctx, s, endHoles) {
     const o = ctx.opts, pair = ctx.pairOf.get(s.net), out = [];
     for (const rp of regionPieces(ctx, s)) {
-      const T = targetFor(ctx, s.net, s.layer, rp.stack), nom = nominalRefs(ctx, s.layer, rp.stack, T.profile), [up, down] = nom.refs;
+      const T = targetFor(ctx, s.net, s.layer, rp.stack), nom = nominalRefs(ctx, s.layer, rp.stack, T.profile, runOf(ctx, s.net, s.layer)), [up, down] = nom.refs;
       for (const sp of segmentSpans(ctx, rp.a, rp.b, s.w, up, down, pair ? {s, T, mate: pair.mate} : null)) {
         sp.stack = rp.stack; sp.T = T; sp.nom = nom; sp.ra = rp.a; sp.rb = rp.b;
         out.push(sp);
@@ -842,7 +898,7 @@ globalThis.WaffleSI = (() => {
         else if (antipad) status = "antipad";
         else if (dev != null && Math.abs(dev) > p.T.tolerance + 1e-9) status = Math.abs(dev) > 2 * p.T.tolerance ? "fail" : "warn";
         else if (dev == null) status = "info";
-        pieces.push({id: s.id, a: start, b: end, len: dist(start, end), referenceSpan, stack: p.stack, up: p.up, down: p.down, refs: span.refs, z, model: zr.model, delay: zr.delay ?? null, target, tolerance: p.T.tolerance, source: p.T.source,
+        pieces.push({id: s.id, a: start, b: end, len: dist(start, end), referenceSpan, stack: p.stack, up: p.up, down: p.down, refs: span.refs, checks: p.nom.checks, z, model: zr.model, delay: zr.delay ?? null, target, tolerance: p.T.tolerance, source: p.T.source,
           profile: p.T.profile, dev, status, antipad, coupled, gap});
       }
     }
@@ -1120,7 +1176,7 @@ globalThis.WaffleSI = (() => {
         for (const p of list) {
           if (dist(e === 0 ? p.a : p.b, m.at) > 2.5) break;
           if (p.antipad) continue;
-          for (const x of [p.up, p.down]) if (x.layer && x.status !== "void" && x.net != null) set.push({layer: x.layer, net: x.net});
+          [p.up, p.down].forEach((x, j) => { if (x.layer && p.checks[j] && x.status !== "void" && x.net != null) set.push({layer: x.layer, net: x.net}); });
           if (set.length) break;
         }
         return set;
@@ -1323,7 +1379,7 @@ globalThis.WaffleSI = (() => {
       const list = results.get(w.s) || [];
       for (const p of w.fwd ? list : [...list].reverse()) {
         const off = w.fwd ? dist(w.s.a, p.a) : dist(w.s.b, p.b);
-        profile.push({d0: r4(w.d0 + off), d1: r4(w.d0 + off + p.len), z: p.z == null ? null : r2(p.z), target: p.target, tolerance: p.tolerance, layer: w.s.layer, status: p.status, id: w.s.id});
+        profile.push({d0: r4(w.d0 + off), d1: r4(w.d0 + off + p.len), z: p.z == null ? null : r2(p.z), target: p.target, tolerance: p.tolerance, layer: w.s.layer, refs: p.refs, controlling: [p.up.layer, p.down.layer].filter((k, j) => k && p.checks[j]), status: p.status, id: w.s.id});
       }
     }
     const pieces = [...results.values()].flat(), events = [];
@@ -1370,7 +1426,7 @@ globalThis.WaffleSI = (() => {
       let lastNet = null;
       for (let i = 0; i < list.length; i++) {
         const p = list[i], x = p[side], span = p.referenceSpan ?? p;
-        if (!x.layer || p.antipad || (p.referenceSpan && list[i - 1]?.referenceSpan === span)) continue;
+        if (!x.layer || !p.checks[side === "up" ? 0 : 1] || p.antipad || (p.referenceSpan && list[i - 1]?.referenceSpan === span)) continue;
         if (x.status === "void" || x.status === "partial") {
           if (span.len >= ctx.opts.minVoid) events.push({kind: x.status === "void" ? "void" : "partial", net, id: s.id, layer: s.layer, ref: x.layer, length: r4(span.len), at: lerp(span.a, span.b, .5), a: span.a, b: span.b,
             detail: x.status === "void" ? "No copper on " + x.layer + " under " + r4(span.len) + " mm of track" : "The track edge overhangs the copper on " + x.layer});
@@ -1491,6 +1547,7 @@ globalThis.WaffleSI = (() => {
     const facts = boardFacts(doc, defs, {project: options.project, pure: true}), {order, keys, typeOf, pairOf} = facts, last = keys.length - 1;
     const opts = {...DEFAULTS, ...clean(options)}, copper = options.copper instanceof Map ? options.copper : new Map(), trust = new Set();
     const base = {doc, defs, opts, pure: facts.pure, cache: new Map(), subs: facts.subs, zOf: facts.zOf, pairOf, pairs: facts.pairs, order, keys};
+    returnCopper(base); // (what follow compares the board's return copper with)
     const stackSig = JSON.stringify(facts.stack.layers);
     // The board: drawn copper by layer (board order), the regions by layer, the capacitors by place.
     const fills = new Map(), cutouts = new Map(), drawnAt = new Map(), pours = new Map(), caps = new Map(), capAt = new Map();
@@ -1507,13 +1564,13 @@ globalThis.WaffleSI = (() => {
     const planes = new Map();
     // net → {tracks: Map id → {n, ev, xt, unc} (each a per-segment array, null where nothing),
     //        vias: Map id → rows, stale: Map id → bits, segs: Map id → Set of segment places (SEG),
-    //        xks: Map id → Set of segment places (XT),
+    //        xks: Map id → Set of segment places (XT), runs: Set of layers whose run changed,
     //        all: bits for every object, result}
     const nets = new Map();
     const K = {token: null, prev: null, since: [], followed: null, facts, opts, read: 0};
     for (const k of keys) mgMax = Math.max(mgMax, maxGapFor(base, k));
     const push = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
-    const fresh = () => ({tracks: null, vias: null, stale: null, segs: null, xks: null, all: SEG | XT | VIA, result: null});
+    const fresh = () => ({tracks: null, vias: null, stale: null, segs: null, xks: null, runs: null, all: SEG | XT | VIA, result: null});
     // A context for one pass's rules (targets read them; an edit may change their answers).
     const passCtx = () => { const c = {...base, cache: new Map(), q: null, lims: new Map()}; try { c.q = globalThis.WaffleRules?.resolver?.(doc, {project: options.project, defs}) || null; } catch { c.q = null; } return c; };
     // The farthest a pair's partner search reaches from a segment of net n (the diffPairsRouting gap).
@@ -2115,8 +2172,8 @@ globalThis.WaffleSI = (() => {
         if (was?.kind === "via" && was.holes) { ret.add(was.net); sugs.delete(e.id); const N = nets.get(was.net); if (N) { N.result = null; N.vias?.delete(e.id); N.stale?.delete(e.id); } }
         if (now?.segs) { if (ks) for (const k of ks) touch(now.net, e.id, SEG | XT, k); else touch(now.net, e.id, SEG | XT); link(now, item); }
         if (ks) { const only = d => ({...d, segs: d.segs.filter(t => ks.has(t.k))}); was = only(was); now = only(now); }
-        // A changed track changes its net's walk (X.walk).
-        for (const d of [was, now]) if (d?.segs) { const X = nets.get(d.net); if (X) { X.gv = (X.gv || 0) + 1; changedIn(X, d.net, e.id); } }
+        // A changed track changes its net's walk (X.walk), and its run on each layer it is on (X.runs: runOf).
+        for (const d of [was, now]) if (d?.segs) { const X = nets.get(d.net); if (X) { X.gv = (X.gv || 0) + 1; changedIn(X, d.net, e.id); for (const t of d.segs) (X.runs ??= new Set()).add(t.layer); } }
         if (now?.kind === "via" && now.holes) viaTouched(item);
         if (was) all.push(was);
         if (now) all.push(now);
@@ -2150,6 +2207,11 @@ globalThis.WaffleSI = (() => {
         if (planeOf(k, n => view.has(n)) !== planes.get(k)) return null;
       }
       if (JSON.stringify(S().get(doc, defs).layers) !== stackSig) return null;
+      // Return copper that comes to a layer, or leaves it, moves the references of the layers around it.
+      if (layers.size) {
+        const now = S().referenceCopper([...pours.values()].flat(), [...fills.values()].flat(), POWER.test, doc.outline);
+        if (now.size !== base.returnCopper.size || [...now].some(k => !base.returnCopper.has(k))) return null;
+      }
       // The pairs follow the signals model, which a part can change.
       if (parts) {
         let gen = null;
@@ -2189,6 +2251,10 @@ globalThis.WaffleSI = (() => {
         return {seg, xt, via, sug, marked};
       };
       const mine = work(N, own.t, own.v);
+      // A track's references read its net's whole run on its layer (runOf): a run that changed, or one with a
+      // track worked out again (copper changed under it), has every track of the net on that layer worked out.
+      const runs = new Set([...N.runs || [], ...[...mine.seg.keys()].map(t => t.layer)]);
+      for (const t of own.t) if (runs.has(t.layer)) mine.seg.set(t, null);
       // A pair is read from both nets: the partner's segments marked for their pieces are worked out too.
       let M = null, theirs = null, their = null;
       if (pair?.role === "P") {
@@ -2258,7 +2324,9 @@ globalThis.WaffleSI = (() => {
           const c = capOf(i);
           if (c) caps.push(c);
         }
-        return {...bc, segs, byNet, vias, holes, caps, viasByNet, holesByNet, near: B.near, nearNet: B.nearNet, holesNear: B.holesNear, nets: new Map(), partials: partials && (n => partials.get(n))};
+        // (netRun: a net's every segment, for its runs: runOf)
+        const netRun = n => { const out = []; for (const i of view.netItems(n)) if (analysed(i, order) && i.net === n) segmentsOf(i, order, 0, out); return out; };
+        return {...bc, segs, byNet, vias, holes, caps, viasByNet, holesByNet, near: B.near, nearNet: B.nearNet, holesNear: B.holesNear, nets: new Map(), netRun, partials: partials && (n => partials.get(n))};
       }
       const holed = i => i.kind === "via" || i.kind === "part" || i.kind === "pad" && i.drill > 0;
       const track = i => analysed(i, order);
@@ -2346,7 +2414,7 @@ globalThis.WaffleSI = (() => {
         for (const v of asking) suggestFor(sc, N.vias.get(v.id));
       }
       // Done: the marks are cleared and the result put together from every object of the net.
-      N.stale = null; N.segs = null; N.xks = null; N.all = 0;
+      N.stale = null; N.segs = null; N.xks = null; N.runs = null; N.all = 0;
       const events = [], contrib = [], returns = [];
       for (const t of own.t) {
         const T = N.tracks?.get(t.id);
@@ -2970,6 +3038,6 @@ globalThis.WaffleSI = (() => {
     return {file: p.file || si.dataFiles?.[0]?.entity || "", component: p.component || "", model: p.model || si.name || "", text: p.text || si.text || "", pinMap: si.pinMap || {}};
   }
 
-  return Object.freeze({DEFAULTS, COLORS, COPPER, POWER, nominalRefs, solvePiece, regionPieces, segmentSpans, classifyReturn, refChain, hdiChains, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding, kept, idTable, spots, walkPlaces, rewalk,
+  return Object.freeze({DEFAULTS, COLORS, COPPER, POWER, nominalRefs, run, runOf, solvePiece, regionPieces, segmentSpans, classifyReturn, refChain, hdiChains, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding, kept, idTable, spots, walkPlaces, rewalk,
     state: () => ({result: last, open: isOpen, modes: [...modes], focus: focusNet})});
 })();

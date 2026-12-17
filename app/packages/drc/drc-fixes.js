@@ -621,6 +621,8 @@ globalThis.WaffleDRCFixes = (() => {
   const fixLabel = v => hasFix(v) ? LABEL[v.type] : "";
 
   // Runs a fix on copies and re-checks the region it changed.
+  // A finding's identity across two checks of a board: its type and the pair of objects it names (fix previews, run_drc's change).
+  const findingKey = x => x.type + "|" + [x.id, x.otherId].filter(Boolean).sort().join("|");
   function preview(doc, defs, rules, v, fix) {
     const d = {...doc, items: doc.items.map(i => clone(i))}, lib = new Map();
     if (fix.lib) {
@@ -643,12 +645,11 @@ globalThis.WaffleDRCFixes = (() => {
       try { list = list.concat(checks(dd, df)); } catch { /* none */ }
       return list;
     };
-    const key = x => x.type + "|" + [x.id, x.otherId].filter(Boolean).sort().join("|");
     const near = x => (x.at && v.at && dist(x.at, v.at) < 3) || x.id === v.id || x.id === v.otherId;
     const before = check(doc, defs).filter(near), after = check(d, defs2).filter(near);
-    const had = new Set(before.map(key));
-    const remaining = after.filter(x => key(x) === key(v) || x.type === v.type && (x.id === v.id || x.id === v.otherId) && (!v.otherId || x.otherId === v.otherId || x.id === v.otherId));
-    const introduced = after.filter(x => !had.has(key(x)));
+    const had = new Set(before.map(findingKey));
+    const remaining = after.filter(x => findingKey(x) === findingKey(v) || x.type === v.type && (x.id === v.id || x.id === v.otherId) && (!v.otherId || x.otherId === v.otherId || x.id === v.otherId));
+    const introduced = after.filter(x => !had.has(findingKey(x)));
     return {doc: d, defs: defs2, lib, clears: !remaining.length, remaining, introduced, ok: !remaining.length && !introduced.length};
   }
   // Applies a fix to the live document (and library); call inside one editor edit.
@@ -830,5 +831,5 @@ globalThis.WaffleDRCFixes = (() => {
   let lastPointer = null;
   if (typeof window !== "undefined") window.addEventListener("contextmenu", e => { lastPointer = {x: e.clientX, y: e.clientY}; }, true);
   const fix = (h, v) => offer(h, v, lastPointer) || h?.info?.("No automatic fix applies to this violation.");
-  return Object.freeze({checks, extras, danglingEnds, hasCourtyard, augment, online, fixesFor, preview, apply, hasFix, canFix: hasFix, fix, hint, fixLabel, clipOut, offer, panel, clearPreview, decorate, EXTRA, attach});
+  return Object.freeze({checks, extras, danglingEnds, hasCourtyard, augment, online, fixesFor, findingKey, preview, apply, hasFix, canFix: hasFix, fix, hint, fixLabel, clipOut, offer, panel, clearPreview, decorate, EXTRA, attach});
 })();

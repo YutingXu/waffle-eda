@@ -407,7 +407,7 @@ globalThis.WaffleDesignQueryIndex = (() => {
     if(initial)return initial;
     if(now()>budget.deadline)return issue("budget","The query work budget was reached.",plan.source);
     if(index.prepare && plan.indexTerms.some(t=>t.type==="spatial")) {
-      const settled=await index.prepare(plan,{signal:o.signal,isCurrent:()=>now()<=budget.deadline && !access()});
+      const settled=await index.prepare(plan,{signal:o.signal,yieldTask:o.yieldTask || yieldTask,isCurrent:()=>now()<=budget.deadline && !access()});
       const bad=access();if(bad)return bad;
       if(now()>budget.deadline)return issue("budget","The query work budget was reached.",plan.source);
       if(settled===false)return issue("stale","The physical query inputs changed.",plan.source);

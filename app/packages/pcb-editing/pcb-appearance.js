@@ -71,6 +71,17 @@ globalThis.WafflePCBAppearance = (() => {
     if(mid>0)return "Mid-Layer "+mid;
     return layer;
   }
+  // The layer keys a board's objects may use, given its copper (WaffleStackup.copperLayers): the copper, the fixed keys
+  // above and Mechanical 2 to 32 (Mechanical is Mechanical 1). canonicalLayer maps a key in any case, its display name
+  // (Top Paste, Top Overlay, Mid-Layer 2) or that name without spaces and hyphens (MultiLayer) to the key, else null.
+  // Altium's MECHANICAL17 to MECHANICAL32, which its import keeps under that source name (pcb-import.js highMechanical),
+  // stay as they are: Mechanical 17 to 19 are other formats' adhesive, margin and glue layers.
+  const layerKeys=copper=>[...copper,...Object.keys(names).filter(k=>index(k)<0),...Array.from({length:31},(_,i)=>"Mechanical "+(i+2))];
+  function canonicalLayer(value,copper){
+    if(/^MECHANICAL(1[7-9]|2\d|3[0-2])$/.test(value))return value;
+    const flat=s=>String(s).replace(/[\s_-]/g,"").toLowerCase(),want=flat(value);
+    return layerKeys(copper).find(k=>flat(k)===want||flat(name(k))===want)??null;
+  }
   // Persistence and change notification.
   const listeners=new Set();
   function save(){
@@ -609,7 +620,7 @@ globalThis.WafflePCBAppearance = (() => {
     const v=span-.2>d?Math.min(d*2,span-.2):d*2;
     return Math.round(v*1e6)/1e6+0;
   }
-  return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,name,system,index,order,layerRank,topRank:TOP_RANK,displayPad,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,copperInterval,copperSpan,throughSpan,partialSpan,padLayer,hasPadRows,padPlanes,boardLayer,shapeLayer,overlay,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,onLayer,visible,ink,viaInk,footprintLayers,
+  return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,name,layerKeys,canonicalLayer,system,index,order,layerRank,topRank:TOP_RANK,displayPad,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,copperInterval,copperSpan,throughSpan,partialSpan,padLayer,hasPadRows,padPlanes,boardLayer,shapeLayer,overlay,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,onLayer,visible,ink,viaInk,footprintLayers,
     KEEPOUT_RESTRICTIONS,isKeepout,keepoutMask,toggleKeepoutBit,PAD_DIM_FIELDS,defaultSlotLength,
     defaultColor,defaultSystem,defaultOpacity,opacity,layerOpacity,layerAlpha,setLayerOpacity,setColor,setSystem,setOpacity,reset,onChange,isCustom,
     setThemeBase,withPalette,themeLayerColors,baseSystem,isCustomSystem,themeBase:()=>({...themeBase}),group,systemNames,storageKey:STORE});

@@ -19,7 +19,7 @@ scripts/headless-inventory.py and docs/headless-parity.md.
 """
 import re
 
-from automation import needs, object_schema, published
+from automation import REPORT_PAGE, needs, object_schema, published
 from board_runner import MODULES, APP
 
 # ---------------------------------------------------------------- engine modules
@@ -34,7 +34,7 @@ MODULES.update({
     "sch-similar": _mod("packages/schematic-authoring/sch-similar", "model", "sch-objects"),
     "find-replace": _mod("packages/editor-tools/find-replace", "model"),
     "teardrops": _mod("packages/pcb-editing/teardrops", "model", "rules", "router"),
-    "designator-plan": _mod("packages/pcb-placement/designator-plan", "geometry", "designator-place"),
+    "designator-plan": _mod("packages/pcb-placement/designator-plan", "geometry", "designator-place", "fab-presets-jlcpcb"),  # the preset's minimum text
     "component-swap": _mod("packages/library/component-swap", "model"),
     "diffpair": _mod("packages/pcb-routing/diffpair", "router", "rules"),
     "arrange": _mod("packages/pcb-placement/arrange", "geometry", "model", "pcb-draw"),
@@ -62,7 +62,9 @@ MODULES.update({
 
 # ---------------------------------------------------------------- schema pieces
 S = lambda n=256, **k: dict({"type": "string", "maxLength": n}, **k)  # noqa: E731
-DOC = S(description="Document ID or name. Defaults to the document holding id (or the first of ids), else the first document the command applies to.")
+DOC = S(description="Document ID or name: a schematic sheet or a PCB layout, whichever the command takes. Defaults to the document holding id, ids "
+                    "and designators, else the first document of the kind the command or its item kinds (or select's filter groups) need, else the first PCB layout. "
+                    "A command for either kind refuses targets on several documents or none: in a synced project every designator is on a sheet and the board, so pass document_id with designators.")
 IDS = {"type": "array", "items": S(), "minItems": 1, "maxItems": 5000, "uniqueItems": True, "description": "Object IDs (see select)."}
 REFS = {"type": "array", "items": S(64), "minItems": 1, "maxItems": 5000, "uniqueItems": True, "description": "Component designators."}
 # A where selector: one Design Query Language expression (docs/query-language.md) in place of ids.
@@ -105,14 +107,21 @@ FENCE_PARAMS = {"type": "object", "maxProperties": 40, "description": "Fence par
                 "additionalProperties": {"type": ["number", "string", "boolean", "null"], "maxLength": 64}}
 
 
-def cmd(description, kind, modules, props, required=(), actions=(), *, allows_locked_revision=False):
-    return {"description": description, "kind": kind, "modules": ("commands-headless", "revisions") + tuple(modules), "props": props,
+# What each edit command is for, in the order the run_command description lists them.
+GROUPS = ("place and edit items", "move and align", "routing clean-up", "vias and shielding", "rooms and channels",
+          "revisions and variants", "documents, rules and panels")
+
+
+def cmd(description, kind, modules, props, required=(), actions=(), *, group=None, allows_locked_revision=False):
+    if (group in GROUPS) != (kind == "edit"):
+        raise ValueError("An edit command takes one of GROUPS, and a read command none.")
+    return {"description": description, "kind": kind, "group": group, "modules": ("commands-headless", "revisions") + tuple(modules), "props": props,
             "required": list(required), "actions": list(actions), "allows_locked_revision": allows_locked_revision}
 
 
 COMMANDS = {
     # selection and search
-    "select": cmd("Select objects by structured filter (Altium selection filter / Select All). Returns the matching IDs for other commands. For predicate filtering, use the query tool.", "read", ("pcb-edit",),
+    "select": cmd("Select objects by structured filter (Altium selection filter / Select All). Returns the matching IDs for other commands. For predicate filtering, use the query tool.", "read", ("pcb-edit", "query-fields"),
                   dict(document_id=DOC, kinds={"type": "array", "items": S(32), "maxItems": 40, "uniqueItems": True,
                                                "description": "Item kinds (track, via, part, ...) or filter groups (parts, tracks, vias, pads, polygons, regions, keepouts, text, wires, labels, ...)."},
                        layer=S(64), net=S(), locked=BOOL,
@@ -136,28 +145,28 @@ COMMANDS = {
                         dict(query=S(1000, minLength=1), replacement=S(1000), scope={"enum": ["project", "document", "selection"]}, document_id=DOC, ids=IDS,
                              match_case=BOOL, whole_word=BOOL, regex=BOOL,
                              fields={"type": "object", "additionalProperties": False, "properties": {k: BOOL for k in ("designators", "comments", "labels", "parameters", "text")}}),
-                        ["query"]),
+                        ["query"], group="place and edit items"),
     # arrange
     "align": cmd("Align objects' bounding boxes left, right, top, bottom or on their centres.", "edit", ("smart-guides",),
                  dict(SEL, mode={"enum": ["left", "right", "top", "bottom", "hcenter", "vcenter"]}, primary=S(description="Align to this object instead of the selection bounds."),
-                      include_locked=LOCKED), ["mode", needs(*TARGETS)]),
+                      include_locked=LOCKED), ["mode", needs(*TARGETS)], group="move and align"),
     "distribute": cmd("Distribute objects with equal gaps (or a fixed gap) along x or y.", "edit", ("smart-guides",),
-                      dict(SEL, axis={"enum": ["x", "y"]}, gap=MM(-1000), include_locked=LOCKED), ["axis", needs(*TARGETS)]),
+                      dict(SEL, axis={"enum": ["x", "y"]}, gap=MM(-1000), include_locked=LOCKED), ["axis", needs(*TARGETS)], group="move and align"),
     "align_to_grid": cmd("Move each object's origin onto the grid (default: the document grid).", "edit", ("smart-guides",),
-                         dict(SEL, grid={"type": "number", "minimum": 0.001, "maximum": 100}, include_locked=LOCKED), [needs(*TARGETS)]),
+                         dict(SEL, grid={"type": "number", "minimum": 0.001, "maximum": 100}, include_locked=LOCKED), [needs(*TARGETS)], group="move and align"),
     "make_array": cmd("Make Row / Column at Pitch: place objects pitch apart along x or y.", "edit", ("smart-guides",),
                       dict(SEL, axis={"enum": ["x", "y"]}, pitch={"type": "number", "minimum": -1000, "maximum": 1000},
-                           ref={"enum": ["origin", "center"]}, align=BOOL, include_locked=LOCKED), ["axis", "pitch", needs(*TARGETS)]),
+                           ref={"enum": ["origin", "center"]}, align=BOOL, include_locked=LOCKED), ["axis", "pitch", needs(*TARGETS)], group="move and align"),
     "rotate": cmd("Rotate components about their origin (default 90 degrees counterclockwise; negative is clockwise).", "edit", ("pcb-edit", "teardrops"),
-                  dict(SEL, angle={"type": "number", "minimum": -360, "maximum": 360}, include_locked=LOCKED, split_wire=SPLIT_WIRE), [needs(*TARGETS)]),
+                  dict(SEL, angle={"type": "number", "minimum": -360, "maximum": 360}, include_locked=LOCKED, split_wire=SPLIT_WIRE), [needs(*TARGETS)], group="move and align"),
     "mirror": cmd("Mirror schematic objects horizontally (x) or vertically (y); wires stay on the moved pins.", "edit", ("sch-place",),
-                  dict(SEL, axis={"enum": ["x", "y"]}, pivot={"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, split_wire=SPLIT_WIRE), ["axis", needs(*TARGETS)]),
-    "flip_side": cmd("Flip components to the other board side (mirrored footprints).", "edit", ("pcb-edit",), dict(SEL, include_locked=LOCKED), [needs(*TARGETS)]),
-    "set_locked": cmd("Lock or unlock objects.", "edit", ("pcb-edit",), dict(SEL, locked=BOOL), ["locked", needs(*TARGETS)]),
+                  dict(SEL, axis={"enum": ["x", "y"]}, pivot={"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, split_wire=SPLIT_WIRE), ["axis", needs(*TARGETS)], group="move and align"),
+    "flip_side": cmd("Flip components to the other board side (mirrored footprints).", "edit", ("pcb-edit",), dict(SEL, include_locked=LOCKED), [needs(*TARGETS)], group="move and align"),
+    "set_locked": cmd("Lock or unlock objects.", "edit", ("pcb-edit",), dict(SEL, locked=BOOL), ["locked", needs(*TARGETS)], group="move and align"),
     "union": cmd("Create a union from objects, add objects to a union, or break unions.", "edit", ("pcb-edit",),
-                 dict(SEL, op={"enum": ["create", "add", "break"]}, primary=S()), ["op", needs(*TARGETS)]),
+                 dict(SEL, op={"enum": ["create", "add", "break"]}, primary=S()), ["op", needs(*TARGETS)], group="move and align"),
     "duplicate": cmd("Duplicate objects (Paste Array): count copies offset by dx, dy mm each, with new designators.", "edit", ("edit-selection",),
-                     dict(SEL, dx=MM(-1000), dy=MM(-1000), count={"type": "integer", "minimum": 1, "maximum": 100}), [needs(*TARGETS)]),
+                     dict(SEL, dx=MM(-1000), dy=MM(-1000), count={"type": "integer", "minimum": 1, "maximum": 100}), [needs(*TARGETS)], group="move and align"),
     # objects
     "add_items": cmd("Add primitives in the model's item format (lengths in mm). Shapes by kind: "
                      "track {kind:'track', points:[[x,y],...] or arc:{kind:'arc',c:[cx,cy],r,start,end,ccw}, layer, width, net?}; "
@@ -180,19 +189,26 @@ COMMANDS = {
                      "directive {kind:'directive', x, y, directiveKind:'netClass'|'diffPair'|'rule', netClass?, diffPair?, rules?}; "
                      "compilemask and blanket {kind, x, y, w, h}; signalharness {kind:'signalharness', points:[[x,y],...]}; "
                      "harnessconnector {kind:'harnessconnector', x, y, w, h, harnessType?, side?, offset?, entries?:[{id, name, side, offset}]}. "
-                     "Canonical layers: Top, Bottom, Inner 1, Silk, Bottom silk, Keepout, Multi.",
-                     "edit", ("polygon-pour",),
+                     "Board layers are keys: the board's copper (Top, Inner 1, ..., Bottom), Multi, Silk, Bottom silk, Top mask, Bottom mask, Top paste, Bottom paste, "
+                     "Keepout, Mechanical, Mechanical 2 to Mechanical 32, Drill guide and Drill drawing; a display or Altium name (Top Paste, Top Overlay, Multi-Layer) "
+                     "is stored as its key (layers lists each one mapped). A layer an item of the board already carries, and Altium's MECHANICAL17 to MECHANICAL32 "
+                     "as its import keeps them, are stored as given, so a listed item adds back on its layer. Any other name is refused. Schematic objects keep exact mm, with a warning naming any off the sheet grid.",
+                     "edit", ("polygon-pour", "query-fields", "erc"),
                      dict(document_id=DOC, items={"type": "array", "minItems": 1, "maxItems": 500, "items": {
                          "type": "object", "required": ["kind"], "maxProperties": 64, "properties": {"kind": {"enum": sorted(set(ITEM_KINDS))}, "id": S()}}}),
-                     ["items"]),
+                     ["items"], group="place and edit items"),
     "sheet_cross_refs": cmd("Update or clear the generated sheet cross-references (the [sheet zone] text beside ports and off-sheet connectors). "
                             "Hand-written cross-references are kept.", "edit", ("channel-tabs",),
-                            dict(action={"enum": ["update", "clear"]}), ["action"]),
+                            dict(action={"enum": ["update", "clear"]}), ["action"], group="place and edit items"),
     "sync_sheet_entries": cmd("Synchronize Sheet Entries and Ports of a sheet symbol with its child sheet's ports.", "edit", (),
-                              dict(document_id=DOC, id=S()), ["id"]),
-    "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt). "
-                           "Positions " + FIELD_AT + "; null puts the text back in its default place. Refuses locked parts unless include_locked is true.",
-                           "edit", ("pcb-edit", "teardrops"),
+                              dict(document_id=DOC, id=S()), ["id"], group="place and edit items"),
+    "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt, designator_height, show_ref). "
+                           "component_id, designator or where selects the component; ref renames it. "
+                           "Positions " + FIELD_AT + "; null puts the text back in its default place. designator_height (PCB components) sets the board designator's "
+                           "text height in mm, its stroke following the height (a designator not yet placed is placed where the board draws it now); "
+                           "show_ref shows or hides the designator. Refuses locked parts unless include_locked is true. "
+                           "A schematic part moved off the sheet grid stays at the exact mm given, with a warning naming its off-grid pins.",
+                           "edit", ("pcb-edit", "pcb-text", "teardrops", "erc"),
                            dict(document_id=DOC, include_locked=LOCKED, split_wire=SPLIT_WIRE, changes={
                                "type": "array", "minItems": 1, "maxItems": 500,
                                "items": {
@@ -203,30 +219,30 @@ COMMANDS = {
                                        "x": MM(-10000, 10000), "y": MM(-10000, 10000),
                                        "angle": {"type": "number", "minimum": -360, "maximum": 360},
                                        "mirror": BOOL, "layer": {"enum": ["Top", "Bottom"]},
-                                       "link": S(256), "dnp": BOOL,
+                                       "link": S(256), "dnp": BOOL, "designator_height": MM(0.1, 10), "show_ref": BOOL,
                                        "parameters": {"type": ["object", "null"], "maxProperties": 200,
                                                       "additionalProperties": {"type": ["string", "null"], "maxLength": 1000}},
                                        "refAt": {"type": ["array", "null"], "items": MM(-10000, 10000), "minItems": 2, "maxItems": 2},
                                        "valueAt": {"type": ["array", "null"], "items": MM(-10000, 10000), "minItems": 2, "maxItems": 2},
                                    },
                                },
-                           }), ["changes"]),
+                           }), ["changes"], group="place and edit items"),
     # document settings
-    "set_grid": cmd("Set a document's snap grid (mm).", "edit", (), dict(document_id=DOC, grid={"type": "number", "minimum": 0.001, "maximum": 100}), ["grid"]),
-    "set_units": cmd("Set the project's display units.", "edit", (), dict(units={"enum": ["mm", "mil"]}), ["units"]),
-    "set_hop_overs": cmd("Turn hop-over wire crossings on or off for a schematic.", "edit", (), dict(document_id=DOC, on=BOOL), ["on"]),
+    "set_grid": cmd("Set a document's snap grid (mm).", "edit", (), dict(document_id=DOC, grid={"type": "number", "minimum": 0.001, "maximum": 100}), ["grid"], group="documents, rules and panels"),
+    "set_units": cmd("Set the project's display units.", "edit", (), dict(units={"enum": ["mm", "mil"]}), ["units"], group="documents, rules and panels"),
+    "set_hop_overs": cmd("Turn hop-over wire crossings on or off for a schematic.", "edit", (), dict(document_id=DOC, on=BOOL), ["on"], group="documents, rules and panels"),
     "sheet_setup": cmd("Set a schematic sheet's paper size and orientation, as Properties › Document settings does; without size and orientation, "
                        "read them. Returns the size, orientation, width and height (mm) and, after a change, the setup before it. A sheet that keeps "
                        "the frame of its imported source document takes size source or none only.", "edit", ("sch-appearance",),
-                       dict(document_id=dict(DOC, description="Schematic sheet ID or name. Defaults to the first schematic."), **SHEET)),
-    "add_document": cmd("Add a schematic sheet or PCB layout. A schematic takes size and orientation as sheet_setup does (default Altium A4, landscape).",
-                        "edit", ("sch-appearance",), dict(kind={"enum": ["schematic", "pcb"]}, name=S(200, minLength=1), **SHEET), ["kind", "name"]),
-    "rename_document": cmd("Rename a document.", "edit", (), dict(document_id=DOC, name=S(200, minLength=1)), ["document_id", "name"]),
-    "delete_document": cmd("Delete a document from the project (refuses to delete the last remaining document).", "edit", (), dict(document_id=DOC), ["document_id"]),
-    "rename_project": cmd("Rename the project.", "edit", (), dict(name=S(200, minLength=1)), ["name"]),
+                       dict(document_id=dict(DOC, description="Schematic sheet ID or name. Defaults to the first schematic."), **SHEET), group="documents, rules and panels"),
+    "add_document": cmd("Add a schematic sheet or PCB layout. A schematic takes size and orientation as sheet_setup does (default Altium A4, landscape). Returns the new document's ID as document_id.",
+                        "edit", ("sch-appearance",), dict(kind={"enum": ["schematic", "pcb"]}, name=S(200, minLength=1), **SHEET), ["kind", "name"], group="documents, rules and panels"),
+    "rename_document": cmd("Rename a document.", "edit", (), dict(document_id=DOC, name=S(200, minLength=1)), ["document_id", "name"], group="documents, rules and panels"),
+    "delete_document": cmd("Delete a document from the project (refuses to delete the last remaining document).", "edit", (), dict(document_id=DOC), ["document_id"], group="documents, rules and panels"),
+    "rename_project": cmd("Rename the project.", "edit", (), dict(name=S(200, minLength=1)), ["name"], group="documents, rules and panels"),
     "list_variants": cmd("List assembly variants and the active one.", "read", (), {}),
     "set_variant": cmd("Switch the active assembly variant (null: the base design).", "edit", (),
-                       dict(variant={"type": ["string", "null"], "maxLength": 300}), ["variant"], allows_locked_revision=True),
+                       dict(variant={"type": ["string", "null"], "maxLength": 300}), ["variant"], allows_locked_revision=True, group="revisions and variants"),
     # board revisions and assembly variants (app/packages/history-diff-merge/revisions.js)
     "list_revisions": cmd("List board revisions: the working revision (letter, status Draft/Released/Obsolete, notes, read-only), the frozen revisions "
                           "(Rev A, B... with date, status, notes, checks and stored size), the store size and the next letter.", "read", (), {}),
@@ -240,7 +256,7 @@ COMMANDS = {
     "new_revision": cmd("Start the next board revision as an editable draft (Project > Start a new revision...): from the released working design, or from an older "
                         "frozen revision (its design replaces the working one; a draft is replaced only with replace_draft).", "edit", (),
                         dict({"from": S(80, description="Revision letter or ID to start from; omitted: the working design.")}, letter=S(8), notes=S(4000), replace_draft=BOOL),
-                        allows_locked_revision=True),
+                        allows_locked_revision=True, group="revisions and variants"),
     "release_revision": cmd("Release the working revision: run the job set's checks (DRC, ERC, BOM, variants), refuse on a failed check without an override, "
                             "then freeze the design as a read-only snapshot (stored content-addressed in the project). Its outputs come from the release tool "
                             "with the arguments returned under outputs (output_dir <project>-outputs/<rev>).", "edit", ("release",),
@@ -248,17 +264,17 @@ COMMANDS = {
                                  variants={"enum": ["active", "base", "all"]}, letter=S(8),
                                  overrides={"type": "array", "maxItems": 10, "items": {"type": "object", "additionalProperties": False, "required": ["check", "reason"],
                                             "properties": {"check": {"enum": ["drc", "erc", "bom", "variants", "outputs"]}, "reason": S(500, minLength=3)}}}),
-                            allows_locked_revision=True),
+                            allows_locked_revision=True, group="revisions and variants"),
     "set_revision_status": cmd("Mark a frozen revision obsolete, or released again (its snapshot never changes).", "edit", (),
                                dict(revision=S(80, minLength=1), status={"enum": ["released", "obsolete"]}), ["revision", "status"],
-                               allows_locked_revision=True),
+                               allows_locked_revision=True, group="revisions and variants"),
     "variant_edit": cmd("Edit assembly variants (Variant Management): create, rename or delete a variant, or set parts in one: fitted true/false, an "
                         "alternate part {def, value, params}, parameter overrides, or reset (inherit the base design).", "edit", (),
                         dict(op={"enum": ["create", "rename", "delete", "set_parts"]}, variant=S(300), name=S(80), description=S(1000), designators=REFS,
                              fitted=BOOL, reset=BOOL,
                              alternate={"type": ["object", "null"], "additionalProperties": False, "maxProperties": 3,
                                         "properties": {"def": S(300), "value": S(1000), "params": {"type": "object", "maxProperties": 200, "additionalProperties": {"type": ["string", "null"], "maxLength": 1000}}}},
-                             params={"type": ["object", "null"], "maxProperties": 200, "additionalProperties": {"type": ["string", "null"], "maxLength": 1000}}), ["op"]),
+                             params={"type": ["object", "null"], "maxProperties": 200, "additionalProperties": {"type": ["string", "null"], "maxLength": 1000}}), ["op"], group="revisions and variants"),
     "related_components": cmd("Related components of a library part: list its alternates and associated hardware (and the parts that list it), add, remove "
                               "or replace entries, or list the associated hardware a board needs (op hardware: quantity per placed part).", "edit", ("related-parts",),
                               dict(document_id=DOC, op={"enum": ["list", "add", "remove", "set", "hardware"]}, part=S(256, description="Library part ID or name."),
@@ -266,43 +282,43 @@ COMMANDS = {
                                    entry={"type": "object", "additionalProperties": False, "properties": {"kind": {"enum": ["alternate", "associated"]}, "def": S(256), "mpn": S(120),
                                           "manufacturer": S(120), "qty": {"type": "integer", "minimum": 1, "maximum": 1000}, "note": S(500)}, "required": ["kind"]},
                                    entries={"type": "array", "maxItems": 50, "items": {"type": "object"}}),
-                              ["op", needs(({"op": ["list", "remove", "set"]}, "part"), ({"op": "add"}, "part", "entry"), {"op": "hardware"})]),
+                              ["op", needs(({"op": ["list", "remove", "set"]}, "part"), ({"op": "add"}, "part", "entry"), {"op": "hardware"})], group="place and edit items"),
     "board_rule_sets": cmd("Board rule sets (Design Rule Sets): list the board's sets with their rule counts (or one set's rules), create, duplicate, enable, disable, "
                            "rename or delete a set, move rules into a set, import or export rule set files, or add a library set to the board. Disabled sets are "
                            "not checked and routing ignores them; run_drc names each violation's set (rule_set).", "edit", ("rule-groups",),
                            dict(document_id=DOC, op={"enum": ["list", "create", "duplicate", "enable", "disable", "rename", "delete", "assign", "import", "export", "add_library"]},
                                 name=S(128), new_name=S(128), description=S(4000), enabled=BOOL, keep_rules=BOOL,
                                 rules={"type": "array", "items": S(), "maxItems": 5000, "uniqueItems": True, "description": "Rule IDs or names (assign)."},
-                                names={"type": "array", "items": S(128), "maxItems": 200, "uniqueItems": True}, text=S(8 * 1024 * 1024), file_name=S(256)), ["op"]),
+                                names={"type": "array", "items": S(128), "maxItems": 200, "uniqueItems": True}, text=S(8 * 1024 * 1024), file_name=S(256)), ["op"], group="documents, rules and panels"),
     "activate_rule_set": cmd("Make a saved rule set the board's rules (list_rule_sets lists them).", "edit", ("rule-sets",),
-                             dict(document_id=DOC, name=S(200, minLength=1)), ["name"]),
+                             dict(document_id=DOC, name=S(200, minLength=1)), ["name"], group="documents, rules and panels"),
     # PCB tools
     "teardrops": cmd("Add or remove teardrops on pads, vias and T junctions (all, or the given objects).", "edit", ("teardrops",),
                      dict(SEL, action={"enum": ["add", "remove"]}, style={"enum": ["curved", "line"]}, length=MM(1, 400, description="% of the anchor size."),
-                          width=MM(1, 400, description="% of the anchor size."), pads=BOOL, vias=BOOL, tjunctions=BOOL, clearance=BOOL), ["action"]),
+                          width=MM(1, 400, description="% of the anchor size."), pads=BOOL, vias=BOOL, tjunctions=BOOL, clearance=BOOL), ["action"], group="routing clean-up"),
     "via_fence": cmd("Via fencing and stitching: place a fence (path, edge, area, return), regenerate or remove fences, or list their status.", "edit",
                      # board_runner's "via-fence" entry is the light one DRC loads; placing a fence also needs these.
                      ("via-fence", "model", "router", "board-shape", "polygon-pour"),
                      dict(SEL, action={"enum": ["place", "regenerate", "remove", "status"]}, kind={"enum": ["path", "edge", "area", "return"]},
                           name=S(200), net=S(description="Stitch net (default: the ground net)."), source=FENCE_SOURCE, params=FENCE_PARAMS,
-                          fence_ids={"type": "array", "items": S(), "maxItems": 1000, "uniqueItems": True}, stale_only=BOOL, repour=BOOL), ["action"]),
-    "place_designators": cmd("Auto-place component designators on the silkscreen (all, or the given components).", "edit", ("designator-plan",), SEL),
+                          fence_ids={"type": "array", "items": S(), "maxItems": 1000, "uniqueItems": True}, stale_only=BOOL, repour=BOOL), ["action"], group="vias and shielding"),
+    "place_designators": cmd("Auto-place component designators on the silkscreen (all, or the given components).", "edit", ("designator-plan",), SEL, group="place and edit items"),
     "length_tune": cmd("Tune short members of matched-length groups automatically; with phase, static phase matching of pairs.", "edit", ("length",),
                        dict(document_id=DOC, groups={"type": "array", "items": S(), "maxItems": 1000, "uniqueItems": True}, phase=BOOL,
-                            tolerance=MM(0.001, 10), distance=MM(0.1, 1000), rounding=MM(0, 100))),
+                            tolerance=MM(0.001, 10), distance=MM(0.1, 1000), rounding=MM(0, 100)), group="routing clean-up"),
     "diffpair_gloss": cmd("Smooth differential pair width and gap transitions on the given tracks.", "edit", ("diffpair",),
-                          dict(SEL, transition={"enum": ["mitered", "rounded"]}), [needs(*TARGETS)]),
+                          dict(SEL, transition={"enum": ["mitered", "rounded"]}), [needs(*TARGETS)], group="routing clean-up"),
     "diffpair_retrace": cmd("Retrace a differential pair at the rule's min, max or preferred gap, the current gap, or a custom gap.", "edit", ("diffpair",),
                             dict(SEL, gap_mode={"enum": ["min", "max", "preferred", "current", "custom"]}, gap=MM(0.001, 100),
                                  width=MM(0.001, 100), pair=S(),
-                                 transition={"enum": ["mitered", "rounded", "step"]}), [needs(*TARGETS, "pair")]),
+                                 transition={"enum": ["mitered", "rounded", "step"]}), [needs(*TARGETS, "pair")], group="routing clean-up"),
     "route_gloss": cmd("Gloss selected: merge end-to-end pieces and tidy the given single-ended tracks (pair tracks are left to diffpair_gloss).", "edit",
-                       ("router", "diffpair"), dict(SEL, effort={"enum": ["weak", "strong"]}), [needs(*TARGETS)]),
+                       ("router", "diffpair"), dict(SEL, effort={"enum": ["weak", "strong"]}), [needs(*TARGETS)], group="routing clean-up"),
     "route_retrace": cmd("Retrace selected: re-apply the width and clearance rules to the given single-ended tracks; push or hug mode shoves "
                          "other-net copper aside, otherwise tracks walk round it (pair tracks are left to diffpair_retrace). A width outside a "
                          "track's Width rule is refused for that track.", "edit", ("router", "diffpair"),
                          dict(SEL, mode={"enum": ["walkaround", "push", "hug", "stop", "ignore"]}, width=MM(0.01, 20),
-                              push_vias=dict(BOOL, description="Let push and hug modes move vias (default true, as Preferences › Routing).")), [needs(*TARGETS)]),
+                              push_vias=dict(BOOL, description="Let push and hug modes move vias (default true, as Preferences › Routing).")), [needs(*TARGETS)], group="routing clean-up"),
     "slide_track": cmd("Slide one segment of a routed track along its normal, keeping it connected (the editor's drag of a track segment): neighbouring "
                        "segments lengthen or shorten, an end on a pad or via stays and a jog joins it, tracks ending on the segment follow. Walkaround "
                        "and stop hold at the last clear offset, push and hug shove other-net copper, ignore allows violations; the board edge, keep-outs "
@@ -313,24 +329,24 @@ COMMANDS = {
                             offset=MM(-1000, 1000, description="Distance in mm along the segment's normal (left of its direction)."),
                             to={"type": "array", "items": MM(-10000, 10000), "minItems": 2, "maxItems": 2, "description": "[x, y] mm the segment's line should pass through."},
                             mode={"enum": ["walkaround", "push", "hug", "stop", "ignore"]},
-                            push_vias=dict(BOOL, description="Let push and hug modes move vias (default true, as Preferences › Routing).")), ["track"]),
+                            push_vias=dict(BOOL, description="Let push and hug modes move vias (default true, as Preferences › Routing).")), ["track"], group="routing clean-up"),
     "route_tabs": cmd("Tabbed routing: add T or trapezoid tabs along the given tracks.", "edit", ("router",),
                       dict(SEL, shape={"enum": ["T", "trapezoid"]}, side={"enum": ["inner", "outer", "both"]}, pitch=MM(0.01, 100),
-                           tab_width=MM(0.01, 100), tab_length=MM(0.01, 100)), [needs(*TARGETS)]),
+                           tab_width=MM(0.01, 100), tab_length=MM(0.01, 100)), [needs(*TARGETS)], group="routing clean-up"),
     "rooms_fit": cmd("Fit rooms to their components (all unlocked rooms, or the given ones).", "edit", ("rooms",),
-                     dict(document_id=DOC, room_ids=IDS, margin=MM(0, 100))),
+                     dict(document_id=DOC, room_ids=IDS, margin=MM(0, 100)), group="rooms and channels"),
     "list_component_classes": cmd("List component classes: user-defined, per sheet, per room and from the ComponentClass parameter.", "read",
                                   ("component-classes", "rooms"), dict(document_id=DOC)),
     "component_classes": cmd("Edit user-defined component classes (InComponentClass rule scopes): set, add, remove_members, delete or rename.", "edit",
                              ("component-classes", "rooms"), dict(document_id=DOC, op={"enum": ["set", "add", "remove_members", "delete", "rename"]}, name=S(200, minLength=1),
-                                                         new_name=S(200, minLength=1), designators={**REFS, "minItems": 0}), ["op", "name"]),
+                                                         new_name=S(200, minLength=1), designators={**REFS, "minItems": 0}), ["op", "name"], group="rooms and channels"),
     "list_dynamic_connectors": cmd("List dynamic connectors and their pins.", "read", ("dynamic-symbol",), {}),
     "dynamic_symbol": cmd("Dynamic connectors: place one, settle wires on its edge into pins, rename or reorder pins, set header rows, or freeze it into a library symbol.",
                           "edit", ("dynamic-symbol",), dict(document_id=DOC, op={"enum": ["place", "settle", "rename", "reorder", "rows", "freeze", "finalise", "add_part"]}, def_id=S(), designator=S(64),
                                                           x=MM(-10000, 10000), y=MM(-10000, 10000), number=S(32), name=S(100), rows={"enum": [1, 2]},
                                                           height={"type": "integer", "minimum": 2, "maximum": 200}, width={"type": "integer", "minimum": 2, "maximum": 20},
-                                                          order={"type": "array", "items": S(32), "maxItems": 400}), ["op"]),
-    "rooms_lock": cmd("Lock or unlock rooms (all, or the given IDs or names).", "edit", ("rooms",), dict(document_id=DOC, room_ids=IDS, locked=BOOL), ["locked"]),
+                                                          order={"type": "array", "items": S(32), "maxItems": 400}), ["op"], group="place and edit items"),
+    "rooms_lock": cmd("Lock or unlock rooms (all, or the given IDs or names).", "edit", ("rooms",), dict(document_id=DOC, room_ids=IDS, locked=BOOL), ["locked"], group="rooms and channels"),
     "room": cmd("Rooms (Design › Rooms): add a room from points, bound to the given components (ids or designators), a component_class or a channel, "
                 "else to the components whose origin is inside (empty: none); delete rooms; set_points to reshape one (locked rooms are refused); "
                 "or arrange to pack a room's components inside its outline (Arrange within room).",
@@ -340,11 +356,11 @@ COMMANDS = {
                              "minItems": 3, "maxItems": 4096, "description": "Outline vertices [[x, y], ...] in mm; it must not cross itself."},
                      component_class=S(200, minLength=1), channel=S(), empty=BOOL),
                 ["action", needs(({"action": "add"}, "points"), ({"action": "set_points"}, "room_id", "points"), ({"action": "delete"}, "room_id"),
-                                 ({"action": "delete"}, "room_ids"), ({"action": "arrange"}, "room_id"))]),
+                                 ({"action": "delete"}, "room_ids"), ({"action": "arrange"}, "room_id"))], group="rooms and channels"),
     "swap_components": cmd("Swap the positions of two or more components.", "edit", ("component-swap",),
-                           dict(SEL, anchor={"enum": ["centroid", "origin"]}, swap_text=BOOL), [needs(*TARGETS)]),
+                           dict(SEL, anchor={"enum": ["centroid", "origin"]}, swap_text=BOOL), [needs(*TARGETS)], group="place and edit items"),
     "swap_footprint": cmd("Change a component's footprint: the next or previous size in its family, or a library definition.", "edit", ("component-swap",),
-                          dict(SEL, def_id=S(), direction={"enum": ["next", "previous"]}, all_same=BOOL), [needs(*TARGETS)]),
+                          dict(SEL, def_id=S(), direction={"enum": ["next", "previous"]}, all_same=BOOL), [needs(*TARGETS)], group="place and edit items"),
     # HDI build-up (viastack.js WaffleViaStack.hdi, hdi.js); hdi-mcp
     "hdi_report": cmd("HDI build-up of a board: lamination stages, the drill pairs it offers and the fabrication notes for its vias.", "read", ("hdi",),
                       dict(document_id=DOC)),
@@ -355,12 +371,13 @@ COMMANDS = {
                           skip=BOOL, stacking={"enum": ["stacked", "staggered"]},
                           microvia={"type": "object", "additionalProperties": False, "properties": {"diameter": MM(0.01, 5), "drill": MM(0.01, 5),
                                                                                                    "ipc4761": {"enum": ["none", "V", "VI", "VII"]}}},
-                          pairs=BOOL, rules=BOOL), ["build_up"]),
+                          pairs=BOOL, rules=BOOL), ["build_up"], group="vias and shielding"),
     # outputs
     "export_dxf": cmd("Export the board outline, cutouts and chosen layers as DXF into <project>-outputs/dxf.", "read", ("dxf",),
                       dict(document_id=DOC, layers={"type": "array", "items": S(64), "maxItems": 64, "uniqueItems": True}, units={"enum": ["mm", "mil"]},
                            outline=BOOL, holes=BOOL, origin={"enum": ["absolute", "board", "user"]},
-                           output_dir=S(1024, description="Directory relative to the project folder. Defaults to <project>-outputs/dxf."))),
+                           output_dir=S(1024, description="Directory relative to the project folder. Defaults to <project>-outputs/dxf."),
+                           report_page=REPORT_PAGE)),
 }
 
 # run_command names that run an existing MCP tool with that tool's own schema.
@@ -388,9 +405,7 @@ CURSOR = "pointer/keyboard-cursor and live-session keys; headless commands take 
 NAV = "navigation between documents; headless tools take document_id."
 COVERAGE = {
     # file
-    "new": I("the server binds one saved project (--project); create projects in the editor, or convert with import_design."),
-    "new-from-template": I("the server binds one saved project; templates are applied in the editor."),
-    "open": I("the server binds one saved project (--project); other formats convert with import_design."),
+    "new": (T, "open_project"), "new-from-template": (T, "open_project"), "open": (T, "open_project"),
     "recover": I("recovers browser autosave storage, which only exists in the editor."),
     "crash-diagnostics": I("reads diagnostics kept in the local editor and desktop host."),
     "input-diagnostics": I("Shows events from the active editor and desktop host. Sharing them requires copying the diagnostics from the dialog."),
@@ -401,7 +416,7 @@ COVERAGE = {
     "save-all": I("publishes pending document edits through the open native folder session. Headless tools write the bound project with --allow-write."),
     "save-project-zip": I("chooses the saved folder revision and archive destination in the desktop editor."),
     "discard-import-data": I("prompts for a retained source to discard from the current editor session and its Waffle folder."),
-    "close-project": I("the server binds one saved project (--project) for its lifetime; projects are closed in the editor."),
+    "close-project": I("the server keeps a project bound until open_project switches to another; closing one is an editor action."),
     "reveal-project": I("shows the project file in the desktop file manager, which only the desktop host has."),
     "add-existing": I("adds files through the editor's file panel; headless, import_design converts a design file."),
     "import-dxf": (T, "set_board_outline"), "export-dxf": (C, "export_dxf"), "import-altium": (T, "import_design"),
@@ -520,7 +535,7 @@ COVERAGE = {
     "timing-vision-live": I(VIEW + " Lengths, delays and targets come from the constraints tool and run_drc."),
     "return-path-live": I(VIEW + " Return-path voids, splits and layer changes are reported by si_analysis and run_drc."),
     "return-path-stitch": I("interactive one-click companion stitching via while routing; headless return vias are placed with via_fence (return) or add_items."),
-    "cross-probe": I(NAV), "cross-select": I(NAV), "via-stubs": (T, "via_stub_report"), "si-analysis": (T, "si_analysis"), "pdn-analysis": (T, "pdn_analyze"), "thermal-map": (T, "thermal_map"), "thermal-current-check": (T, "current_capacity_check"), "rules-current-capacity": (T, "current_capacity_check"), "component-stress": (T, "stress_check"), "repour": (T, "pour_polygons"), "pour-live": I(PREF + " Headless edits repour with pour_polygons."), "polygon-slice": I("interactive canvas polyline slice tool; headless polygon outlines are edited with edit_items / add_items and repoured with pour_polygons."), "polygon-combine": I("interactive selection boolean merge; headless polygon outlines are edited with edit_items / delete_items and repoured with pour_polygons."), "polygon-subtract": I("interactive selection boolean subtraction; headless polygon outlines or cutouts are edited with edit_items / add_items and repoured with pour_polygons."), "z-clearance-overlay": I(VIEW + " Z-axis violations are reported by run_drc."), "calculators": (T, "calculate"), "pour-manager": (T, "pour_polygons"), "teardrops": (C, "teardrops"),
+    "cross-probe": I(NAV), "cross-select": I(NAV), "via-stubs": (T, "via_stub_report"), "si-analysis": (T, "si_analysis"), "pdn-analysis": (T, "pdn_analyze"), "thermal-map": (T, "thermal_map"), "thermal-current-check": (T, "current_capacity_check"), "rules-current-capacity": (T, "current_capacity_check"), "component-stress": (T, "stress_check"), "repour": (T, "pour_polygons"), "pour-live": I(PREF + " Headless edits repour with pour_polygons."), "polygon-slice": I("interactive canvas polyline slice tool; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons."), "polygon-combine": I("interactive selection boolean merge; headless, replace polygon outlines with delete_items and run_command add_items, then repour with pour_polygons."), "polygon-subtract": I("interactive selection boolean subtraction; headless, replace polygon outlines or add cutouts with delete_items and run_command add_items, then repour with pour_polygons."), "z-clearance-overlay": I(VIEW + " Z-axis violations are reported by run_drc."), "calculators": (T, "calculate"), "pour-manager": (T, "pour_polygons"), "teardrops": (C, "teardrops"),
     "fence-selected": (C, "via_fence"), "fence-edge": (C, "via_fence"), "fence-area": (C, "via_fence"), "fence-return": (C, "via_fence"),
     "fence-regenerate": (C, "via_fence"), "fence-remove": (C, "via_fence"), "annotate": (T, "annotate"), "annotate-quiet": (T, "annotate"), "annotate-force": (T, "annotate"), "annotate-reset": (T, "annotate"),
     "sch-hierarchy-up": I(NAV), "sch-hierarchy-down": I(NAV), "sch-sync-entries": (C, "sync_sheet_entries"),
@@ -724,7 +739,7 @@ COMMANDS.update({
                        dict(panel_id=S(description="Change this panel (ID or name); default: the board's existing panel, else a new one."),
                             document_id=DOC, preset={"enum": _PANEL_PRESETS}, params=_PANEL_PARAMS, name=S(120), new=BOOL,
                             fill={"type": "array", "items": _PANEL_MM(10, 1000), "minItems": 2, "maxItems": 2, "description": "[width, height] mm to fill."},
-                            date=S(40)), actions=("panelize",)),
+                            date=S(40)), actions=("panelize",), group="documents, rules and panels"),
 })
 
 
@@ -758,16 +773,20 @@ def tools(edit):
     mode = dict(edit["mode"], enum=["read", "plan"] + edit["mode"]["enum"],
                 description="read runs read-only commands; plan reports the change without writing anything. " + edit["mode"]["description"])
     names = sorted(COMMANDS) + sorted(ALIASES)
+    edits = "; ".join(g + ": " + ", ".join(n for n in sorted(COMMANDS) if COMMANDS[n]["group"] == g) for g in GROUPS)
+    reads = ", ".join(n for n in sorted(COMMANDS) if COMMANDS[n]["kind"] == "read")
     return [
-        ("run_command", "Run one editor command headlessly, as the menu or key action would (see list_commands for each command's argument schema). "
-         "Commands: " + ", ".join(names) + ". Edits finish as a proposal (default), a plan, or a write with --allow-write." + UNTRUSTED,
+        ("run_command", "Run one editor command headlessly, as the menu or key action would; list_commands gives each command's kind "
+         "(read or edit) and argument schema. Edit commands by purpose: " + edits + ". Reads and reports: " + reads + ". Tools that also run as "
+         "commands, with the tool's arguments: " + ", ".join(sorted(ALIASES)) + ". Enabled feature commands are named butter.<feature>.<command>. "
+         "Edits finish as a proposal (default), a plan, or a write with --allow-write." + UNTRUSTED,
          {"command": {"enum": names}, "args": {"type": "object", "maxProperties": 64}, "mode": mode, "source_sha256": edit["source_sha256"]},
          ["command"], "edit"),
         ("list_commands", "List the headless editor commands: without command, each command's name, kind, one-line description and argument "
          "names (a * marks a required one); with command, that command's strict argument schema and the menu actions it covers; with action, "
          "the editor's menu and key actions matching it, each with its headless command or tool or, when it has none, the reason.",
          {"command": {"enum": names}, "detail": {"enum": ["names", "full"], "description": "Without command: names (default) or every full schema."},
-          "action": S(80, minLength=1, description="An editor action ID or part of one, such as sheet-template or annotate (spaces read as hyphens).")},
+          "action": S(80, minLength=1, description="An editor action ID, menu label or part of one, such as sheet-template, annotate or New Project.")},
          [], "read"),
     ]
 
@@ -794,11 +813,16 @@ ACTIONS_SHOWN = 50
 
 def list_commands(automation, a):
     if "action" in a:
-        # The recorded headless path of each editor action whose ID contains the text (or one a PATTERNS rule covers).
+        # The recorded headless path of each editor action whose ID or menu/keymap label contains the text (or one a PATTERNS rule covers).
         if {"command", "detail"} & set(a):
             raise ValueError("action lists editor actions and takes neither command nor detail; pass action alone, or command and detail without it.")
-        text = "-".join(a["action"].lower().replace("…", "").split())
-        hits = sorted(n for n in COVERAGE if text in n.lower()) or ([text] if coverage(text)["status"] != "missing" else [])
+        from action_labels import LABELS
+        def fold(s):
+            return " ".join(s.casefold().replace("…", "").split())
+        words = fold(a["action"])
+        text = words.replace(" ", "-")
+        hits = sorted(n for n in COVERAGE if text in n.lower() or any(words in fold(label) for label in LABELS.get(n, ()))) or (
+            [text] if coverage(text)["status"] != "missing" else [])
         return dict({"actions": [dict(action=n, **coverage(n)) for n in hits[:ACTIONS_SHOWN]], "total": len(hits)},
                     **({"truncated": True} if len(hits) > ACTIONS_SHOWN else {}))
     butter = automation.butter_catalog()
@@ -854,6 +878,36 @@ def _mark(result):
     return dict({k: v for k, v in result.items() if k not in marked}, untrusted_design_text=marked)
 
 
+# Item kinds agents send to add_items, and the kind they mean.
+NEAR_KINDS = {"text": ("label", "Board and sheet text is a label {kind:'label', x, y, text, layer?, size?}; a text box is a textframe.")}
+
+
+def tool_named(automation, tool, a):
+    """Before the schema lists every name: run_command (or a pipeline's run_command step) naming an MCP tool that is not also a
+    command, the server's own tools included, and a pipeline step naming a command as its tool, are refused with what the name is."""
+    from automation import STEP_TOOLS
+    tools = None
+
+    def named(name, where, inside):
+        nonlocal tools
+        if not isinstance(name, str) or name in COMMANDS or name in ALIASES:
+            return
+        tools = tools or set(automation.tools) | {t["name"] for t in automation.server.tool_list()}
+        if name in tools:
+            use = "give it as the step's tool." if inside and name in STEP_TOOLS else "call it directly."
+            raise ValueError('%s "%s": %s is a tool, not a command: %s list_commands lists the commands run_command takes.' % (where, name, name, use))
+    if tool == "run_command":
+        named(a.get("command"), "command", False)
+        return
+    for i, step in enumerate(a.get("steps") if isinstance(a.get("steps"), list) else []):
+        name = step.get("tool") if isinstance(step, dict) else None
+        args = step.get("args") if isinstance(step, dict) else None
+        if name == "run_command" and isinstance(args, dict):
+            named(args.get("command"), "steps[%d].args.command" % i, True)
+        elif isinstance(name, str) and name not in STEP_TOOLS and (name in COMMANDS or name in ALIASES):
+            raise ValueError('steps[%d].tool "%s" is a command, not a tool: give it as {"tool": "run_command", "args": {"command": "%s", "args": {...}}}.' % (i, name, name))
+
+
 def run_command(automation, a):
     from automation import validate
     name, args = a["command"], a.get("args", {})
@@ -861,6 +915,10 @@ def run_command(automation, a):
         return __import__("butter_commands").run(automation, a)
     if name in ALIASES and {"mode", "source_sha256"} & set(args):
         raise ValueError("Set mode and source_sha256 on run_command, not in args.")
+    if name == "add_items":
+        for n, item in enumerate(args.get("items") or []):
+            if isinstance(item, dict) and item.get("kind") in NEAR_KINDS:
+                raise ValueError('args.items[%d].kind "%s": use kind %s. %s' % (n, item["kind"], *NEAR_KINDS[item["kind"]]))
     validate(schema(name, automation), args, "args")
     mode = a.get("mode")
     reads = read_commands(automation)
@@ -887,7 +945,8 @@ def run_command(automation, a):
     if name == "export_dxf":
         if "document_id" in js_args:
             js_args["documentId"] = js_args.pop("document_id")
-        with automation.translated_output("dxf", dict(js_args, nameStyle="command")) as (head, payload):
+        page = js_args.pop("report_page", None)
+        with automation.translated_output("dxf", dict(js_args, nameStyle="command"), report_page=page) as (head, payload):
             f, = head["files"]
             folder = automation.output_dir(args, "dxf")
             saved = automation.save_file(folder, f["name"], payload(f))

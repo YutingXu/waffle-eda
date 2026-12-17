@@ -158,10 +158,11 @@ globalThis.WaffleAuthorV2 = (() => {
     for (const x of pins) { const k = up(x.designator) + "/" + up(x.pin); if (seen.has(k)) fail(x.designator + " pin " + x.pin + " is listed twice."); seen.add(k); }
     const stub = a.stub ?? 0, defs = new Map(p.library.map(d => [d.id, d])), made = [];
     const pinInfo = x => {
-      const at = W.pinAt(p, doc, x.designator, x.pin);
-      // Outward: away from the part's origin along the dominant axis.
-      const v = [at.at[0] - at.part.x, at.at[1] - at.part.y], dir = Math.abs(v[0]) >= Math.abs(v[1]) ? [Math.sign(v[0]) || 1, 0] : [0, Math.sign(v[1]) || 1];
-      return {at: at.at, dir};
+      const {at, part, pin} = W.pinAt(p, doc, x.designator, x.pin), d = A.PIN_DIR[pin.orientation];
+      // Outward: the pin's own orientation, turned with the part; without one, away from the part's origin along the dominant axis.
+      if (d) { const far = A.world([pin.x + d[0], pin.y + d[1]], part); return {at, dir: [Math.round(far[0] - pin.at[0]), Math.round(far[1] - pin.at[1])]}; }
+      const v = [at[0] - part.x, at[1] - part.y];
+      return {at, dir: Math.abs(v[0]) >= Math.abs(v[1]) ? [Math.sign(v[0]) || 1, 0] : [0, Math.sign(v[1]) || 1]};
     };
     const marker = (x, at) => style === "power" || (style === "wire" && POWER.test(net))
       ? ctx.author.add_power_port({sheet: doc.id, net, x: at[0], y: at[1], snap: false, ...(a.power_style ? {style: a.power_style} : {})})
@@ -175,11 +176,14 @@ globalThis.WaffleAuthorV2 = (() => {
       const first = pinInfo(pins[0]), m = marker(pins[0], first.at);
       made.unshift({designator: pins[0].designator, pin: String(pins[0].pin), kind: m.style ? "power" : "netlabel", id: m.id});
     } else {
+      const placed = stub > 0 ? W.connectionPoints(p, doc).filter(c => c.part) : [];
       for (const x of pins) {
         const info = pinInfo(x);
         let at = info.at, wire = null;
         if (stub > 0) {
           at = [round(info.at[0] + info.dir[0] * stub), round(info.at[1] + info.dir[1] * stub)];
+          const onPin = placed.find(c => A.same(c.at, at));
+          if (onPin) fail(x.designator + " pin " + x.pin + "'s stub would end on " + onPin.what + " at " + at.join(", ") + ", shorting them: change the stub length, or wire this pin with add_wire and add_net_label.");
           wire = ctx.author.add_wire({sheet: doc.id, points: [info.at, at], snap: false, ...(a.allow_join ? {allow_join: true} : {})}).id;
         }
         const m = marker(x, at);
@@ -194,8 +198,10 @@ globalThis.WaffleAuthorV2 = (() => {
       if (got !== net) conflicts.push({designator: x.designator, pin: String(x.pin), net: got});
     }
     const bad = graph.nets.filter(n => n.conflict && (n.name === net || conflicts.some(c => c.net === n.name))).map(n => n.name);
+    // Labels and stubs keep the pins' exact mm: ERC's offGrid check names any that are off the sheet grid.
+    const ids = new Set(made.flatMap(m => [m.id, m.wire_id])), warning = globalThis.WaffleERC.offGridWarning(doc, doc.items.filter(i => ids.has(i.id)), defs);
     return {document_id: doc.id, style, pins: made.length, objects: made.map(({designator, pin, ...r}) => r),
-      untrusted_design_text: {net, pins: made.map(m => m.designator + "-" + m.pin), conflicts, merged_names: bad}};
+      untrusted_design_text: {net, pins: made.map(m => m.designator + "-" + m.pin), conflicts, merged_names: bad, ...(warning ? {warnings: [warning]} : {})}};
   }
 
   // ---------------------------------------------------------------- netlists

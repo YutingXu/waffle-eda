@@ -143,9 +143,12 @@ class Inventory(unittest.TestCase):
             for branch in [schema] + schema.get("anyOf", []) + schema.get("oneOf", []):  # what it requires, and what it needs one of
                 for key in [*branch["required"], *branch.get("properties", {})]:
                     self.assertIn(key, spec["props"], name)
+        # Every tool the server can list, from a fresh interpreter: importing the server here would add its modules to MODULES.
+        tools = json.loads(subprocess.check_output([sys.executable, "-B", "-c", "import json, sys; sys.path.insert(0, sys.argv[1]); import server; "
+                                                    "print(json.dumps([*server.Server(None).automation.tools, *(t[0] for t in server.TOOLS)]))",
+                                                    str(SERVER.parent)], text=True, timeout=60))
         for action, (status, target) in ((a, v) for a, v in C.COVERAGE.items() if v[0] != "interactive"):
-            if status == "command":
-                self.assertIn(target, C.COMMANDS, action)
+            self.assertIn(target, C.COMMANDS if status == "command" else tools, action)
         self.assertFalse(set(C.COMMANDS) & set(C.ALIASES))
 
     def test_each_engine_module_is_registered_once(self):

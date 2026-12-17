@@ -586,7 +586,7 @@ globalThis.WaffleReleaseUI = (() => {
       );
       let tileScaleRow, bottomConvRow, bottomConvSelect;
       for (const [key, label, type, values, hint, attributes] of K?.fields || []) {
-        const v = out.options[key], set = x => { if (x === "" || x === undefined) delete out.options[key]; else out.options[key] = x; };
+        const v = out.options[key], set = x => { if (x === "" || x === undefined) delete out.options[key]; else out.options[key] = x; }, notes = [];
         if (out.kind === "pdf" && key.startsWith("infinite") && !live().documents.some(d => d.sheet?.infinite === true)) continue;
         let c;
         if (type === "ratio") c = input(v ?? "", x => { if (x === "" || +x === 1) set(undefined); else if (+x > 0) set(+x); },
@@ -608,10 +608,10 @@ globalThis.WaffleReleaseUI = (() => {
         else if (type === "view") { const views = globalThis.WaffleBOM?.views(live()) || []; c = choose([["", "Default columns"], ...views.map(w => [w.name, w.name])], v || "", x => set(x || undefined), label); }
         else {
           const textVal = key === "rotationOverrides" && Array.isArray(v) && globalThis.WafflePickAndPlace?.formatOverrides
-            ? globalThis.WafflePickAndPlace.formatOverrides(v) : (v ?? "");
+            ? globalThis.WafflePickAndPlace.formatOverrides(v, notes) : (v ?? "");
           c = input(textVal, x => set(x || undefined), {"aria-label": label, placeholder: String(values || "")});
         }
-        const row = field(label, c, hint);
+        const row = field(label, c, notes.length ? notes.join(" ") : hint);
         if (key === "infiniteScale") { tileScaleRow = row; row.hidden = out.options.infiniteLayout !== "tile"; }
         if (key === "bottomConvention") { bottomConvRow = row; bottomConvSelect = c; row.hidden = out.options.assembler !== "custom" && !out.options.bottomConvention; }
         box.append(row);

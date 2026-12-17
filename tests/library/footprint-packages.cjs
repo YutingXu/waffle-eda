@@ -14,6 +14,9 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "board-shape", "hierarchy", "component-classes", "query", "stackup", "rules", "viastack",
   "polygon-pour", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "dfm", "library-panel", "footprint-wizard", "footprint-packages", "generic-parts", "connector-gen"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const W = WaffleFootprintWizard, L = WaffleLibrary, D = WaffleDFM, LIM = WaffleFabPresets.limits("jlcpcb-2l");
+// The preset's mask rule (1:1 openings), as on a board the preset was applied to: DFM reads the openings the export plots.
+const PRESET_RULES = WaffleRules.create();
+PRESET_RULES.list.find(r => r.type === "solderMask").expansion = LIM.maskExpansion;
 const near = (a, b, t, msg) => assert.ok(Math.abs(a - b) <= t + 1e-9, (msg || "") + ": expected " + b + " ± " + t + ", got " + a);
 const padBox = p => { const a = Math.abs(Math.round((p.angle || 0) / 90)) % 2, w = a ? p.h : p.w, h = a ? p.w : p.h; return [p.x - w / 2, p.y - h / 2, p.x + w / 2, p.y + h / 2]; };
 // Distance from segment a-b to an axis-aligned box (0 when they meet).
@@ -64,7 +67,7 @@ const NEW = new Set(W.FAMILIES.filter(f => !["chip", "melf", "sod", "sot23", "so
     // DFM on the JLCPCB 2-layer preset: the part alone on a board with room around it.
     const w = c[2] - c[0] + 20, h = c[3] - c[1] + 20;
     const doc = {id: "b", kind: "pcb", name: "DFM", items: [{id: "p", kind: "part", def: "x", ref: "U1", x: w / 2 - (c[0] + c[2]) / 2, y: h / 2 - (c[1] + c[3]) / 2, angle: 0, layer: "Top", pinNets: {}}],
-      outline: [[0, 0], [w, 0], [w, h], [0, h]], grid: .25, notes: []};
+      outline: [[0, 0], [w, 0], [w, h], [0, h]], grid: .25, notes: [], rules: PRESET_RULES};
     const dfm = D.run(doc, new Map([["x", a]]), LIM, {});
     assert.deepEqual(dfm.issues.map(i => i.check + ": " + i.text), [], "DFM (JLCPCB 2-layer) " + tag);
     count++;

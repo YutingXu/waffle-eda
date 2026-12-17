@@ -15,8 +15,6 @@ globalThis.WaffleQueryFilter = (() => {
 
   const NATIVE_CLAUSE_TAIL_RE = /^\s+(?:where|in|on|near)\b/i;
   const FIELD_COMPARE_RE = /^([A-Za-z_][A-Za-z0-9_.]*)\s*(?:>=|<=|!=|==|[<>]|=|\blike\b)\s*\S/i;
-  const PCB_ONLY_KINDS = new Set(["track", "via", "pad", "polygon", "region", "fill", "keepout", "room", "hole"]);
-  const SCH_ONLY_KINDS = new Set(["wire", "bus", "busentry", "netlabel", "port", "offsheet", "power", "powerport", "sheetsymbol", "junction", "pin"]);
   const FALLBACK_KINDS = new Set(["object", "part", "component", "resistor", "capacitor", "inductor", "led", "track", "arc", "via", "pad", "pin", "hole", "net", "polygon", "region", "fill", "keepout", "room", "wire", "bus", "port", "power"]);
 
   let cachedClassicRe = null, cachedClassicSource = null;
@@ -188,10 +186,10 @@ globalThis.WaffleQueryFilter = (() => {
     // Skip incompatible document kinds when searching across multiple documents.
     if (rawDocs.length > 1) {
       const parsedKind = G.WaffleDesignQueryParser?.parse?.(expr)?.kind;
-      if (parsedKind && PCB_ONLY_KINDS.has(parsedKind)) {
+      if (parsedKind && G.WaffleQueryFields.PCB_ONLY_KINDS.has(parsedKind)) {
         const pcbs = rawDocs.filter(d => d.kind === "pcb");
         if (pcbs.length) rawDocs = pcbs;
-      } else if (parsedKind && SCH_ONLY_KINDS.has(parsedKind)) {
+      } else if (parsedKind && G.WaffleQueryFields.SCH_ONLY_KINDS.has(parsedKind)) {
         const schs = rawDocs.filter(d => d.kind === "schematic");
         if (schs.length) rawDocs = schs;
       }

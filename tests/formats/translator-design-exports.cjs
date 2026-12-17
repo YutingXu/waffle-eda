@@ -399,4 +399,12 @@ assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.libr
     } finally { if (had) globalThis.WaffleUndoStore = had; else delete globalThis.WaffleUndoStore; }
   }
 }
+{
+  // Source pcb with a sheet names the boards there are, or says the project has none.
+  const q = A.project("Sheets only"), sheet = q.documents.find(d => d.kind === "schematic");
+  const pcbNetlist = () => run("netlist-kicad", "export", q, {documentId: sheet.id, source: "pcb"});
+  assert.throws(pcbNetlist, /name a board \(Board layout\)/);
+  q.documents = q.documents.filter(d => d.kind !== "pcb");
+  assert.throws(pcbNetlist, e => /the project has no board layout/.test(e.message) && !/\(\)/.test(e.message), "no empty board list");
+}
 console.log("PASS design translators: public PiDP-11 exact source copies, ASCII bytes/STEP files, KiCad UUIDs and scopes, three netlists, attributed portable library, and compile masks in every schematic writer.");
