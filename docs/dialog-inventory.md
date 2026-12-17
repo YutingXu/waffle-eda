@@ -2,7 +2,7 @@
 
 Each row names the source that owns the surface. Several workflow outcomes can use the same construction site. The **Sites** column counts code or markup locations, including the shared constructors.
 
-Modal forms can submit with Enter where the workflow supplies a default action. Modeless dialogs and anchored popovers keep the canvas available. Confirmations and action footers use the platform’s button order. Find and Replace keeps its commands grouped in workflow order. OS-owned alerts and file pickers keep their host layouts and keyboard conventions.
+Modal forms can submit with Enter where the workflow supplies a default action. Modeless dialogs and anchored popovers keep the canvas available. Confirmations and action footers end with the primary action on every platform. Find and Replace keeps its commands grouped in workflow order. OS-owned alerts and file pickers keep their host layouts and keyboard conventions.
 
 Design Rule Check results appear in the Messages dock. The Dock surface inventory covers that panel.
 

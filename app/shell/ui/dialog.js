@@ -53,8 +53,8 @@ globalThis.WaffleUI = (() => {
     const primary = buttons.filter(b => preferred(b) || b.matches("[data-variant=danger][data-ui-default]:not([data-ui-default=false])"));
     if (!primary.length || primary.length === buttons.length) return;
     const secondary = buttons.filter(b => !primary.includes(b));
-    const platform = G.navigator?.userAgentData?.platform || G.navigator?.platform || "";
-    const ordered = /Win/i.test(platform) ? [...primary, ...secondary] : [...secondary, ...primary];
+    // The primary action ends the row on every platform.
+    const ordered = [...secondary, ...primary];
     if (ordered.every((b, i) => b === buttons[i])) return;
     const d = docOf(footer) || doc;
     const focused = buttons.find(b => b === d.activeElement);
@@ -66,17 +66,17 @@ globalThis.WaffleUI = (() => {
     }
     focused?.focus({preventScroll:true});
   }
-  // An action row takes the dialog's button variants and platform order. A surface hosted outside a dialog
+  // An action row takes the dialog's button variants and standard order (the primary action last). A surface hosted outside a dialog
   // (a Library editor tab) adopts its row the same way, so its actions match the modal dialog's.
-  function adoptActions(actions, {order = "platform"} = {}) {
+  function adoptActions(actions, {order = "standard"} = {}) {
     actions.classList.add("ui-dialog-actions");
     const buttons = buttonsOf(actions);
     for (const b of buttons) button(b, b.dataset.variant || (preferred(b) ? "primary" : "secondary"));
-    if (order === "platform") orderActions(actions, buttons);
+    if (order === "standard") orderActions(actions, buttons);
     return actions;
   }
   function adoptDialog(d, {title = d.querySelector("h2"), body, actions = footerOf(d), sheet, modeless, initialFocus,
-    order = "platform", defaultAction = true} = {}) {
+    order = "standard", defaultAction = true} = {}) {
     d.classList.add("ui-dialog");
     if (sheet) d.classList.add("ui-sheet");
     if (modeless) d.dataset.uiModeless = "";
@@ -148,7 +148,7 @@ globalThis.WaffleUI = (() => {
   // nothing. `value` is what `done` resolves for an action (its label by default).
   // scope:"project" closes the dialog (resolving null) when the project it was opened for is replaced or closed.
   function dialog({title, body = [], actions = [{label:"Close", primary:true}], status, initialFocus, className = "", label,
-    onClose, sheet = false, scope = "app", order = "platform", doc: targetDoc = doc} = {}) {
+    onClose, sheet = false, scope = "app", order = "standard", doc: targetDoc = doc} = {}) {
     const d = targetDoc.createElement("dialog");
     d.className = ("work-dialog shell-dialog " + className).trim();
     if (label) d.setAttribute("aria-label", label);

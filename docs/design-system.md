@@ -108,8 +108,8 @@ The [UI library](ui-library.md) is the full component reference. The notes below
   `--fs-14` title. Titles, body sections and action rows carry `.ui-dialog-title`,
   `.ui-dialog-body` and `.ui-dialog-actions`. Add `.ui-sticky-actions` to keep a
   standard-padded dialog’s action row visible while its content scrolls. [Dialog inventory](dialog-inventory.md)
-- **Dialog actions.** In-app action rows place the primary action first on Windows and
-  last on macOS and Linux. The DOM order also sets the keyboard order. Pass
+- **Dialog actions.** In-app action rows place the primary action last, at the far end of the row,
+  on every platform (owner, 2026-12-18; Windows used to put it first). The DOM order also sets the keyboard order. Pass
   `order:"provided"` for an action row with a meaningful fixed sequence. Operating
   system file pickers and native sheets use the host’s controls and order. Builder
   actions can set `variant`, `size`, `default` and `focus`. To set an explicit Enter
