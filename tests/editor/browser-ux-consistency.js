@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url");
+const {closeTab} = require("../support/window-panels.cjs");
 
 module.exports = async function uxConsistency(browser) {
   for (const theme of ["light", "dark"]) {
@@ -42,7 +43,7 @@ module.exports = async function uxConsistency(browser) {
       await page.getByRole("menuitem", {name:/Properties/}).waitFor();
       await page.keyboard.press("Escape");
       assert.ok(await selected.evaluate(b => b === document.activeElement));
-      await page.locator('[data-dock-close="pours"]').click();
+      await closeTab(page, "pours");
 
       // Open the view from the board and the schematic and restore each document's own controls.
       for (const kind of ["pcb", "schematic"]) {

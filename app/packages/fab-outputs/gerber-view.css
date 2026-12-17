@@ -165,11 +165,10 @@ body.gerber-viewer-mode #status-more {
   flex: none;
 }
 
-/* PCB Gerber Overlay floating panel inside #canvas-stage */
+/* PCB Gerber Overlay floating panel: a card in the active canvas stage, placed clear of the canvas controls by
+   WafflePaneHost.placeCard, which also sets the block size left below it. */
 .go-panel {
   position: absolute;
-  inset-block-start: var(--s-8);
-  inset-inline-end: var(--s-8);
   inline-size: min(320px, calc(100% - var(--s-16)));
   max-block-size: calc(100% - var(--s-16));
   z-index: var(--z-float);

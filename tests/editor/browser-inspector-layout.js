@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {audit} = require("./browser-button-audit.js");
+const {closeTab} = require("../support/window-panels.cjs");
 
 const MPN = "TPS7A4700RGWR-LONG-ORDERING-CODE-0123456789ABCDEF0123456789";
 const URL_PARAM = "https://www.example.com/a/very/long/path/to/the/datasheet/tps7a4700-revision-c-final.pdf";
@@ -39,7 +40,7 @@ async function inspectorControls(page, {touch = false} = {}) {
   await classes.getByLabel("New class name").fill("Fixture members");
   await classes.getByRole("button", {name:"New", exact:true}).click();
   assert.match(await classes.getByRole("status").textContent(), /1 selected components/);
-  await page.locator('[data-dock-close="component-classes"]').click(); // a tool closes from its dock tab
+  await closeTab(page, "component-classes", {touch}); // a tool closes from its dock tab
   await page.evaluate(({included, excluded}) => WaffleNavHost.select([included, excluded]), fixture);
   const filterToggle = inspector.locator(".pcb-edit-filter-section .section-toggle");
   if (await filterToggle.getAttribute("aria-expanded") === "false") await filterToggle[touch ? "tap" : "click"]();
@@ -151,7 +152,7 @@ async function inspectorControls(page, {touch = false} = {}) {
       if (value) style.setProperty("--button-face", value); else style.removeProperty("--button-face");
     }, oldToken);
   }
-  await page.locator('[data-dock-close="component-classes"]').click(); // a tool closes from its dock tab
+  await closeTab(page, "component-classes", {touch}); // a tool closes from its dock tab
 }
 
 module.exports = async function inspectorLayout(browser) {

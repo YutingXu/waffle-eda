@@ -8,7 +8,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
-const {ITEM, openPanelsMenu, windowPanel, panelChecked} = require("../support/window-panels.cjs");
+const {ITEM, openPanelsMenu, windowPanel, panelChecked, closeTab} = require("../support/window-panels.cjs");
 
 const APP = path.join(__dirname, "../../app");
 
@@ -151,7 +151,7 @@ module.exports = async function panelsMenu(browser) {
     await closed("components", false);
     assert.ok(await front(page, "components"), "Window › Panels reopens Components in its group");
     assert.deepEqual(await savedClosed(), [], "and the layout forgets it was closed");
-    await page.locator('[data-dock-tab="components"]').hover(); await page.locator('.dock-tab-close[data-dock-close="components"]').click(); // the × shows on hover
+    await closeTab(page, "components");
     await closed("components");
     await page.locator('[data-dock-tab="properties"]').focus();
     await page.keyboard.press("Delete");
@@ -171,7 +171,7 @@ module.exports = async function panelsMenu(browser) {
     await closed("components", false);
     // Projects: its tab's × closes it, and Window › Panels › Projects and the Projects panel command reopen it.
     assert.equal(await panelChecked(page, "projects"), true, "Projects is checked while open");
-    await page.locator('[data-dock-tab="projects"]').hover(); await page.locator('.dock-tab-close[data-dock-close="projects"]').click(); // the × shows on hover
+    await closeTab(page, "projects");
     await closed("projects");
     const noLeft = await side();
     assert.ok(noLeft.emptyLeft && noLeft.left === 0, "closing Projects alone on the left folds that side bar: " + JSON.stringify(noLeft));
@@ -447,13 +447,13 @@ module.exports = async function panelsMenu(browser) {
     assert.ok(dropRows.filter(r => r.checked === "true").every(r => r.check === "7px"), "the check sits in the gutter, as in the menu bar");
 
     // A closed panel comes back: closed from its tab, reopened from Window › Panels and the palette.
-    await page.locator('[data-dock-tab="nets"]').hover(); await page.locator('.dock-tab-close[data-dock-close="nets"]').click(); // the × shows on hover
+    await closeTab(page, "nets");
     await page.waitForFunction(() => !globalThis.WaffleDock.panels().find(p => p.id === "nets")?.open);
     assert.equal(await panelChecked(page, "nets"), false, "Nets is unchecked once its tab closes");
     await windowPanel(page, "nets");
     await page.waitForFunction(() => globalThis.WaffleDock.panels().find(p => p.id === "nets")?.open);
     assert.ok(await front(page, "nets"), "Window › Panels reopens a closed panel");
-    await page.locator('[data-dock-tab="nets"]').hover(); await page.locator('.dock-tab-close[data-dock-close="nets"]').click(); // the × shows on hover
+    await closeTab(page, "nets");
     await page.waitForFunction(() => !globalThis.WaffleDock.panels().find(p => p.id === "nets")?.open);
     await page.locator('.work-menu[data-menu="view"] > summary').click(); await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
     const input = page.locator("#palette").getByRole("combobox");

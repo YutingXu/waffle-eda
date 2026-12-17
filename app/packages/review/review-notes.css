@@ -1,5 +1,6 @@
+/* A card in the canvas stage, placed clear of the canvas controls by WafflePaneHost.placeCard. */
 .review-notes-panel {
-  position:absolute; z-index:8; inset-inline-end:var(--s-8); top:var(--s-8); width:min(18rem,calc(100% - 16px));
+  position:absolute; z-index:8; width:min(18rem,calc(100% - 16px));
   max-height:calc(100% - 16px); overflow:hidden;
   border:1px solid var(--line); border-radius:var(--r-lg);
   box-shadow:var(--elev-2);
