@@ -1332,12 +1332,12 @@ globalThis.__uiProbes = (() => {
     await inspect("stop");
     note("touch bridge "+JSON.stringify(out));
     log(!bad.length,"Touch display fingers and emulated mouse pan 1:1 with no selection box; two fingers zoom; real mouse and trackpad subtype-touch drags still box-select; a finger on chrome still clicks (sheet and board)",bad.length?{bad,out}:out);
-    // Help › Troubleshooting › Input Diagnostics lists the host's events and what the touch scheme took.
+    // Help › Troubleshooting › Input diagnostics lists the host's events and what the touch scheme took.
     act("input-diagnostics");
     const panel=await until(4000,()=>document.querySelector("dialog.input-diagnostics-dialog[open]"));
     if(panel){const at=emptyPoint();if(at)await fingers(false)(...at);}
-    const textOk=await until(3000,()=>{const t=panel?.querySelector("textarea")?.value||"";return /Host events/.test(t)&&/touch scheme/.test(t)&&/taken/.test(t)&&t;});
-    log(!!panel&&!!textOk&&!document.querySelector("dialog[open]:modal"),"Input Diagnostics opens beside the canvas (not modal) and lists host events, their routes and what the touch scheme took",(textOk||panel?.querySelector("textarea")?.value||"no panel").slice(0,1200));
+    const textOk=await until(3000,()=>{const t=panel?.querySelector("[role=log]")?.textContent||"";return /Host events/.test(t)&&/touch scheme/.test(t)&&/taken/.test(t)&&t;});
+    log(!!panel&&!!textOk&&!document.querySelector("dialog[open]:modal"),"Input Diagnostics opens beside the canvas (not modal) and lists host events, their routes and what the touch scheme took",(textOk||panel?.querySelector("[role=log]")?.textContent||"no panel").slice(0,1200));
     panel?.close();
     const stopped=await until(1500,async()=> (await inspect("read"))?.rows?.length===0);
     if(panel){const at=emptyPoint();if(at)await fingers(false)(...at);}

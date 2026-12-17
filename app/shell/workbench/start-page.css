@@ -114,6 +114,13 @@
 .sp-dialog .sp-status {margin:var(--s-12) 0 0;color:var(--muted);font-size:var(--fs-12)}
 .sp-status:empty {display:none}
 .sp-dialog .sp-status.sp-error {color:var(--error-ink)}
+/* Getting started: the guide reads as a document, in ink, its parts 24 px apart and list markers in a 16 px gutter. */
+.sp-guide-text {color:var(--ink);line-height:var(--lh-loose)}
+.sp-guide-text p {margin:0 0 var(--s-8);color:inherit}
+.sp-guide-text :is(ul,ol) {margin:0 0 var(--s-8);padding-inline-start:var(--s-16)}
+.sp-guide-text li + li,.sp-guide-text li > :is(p,ul) {margin-block-start:var(--s-6)}
+.sp-guide-text li > ul {margin-block-end:0}
+.sp-guide-text > .ui-section {margin-block-start:var(--s-24)}
 /* The advanced walkthrough is still available from Customise Waffle. */
 .sp-welcome {display:none}
 .sp-welcome-on .sp-welcome {display:block}

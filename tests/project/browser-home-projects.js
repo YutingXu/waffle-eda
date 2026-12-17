@@ -120,7 +120,7 @@ module.exports = async function homeProjects(browser) {
     const guide = page.getByRole("dialog",{name:"Getting started",exact:true});
     await guide.getByRole("heading",{name:"Welcome and recent projects",exact:true}).waitFor();
     const paletteKeys = await page.evaluate(() => WaffleKeymap.displayKeys("Mod+Shift+P", true)[0].join("+"));
-    assert.ok((await guide.locator('kbd.ui-shortcut[data-variant="inline"] .shortcut-spoken').allTextContents()).includes(paletteKeys),
+    assert.ok((await guide.locator('kbd.ui-shortcut[data-variant="inline-keycap"] .shortcut-spoken').allTextContents()).includes(paletteKeys),
       "the local guide renders the palette keys through the shared platform shortcut control");
     await page.keyboard.press("Escape");
     await guide.waitFor({state:"hidden"});

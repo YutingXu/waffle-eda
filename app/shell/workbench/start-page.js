@@ -377,33 +377,44 @@ globalThis.WaffleStartPage = (() => {
   const pend = fn => { if (openingRecent) return; awaiting = true; fn(host()); };
   let guidePanel;
   globalThis.WaffleLazy?.register("WaffleGettingStartedGuide", {scripts:["getting-started-guide.js"]});
+  // A span of the generated guide: text, a key sequence or chord (inline keycaps), code, bold or italic.
+  const guideSpan = span => typeof span === "string" ? span
+    : span.key ? WaffleShortcut.render(span.key, {variant:"inline-keycap"})
+    : span.code ? el("code", "ui-code", span.code) : span.strong ? el("strong", null, span.strong) : el("em", null, span.em);
   async function openGuide() {
     if (openingRecent) return;
     const opened = generation;
     try {
-      const rows = await WaffleLazy.need("WaffleGettingStartedGuide");
+      const [rows, K] = await WaffleLazy.need(["WaffleGettingStartedGuide", "WaffleUIKit"]);
       if (!dialog.open || opened !== generation || guidePanel?.open) return;
-      const body = el("article");
-      let list;
-      for (const [kind, spans] of rows) {
+      // Each part (h3) is a section; a subhead (h4) a quiet section inside it. Nested rows stay in their list item.
+      const body = el("article", "sp-guide-text");
+      let part = body, place = body, list = null;
+      for (const [kind, spans, nested] of rows) {
+        if (kind === "h3" || kind === "h4") {
+          const section = K.section(spans.join(""), {quiet:kind === "h4", level:kind === "h3" ? 3 : 4});
+          (kind === "h3" ? body : part).append(section);
+          if (kind === "h3") part = section;
+          place = section;
+          list = null;
+          continue;
+        }
         const item = kind === "-" || /^\d+\.$/.test(kind);
         const line = el(item ? "li" : kind);
-        line.append(...spans.map(span => typeof span === "string" ? span :
-          WaffleShortcut.render(span.shortcut, {variant:"inline"})));
-        if (item) {
-          const tag = kind === "-" ? "UL" : "OL";
-          if (list?.tagName !== tag) {
-            list = el(tag.toLowerCase());
-            if (tag === "OL") list.start = parseInt(kind, 10);
-            body.append(list);
-          }
-          list.append(line);
-        } else {
-          list = null;
-          body.append(line);
+        line.append(...spans.map(guideSpan));
+        const parent = nested && list ? list.lastElementChild : place;
+        if (!item) { parent.append(line); if (!nested) list = null; continue; }
+        const tag = kind === "-" ? "UL" : "OL";
+        let target = nested ? parent.querySelector(":scope > ul, :scope > ol") : list;
+        if (target?.tagName !== tag) {
+          target = el(tag.toLowerCase());
+          if (tag === "OL") target.start = parseInt(kind, 10);
+          parent.append(target);
+          if (!nested) list = target;
         }
+        target.append(line);
       }
-      guidePanel = WaffleShell.dialog({title:"Getting started", body:[body], className:"sp-guide"});
+      guidePanel = WaffleShell.dialog({title:"Getting started", body:[body], frame:"banded", className:"sp-guide"});
     } catch (error) {
       if (dialog.open && opened === generation) status(error.message, true);
     }

@@ -244,13 +244,11 @@ async function testEditor(browser, {dpr, width, height, theme}) {
       const close = [...dialog.querySelectorAll("button")].find(button => button.textContent === "Close");
       const css = getComputedStyle(close);
       return {text:dialog.textContent,variant:close.dataset.variant,focused:document.activeElement?.localName,
-        outline:css.outlineStyle === "none" || parseFloat(css.outlineWidth) === 0,ring:css.boxShadow,
-        focusRing:getComputedStyle(document.activeElement).outlineStyle};
+        outline:css.outlineStyle === "none" || parseFloat(css.outlineWidth) === 0,ring:css.boxShadow};
     });
     assert.doesNotMatch(about.text,/native 2\.0 project folder|\.waffle manifest|re-import/,"About has no file-format paragraph");
-    assert.equal(about.variant,"secondary","About closes with the standard secondary button");
-    assert.ok(about.outline && !/rgb/.test(about.ring) && about.focused !== "button","the Close button shows no outline on open " + JSON.stringify(about));
-    assert.equal(about.focusRing,"none","the focused dialog title draws no ring");
+    assert.equal(about.variant,"primary","About closes with its lone primary Close");
+    assert.ok(about.outline && !/rgb/.test(about.ring) && about.focused === "button","Close takes the focus on open and shows no outline " + JSON.stringify(about));
     await page.keyboard.press("Escape");
     await page.locator("dialog.about-dialog[open]").waitFor({state:"hidden"});
     const file = page.locator("details[data-menu=file]");

@@ -575,23 +575,12 @@ body > .statusbar {order:2}
 :root:is([data-motion=off],[data-efficient],[data-motion-input=keyboard]) *::after,
 :root:is([data-motion=off],[data-efficient],[data-motion-input=keyboard]) ::backdrop {
   animation:none!important;transition:none!important}
-.about-dialog {width:min(560px,calc(100vw - 32px))}
 .about-wordmark {width:min(240px,100%);aspect-ratio:1650.14/390;background:url("brand/waffle-lockup-eda-on-dark.svg") left center / contain no-repeat}
 :root:is([data-theme=light],[data-theme=classic]) .about-wordmark {background-image:url("brand/waffle-lockup-eda-on-light.svg")}
-/* About and Licenses: an 8/16/24 rhythm, plain text on the surface, actions in the footer row. */
-.about-dialog > .ui-dialog-title {margin-block-end:var(--s-16)}
-.about-dialog > .ui-dialog-title:focus {outline:none}
-.about-dialog h3 {margin:var(--s-16) 0 var(--s-8);font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--ink)}
-.about-dialog .about-body > h3:first-child {margin-block-start:0}
-.about-dialog p {margin:0 0 var(--s-8);font-size:var(--fs-12);line-height:var(--lh-loose);color:var(--muted)}
 .about-dialog .about-version {color:var(--ink)}
 .about-dialog :is(.about-notice,.about-renderer) {font-size:var(--fs-11)}
-.about-dialog .about-notice {margin-block-start:var(--s-16)}
-.about-dialog .about-body > p:last-child {margin-block-end:0}
-.about-dialog ul {margin:0 0 var(--s-8);padding-inline-start:var(--s-16);font-size:var(--fs-12);line-height:var(--lh-loose);color:var(--muted)}
-.about-dialog textarea {inline-size:100%;min-height:180px;font-size:var(--fs-11);resize:vertical}
-.about-dialog > .ui-dialog-actions {margin-block-start:var(--s-24)}
-.about-dialog .about-more {margin-inline-end:auto}
+.about-licence-text {block-size:240px}
+.about-third-party td {white-space:normal}
 
 /* The generic part editor (generic-parts-ui.js) still writes .field-row rows into Properties. */
 #inspector label.field-row > span {flex-shrink:1;min-width:0;overflow-wrap:anywhere}

@@ -176,7 +176,7 @@ module.exports = async function crashSafety(browser) {
     const input = page.locator("dialog.input-diagnostics-dialog[open]");
     await input.waitFor();
     await page.waitForFunction(() => window.__diagnosticProbe.input.includes("read"));
-    const localText = await input.getByRole("textbox", {name: "Input events"}).inputValue();
+    const localText = await input.getByRole("log", {name: "Input events"}).textContent();
     assert.match(localText, /NSTouch began.*touch scheme/);
     assert.ok(!localText.includes(marker));
     assert.equal(await input.getByRole("button", {name: "Copy", exact: true}).count(), 0);

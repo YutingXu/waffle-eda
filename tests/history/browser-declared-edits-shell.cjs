@@ -200,7 +200,7 @@ async function projectRecords(page) {
   await step(page, "cross-sheet connection scope", async () => {
     await page.evaluate(async () => { await WaffleLazy.need(["WaffleProjectConnections", "WaffleRules"]); WaffleProjectConnections.open(WaffleNavHost); });
     const dialog = page.locator("dialog#project-connections-dialog[open]");
-    await dialog.locator("select#project-net-scope").selectOption("flat");
+    await dialog.locator("input[name=project-net-scope][value=flat]").check();
     await dialog.getByRole("button", {name: "Apply"}).click();
   });
 }

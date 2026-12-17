@@ -10,7 +10,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
-| app/shell/workbench/about.js | modal | 1 | About Waffle EDA and Licenses and notices |
+| app/shell/workbench/about.js | modal | 1 | About Waffle EDA and Licences and notices |
 | app/packages/ai-assistant/ai.js | modal | 1 | AI integration and proposed edit review |
 | app/packages/import-export-altium/altium-project-export.js | modal | 1 | Export Altium project |
 | app/packages/annotate/annotate.js | modal | 1 | Annotate schematics |
@@ -51,7 +51,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/history-diff-merge/git-picker.js | modal | 1 | Choose a revision |
 | app/packages/pcb-stackup/hdi.js | modal | 1 | HDI Via Setup |
 | app/packages/translator-worker/import-worker-client.js | modal | 1 | Choose design files |
-| app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input Diagnostics (Help › Troubleshooting) |
+| app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input diagnostics (Help › Troubleshooting) |
 | app/index.html | modal | 2 | Command palette in palette.js and Component library in editor.js |
 | app/packages/insights/insights-ui.js | popover | 1 | Insight details |
 | app/packages/editor-tools/find-similar-dialog.js | modal | 1 | Find Similar Objects on boards and schematics |

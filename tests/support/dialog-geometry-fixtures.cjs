@@ -419,10 +419,10 @@ function cases(page) {
       },
     },
     {
-      name:"Input Diagnostics from Help",
+      name:"Input diagnostics from Help",
       async open() {
-        const target = await openFor("pcb", null, "input-diagnostics", "Input Diagnostics");
-        await target.getByRole("textbox", {name:"Input events", exact:true}).waitFor();
+        const target = await openFor("pcb", null, "input-diagnostics", "Input diagnostics");
+        await target.getByRole("log", {name:"Input events", exact:true}).waitFor();
       },
     },
     {
