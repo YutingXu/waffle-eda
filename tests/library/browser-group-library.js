@@ -127,14 +127,13 @@ async function namingConventions(browser, url, {theme, capture}) {
     await source.getByRole("textbox", {name: "Also rails: Add"}).fill("BENCH_AUX");
     await source.getByRole("textbox", {name: "Also rails: Add"}).press("Enter");
     await openGroup(source);
-    await dialog(source).getByLabel("New group name").fill("Bench team");
-    await dialog(source).getByRole("button", {name: "Create group"}).click();
-    await dialog(source).getByLabel("Your display name").fill("Fixture author");
+    await createGroup(dialog(source), "Bench team");
+    await dialog(source).getByLabel("Display name").fill("Fixture author");
     await dialog(source).getByRole("button", {name: "Propose naming conventions…"}).click();
-    const draft = source.getByRole("dialog", {name: "Propose naming conventions…"});
+    const draft = source.getByRole("dialog", {name: "Propose naming conventions"});
     await draft.getByText("BENCH_AUX", {exact: true}).waitFor();
     await draft.getByRole("button", {name: "Submit proposal"}).click();
-    await dialog(source).getByRole("button", {name: "Review…", exact: true}).click();
+    await openReview(dialog(source));
     await propose(source).getByRole("button", {name: "Approve for my library"}).click();
     await propose(source).waitFor({state: "hidden"});
     const bundle = await source.evaluate(async () => {
@@ -156,8 +155,8 @@ async function namingConventions(browser, url, {theme, capture}) {
       dialog(recipient).getByRole("button", {name: "Import bundle…"}).click()
     ]);
     await picker.setFiles({name: "bench.atrgroup", mimeType: "application/json", buffer: Buffer.from(bundle)});
-    await dialog(recipient).getByLabel("Your display name").fill("Fixture reviewer");
-    await dialog(recipient).getByRole("button", {name: "Review…", exact: true}).click();
+    await dialog(recipient).getByLabel("Display name").fill("Fixture reviewer");
+    await openReview(dialog(recipient));
     await propose(recipient).getByText("BENCH_AUX", {exact: true}).waitFor();
     const approval = propose(recipient).getByRole("button", {name: "Approve for my library"});
     assert.equal(await approval.isEnabled(), false, "the imported author still needs identity review");
@@ -182,6 +181,21 @@ async function namingConventions(browser, url, {theme, capture}) {
     await recipient.getByText(/No known meaning/).waitFor();
     assert.equal(await toggle.isChecked(), false);
   } finally { await sourceContext.close(); await recipientContext.close(); }
+}
+
+// The first proposal's Review…: a row's actions show on hover, focus and selection (the library row rule).
+async function openReview(dialog) {
+  const row = dialog.getByRole("list", {name: "Proposals"}).getByRole("listitem").first();
+  await row.hover();
+  await row.getByRole("button", {name: "Review…", exact: true}).click();
+}
+// A new group library: the Local copy head's + adds a row, named in place.
+async function createGroup(dialog, name) {
+  await dialog.getByRole("button", {name: "New group library", exact: true}).click();
+  const field = dialog.getByRole("textbox", {name: "Group library name", exact: true});
+  await field.fill(name);
+  await field.press("Enter");
+  await dialog.getByRole("option", {name, exact: true}).waitFor();
 }
 
 module.exports = async function groupLibrary(browser, {theme = "light", capture} = {}) {
@@ -215,9 +229,8 @@ module.exports = async function groupLibrary(browser, {theme = "light", capture}
     await source.focus();
     await openGroup();
     const dialog = page.getByRole("dialog", {name: "Group library", exact: true});
-    await dialog.getByLabel("New group name").fill("Portable fixtures");
-    await dialog.getByRole("button", {name: "Create group"}).click();
-    await dialog.getByLabel("Your display name").fill("Test contributor");
+    await createGroup(dialog, "Portable fixtures");
+    await dialog.getByLabel("Display name").fill("Test contributor");
     await dialog.getByRole("button", {name: "Propose revision…"}).click();
     const draft = page.getByRole("dialog", {name: "Propose a component revision"});
     await draft.getByLabel("Project component").selectOption("add:group-probe");
@@ -225,14 +238,17 @@ module.exports = async function groupLibrary(browser, {theme = "light", capture}
     await draft.getByLabel("Change summary").fill("Propose fixture symbol and footprint");
     await draft.getByRole("button", {name: "Submit proposal"}).click();
     await draft.waitFor({state: "hidden"});
-    await dialog.getByRole("button", {name: "Review…", exact: true}).click();
+    const reviewRow = dialog.getByRole("list", {name: "Proposals"}).getByRole("listitem").filter({hasText: "Propose fixture symbol and footprint"});
+    await reviewRow.hover();
+    await reviewRow.getByRole("button", {name: "Review…", exact: true}).click();
     const review = page.getByRole("dialog", {name: /Review proposal/});
     await review.getByRole("img", {name: "Symbol: old and new", exact: true}).waitFor();
     await review.getByRole("img", {name: "Footprint: old and new pads", exact: true}).waitFor();
     assert.equal(await page.evaluate(() => WaffleGroupLocal.libraries()[0].defs.length), 0);
     await page.keyboard.press("Escape");
     assert.equal(await page.evaluate(() => WaffleGroupLocal.libraries()[0].defs.length), 0, "Esc preserves the pending proposal");
-    await dialog.getByRole("button", {name: "Review…", exact: true}).click();
+    await reviewRow.hover();
+    await reviewRow.getByRole("button", {name: "Review…", exact: true}).click();
     await review.getByRole("button", {name: "Approve for my library"}).click(); await review.waitFor({state: "hidden"});
     await dialog.getByText(/Approved by Test contributor/).waitFor();
     // A directory-handle stand-in exercises the normal Save button without opening a native picker.
@@ -261,15 +277,16 @@ module.exports = async function groupLibrary(browser, {theme = "light", capture}
     await page.waitForFunction(() => document.querySelector('textarea[aria-label="Group library invitation"]')?.value.startsWith("Waffle group library"));
     assert.equal(await page.evaluate(() => !!globalThis.WaffleCollabLive?.active()), false, "the design is never shared in a library-only room");
     await room.getByRole("button", {name: "Leave library session"}).click();
-    const groupId = await dialog.getByLabel("Group library", {exact: true}).inputValue();
+    const groupId = await page.evaluate(() => WaffleGroupLocal.libraries().find(l => l.name === "Portable fixtures").id);
+    assert.equal(await dialog.getByRole("option", {selected: true}).textContent(), "Portable fixtures", "the new group library is the chosen one");
     await page.keyboard.press("Escape");
     await dialog.waitFor({state: "hidden"});
     assert.equal(await source.inputValue(), "project", "Escape leaves the selected source unchanged");
     await waitForSourceFocus();
     await openGroup();
     await dialog.getByText(/Approved by Test contributor/).waitFor();
-    const done = dialog.getByRole("button", {name: "Done", exact: true});
-    // Capture the source during the trusted Done click. Both sources contain
+    const done = dialog.getByRole("button", {name: "Close", exact: true});
+    // Capture the source during the trusted Close click. Both sources contain
     // the same row ID, so testing after the modal's close event can miss the race.
     await done.evaluate(button => button.addEventListener("click", event => {
       globalThis.groupSourceOnDone = {trusted: event.isTrusted, source: document.querySelector(".panel-library .lib-source").value};
@@ -375,9 +392,9 @@ module.exports = async function groupLibrary(browser, {theme = "light", capture}
     await openPanel();
     await page.waitForFunction(id => !!document.querySelector('.lib-source option[value="' + id + '"]'), sourceInfo.ref.library);
     await openGroup();
-    await dialog.getByRole("button", {name: "Review…", exact: true}).first().waitFor();
+    await dialog.getByRole("list", {name: "Proposals"}).getByRole("listitem").nth(1).waitFor();
     assert.equal(await page.evaluate(id => WaffleGroupLocal.current(id).pending().length, sourceInfo.ref.library), 2);
-    await dialog.getByRole("button", {name: "Review…", exact: true}).first().click();
+    await openReview(dialog);
     const merge = page.getByRole("dialog", {name: /Merge review/}), approve = merge.getByRole("button", {name: "Approve merge"});
     assert.equal(await memberId(page), originalKey, "reload preserves the signing key");
     assert.equal(await approve.isEnabled(), false); await merge.getByRole("radio").first().check();

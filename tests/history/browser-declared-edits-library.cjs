@@ -266,7 +266,7 @@ async function sources(page) {
     await dock.locator(".lib-row").filter({hasText: "Source cap"}).first().click();
     await dock.getByRole("button", {name: /^Review/}).first().click();
     const d = page.locator("dialog[open]").last();
-    if (button === "Update selected designators") { const boxes = d.locator(".ld-body input[type=checkbox]"); for (let i = 1; i < await boxes.count(); i++) await boxes.nth(i).uncheck(); }
+    if (button === "Update selected designators") { const boxes = d.locator(".ld-refs input[type=checkbox]"); for (let i = 1; i < await boxes.count(); i++) await boxes.nth(i).uncheck(); }
     await d.getByRole("button", {name: button}).click();
   };
   await change(2, 2.54);

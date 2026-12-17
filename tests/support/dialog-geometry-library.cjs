@@ -125,7 +125,7 @@ function cases(page) {
     await library();
     await addLibrary("Group library…");
     const target = dialog("Group library");
-    await target.getByLabel("Your display name", {exact:true}).fill("Geometry reviewer");
+    await target.getByLabel("Display name", {exact:true}).fill("Geometry reviewer");
     await button(target, "Propose revision…").waitFor();
     return target;
   }
@@ -171,15 +171,19 @@ function cases(page) {
   });
   add("Propose project naming conventions to a group", async () => {
     await button(await group(), "Propose naming conventions…").click();
-    await dialog("Propose naming conventions…").getByText("GEOMETRY_RAIL", {exact:true}).waitFor();
+    await dialog("Propose naming conventions").getByText("GEOMETRY_RAIL", {exact:true}).waitFor();
   });
+  // A row's actions show on hover, focus and selection (the library row rule).
+  async function rowAction(row, name) {
+    await row.hover();
+    await button(row, name).click();
+  }
   add("Review a pending group revision", async () => {
-    await button(await group(), "Review…").click();
+    await rowAction((await group()).getByRole("listitem").filter({hasText:"Resistor value revision"}).first(), "Review…");
     await dialog(/^Review proposal · /).locator("svg.ld-svg").first().waitFor();
   });
   add("Review a group component revision from history", async () => {
-    const row = (await group()).locator(".group-history").filter({hasText:/Approved by/}).first();
-    await button(row, "View…").click();
+    await rowAction((await group()).getByRole("listitem").filter({hasText:/Approved by/}).first(), "View…");
     await dialog(/^Component history · /).locator("svg.ld-svg").first().waitFor();
   });
 
@@ -211,7 +215,7 @@ function cases(page) {
     await panel.getByLabel("Search the library", {exact:true}).fill(name);
     await panel.locator('.lib-row[data-def="geometry-source-resistor"]').click();
     await componentCommand(/^Update project \(/);
-    await dialog(/^Update Geometry linked resistor from Geometry library /).locator("svg.ld-svg").first().waitFor();
+    await dialog("Update Geometry linked resistor").locator("svg.ld-svg").first().waitFor();
   });
   add("Update placed parts with a linked older library copy", async () => {
     const {id, name} = await linkedComponent();

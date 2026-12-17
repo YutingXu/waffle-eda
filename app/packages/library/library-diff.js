@@ -46,10 +46,11 @@ globalThis.WaffleLibraryDiff = (() => {
       for (const [k, p] of mb) {
         const q = ma.get(k);
         if (!q) { out.pins.added.push(p); continue; }
-        const what = [];
-        if ((q.name || "") !== (p.name || "")) what.push("name " + (q.name || "—") + " → " + (p.name || "—"));
-        if ((q.electrical ?? 4) !== (p.electrical ?? 4)) what.push("type " + (L()?.ELECTRICAL[q.electrical ?? 4] || q.electrical) + " → " + (L()?.ELECTRICAL[p.electrical ?? 4] || p.electrical));
-        if (!!q.hidden !== !!p.hidden) what.push(p.hidden ? "hidden" : "shown");
+        // Each change of the pin as {key, before, after}; the visibility change has no key of its own.
+        const what = [], type = v => L()?.ELECTRICAL[v ?? 4] || v;
+        if ((q.name || "") !== (p.name || "")) what.push({key: "name", before: q.name || "", after: p.name || ""});
+        if ((q.electrical ?? 4) !== (p.electrical ?? 4)) what.push({key: "type", before: type(q.electrical), after: type(p.electrical)});
+        if (!!q.hidden !== !!p.hidden) what.push({key: "", before: q.hidden ? "hidden" : "shown", after: p.hidden ? "hidden" : "shown"});
         if (what.length) out.pins.changed.push({pin: p, before: q, what});
         if (Math.hypot(q.x - p.x, q.y - p.y) > 1e-6) out.pins.moved.push({pin: p, before: q});
       }
@@ -189,75 +190,111 @@ globalThis.WaffleLibraryDiff = (() => {
 
   // Shared by project updates and group revision reviews. The controls that approve the
   // change belong to the caller, so reviewing a library never mutates an open project.
+  // Returns the sections of a review body: the two drawings in their wells, the key to the colours drawn, and the
+  // property changes as a table of before → after values.
+  const KEYS = [["ld-add", "Added"], ["ld-del", "Removed"], ["ld-mod", "Moved or changed"], ["ld-was", "Old position"]];
   function visualChanges(before, after, c = compare(before, after)) {
-    const Lib = L(), el = Lib.ui.el, sec = document.createDocumentFragment();
-    const pics = el("div", null, "ld-pics");
-    const pic = (title, side, note) => { const f = el("figure", null, "ld-fig"); f.append(el("figcaption", title)); const holder = el("div", null, "ld-draw"); holder.innerHTML = svg(before, after, side, {compare: c}); f.append(holder); if (note) f.append(el("p", note, "ld-note")); pics.append(f); };
+    const Lib = L(), K = globalThis.WaffleUIKit, el = K.el, out = document.createDocumentFragment();
+    const pics = el("div", "ld-pics"), drawn = new Set();
+    const pic = (title, side, note) => {
+      const well = el("div", "ui-cad-well ld-draw"), markup = svg(before, after, side, {compare: c});
+      if (side === "symbol") well.dataset.face = "paper";
+      // The drawing inks in the well's own ink: the sheet's on the paper face, the canvas's on the CAD face.
+      well.style.setProperty("--ink", side === "symbol" ? "var(--sheet-ink)" : "var(--canvas-ink)");
+      well.innerHTML = markup;
+      for (const [cls] of KEYS) if (markup.includes('class="' + cls)) drawn.add(cls);
+      // A column each, so the second section takes no gap above it as if it followed the first.
+      const column = el("div");
+      column.append(K.section(title, {actions: [K.statusLine(note)]}, well));
+      pics.append(column);
+    };
     if (before.symbol || after.symbol) pic("Symbol", "symbol", c.symbol ? "Symbol " + c.symbol : [c.pins.added.length && "+" + c.pins.added.length + " pins", c.pins.removed.length && "−" + c.pins.removed.length + " pins",
       c.pins.moved.length && c.pins.moved.length + " moved", c.pins.changed.length && c.pins.changed.length + " changed", c.symbolArt && "graphics changed"].filter(Boolean).join(" · ") || "No pin changes");
     if (before.footprint || after.footprint) pic("Footprint", "footprint", c.footprint ? "Footprint " + c.footprint : [c.pads.added.length && "+" + c.pads.added.length + " pads", c.pads.removed.length && "−" + c.pads.removed.length + " pads",
       c.pads.moved.length && c.pads.moved.length + " moved", c.pads.resized.length && c.pads.resized.length + " resized", c.courtyard && "courtyard changed", c.model3d && "3D model " + c.model3d].filter(Boolean).join(" · ") || "No pad changes");
-    sec.append(pics);
-    const legend = el("p", null, "ld-legend");
-    for (const [cls, text] of [["ld-add", "Added"], ["ld-del", "Removed"], ["ld-mod", "Moved or changed"], ["ld-was", "Old position"]]) {
-      const label = el("span", null, "ld-key-label"), key = el("span", null, "ld-key " + cls);
-      key.setAttribute("aria-hidden", "true"); label.append(key, text); legend.append(label);
+    if (pics.childElementCount) out.append(pics);
+    // The key names only the colours the drawings use.
+    if (drawn.size) {
+      const legend = el("p", "ld-legend");
+      for (const [cls, text] of KEYS.filter(([cls]) => drawn.has(cls))) {
+        const label = el("span", "ld-key-label"), key = el("span", "ld-key " + cls);
+        key.setAttribute("aria-hidden", "true"); label.append(key, text); legend.append(label);
+      }
+      out.append(legend);
     }
-    sec.append(legend);
-    const rows = [];
-    for (const x of c.pins.changed) rows.push(["Pin " + x.pin.number + (x.pin.part ? " (gate " + Lib.gateLetter(x.pin.part) + ")" : ""), x.what.join("; ")]);
-    for (const x of c.pads.moved) rows.push(["Pad " + x.pad.number, "moved " + x.by + " mm"]);
-    for (const x of c.pads.resized) rows.push(["Pad " + (x.pad.number || "(unnumbered)"), Lib.landChanges(x).join(", ")]);
-    for (const x of c.fields) rows.push([x.key, (x.before || "—") + " → " + (x.after || "—")]);
-    for (const x of c.params) rows.push([x.key + (x.sourcing ? " (sourcing)" : ""), (x.before || "—") + " → " + (x.after || "—"), x.sourcing]);
+    // [caption, before, after, sourcing]; a pad's move has no before value, only how far it went.
+    const rows = [], sentence = s => s.charAt(0).toUpperCase() + s.slice(1);
+    for (const x of c.pins.changed) for (const w of x.what) rows.push(["Pin " + x.pin.number + (x.pin.part ? " (gate " + Lib.gateLetter(x.pin.part) + ")" : "") + (w.key ? " " + w.key : ""), w.before, w.after]);
+    for (const x of c.pads.moved) rows.push(["Pad " + x.pad.number, null, "moved " + x.by + " mm"]);
+    // Lib.landChanges words each field as "<field> <before> → <after>"; the field leads, so the pair follows it.
+    for (const x of c.pads.resized) {
+      const fields = [...(x.fields.some(k => k === "w" || k === "h") ? ["size"] : []), ...x.fields.filter(k => k !== "w" && k !== "h").map(k => k.replace(/[A-Z]/g, s => " " + s.toLowerCase()))];
+      Lib.landChanges(x).forEach((text, i) => { const [was, now] = text.slice(fields[i].length + 1).split(" → "); rows.push(["Pad " + (x.pad.number || "(unnumbered)") + " " + fields[i], was, now]); });
+    }
+    for (const x of c.fields) rows.push([sentence(x.key), x.before, x.after]);
+    for (const x of c.params) rows.push([x.key, x.before, x.after, x.sourcing]);
     if (rows.length) {
-      const t = el("table", null, "ui-table se-table ld-table");
-      for (const [k, v, hot] of rows.slice(0, 200)) { const tr = el("tr"); if (hot) tr.className = "ld-hot"; tr.append(el("th", k), el("td", v)); t.append(tr); }
-      sec.append(t);
+      const t = el("table", "ui-table ld-table"), head = el("tr"), list = el("tbody");
+      head.append(el("th", null, "Property"), el("th", null, "Change"));
+      for (const th of head.children) th.scope = "col";
+      for (const [k, was, now, sourcing] of rows.slice(0, 200)) {
+        const tr = el("tr"), key = el("td", null, k), value = el("td");
+        // MPN and supplier fields: the change that reaches the BOM is marked.
+        if (sourcing) key.append(" ", K.badge("Sourcing", "warning"));
+        value.append(was == null ? now : change(K, String(was), String(now)));
+        tr.append(key, value); list.append(tr);
+      }
+      const thead = el("thead"); thead.append(head); t.append(thead, list);
+      out.append(K.section("Properties", {}, t));
     }
-    return sec;
+    return out;
+  }
+  // A before → after pair; a value with no before shows the after value alone with its tint (and a value removed, the
+  // before alone, struck).
+  function change(K, before, after) {
+    if (before && after) return K.diff(before, after);
+    const d = K.el("span", "ui-diff");
+    d.append(after ? K.el("ins", "ui-diff-after", after) : K.el("del", "ui-diff-before", before));
+    return d;
   }
 
   // ------------------------------------------------------------------ dialog
   function review(ctx, entries, o = {}) {
-    const Lib = L(), ui = Lib.ui, el = ui.el, project = () => ctx.currentProject ? ctx.currentProject() : ctx.project;
+    const Lib = L(), K = globalThis.WaffleUIKit, project = () => ctx.currentProject ? ctx.currentProject() : ctx.project;
     entries = entries.filter(e => e?.def && e.src);
     if (!entries.length) { ctx.info?.("Every component is up to date."); return null; }
     const owner = project(), revision = ctx.revision?.();
-    const many = entries.length > 1;
-    const d = ui.dialog(many ? "Review " + entries.length + " library updates" : "Update " + entries[0].def.name + " from " + entries[0].lib.name + " (" + revs(entries[0].def, entries[0].src) + ")", "ld-dialog");
-    const box = el("div", null, "ld-body"), picks = new Map(), keep = new Set();
+    const many = entries.length > 1, first = entries[0];
+    const upTo = (list, n) => list.slice(0, n).join(", ") + (list.length > n ? "…" : "");
+    const body = [], picks = new Map(), keep = new Set();
+    let placed = null;
     for (const e of entries) {
       const c = compare(e.def, e.src), imp = impact(project(), e.def, e.src, c);
-      const sec = el(many ? "details" : "section", null, "ld-entry");
-      if (many) { sec.open = entries.length <= 3; const s = el("summary"); s.append(el("strong", e.def.name), el("span", " " + revs(e.def, e.src) + " · " + c.changed + " change" + (c.changed === 1 ? "" : "s") + (imp.lostNets.length ? " · ⚠ " + imp.lostNets.length + " pin(s) lose a net" : ""), "ld-meta")); sec.append(s); }
-      else sec.append(el("p", e.lib.name + " · " + revs(e.def, e.src) + (e.src.verified?.by ? " · verified by " + e.src.verified.by : ""), "fe-note"));
-      sec.append(visualChanges(e.def, e.src, c));
-      const im = el("div", null, "ld-impact");
-      im.append(el("p", imp.designators.length ? "Placed as " + imp.designators.slice(0, 24).join(", ") + (imp.designators.length > 24 ? "…" : "") : "Not placed in this project.", "fe-note"));
-      if (imp.lostNets.length) im.append(el("p", "⚠ Would lose a net: " + imp.lostNets.slice(0, 16).map(x => x.ref + "." + x.pin + " (" + x.net + ")").join(", ") + (imp.lostNets.length > 16 ? "…" : ""), "lib-warning"));
-      if (imp.joinedNets.length) im.append(el("p", "⚠ This update joins " + imp.joinedNets.map(x => x.nets.join(" and ") + " on " + x.doc).join(", "), "lib-warning"));
-      if (imp.routedPads.length) im.append(el("p", "Connected pads with moved or removed lands: " + imp.routedPads.slice(0, 16).map(x => x.ref + "." + x.pad).join(", ") + (imp.routedPads.length > 16 ? "…" : ""), "lib-warning"));
-      if (imp.gates.length) im.append(el("p", "Gates that no longer exist: " + imp.gates.join(", "), "lib-warning"));
+      const where = imp.designators.length ? "Placed as " + upTo(imp.designators, 24) : "Not placed in this project.";
+      const notices = [
+        imp.lostNets.length && ["danger", "Would lose a net: " + upTo(imp.lostNets.map(x => x.ref + "." + x.pin + " (" + x.net + ")"), 16)],
+        imp.joinedNets.length && ["warning", "This update joins " + imp.joinedNets.map(x => x.nets.join(" and ") + " on " + x.doc).join(", ")],
+        imp.routedPads.length && ["warning", "Connected pads with moved or removed lands: " + upTo(imp.routedPads.map(x => x.ref + "." + x.pad), 16)],
+        imp.gates.length && ["warning", "Gates that no longer exist: " + imp.gates.join(", ")]
+      ].filter(Boolean).map(([tone, text]) => K.notice({tone, text}));
+      const parts = [visualChanges(e.def, e.src, c)];
       // Update selected designators: everything ticked by default.
       if (imp.designators.length > 1) {
-        const pickBox = el("div", null, "ld-refs"), boxes = new Map();
-        pickBox.append(el("span", "Update: ", "ld-meta"));
-        for (const r of imp.designators) { const l = el("label", null, "fw-check"), cb = el("input"); cb.type = "checkbox"; cb.checked = true; boxes.set(r, cb); l.append(cb, el("span", r)); pickBox.append(l); }
-        im.append(pickBox); picks.set(e, boxes);
-      }
-      if (many) {
-        const l = el("label", null, "fw-check"), cb = el("input"); cb.type = "checkbox";
-        cb.onchange = () => { if (cb.checked) keep.add(e); else keep.delete(e); };
-        l.append(cb, el("span", "Keep the project copy")); im.append(l);
-      }
-      sec.append(im); box.append(sec);
+        const boxes = new Map(), refs = K.el("div", "ld-refs");
+        for (const r of imp.designators) { const box = K.checkbox(r, {checked: true}); boxes.set(r, box.querySelector("input")); refs.append(box); }
+        picks.set(e, boxes);
+        parts.push(K.section("Designators to update", {}, refs, ...notices));
+      } else parts.push(...notices);
+      if (!many) { placed = where; body.push(...parts); continue; }
+      const lost = imp.lostNets.length;
+      const summary = revs(e.def, e.src) + " · " + c.changed + " change" + (c.changed === 1 ? "" : "s") + (lost ? " · " + lost + (lost === 1 ? " pin loses a net" : " pins lose a net") : "");
+      parts.push(K.checkbox("Keep the project copy", {onChange: on => { if (on) keep.add(e); else keep.delete(e); }}));
+      body.push(K.section(e.def.name, {collapsible: true, open: entries.length <= 3, note: where, actions: [K.statusLine(summary)]}, ...parts));
     }
-    const foot = el("div", null, "lib-actions");
-    const apply = selectedOnly => {
+    const apply = selectedOnly => d => {
       const chosen = entries.filter(e => !keep.has(e));
       let done = 0, lost = 0, joined = 0;
-      const label = many ? "Update " + chosen.length + " components from library" : "Update " + entries[0].def.name + " (" + revs(entries[0].def, entries[0].src) + ")";
+      const label = many ? "Update " + chosen.length + " components from library" : "Update " + first.def.name + " (" + revs(first.def, first.src) + ")";
       try {
         if (project() !== owner || revision !== ctx.revision?.() || o.current && !o.current()) throw Error("The project or library changed. Reopen the update review.");
         const refsOf = e => selectedOnly && picks.has(e) ? [...picks.get(e)].filter(([, cb]) => cb.checked).map(([r]) => r) : null;
@@ -277,16 +314,20 @@ globalThis.WaffleLibraryDiff = (() => {
             done++; lost += r.disconnected?.length || 0; joined += r.joinedNets?.length || 0;
           }
         }, label, () => touched.length ? touched : [{fields: []}]);
-      } catch (err) { ctx.info?.(err.message); return; }
-      d.close();
+      } catch (err) { d.update({status: K.statusLine(err.message, {tone: "danger"})}); return false; }
       ctx.info?.(done ? label + (lost ? " · ⚠ " + lost + " pin(s) now unconnected" : "") + (joined ? " · ⚠ " + joined + " net merge(s)" : "") : "Nothing was updated.");
       o.done?.();
     };
-    const all = ui.button(many ? "Update all" : "Update all designators", () => apply(false)); all.className = "lib-primary";
-    const some = ui.button("Update selected designators", () => apply(true)); some.hidden = !picks.size;
-    foot.append(ui.button("Keep project copy", () => d.close()), some, all);
-    d.append(box, foot); ui.show(d);
-    return d;
+    return WaffleShell.dialog({
+      title: many ? "Review " + entries.length + " library updates" : "Update " + first.def.name,
+      meta: many ? undefined : first.lib.name + " · " + revs(first.def, first.src) + (first.src.verified?.by ? " · verified by " + first.src.verified.by : ""),
+      size: "large", body, status: placed,
+      actions: [
+        ...picks.size ? [{label: "Update selected designators", run: apply(true)}] : [],
+        {label: "Keep project copy", role: "dismiss"},
+        {label: many ? "Update all" : "Update all designators", role: "primary", run: apply(false)}
+      ]
+    });
   }
 
   return Object.freeze({compare, impact, svg, visualChanges, applyUpdate, review});

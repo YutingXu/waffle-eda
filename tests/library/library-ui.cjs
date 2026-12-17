@@ -8,7 +8,9 @@ const {setup} = require("../integration/integration.cjs");
 async function run() {
   const {document} = await setup();
   const H = WaffleNavHost, GP = WaffleGenericParts, SW = WaffleSymbolWizard;
-  const open = label => { const d = [...document.querySelectorAll("dialog[open]")].find(x => (x.getAttribute("aria-label") || "").startsWith(label)); assert.ok(d, "dialog " + label); return d; };
+  // A dialog by its accessible name: its aria-label, or (a builder dialog) its title.
+  const named = d => d.getAttribute("aria-label") || d.querySelector(".ui-dialog-title")?.textContent || "";
+  const open = label => { const d = [...document.querySelectorAll("dialog[open]")].find(x => named(x).startsWith(label)); assert.ok(d, "dialog " + label); return d; };
   const button = (d, text) => { const b = [...d.querySelectorAll("button")].find(x => x.textContent.trim() === text); assert.ok(b, "button " + text + " in " + d.getAttribute("aria-label")); return b; };
   const tick = () => new Promise(r => setTimeout(r, 10));
 
@@ -42,7 +44,7 @@ async function run() {
   const lib = {id: "lab-ui", name: "Lab", defs: [{...JSON.parse(JSON.stringify(def)), id: "lab-opa", rev: 2, value: "OPA2333A"}]};
   const ctx = {currentProject: () => H.project(), edit: (fn, label, touched) => H.edit(fn, label, touched), info() {}};
   WaffleLibraryDiff.review(ctx, [{def, lib, src: lib.defs[0]}]); await tick();
-  const rev = open("Update OPA2333 from Lab");
+  const rev = open("Update OPA2333");
   assert.ok(rev.querySelector("svg.ld-svg"), "the overlay is drawn");
   assert.match(rev.textContent, /U77/);
   button(rev, "Update all designators").click(); await tick();
