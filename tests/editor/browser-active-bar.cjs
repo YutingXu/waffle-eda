@@ -146,7 +146,7 @@ async function toolbarsPage(browser) {
     await page.evaluate(() => { const s = document.querySelector(".prf-page input[type=search]"); s.value = "zoom in"; s.dispatchEvent(new Event("input", {bubbles:true})); });
     await page.waitForFunction(() => [...document.querySelectorAll(".prf-page .ui-list:not([role=tree]) .ui-row")].length);
     await page.evaluate(() => [...document.querySelectorAll(".prf-page .ui-list:not([role=tree]) .ui-row")].find(r => /Zoom in/i.test(r.textContent)).click());
-    await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Add Separator").click());
+    await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Add separator").click());
     await settle(page);
     assert.deepEqual((await stored()).slice(-2), ["zoom-in", "|"]);
     // Mouse: drag Zoom in by its handle above Pan.
@@ -192,7 +192,7 @@ async function toolbarsPage(browser) {
       const k = "schematic", list = WaffleBars.effective(k);
       while (list.length < WaffleBars.LIMITS.bar) list.push("|");
       WaffleBars.setList(k, list); await new Promise(r => setTimeout(r, 100));
-      [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Add Separator").click();
+      [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Add separator").click();
       return {count:WafflePrefs.get("workbench.bars").active.schematic.length, status:document.querySelector(".prf-page [role=status]")?.textContent};
     });
     assert.equal(full.count, 24); assert.match(full.status, /at most 24/);

@@ -153,7 +153,7 @@ module.exports = async function prefsSearch(browser) {
     assert.equal((await state()).empty, "No preferences match “check the schematic”.", "the English rows are gone with the language");
     await search.fill("çĥéçķ ţĥé");
     s = await state();
-    assert.equal(s.nav, "Design Checks|Design Insights", "the language's rows are found");
+    assert.equal(s.nav, "Design checks|Design Insights", "the language's rows are found");
     assert.ok(s.rows.length > 0, "and the shown page shows them");
     assert.deepEqual(errors, []);
     await page.close();

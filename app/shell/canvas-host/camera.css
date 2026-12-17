@@ -21,8 +21,8 @@
 .cam-minimap-tip{position:absolute;inset-inline-start:var(--s-4);inset-inline-end:auto;inset-block-end:var(--s-4);max-inline-size:calc(100% - var(--s-8));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
 .cam-close{position:absolute;right:2px;top:2px;width:24px;height:22px}
 :where(:root:not([data-pointer=touch])) .cam-minimap:not(:hover) .cam-minimap-close:not(:focus-visible){opacity:0;pointer-events:none}
-.cam-keys{display:grid;grid-template-columns:max-content 1fr;gap:8px 12px;margin:0;font-size:var(--fs-12)}
-.cam-keys dt{font-family:var(--mono);color:var(--text)}
-.cam-keys dd{margin:0;color:var(--muted)}
+/* Preferences › Mouse and camera: reference tables whose cells wrap, so no action is cut. */
+.cam-ref{table-layout:fixed}
+.cam-ref td{white-space:normal}
 .sm-panel{width:min(362px,100% - 2 * var(--s-8))}
 @media (max-width:700px){.sm-row{flex-wrap:wrap}}

@@ -509,9 +509,10 @@ globalThis.WaffleCamera = (() => {
   }
 
   // ---------------------------------------------------------------- preferences page
+  // The buttons table: [input, action]; {keys} in an input are keycaps.
   const KEYS = [
     ["Right button", "Hold and drag to pan; a still click (under 4 px and 250 ms) opens the context menu"],
-    ["Middle button, Alt+drag, Space+drag", "Pan"], ["Alt+click", "Highlight the net under the pointer"],
+    ["Middle button, {alt}+drag, {space}+drag", "Pan"], ["{alt}+click", "Highlight the net under the pointer"],
     ["Back / forward thumb buttons", "Previous and next view"],
     ["Tilt wheel, thumb side wheel", "Scroll sideways (every preset)"]
   ];
@@ -522,11 +523,26 @@ globalThis.WaffleCamera = (() => {
     ["selmem-store-1", "Store selection memory 1 (… 9)"], ["selmem-add-1", "Add to selection memory 1"], ["selmem-recall-1", "Recall selection memory 1; twice flies to it"]];
   function prefsPage(c, api) {
     const {el} = api, group = title => api.group(c, title);
+    const caps = (text, keys) => WaffleNavCommon.shortcutParts(text, keys, {variant:"inline-keycap"});
     let uid = 0;
     const wrap = (g, label, help, keys) => { const w = el("div", "prf-row"); w.dataset.search = (label + " " + (help || "") + " " + (keys || "")).toLowerCase(); g.append(w); return w; };
-    const helpText = (w, input, help) => { if (!help) return; const h = el("small", "prf-help", help); h.id = "cam-help-" + (++uid); input.setAttribute("aria-describedby", h.id); w.append(h); };
+    const helpText = (w, input, help) => {
+      if (!help) return;
+      const h = el("small", "prf-help"); h.append(...[].concat(help)); h.id = "cam-help-" + (++uid);
+      input.setAttribute("aria-describedby", h.id); w.append(h);
+    };
+    // Reference rows (what a button or key does) are a table, so they never look like settings without a control.
+    const table = (g, heads, rows) => {
+      const t = el("table", "ui-table cam-ref"), head = el("tr"), body = el("tbody");
+      for (const text of heads) { const th = el("th", null, text); th.scope = "col"; head.append(th); }
+      for (const cells of rows) { const tr = el("tr"); for (const cell of cells) { const td = el("td"); td.append(...[].concat(cell)); tr.append(td); } body.append(tr); }
+      const thead = el("thead"); thead.append(head); t.append(thead, body);
+      t.dataset.search = t.textContent.toLowerCase();
+      g.append(t);
+      return t;
+    };
     function select(g, key, label, options, help) {
-      const w = wrap(g, label, help, key), id = "cam-" + key.replace(/\W/g, "-"), l = el("label", "prf-label", label), s = el("select", "ui-field"), ctl = el("span", "prf-control");
+      const w = wrap(g, label, typeof help === "string" ? help : "", key), id = "cam-" + key.replace(/\W/g, "-"), l = el("label", "prf-label", label), s = el("select", "ui-field"), ctl = el("span", "prf-control");
       l.htmlFor = s.id = id;
       for (const [v, t] of options) { const o = el("option", null, t); o.value = v; s.append(o); }
       s.value = String(cfg[key]); s.onchange = () => { setPref(key, s.value); };
@@ -541,17 +557,17 @@ globalThis.WaffleCamera = (() => {
       const w = wrap(g, label, help, key), id = "cam-" + key.replace(/\W/g, "-"), l = el("label", "prf-label", label), i = el("input", "ui-slider"), out = el("output", "ui-field-unit prf-unit"), ctl = el("span", "prf-control");
       const [lo, hi] = RANGES[key];
       i.type = "range"; i.id = l.htmlFor = id; i.min = String(lo * 100); i.max = String(hi * 100); i.step = "5"; i.value = String(Math.round(cfg[key] * 100));
-      out.textContent = i.value + "%"; i.oninput = () => { out.textContent = i.value + "%"; setPref(key, +i.value / 100); };
+      out.textContent = i.value + " %"; i.oninput = () => { out.textContent = i.value + " %"; setPref(key, +i.value / 100); };
       ctl.append(i, out); w.append(l, ctl); helpText(w, i, help); return i;
     }
     const wg = group("Mouse wheel");
-    select(wg, "mouse.wheel", "Wheel preset", [["zoom", "Wheel zooms (Waffle)"], ["altium", "Wheel scrolls (Altium)"]],
-      "In the Altium preset, Ctrl/⌘+wheel zooms. Shift+wheel pans sideways.");
+    const wheel = select(wg, "mouse.wheel", "Wheel preset", [["zoom", "Wheel zooms (Waffle)"], ["altium", "Wheel scrolls (Altium)"]],
+      caps("In the Altium preset, {mod}+wheel zooms. {shift}+wheel pans sideways.", {mod:"Mod", shift:"Shift"}));
+    wheel.closest(".prf-row").dataset.search += " in the altium preset, ctrl/⌘+wheel zooms. shift+wheel pans sideways.";
     range(wg, "mouse.zoomSpeed", "Wheel zoom speed");
     check(wg, "mouse.invertZoom", "Invert the wheel zoom direction", "Off: rolling the wheel away from you zooms in.");
     select(wg, "mouse.zoomAt", "Zoom towards", [["pointer", "The pointer"], ["centre", "The centre of the view"]], "Trackpad pinch always zooms at the fingers.");
-    const bg = group("Buttons");
-    for (const [k, t] of KEYS) { const w = wrap(bg, k, t); w.classList.add("prf-link"); w.append(el("span", "prf-label", k), el("small", "prf-help", t)); }
+    table(group("Buttons"), ["Input", "Action"], KEYS.map(([input, action]) => [caps(input, {alt:"Alt", space:"Space"}), action]));
     const cg = group("Camera");
     check(cg, "camera.animate", "Animate camera moves", "Smooth moves follow your reduced-motion setting.");
     check(cg, "camera.momentum", "Continue panning after a two-finger swipe", "Touch again to stop. Reduced motion also turns this off.");
@@ -560,30 +576,27 @@ globalThis.WaffleCamera = (() => {
     select(cg, "camera.edgeScroll", "Edge scrolling", [["auto", "With the RTS camera key preset"], ["on", "On"], ["off", "Off"]],
       "Pan when the pointer rests at a canvas edge.");
     const K = globalThis.WaffleKeymap, rts = wrap(cg, "RTS camera keys WASD preset", "W A S D pan; Altium's W and A, S, D sequences move aside (E, G and E, S keep align and select)");
-    rts.classList.add("prf-link");
-    const rb = el("button", "ui-button prf-button"); rb.type = "button";
+    const rb = el("button", "ui-button"); rb.type = "button";
     const label = () => { rb.textContent = K?.preset?.() === "rts" ? "Use the Altium-style keys" : "Use the RTS camera keys (WASD)"; };
     rb.onclick = () => { try { K.setPreset(K.preset() === "rts" ? "altium" : "rts"); } catch {} label(); edgeSync(); };
     label();
-    const rtsHelp = el("small", "prf-help");
-    rtsHelp.append(...WaffleNavCommon.shortcutParts(
-      "{pan} pans. {align} aligns. {select} selects.",
-      {pan:["W","A","S","D"], align:"E G", select:"E S"}));
-    rts.append(rb, rtsHelp);
+    const rtsControl = el("span", "prf-control"), rtsCaption = el("span", "prf-label", "RTS camera keys");
+    rtsControl.append(rb);
+    rts.append(rtsCaption, rtsControl);
+    helpText(rts, rb, caps("{pan} pans. {align} aligns. {select} selects.", {pan:["W","A","S","D"], align:"E G", select:"E S"}));
     const kg = group("Camera keys");
-    const list = el("dl", "cam-keys"); list.dataset.search = "keys shortcuts saved views selection memory history";
-    for (const [id, text] of CAMERA_KEYS) {
-      const term = el("dt"), detail = el("dd"), binding = K?.hintKey(id, host()?.doc()?.kind);
-      if (binding && globalThis.WaffleShortcut) term.append(WaffleShortcut.render(binding));
-      else term.textContent = "—";
-      detail.append(...WaffleNavCommon.shortcutParts(text,
-        {fast:"Shift",recallFirst:"J 1",recallLast:"J 9",storeFirst:"J M 1",storeLast:"J M 9"}));
-      list.append(term, detail);
-    }
-    kg.append(list);
-    const r = wrap(kg, "Keyboard shortcuts", "rebind"); r.classList.add("prf-link");
-    const kb = el("button", "ui-button prf-button", "Keyboard shortcuts…"); kb.type = "button"; kb.onclick = () => { try { K?.open?.({kind: host()?.doc?.()?.kind}); } catch {} };
-    r.append(kb, el("small", "prf-help", "Every camera key can be rebound."));
+    const kind = host()?.doc()?.kind;
+    table(kg, ["Key", "Action"], CAMERA_KEYS.map(([id, text]) => {
+      const binding = K?.hintKey(id, kind);
+      return [binding && globalThis.WaffleShortcut ? WaffleShortcut.render(binding) : "—",
+        WaffleNavCommon.shortcutParts(text, {fast:"Shift",recallFirst:"J 1",recallLast:"J 9",storeFirst:"J M 1",storeLast:"J M 9"}, {variant:"inline-keycap"})];
+    })).dataset.search += " keys shortcuts saved views selection memory history";
+    kg.append(el("p", "ui-settings-note", "Every camera key can be rebound."));
+    // Keyboard shortcuts… names where the keys are rebound: a quiet button on the group's heading row.
+    const heading = kg.parentElement.querySelector(":scope > .prf-heading"), head = el("div", "ui-settings-group-head"), actions = el("div", "ui-section-actions");
+    const kb = el("button", "ui-button", "Keyboard shortcuts…"); kb.type = "button"; kb.dataset.variant = "quiet"; kb.dataset.size = "sm";
+    kb.onclick = () => { try { K?.open?.({kind: host()?.doc?.()?.kind}); } catch {} };
+    heading.replaceWith(head); actions.append(kb); head.append(heading, actions);
   }
 
   // ---------------------------------------------------------------- attach
@@ -629,10 +642,10 @@ globalThis.WaffleCamera = (() => {
   function onMoved() { for (const f of moved) try { f(); } catch {} }
   for (const type of ["pointerdown", "keydown", "beforeinput"]) globalThis.addEventListener?.(type, () => stopWheel(), true);
   if (globalThis.WaffleNavCommon?.ready && globalThis.document) globalThis.WaffleNavCommon.ready(attach);
-  // Preferences › Mouse and Camera (prefs.js loads lazily too; whichever arrives second registers the page).
+  // Preferences › Mouse and camera (prefs.js loads lazily too; whichever arrives second registers the page).
   function registerPrefs() {
     const P = globalThis.WafflePrefs; if (!P?.registerPage) return false;
-    P.registerPage({id: "mouse", title: "Mouse and Camera", order: 3.5, resetKeys: Object.keys(DEFAULTS), render: prefsPage,
+    P.registerPage({id: "mouse", title: "Mouse and camera", order: 3.5, resetKeys: Object.keys(DEFAULTS), render: prefsPage,
       keywords: "mouse wheel scroll zoom pan right button drag side wheel tilt thumb back forward buttons camera fly animation rts wasd edge scroll minimap trackpad"});
     return true;
   }
