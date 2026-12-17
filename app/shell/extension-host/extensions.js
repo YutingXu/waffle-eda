@@ -2637,14 +2637,18 @@ globalThis.WaffleExtensions = (() => {
     pauseBox.type = "checkbox"; pauseBox.checked = safeMode(); pause.append(pauseBox, el("span", "Pause all"));
     pause.title = "Safe mode: stop every extension and keep them from starting";
     pauseBox.onchange = () => { setSafeMode(pauseBox.checked); render(); };
-    head.append(title, tabs, pause, button("Stop all", () => { stopAll(); status.textContent = "All extensions and scripts were stopped."; render(); }, "ext-install"),
+    // The head's controls are a wrapping library toolbar: where the row is short of room they flow onto a
+    // second line whole, and the title and the buttons' labels never break.
+    const tools = el("div", null, "ui-toolbar ext-tools"); tools.setAttribute("role", "toolbar"); tools.dataset.wrap = "";
+    tools.append(pause, button("Stop all", () => { stopAll(); status.textContent = "All extensions and scripts were stopped."; render(); }, "ext-install"),
       button("Browse…", openRegistry, "ext-install"), button("New Extension…", () => devUI("scaffold"), "ext-install"),
       ...(developerMode() ? [button("Load unpacked…", () => devUI("load"), "ext-install ext-dev-load")] : []),
       button("Install from package…", () => fileInput.click(), "ext-install"), button("Install folder…", () => folderInput.click(), "ext-install"));
+    head.append(title, tabs, tools);
     body.append(list, detail);
     const close = button("Close", () => d.close()); close.dataset.variant = "primary"; close.dataset.uiDefault = "false";
     foot.append(note, close);
-    for (const b of head.querySelectorAll(".ext-install")) b.classList.add("ui-button");
+    for (const b of tools.querySelectorAll(".ext-install")) b.classList.add("ui-button");
     d.append(head, status, body, foot, fileInput, folderInput);
     globalThis.WaffleShell?.adoptDialog(d, {title, body:[status, body], actions:foot});
     doc.body.append(d);

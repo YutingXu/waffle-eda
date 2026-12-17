@@ -537,6 +537,25 @@ async function viewportGeometry(scope) {
   });
 }
 
+// A library editor's Insert at pointer launcher (touch only, library-panel.js) sits on its canvas's bottom-end
+// corner, 12 px in, and covers none of the editor's controls: it once covered the footer's last button.
+async function assertLauncher(target) {
+  const placed = await target.evaluate(surface => {
+    const launcher = surface.querySelector(".palette-insert-launch");
+    if (!launcher?.getClientRects().length) return null;
+    const box = launcher.getBoundingClientRect(), canvas = surface.paletteSurface.canvas.getBoundingClientRect();
+    const covered = [...surface.querySelectorAll("button,input,select,textarea,[role=tab]")]
+      .filter(node => node !== launcher && node.getClientRects().length).filter(node => {
+        const other = node.getBoundingClientRect();
+        return other.right > box.left && other.left < box.right && other.bottom > box.top && other.top < box.bottom;
+      }).map(node => node.textContent.trim() || node.getAttribute("aria-label"));
+    return {end:canvas.right - box.right, bottom:canvas.bottom - box.bottom, covered};
+  });
+  if (!placed) return;
+  assert.deepEqual(placed.covered, [], "The Insert at pointer launcher covers none of the editor's controls.");
+  assert.deepEqual([placed.end, placed.bottom], [12, 12], "The launcher sits 12 px inside its canvas's bottom-end corner.");
+}
+
 function failures(metrics) {
   return metrics.filter(({actual, expected, relation, tolerance}) => relation === "greater" ? !(actual > expected + TOLERANCE) : !near(actual, expected, tolerance));
 }
@@ -572,5 +591,5 @@ async function shiftsByPixel(locator, axis, measure, label) {
 
 module.exports = {FIELD, near, fields, fieldResults, measureFieldText, fieldTextResults, assertFieldTextPerturbations,
   assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
-  preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, failures, changesByPixel, shiftsByPixel,
+  preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, assertLauncher, failures, changesByPixel, shiftsByPixel,
   sectionHeads, allowedClip, staleClippedFields};

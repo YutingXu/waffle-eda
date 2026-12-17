@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const {assertLauncher} = require("./dialog-geometry.cjs");
 
 function cases(page) {
   const outcomes = [];
@@ -324,7 +325,18 @@ function cases(page) {
   add("Place an op-amp placeholder", async () => {
     await schematic();
     await action("generic-placeholder");
-    await dialog("Place Placeholder").getByRole("combobox", {name:"Footprint", exact:true}).waitFor();
+    const target = dialog("Place Placeholder");
+    await target.getByRole("combobox", {name:"Footprint", exact:true}).waitFor();
+    // A yes/no parameter is a library checkbox at the start of the value column, not a field stretched across it.
+    for (const family of ["LDO regulator", "Op-amp"]) {
+      await target.getByRole("radio", {name:family, exact:true}).click();
+      const boxes = await target.getByRole("checkbox").evaluateAll(nodes => nodes.map(node => {
+        const box = node.getBoundingClientRect();
+        return [node.getAttribute("aria-label"), box.width, box.height];
+      }));
+      assert.ok(boxes.length, `The ${family} placeholder has a yes/no parameter.`);
+      for (const [name, width, height] of boxes) assert.ok(width === height && width <= 20, `${name} is a ${width} × ${height} px checkbox.`);
+    }
   });
   add("Resolve Placeholder before any placeholders are placed", async () => {
     await schematic();
@@ -380,6 +392,7 @@ function cases(page) {
       const target = page.locator(`.lib-editor-surface[open][aria-label="${title}"]`);
       await target.waitFor();
       assert.equal(await target.evaluate(node => node.matches(":modal")), false, `The ${title} tab is not modal.`);
+      await assertLauncher(target);
       // The tab adopts its action row as the modal editor's dialog does: Save is the primary button, the
       // others secondary, and the primary comes first on Windows and last elsewhere.
       const row = await target.locator(":scope > .lib-actions").evaluate(actions => ({

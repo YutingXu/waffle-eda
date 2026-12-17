@@ -19,7 +19,7 @@
 /* In the dialog the Value row stacks hints under its field, so the caption takes the field's 28 px slot and centres on
    the field. Properties stacks the caption above the field instead (.gp-inspector below), so it keeps its line. */
 .gp-form > .gp-field-value > span:first-child {box-sizing:border-box;min-block-size:var(--field-height);padding-top:0;align-content:center}
-.gp-field select,.gp-field input {width:100%;min-width:0}
+.gp-field select,.gp-field input:not([type=checkbox]) {width:100%;min-width:0}
 .gp-grid2 {display:grid;grid-template-columns:1fr 1fr;gap:6px 12px}
 .gp-grid2 .gp-field {grid-template-columns:96px minmax(0,1fr)}
 .gp-inline {display:flex;gap:4px}
