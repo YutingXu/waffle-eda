@@ -65,6 +65,19 @@ function textMeasure(text, mirror, clip = null) {
     fontFamily:style.fontFamily, fontSize:style.fontSize};
 }
 
+// In the page: measures text runs with textMeasure (passed as source) through an off-screen calibration mirror.
+// read(text) returns the run's measurement and capCentre(run) its optical centre; done() removes the mirror.
+function textReader(doc, source) {
+  const measure = new Function("return " + source)(), mirror = doc.createElement("div");
+  mirror.style.cssText = "all:initial;display:block;position:fixed;inset:0 auto auto -100000px;visibility:hidden;pointer-events:none";
+  mirror.inert = true; mirror.cache = new Map(); mirror.attachShadow({mode:"open"});
+  doc.body.append(mirror);
+  return {read:text => measure(text, mirror), capCentre:run => run.baseline - run.capHeight / 2, done:() => mirror.remove()};
+}
+
+// The sources a page function needs to build a textReader: new Function("return " + reader)()(document, measure).
+const textReaderSource = () => ({reader:textReader.toString(), measure:textMeasure.toString()});
+
 function collect(root, {selector, source}) {
   const doc = root.ownerDocument, id = "waffle-qa-field-text-probe";
   if (doc.getElementById(id)) throw Error("A field text measurement is already in progress.");
@@ -578,4 +591,5 @@ async function assertStackedCaptionPerturbation(caption, measure) {
   }
 }
 
-module.exports = {measureFieldText, fieldTextResults, assertFieldTextPerturbations, assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL};
+module.exports = {measureFieldText, fieldTextResults, assertFieldTextPerturbations, assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
+  textReaderSource};

@@ -203,9 +203,11 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
   :is(.ui-chip):not(:has(> *)),
   :is(.ui-badge):where(:not([data-outline])):not(:has(> *)),
   :is(.ui-badge):where(:not([data-outline])) > :where(span),
-  :is(.ui-count) {text-box:trim-both cap alphabetic}
+  :is(.ui-count),
+  :is(.ui-section-head,.ui-section-actions) > :where(span:not(:has(> *),.ui-badge[data-outline])) {text-box:trim-both cap alphabetic}
   :is(.ui-chip) > :is(.ui-chip-label),
-  :is(.ui-search-count) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
+  :is(.ui-search-count),
+  :where(.ui-section-head) > :is(.ui-section-title) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
 }
 
 /* ---- Section header: a heading with its actions on the same row and a hairline under it ---------- */

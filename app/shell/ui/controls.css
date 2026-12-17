@@ -311,6 +311,9 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   :where(.ui-button,.ui-segment,.ui-tab) {text-box:trim-both cap alphabetic}
   :where(.ui-button):is(button,a) {padding-block:calc(var(--s-2) + (1lh - 1cap) / 2)}
   :where(.ui-button,.ui-segment,.ui-layer-action) > :where(span) {text-box:trim-both cap alphabetic}
+  /* The severity letter sits on its cell's centre by its cap height. A grid would centre an anonymous, untrimmed
+     line box, so the cell is a block whose padding leaves exactly one cap height inside its 1 px border. */
+  .ui-severity-cell[data-severity] {display:inline-block;text-align:center;text-box:trim-both cap alphabetic;padding-block:calc((var(--ctl-h) - 2px - 1cap) / 2)}
 }
 /* Checkbox and radio: the library draws both (2026-11-27 prototype) instead of the platform's widget, so they
    share the field's line, the primary fill and the icon stroke. Inputs paint no pseudo-element in WebKit, so
