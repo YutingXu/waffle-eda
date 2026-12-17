@@ -22,6 +22,7 @@ const board=(items,extra={})=>({kind:"pcb",name:"Test",items,notes:[],...extra})
 const run=(items,rules=base,options={},b={})=>R.drc(board(items,b),options.defs||defs,rules,options);
 const of=(out,type)=>out.violations.filter(v=>v.type===type);
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,a+" differs from "+b);
+const NETLESS=n=>n+" copper objects without a net were checked for clearance against copper of a net, not against each other.";
 
 // Width: minimum and the new maximum.
 let rules=withRules(c=>{c.list.find(r=>r.type==="width").max=.5;});
@@ -107,12 +108,12 @@ close(of(out,"holeToHole")[0].actual,.2);
   assert.deepEqual(run([part,at("GND",2.5)],base,{types:["clearance","short"],defs:lib}).violations,[]);
   // The query geometry (physical extraction) carries the net too.
   assert.deepEqual(R.kit.extract(board([mh]),defs,{physical:true}).copper.map(f=>f.net),["GND"]);
-  // With no net the land is unassigned copper, as any other: not clearance-checked (noted), one net may
-  // touch it, and a land bridging two nets is a short.
+  // With no net the land is copper all the same: a net touching it breaks the clearance (not a short),
+  // and a land bridging two nets is a short.
   const bare={...mh,net:""};
   out=check([bare,at("B",2.5)]);
-  assert.deepEqual(out.violations,[]);
-  assert.ok(out.notes.some(n=>/^1 copper objects without a net/.test(n)),"the land is reported as unchecked netless copper");
+  assert.deepEqual(out.violations.map(v=>[v.type,v.actual]),[["clearance",0]]);
+  assert.ok(out.notes.includes(NETLESS(1)),"the land is reported as netless copper checked against the nets");
   assert.equal(of(run([bare,at("B",2.5),track("u","C",[[0,-5],[0,-2.5]])],base,{types:["short"]}),"short").length,1);
   assert.equal(of(check([bare,at("B",2.5),at("C",2.5,"Bottom")]),"short").length,0,"no barrel joins the top and bottom lands");
   assert.equal(of(check([{...mh,plated:true},at("VCC",2.5)]),"short").length,1,"a plated land as well");
@@ -542,6 +543,31 @@ delete globalThis.WaffleStackup;
 const blind={...via("bv","N",0,0),fromLayer:"Top",toLayer:"Inner 1"};
 close(R.netLengths(board([blind,track("t","N",[[0,0],[1,0]]),track("u","N",[[0,0],[0,1]],.2,"Inner 1"),track("i","X",[[0,0],[1,0]],.2,"Inner 2")],{thickness:1.5}),defs).get("N").viaLength,.5,"blind via spans one of three layer gaps");
 
+{
+  // Copper of no net (an unconnected or free pad, a netless track, via or copper graphic) is physical: Clearance
+  // measures it against every net's copper as a net of its own, and not against other copper of no net.
+  const types=["clearance"],gaps=(items,rules=base,defs)=>of(run(items,rules,{types,defs}),"clearance").map(v=>[v.id,v.otherId,+v.actual.toFixed(3)]);
+  const free=pad("free","",0,0),tight=track("b","B",[[-2,.725],[2,.725]]);
+  assert.deepEqual(gaps([free,tight]),[["free","b",.125]],"a netless pad 0.125 mm from another net's track");
+  assert.deepEqual(gaps([free,track("b","B",[[-2,.8],[2,.8]])]),[],"a netless pad at the rule's clearance");
+  assert.deepEqual(gaps([free,track("n","",[[-2,.725],[2,.725]])]),[],"netless against netless is not measured");
+  assert.deepEqual(gaps([via("v","",0,0,1,.3),tight]).map(g=>g[0]),["v"],"a netless via");
+  assert.deepEqual(gaps([{kind:"graphic",id:"g",layer:"Top",fill:true,points:[[-.5,-.5],[.5,-.5],[.5,.5],[-.5,.5]]},tight]).map(g=>g[0]),["g"],"a netless copper graphic");
+  assert.deepEqual(run([free,tight],base,{types}).notes.filter(n=>/without a net/.test(n)),[NETLESS(1)]);
+  // A rule whose scopes name nets does not match copper of no net; its All scope does.
+  const ruled=scope2=>of(run([free,tight],withRules(c=>{c.list.find(r=>r.type==="clearance").priority=2;c.list.push(rule("clearance","B",{gap:1,scope:scope("net","B"),scope2}));}),{types}),"clearance").map(v=>[v.ruleName,v.required]);
+  assert.deepEqual(ruled(scope("net","A")),[["Clearance",.2]],"a rule between nets B and A");
+  assert.deepEqual(ruled(scope("all")),[["B",1]],"a rule between net B and All");
+  // Pads of one footprint are measured as two pads of different nets are, unless the rule ignores pad pairs
+  // within a footprint; two netless pads of one footprint are not measured.
+  const lib=new Map([["F",{id:"F",footprint:{pads:[{number:"1",x:0,y:0,w:1,h:1,shape:"rect",layer:"Top"},{number:"2",x:1.1,y:0,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[]}}]]);
+  const fp=(pinNets,rules)=>gaps([{id:"u",kind:"part",def:"F",ref:"U1",x:0,y:0,pinNets}],rules,lib).length;
+  const ignore=withRules(c=>{c.list.find(r=>r.type==="clearance").ignoreFootprintPadPairs=true;});
+  assert.deepEqual([fp({1:"A",2:"B"}),fp({1:"A"}),fp({}),fp({1:"A",2:"B"},ignore),fp({1:"A"},ignore)],[1,1,0,0,0]);
+  // A drill keeps the hole cell from copper of no net: a via's drill beside an unassigned ball.
+  const drilled=withRules(c=>{c.list.find(r=>r.type==="clearance").objects={"smd-hole":.4};});
+  assert.deepEqual(of(run([via("v","A",0,0),pad("ball","",.9,0)],drilled,{types}),"clearance").filter(v=>v.what==="Hole clearance").map(v=>[v.id,v.otherId]),[["v","ball"]]);
+}
 // Disabled rules, type selection, per-rule limits and summaries.
 rules=withRules(c=>{c.list.find(r=>r.type==="width").enabled=false;});
 assert.equal(of(run([track("thin","A",[[0,0],[5,0]],.1)],rules),"width").length,0);

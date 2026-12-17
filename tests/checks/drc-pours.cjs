@@ -105,7 +105,7 @@ test("a pour keeps the DRC's gap to an unplated land of another net, and clear o
   const make = net => { const d = board(); d.items.push(mh(net)); d.rules = set; d.pcbDrawing = {pours: PP.repourAll(d, new Map(), {reuse: false}).regions}; return d; };
   let d = make("MH");
   assert.deepEqual(P.verify(d, new Map(), set).violations.map(v => v.otherId + " " + v.actual), [], "0.6 mm from the MH land");
-  assert.ok(R.kit.extract(d, new Map(), {nettedCopperOnly: true}).copper.some(f => f.id === "mh" && f.net === "MH"), "the land is checked");
+  assert.ok(R.kit.extract(d, new Map(), {copperOnly: true}).copper.some(f => f.id === "mh" && f.net === "MH"), "the land is checked");
   d = make("GND");
   assert.deepEqual(P.verify(d, new Map(), set).violations, []);
   require(require("../support/app-source-paths.cjs").appFile("connectivity.js"));
@@ -136,11 +136,12 @@ test("pour extraction matches full DRC for persisted footprint nets, ties, and s
     let actual;
     for (const planeHoles of [false,true]) {
       const full = R.kit.extract(doc, defs, {planeHoles});
-      actual = R.kit.extract(doc, defs, {planeHoles, nettedCopperOnly:true});
-      assert.deepEqual(actual.copper, full.copper.filter(f => f.net), "ordered pour candidates match full extraction");
+      actual = R.kit.extract(doc, defs, {planeHoles, copperOnly:true});
+      assert.deepEqual(actual.copper, full.copper.filter(f => f.ck !== "text"), "ordered pour candidates match full extraction");
+      assert.deepEqual(actual.holes, full.holes);
       assert.equal(actual.objects, full.objects);
       assert.equal(actual.copper.some(f => f.planeHole), planeHoles);
-      for (const name of ["tracks","vias","holes","pads","testpoints","silk"]) assert.equal(actual[name].length, 0);
+      for (const name of ["tracks","vias","pads","testpoints","silk"]) assert.equal(actual[name].length, 0);
     }
     return actual.copper;
   }
@@ -388,6 +389,43 @@ test("pour gaps treat drill holes as voids rather than solid copper", () => {
   const subs = P.verify(dSub, new Map(), rules(.2)).violations.filter(x => x.otherId === "ob-round" || x.otherId === "rr-large");
   assert.equal(subs.length, 2);
   assert.ok(subs.every(x => x.actual === 0), "submerged oval and large-radius roundrect report 0 mm shorts");
+});
+
+test("every drilled hole keeps the Poly-Hole gap from poured copper the pour did not clear", () => {
+  const hole = (id, x, extra) => ({id, kind: "pad", number: "1", x, y: 6, w: 1.2, h: 1.2, shape: "round", layer: "Multi", drill: 1.2, ...extra});
+  const holes = [hole("npth", 6, {plated: false}), hole("npth-gnd", 10, {plated: false, net: "GND"}), hole("other", 14, {net: "SIG"}),
+    hole("named", 18, {plated: false, layer: "Multi-Layer"}), hole("own", 22, {net: "GND"})];
+  const found = d => P.verify(d, new Map(), rules(.2)).violations.filter(v => v.what === "Hole clearance").map(v => [v.otherId, v.actual, v.at, v.required]);
+  // Poured before the holes were drilled: unplated holes of any net and a plated hole of another net are in the copper.
+  const stale = pour(board(), .2);
+  stale.items.push(...holes);
+  assert.deepEqual(found(stale), [["npth", 0, [6, 6], .2], ["npth-gnd", 0, [10, 6], .2], ["other", 0, [14, 6], .2], ["named", 0, [18, 6], .2]]);
+  // Poured around them: clean, but for the hole on a layer the pour does not know (it pours over it).
+  const poured = board();
+  poured.items.push(...holes);
+  assert.deepEqual(found(pour(poured, .2)).map(v => v[0]), ["named"]);
+  // A plated pad of the pour's net joins it.
+  const joined = board();
+  joined.items.push(hole("pth", 6, {net: "GND", w: 2, h: 2}));
+  assert.deepEqual(P.verify(pour(joined, .2), new Map(), rules(.2)).violations, []);
+});
+
+test("a pour keeps the rule from copper of no net: the pour engine clears it, the check reads it", () => {
+  const free = {id: "free", kind: "pad", number: "1", x: 6, y: 6, w: 1, h: 1, shape: "rect", layer: "Top"};
+  const stale = pour(board(), .2);
+  stale.items.push(free);
+  assert.deepEqual(P.verify(stale, new Map(), rules(.2)).violations.map(v => [v.otherId, v.what, v.actual]), [["free", "Pour clearance", 0]]);
+  const poured = board();
+  poured.items.push(free);
+  assert.deepEqual(P.verify(pour(poured, .2), new Map(), rules(.2)).violations, []);
+});
+
+test("keep-out findings count in full under a per-rule cap", () => {
+  const d = board();
+  d.items = [WafflePCBDraw.keepoutItem({type: "fill", a: [2, 2], b: [12, 12]}, {layer: "Top"}),
+    ...[3, 5, 7].map(y => ({id: "k" + y, kind: "track", net: "K" + y, layer: "Top", width: .25, points: [[4, y], [10, y]]}))];
+  const out = R.drc(d, new Map(), rules(.2), {types: ["clearance"], limit: 1});
+  assert.deepEqual([out.total, out.violations.length, out.rules.find(r => r.type === "clearance").count], [3, 1, 3]);
 });
 
 console.log(passed + " pour clearance tests passed");

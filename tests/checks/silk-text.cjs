@@ -326,7 +326,8 @@ try {
 // Text on a copper layer is copper of no net, measured as plotted (Altium's Clearance applies to text on
 // a signal layer). A board label over pads of two nets is reported against each; a pad near its ink is
 // reported at the ink's distance; a footprint text and a designator placed on copper are their part's.
-// Text against other text, against copper of no net, or on another layer is not measured.
+// Text against other text, against copper of no net, or on another layer is not measured; copper of no
+// net (the loose pad) is measured against the nets' copper.
 {
   require(appFile("drc-certs.js"));
   const clear = R.create(), CR = clear.list.find(rule => rule.type === "clearance");
@@ -340,7 +341,7 @@ try {
     land("under", "D", .33, -.5, {layer: "Bottom"}), land("loose", "", .33, -.5), text("over", {x: .1})];
   const doc = board(items, {id: "copper-text"});
   let result = clearance(doc);
-  assert.deepEqual(pairsOf(result), [["a", "over", 0], ["b", "over", 0], ["bridge", "a", 0], ["bridge", "b", 0], ["bridge", "near", .15], ["near", "over", .05]]);
+  assert.deepEqual(pairsOf(result), [["a", "loose", .1], ["a", "over", 0], ["b", "loose", .1], ["b", "over", 0], ["bridge", "a", 0], ["bridge", "b", 0], ["bridge", "near", .15], ["near", "over", .05]]);
   assert.equal(result.violations.find(v => v.otherId === "near" && v.id === "bridge").title, 'Text "I" (Top Layer) ↔ Pad 1 (Top Layer) E');
   // The rule a text answers to is the one an object of no net meets: here the matrix's Text to SMD Pad cell.
   const matrix = JSON.parse(JSON.stringify(clear));
@@ -358,7 +359,7 @@ try {
   const live = WaffleDRCView.online(), copper = result => hits({violations: result.violations.filter(v => v.type === "clearance")});
   assert.deepEqual(copper(live.update(doc, defs, clear)), hits(result));
   const far = items.find(item => item.id === "far");
-  for (const [x, want] of [[.5, [["bridge", "far"], ["far", "over"]]], [3, []]]) {
+  for (const [x, want] of [[.5, [["bridge", "far"], ["far", "loose"], ["far", "over"]]], [3, []]]) {
     far.x = x;
     const next = live.update(doc, defs, clear);
     assert.equal(next.mode, "incremental", next.why);

@@ -15,7 +15,9 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // required, limit: "min", at, title}), so markers, the inspector, Problems and reports show them:
 //   - copper of another net closer to a poured region than the Clearance rule asks (or inside it);
 //   - a polygon whose own clearance is below the rule (the fill is then wrong wherever it is tight).
-//   - a drilled object's barrel closer than the rule's hole cell (Poly-Hole), where one is authored.
+//   - a drilled object's barrel closer than the rule's hole cell (Poly-Hole), where one is authored;
+//   - a drill the pour clears as a hole (unplated, or with no land) closer than the rule's Poly-Hole gap,
+//     from poured copper of any net but a plated hole's own.
 // An internal plane (powerPlane) holds a drilled object of another net to its own clearance (the
 // source's Plane Clearance) from the barrel, not to the Clearance rule.
 // It runs lazily in idle slices after a refill (drc-view.js, the check scheduler, through a session) and
@@ -164,6 +166,17 @@ globalThis.WaffleDRCPours = (() => {
     return best;
   }
 
+  // What a pour clears (rules.js extract): copper of every net, and the drills it clears as holes (an
+  // unplated hole, or one with no land to carry it), each after its object's copper, in board order.
+  function cleared(K, doc, defs, items) {
+    const g = K.extract(doc, defs, {planeHoles: true, copperOnly: true, ...(items && {items})}), out = [];
+    const holes = g.holes.filter(h => !(h.ring > 0));
+    let k = 0;
+    for (const f of g.copper) { while (k < holes.length && holes[k].obj < f.obj) out.push(holes[k++]); out.push(f); }
+    while (k < holes.length) out.push(holes[k++]);
+    return out;
+  }
+
   // ---------------------------------------------------------------- the check
   // One feature against one poured region: null when the pair is not checked, false when it keeps
   // the rule, else the violation (steps() and the online session share it).
@@ -171,8 +184,8 @@ globalThis.WaffleDRCPours = (() => {
   // it keeps its clearance, else the violation. A hole clearance violation (what "Hole clearance") is
   // kept apart from the object's land (pairKey). polygons: the board's polygons by id.
   function pair(K, C, ties, planeIds, reach, region, idx, pour, rings, grid, f, polygons) {
-    const b = region.bounds;
-    if (f.net === region.net || idx < f.span[0] || idx > f.span[1] || ties && ties.skip(pour, f)) return null;
+    const b = region.bounds, hole = f.ck === "hole";
+    if (f.net === region.net && !(hole && f.plated === false) || idx < f.span[0] || idx > f.span[1] || ties && ties.skip(pour, f)) return null;
     if (f.box[0] > b[2] + reach || f.box[2] < b[0] - reach || f.box[1] > b[3] + reach || f.box[3] < b[1] - reach) return null;
     const r = C.clearanceRule(pour, f); if (!r) return null;
     // A drilled object passing through an internal plane has no land there: the plane keeps its own
@@ -182,8 +195,8 @@ globalThis.WaffleDRCPours = (() => {
     const need = plane && Number.isFinite(plane.clearance) && plane.clearance >= 0 ? plane.clearance : K.clearanceGap(r, "poly", f.ck);
     const report = (g, need, what, hole) => g.d + K.EPS >= need ? false : {type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: region.polygon ?? null, otherId: f.id,
       title: "Poured copper " + (pour.polygon || region.net) + " (" + region.layer + ") ↔ " + f.label + (hole ? " hole" : ""), what, actual: g.d, required: need, limit: "min", at: g.at, otherAt: f.at || g.at, net: region.net};
-    const v = report(gapTo(plane ? f.planeHole : f, rings, grid, need), need, plane ? "Plane clearance" : "Pour clearance");
-    if (v) return v;
+    const v = report(gapTo(plane ? f.planeHole : f, rings, grid, need), need, plane ? "Plane clearance" : hole ? "Hole clearance" : "Pour clearance", hole);
+    if (v || hole) return v;
     // The barrel of a drilled object keeps the rule's hole cell (Poly-Hole) from the pour as well,
     // wherever that reaches past its land (as the pour engine cuts it), where the rule authors
     // one (rules.js clearanceLimit: no Hole cell, no hole clearance).
@@ -231,7 +244,7 @@ globalThis.WaffleDRCPours = (() => {
     const zero = !planeReach && !K.needsClearancePairs(CR) &&
       regions.every(r => Array.isArray(r.bounds) && r.bounds.length === 4 && r.bounds.every(Number.isFinite));
     const reach = zero ? 0 : Math.max(planeReach, ...CR.map(K.clearanceMax));
-    const F = zero ? [] : K.extract(doc, defs, {planeHoles: true, nettedCopperOnly: true}).copper;
+    const F = zero ? [] : cleared(K, doc, defs);
     // Features by box in a coarse grid, so each region visits its neighbourhood only.
     const cell = Math.max(1, reach * 4), fgrid = new Map(), fk = (x, y) => x * 73856093 ^ y * 19349663;
     F.forEach((f, n) => { for (let x = Math.floor(f.box[0] / cell); x <= Math.floor(f.box[2] / cell); x++) for (let y = Math.floor(f.box[1] / cell); y <= Math.floor(f.box[3] / cell); y++) { const k = fk(x, y); let l = fgrid.get(k); if (!l) fgrid.set(k, l = []); l.push(n); } });
@@ -379,7 +392,7 @@ globalThis.WaffleDRCPours = (() => {
       }
       const reach = Math.max(planeReach, ...CR.map(K.clearanceMax)), cell = Math.max(1, reach * 4), gcell = Math.max(.5, reach * 2);
       const keepTies = held && !kinds.has("part") && !S.outside.library;
-      const ties = keepTies ? st.read.ties : G.WaffleNetTies?.drcTies?.(doc, defs) || null, extractOptions = {planeHoles: true, nettedCopperOnly: true};
+      const ties = keepTies ? st.read.ties : G.WaffleNetTies?.drcTies?.(doc, defs) || null;
       const rulesSig = held && !S.outside.any && st.read.rules === rules ? st.rulesSig : JSON.stringify(rules);
       const polySig = keepPolygons && st.read.polygons === board && !st.read.regions.length === !regions.length ? st.polySig : JSON.stringify([...polygons.values()]);
       const changes = env ? S && {ids: S.ids, items: S.items} : o.changes, ids = changes?.ids;
@@ -446,7 +459,7 @@ globalThis.WaffleDRCPours = (() => {
       };
       // positions: each region's place in the list, kept with the regions it was read from.
       let checked = 0, objects = 0, mode, next, positions = null;
-      const byItem0 = copper ? null : records(K.extract(doc, defs, extractOptions).copper);
+      const byItem0 = copper ? null : records(cleared(K, doc, defs));
       if (copper) {
         // ---- incremental: the changed items' objects, objects near changed copper, replaced polygons
         mode = "incremental";
@@ -458,7 +471,7 @@ globalThis.WaffleDRCPours = (() => {
         for (const id of ids) {
           const item = changes.items?.get(id);
           if (!item) continue;
-          const recs = records(K.extract(doc, defs, {...extractOptions, items: [item]}).copper);
+          const recs = records(cleared(K, doc, defs, [item]));
           if (!recs) { st = null; return yield* run(doc, defs, rules, {...o, changes: null}); }
           for (const [rid, list] of recs) { added.set(rid, list); for (const rec of list) refs.add(rec.ref); }
         }
