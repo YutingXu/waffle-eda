@@ -3221,7 +3221,7 @@
     if(!held)return;
     if(opened===true||!starter)launchHeld=false;
     const resume=launchHeld;
-    const start=()=>{if(resume&&starter){startWorkbench();globalThis.WaffleAutosave?.resumeLaunch?.();}};
+    const start=()=>{if(resume&&starter){startWorkbench();WaffleAutosave.resumeLaunch();}};
     if(error)fileUI().then(ui=>ui.report([error.message],"Couldn’t open this file")).catch(e=>info(e.message)).finally(start);
     else start();
   }
