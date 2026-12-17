@@ -261,16 +261,10 @@ globalThis.WaffleDynamicSymbol = (() => {
   }
 
   // ------------------------------------------------------------------ editor UI
-  // The stylesheet loads with the first dialog (lazy.js loads scripts only for this module).
-  function ensureCss() {
-    if (typeof document === "undefined" || !document.head || document.querySelector?.('link[href="packages/pcb-editing/component-classes.css"]')) return;
-    const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "packages/pcb-editing/component-classes.css"; document.head.append(l);
-  }
   let H = null;
   // What a pin rename, renumbering or row change writes, for the undo journal: the connector's definition.
   const LIBRARY = def => [{library: [def]}];
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function button(text, click, cls) { const b = el("button", text, cls); b.type = "button"; b.onclick = click; return b; }
   function selectedDynamic(host) {
     const p = host.project(), doc = host.doc(), sel = new Set(host.selection());
     const part = doc.items.find(i => sel.has(i.id) && i.kind === "part" && isDynamic(p.library.find(d => d.id === i.def)));
@@ -285,57 +279,70 @@ globalThis.WaffleDynamicSymbol = (() => {
     host.select([made.part.id], made.part.id);
     host.info("Placed " + made.part.ref + ". Draw wires to its edge to add pins; Design → Dynamic connector pins… renames, reorders and freezes them.");
   }
-  function pinsDialog(host) {
+  // A banded dialog: the pins as a flush table (Pin, Name, Side, and the moves as row actions), the footprint and the
+  // header rows under it, the part's commands as footer utilities and a lone Close.
+  async function pinsDialog(host) {
     const part = selectedDynamic(host);
     if (!part) { host.info("Select a dynamic connector on the schematic first."); return null; }
-    ensureCss();
-    const d = el("dialog", null, "work-dialog ds-dialog"); d.setAttribute("aria-label", "Dynamic Connector Pins");
-    const status = el("p", null, "ds-status"); status.setAttribute("role", "status");
-    const table = el("div", null, "ds-pins");
-    const say = t => { status.textContent = t || ""; };
-    const safe = fn => (...a) => { try { say(""); fn(...a); } catch (e) { say(e.message); } };
+    const K = await WaffleLazy.need("WaffleUIKit");
     const def = () => host.project().library.find(x => x.id === part.def);
+    let d = null, message = "";
+    const safe = fn => (...a) => { try { message = ""; fn(...a); } catch (e) { message = e.message; paint(); } };
+    const table = el("table", null, "ui-table ui-sheet-fields"), head = el("tr"), body = el("tbody"), thead = el("thead");
+    for (const [t, cls] of [["Pin", "is-number"], ["Name"], ["Side"], [""]]) head.append(el("th", t, cls));
+    head.children[1].style.inlineSize = "100%"; // the Name column takes the room the others leave
+    thead.append(head); table.append(thead, body);
+    const footprint = K.propRow("Footprint", "", {clip: true}), footprintName = footprint.querySelector(".ui-prop-value");
+    const rows = K.checkbox("Two-row header footprint", {onChange: safe(on => { host.edit(() => setRows(host.project(), part.def, on ? 2 : 1), undefined, LIBRARY(part.def)); paint(); })});
+    const edit = (cur, fn) => safe(() => { host.edit(() => fn(host.project(), cur.id), undefined, LIBRARY(cur)); paint(); });
     function paint() {
       const cur = def();
-      table.replaceChildren();
-      if (!isDynamic(cur)) { d.close(); return; }
+      if (!isDynamic(cur)) { d?.close(); return; }
       const pins = [...cur.dynamic.pins].sort((a, b) => natural(a.number, b.number));
-      if (!pins.length) table.append(el("p", "No pins yet. Draw a wire to the connector's edge to add one.", "ui-empty ds-empty"));
-      for (const p of pins) {
-        const row = el("div", null, "ds-row"), name = el("input");
-        name.value = p.auto ? "" : p.name; name.placeholder = p.name; name.setAttribute("aria-label", "Name of pin " + p.number);
-        name.onchange = safe(() => { host.edit(() => rename(host.project(), cur.id, p.number, name.value), undefined, LIBRARY(cur)); paint(); });
-        row.append(el("span", p.number, "ds-number"), name, el("small", p.orientation, "ds-side"),
-          button("↑", safe(() => { host.edit(() => move(host.project(), cur.id, p.number, -1), undefined, LIBRARY(cur)); paint(); }), "ds-move"),
-          button("↓", safe(() => { host.edit(() => move(host.project(), cur.id, p.number, 1), undefined, LIBRARY(cur)); paint(); }), "ds-move"));
-        row.querySelectorAll(".ds-move").forEach((b, i) => b.setAttribute("aria-label", (i ? "Move down " : "Move up ") + "pin " + p.number));
-        table.append(row);
+      body.replaceChildren(...pins.map(p => {
+        const tr = el("tr"), name = K.field({value: p.auto ? "" : p.name, label: "Name of pin " + p.number}), moves = el("span", null, "ui-row-actions");
+        name.placeholder = p.name;
+        name.onchange = edit(cur, (project, id) => rename(project, id, p.number, name.value));
+        moves.dataset.reveal = "";
+        moves.append(K.iconButton("chevron", "Move up pin " + p.number, {size: "sm", run: edit(cur, (project, id) => move(project, id, p.number, -1))}),
+          K.iconButton("chevron", "Move down pin " + p.number, {size: "sm", run: edit(cur, (project, id) => move(project, id, p.number, 1))}));
+        // The bank has one chevron (pointing to the inline end); turned about its centre it points up and down.
+        for (const [b, turn] of [[moves.firstChild, -90], [moves.lastChild, 90]]) {
+          const use = b.querySelector("use");
+          use.setAttribute("transform", "rotate(" + turn + ")"); use.setAttribute("transform-origin", "center");
+        }
+        const cells = [el("td", p.number, "is-number"), el("td"), el("td", p.orientation[0].toUpperCase() + p.orientation.slice(1)), el("td")];
+        cells[1].append(name); cells[3].append(moves); tr.append(...cells);
+        return tr;
+      }));
+      if (!pins.length) {
+        const tr = el("tr"), td = el("td"); td.colSpan = 4;
+        td.append(K.empty({text: "No pins yet. Draw a wire to the connector's edge to add one."})); tr.append(td); body.append(tr);
       }
-      rows.checked = cur.dynamic.rows === 2;
-      head.textContent = part.ref + " · " + pins.length + " pin" + (pins.length === 1 ? "" : "s") + " · footprint " + (cur.footprint?.name || "");
+      rows.querySelector("input").checked = cur.dynamic.rows === 2;
+      footprintName.textContent = cur.footprint?.name || "";
+      footprint.title = footprintName.textContent;
+      const status = message ? K.statusLine(message, {tone: "danger"}) : pins.length + " pin" + (pins.length === 1 ? "" : "s");
+      d?.update({status});
     }
-    const head = el("p", null, "ds-head");
-    const rowsLabel = el("label", null, "ds-rows"), rows = el("input"); rows.type = "checkbox";
-    rows.onchange = safe(() => { host.edit(() => setRows(host.project(), part.def, rows.checked ? 2 : 1), undefined, LIBRARY(part.def)); paint(); });
-    rowsLabel.append(rows, document.createTextNode(" Two-row header footprint"));
-    const foot = el("div", null, "work-actions");
-    const freezeBtn = button("Freeze as library symbol", safe(() => {
+    const close = (then) => () => { queueMicrotask(then); };
+    const actions = [];
+    if (host.act) actions.push({label: "Add part on another sheet…", role: "utility", run: close(() => host.act("dynamic-connector-add-part"))},
+      {label: "Finalise…", role: "utility", run: close(() => host.act("dynamic-connector-finalise"))});
+    else actions.push({label: "Freeze as library symbol", role: "utility", run: () => {
       let frozen = null;
       const touched = [];
-      host.edit(() => { frozen = freeze(host.project(), part.def, {touched}); }, undefined, () => touched);
-      d.close();
+      try { host.edit(() => { frozen = freeze(host.project(), part.def, {touched}); }, undefined, () => touched); }
+      catch (e) { message = e.message; paint(); return false; }
       host.info(frozen.name + " is now a normal library symbol.");
       const L = globalThis.WaffleLibrary;
-      if (L?.openSymbolEditor) L.openSymbolEditor({info: host.info, currentProject: host.project, edit: host.edit, placeDef: null}, host.project().library.find(x => x.id === frozen.id));
-    }));
-    // Finalise… and Add Part… (generic-parts-ui.js, loaded on first use through the editor's action gate).
-    if (host.act) { freezeBtn.textContent = "Finalise…"; freezeBtn.onclick = () => { d.close(); host.act("dynamic-connector-finalise"); };
-      foot.append(button("Add Part on Another Sheet…", () => { d.close(); host.act("dynamic-connector-add-part"); })); }
-    foot.append(freezeBtn, button("Done", () => d.close(), "is-primary"));
-    d.append(el("h2", "Dynamic Connector Pins"), head, el("p", "Pins are added where wires meet the body edge. Rename them here; ↑ ↓ renumber them (wires stay put).", "ds-help"), table, rowsLabel, status, foot);
-    document.body.append(d); d.addEventListener("close", () => { d.remove(); host.redraw?.(); }, {once: true});
-    globalThis.WaffleShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[head,table,rowsLabel,status], actions:foot});
-    paint(); d.showModal();
+      if (L?.openSymbolEditor) queueMicrotask(() => L.openSymbolEditor({info: host.info, currentProject: host.project, edit: host.edit, placeDef: null}, host.project().library.find(x => x.id === frozen.id)));
+    }});
+    actions.push({label: "Close", role: "primary"});
+    d = WaffleShell.dialog({title: "Dynamic connector pins · " + part.ref, frame: "banded", labelWidth: 120, actions, status: " ",
+      body: [el("p", "Pins are added where wires meet the body edge. Rename them here; the arrows renumber them (wires stay put)."), table, footprint, rows],
+      onClose: () => host.redraw?.()});
+    paint();
     return d;
   }
   let installed = false;

@@ -220,12 +220,12 @@ async function dynamic(page) {
     h.select([part.id]);
   }));
   await act(page, "dynamic-connector-pins");
-  const pins = page.locator("dialog.ds-dialog[open]");
+  const pins = page.getByRole("dialog", {name: /^Dynamic connector pins · /});
   await step(page, "name a dynamic connector pin", () => pins.getByLabel("Name of pin 1").evaluate(i => { i.value = "TX"; i.dispatchEvent(new Event("change")); }));
   await step(page, "renumber a dynamic connector pin", () => pins.getByLabel("Move down pin 1").click());
-  await step(page, "dynamic connector header rows", () => pins.locator(".ds-rows input").click());
+  await step(page, "dynamic connector header rows", () => pins.getByRole("checkbox", {name: "Two-row header footprint"}).click());
   await step(page, "dynamic connector part on another sheet", async () => {
-    await pins.getByRole("button", {name: "Add Part on Another Sheet…"}).click();
+    await pins.getByRole("button", {name: "Add part on another sheet…"}).click();
     const add = page.locator("dialog[open]").last();
     await add.getByRole("button", {name: "Add Part"}).click();
     await page.waitForFunction(() => WaffleNavHost.doc().id === "second");
