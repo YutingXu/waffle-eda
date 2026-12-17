@@ -339,7 +339,7 @@ globalThis.WaffleSymbolEditor = (() => {
     const source = ctx.def ? clone(ctx.def) : {id: A.id(), name: L.uniqueName({library: ctx.library || []}, "New component"), prefix: "U", value: "", category: "Project components", state: "draft"};
     const tabId = "symbol-editor:" + source.id, openTab = ui.showOpenTab(tabId, !!ctx.asTab);
     if (openTab) return openTab;
-    const model = source.symbol ? L.symbolModel(source.symbol) : {pins: [], shapes: [{kind: "path", style: "body", closed: true, fill: true, points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]]}], parts: 1, alternate: false, displayModes: ["Normal"]};
+    const model = source.symbol ? L.symbolModel(source.symbol, source) : {pins: [], shapes: [{kind: "path", style: "body", closed: true, fill: true, points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]]}], parts: 1, alternate: false, displayModes: ["Normal"]};
     if (!Array.isArray(model.displayModes) || !model.displayModes.length) model.displayModes = displayModesOf(model);
     const meta = {name: source.name, prefix: source.prefix || "U", value: source.value || "", description: source.description || "", state: S?.lifecycleOf ? S.lifecycleOf(source) : (source.state || "draft"), parameters: {...(source.parameters || {})}};
     const simModels = {
@@ -400,7 +400,8 @@ globalThis.WaffleSymbolEditor = (() => {
     function built() { return L.buildSymbol(model); }
     function def() {
       const b = built();
-      return {...source, name: meta.name, symbol: filterGate(b.symbol, gate, displayMode), schDrawing: b.schDrawing || undefined};
+      // Drawn as save (build) stores it: the editor's own pin text, no longer a style-preference drawing.
+      return {...source, name: meta.name, symbol: filterGate(b.symbol, gate, displayMode), schDrawing: b.schDrawing || undefined, sourceSymbolShapes: undefined};
     }
 
     // ---------------- layout

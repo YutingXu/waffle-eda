@@ -8,7 +8,8 @@ if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("
 //   checkFootprint(fp)          -> [{level, code, message, pads?, at?}]  live DRC-lite
 //   pinsFromTable(text)         -> [{number, name, electrical, side?, part?, hidden?}]  CSV/TSV/paste
 //   symbolFromPins(rows, opts)  -> {pins, shapes} editor model, grouped left/right/top/bottom
-//   buildSymbol(model)          -> {symbol, schDrawing?}  pin lines, decorations and pin text
+//   buildSymbol(model)          -> {symbol, schDrawing}  pin lines, decorations and pin text
+//   symbolModel(symbol, def?)   -> editor model; with def, the pin text it shows on the sheet decides hideName/hideNumber
 //   symbolForFootprint(fp)      -> {symbol, schDrawing?}  a default symbol for a footprint
 //   usage(project, id), duplicate(project, def), remove(project, id)
 //   replaceDef(project, def)    -> report; stores an edited def and runs updateParts
@@ -245,7 +246,7 @@ globalThis.WaffleLibrary = (() => {
     return {dir: p.x < 0 ? [-1, 0] : [1, 0], length: p.length ?? 2 * GRID};
   }
   const orientationOf = d => d[0] < 0 ? "left" : d[0] > 0 ? "right" : d[1] < 0 ? "up" : "down";
-  // Editor model {pins, shapes, parts, alternate, displayModes?} -> stored symbol (+ schDrawing for one gate).
+  // Editor model {pins, shapes, parts, alternate, displayModes?, pinFont?} -> stored symbol and its pin text (schDrawing).
   function modeTagOf(x) {
     const dm = Number.isInteger(x?.displayMode) && x.displayMode >= 0 ? x.displayMode : (x?.alt === true ? 1 : x?.alt === false ? 0 : null);
     if (dm == null) return {};
@@ -288,33 +289,52 @@ globalThis.WaffleLibrary = (() => {
       pins.push(pin);
       if (p.hidden) continue;
       art.push(...A.pinArt(p, dir, length, tag));
-      text.push({start: base, end: tip, direction: dir, name: p.hideName ? "" : pin.name, number: p.hideNumber ? "" : pin.number, part: p.part || 0, ...mTag});
+      // The sheet painter (sch-appearance.js pinText) places the text; gates and views keep their tags,
+      // and an imported pin's own font and margins (p.textPaint, symbolModel) go back unchanged.
+      text.push({start: base, end: tip, direction: dir, name: p.hideName ? "" : pin.name, number: p.hideNumber ? "" : pin.number,
+        ...(p.textPaint && typeof p.textPaint === "object" ? p.textPaint : {}), ...(multi ? tag : {})});
     }
     const symbol = {...(model.extra && typeof model.extra === "object" ? model.extra : {}), pins, shapes: [...body, ...art]};
     if (parts > 1) symbol.parts = parts;
     if (hasAlt) symbol.alternate = true; else delete symbol.alternate;
     if (modes && modes.length > 1) symbol.displayModes = modes; else delete symbol.displayModes;
-    if (!multi) return {symbol, schDrawing: {pins: text.map(({part, ...t}) => t)}};
-    // Several gates or display modes: pin text becomes gate/mode-tagged text shapes so each view shows its own.
-    for (const t of text) {
-      const vertical = Math.abs(t.direction[1]) > .5, sign = vertical ? -Math.sign(t.direction[1]) : Math.sign(t.direction[0]);
-      const tag = {...(t.part > 0 ? {part: t.part} : {}), ...modeTagOf(t)};
-      if (t.name) symbol.shapes.push({kind: "text", text: t.name, x: r6(t.start[0] - t.direction[0] * .6), y: r6(t.start[1] - t.direction[1] * .6 + (vertical ? 0 : .7)), size: 2.032, align: sign > 0 ? "right" : "left", angle: vertical ? -90 : 0, pinArt: true, ...tag});
-      if (t.number) symbol.shapes.push({kind: "text", text: t.number, x: r6((t.start[0] + t.end[0]) / 2 - (vertical ? .25 : 0)), y: r6((t.start[1] + t.end[1]) / 2 - (vertical ? 0 : .25)), size: 1.8, align: "center", angle: vertical ? -90 : 0, pinArt: true, ...tag});
-    }
-    return {symbol, schDrawing: null};
+    return {symbol, schDrawing: {...(model.pinFont ? {pinFont: model.pinFont} : {}), pins: text}};
+  }
+  // Which stored pin text shows each pin's name and number: a definition's text on the sheet
+  // (Waffle.shownPinText, none for a part that stores none), or null for a gated symbol saved
+  // before its pin text moved into schDrawing, whose pin flags still say what its text shapes show.
+  const PIN_TEXT_PAINT = ["nameFont", "numberFont", "nameMargin", "numberMargin"];
+  function storedPinText(symbol, def) {
+    const shown = A.shownPinText(def);
+    return shown.length || !(symbol?.shapes || []).some(s => s.pinArt && s.kind === "text") ? shown : null;
+  }
+  const textMode = x => Number.isInteger(x?.displayMode) && x.displayMode >= 0 ? x.displayMode : x?.alt == null ? null : x.alt ? 1 : 0;
+  function pinTextFor(p, text) {
+    const m = textMode(p);
+    return text.find(t => A.same(t.end, [p.x, p.y]) && (t.part || 0) === (p.part || 0) && (m == null || textMode(t) == null || textMode(t) === m));
   }
   // Editor model from a stored symbol (any source: native, imported, catalogue).
   const PIN_KEYS = ["id", "nativeId", "nativeIdOwner", "number", "name", "x", "y", "electrical", "length", "orientation", "part", "alt", "displayMode", "swapGroup", "partSwapGroup", "partSwapSeq", "hidden", "inverted", "clock", "hideName", "hideNumber", "extra"];
-  function symbolModel(symbol) {
+  // def (the stored definition): the pin text it shows on the sheet sets each pin's hideName and
+  // hideNumber, and keeps an imported pin's font and margins, so the editor shows what the sheet shows
+  // and saving an unedited symbol leaves the sheet as it was.
+  function symbolModel(symbol, def) {
     const shapes = symbol?.shapes || [];
-    const pinLines = new Set();
+    const pinLines = new Set(), text = def ? storedPinText(symbol, def) : null;
     const pins = (symbol?.pins || []).map(p => {
       const {dir, length, line} = pinGeometry(p, shapes);
       if (line) pinLines.add(line);
       const extra = Object.fromEntries(Object.entries(p).filter(([k]) => !PIN_KEYS.includes(k)));
       const dm = Number.isInteger(p.displayMode) && p.displayMode >= 0 ? p.displayMode : (p.alt === true ? 1 : p.alt === false ? 0 : undefined);
-      return {...p, number: String(p.number), name: p.name ?? "", electrical: p.electrical ?? 4, length, orientation: orientationOf(dir), ...(dm != null ? {displayMode: dm} : {}), ...(Object.keys(extra).length ? {extra} : {})};
+      const pin = {...p, number: String(p.number), name: p.name ?? "", electrical: p.electrical ?? 4, length, orientation: orientationOf(dir), ...(dm != null ? {displayMode: dm} : {}), ...(Object.keys(extra).length ? {extra} : {})};
+      if (text && !p.hidden) {
+        const t = pinTextFor(p, text), paint = t && Object.fromEntries(PIN_TEXT_PAINT.filter(k => t[k] != null).map(k => [k, t[k]]));
+        delete pin.hideName; delete pin.hideNumber; delete pin.textPaint;
+        if (!t?.name) pin.hideName = true;
+        if (!t?.number) pin.hideNumber = true;
+        if (paint && Object.keys(paint).length) pin.textPaint = paint;
+      }
+      return pin;
     });
     const displayModes = Array.isArray(symbol?.displayModes) && symbol.displayModes.length > 1
       ? symbol.displayModes.map(s => String(s || "").trim()).filter(Boolean)
@@ -325,7 +345,8 @@ globalThis.WaffleLibrary = (() => {
     return {pins, shapes: shapes.filter(s => !s.pinArt && !pinLines.has(s)).map(s => {
       const dm = Number.isInteger(s.displayMode) && s.displayMode >= 0 ? s.displayMode : (s.alt === true ? 1 : s.alt === false ? 0 : undefined);
       return {...s, ...(dm != null ? {displayMode: dm} : {})};
-    }), parts: symbol?.parts || 1, alternate, displayModes, ...(Object.keys(extra).length ? {extra} : {})};
+    }), parts: symbol?.parts || 1, alternate, displayModes, ...(Object.keys(extra).length ? {extra} : {}),
+      ...(text && def.schDrawing?.pinFont ? {pinFont: def.schDrawing.pinFont} : {})};
   }
   // A default symbol for a footprint made by the wizard: the standard resistor or
   // capacitor for two-terminal R/C parts, otherwise a box with one pin per pad number.

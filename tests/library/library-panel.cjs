@@ -56,15 +56,47 @@ const L=WaffleLibrary,F=WaffleFootprintEditor,A=Waffle;
   // Multi-gate symbols and De Morgan: the gate filter (Waffle.gate when patched, else the editor's).
   const model={parts:2,alternate:true,pins:[{number:"1",name:"A",x:-7.62,y:0,orientation:"left",part:1},{number:"2",name:"B",x:-7.62,y:0,orientation:"left",part:2},{number:"8",name:"VCC",x:0,y:-7.62,orientation:"up",part:0}],
     shapes:[{kind:"path",points:[[-5,-5],[5,-5],[5,5]],part:1,alt:false},{kind:"circle",x:0,y:0,r:1,part:1,alt:true},{kind:"path",points:[[0,0],[1,1]],part:2}]};
-  const {symbol,schDrawing}=L.buildSymbol(model);assert.equal(symbol.parts,2);assert.equal(schDrawing,null);
+  const {symbol,schDrawing}=L.buildSymbol(model);assert.equal(symbol.parts,2);
   const g1=WaffleSymbolEditor.filterGate(symbol,1,false),g2=WaffleSymbolEditor.filterGate(symbol,2,false),g1alt=WaffleSymbolEditor.filterGate(symbol,1,true);
   assert.deepEqual(g1.pins.map(p=>p.number),["1","8"]);assert.deepEqual(g2.pins.map(p=>p.number),["2","8"]);
   assert.ok(g1.shapes.some(s=>s.kind==="path"&&s.points.length===3)&&!g1.shapes.some(s=>s.kind==="circle"));
   assert.ok(g1alt.shapes.some(s=>s.kind==="circle")&&!g1alt.shapes.some(s=>s.points?.length===3));
-  assert.ok(g1.shapes.some(s=>s.kind==="text"&&s.text==="A")&&!g1.shapes.some(s=>s.kind==="text"&&s.text==="B"),"gate-tagged pin text");
+  // Gate- and view-tagged pin text is the sheet's own (schDrawing, sch-appearance.js pinText), not text shapes.
+  assert.ok(!symbol.shapes.some(s=>s.kind==="text"),"no second copy of the pin text in the symbol");
+  assert.deepEqual(schDrawing.pins.map(t=>[t.name,t.part]),[["A",1],["B",2],["VCC",undefined]],"gate-tagged pin text");
   if(A.gate){const item={x:0,y:0,part:2};assert.deepEqual(A.pins(item,{symbol},"schematic").map(p=>p.number),["2","8"]);assert.deepEqual(A.pins({x:0,y:0},{symbol},"schematic").map(p=>p.number),["1","8"]);}
   assert.ok(L.validateDef({id:"g",name:"Dual",symbol}).ok);
   console.log("PASS gates and De Morgan: per-gate pins, shared power pins, view-specific body art"+(A.gate?" (Waffle.gate active)":""));
+}
+{
+  // The Symbol Editor shows and saves the pin text the sheet shows (Waffle.shownPinText): opened from a
+  // stored definition (symbolModel(symbol, def)) and saved unedited (buildSymbol), every demo part
+  // shows the same pin names and numbers; Hide name on one pin changes exactly that pin's name.
+  // Shown pin text by pin: "tip gate" -> [name, number], entries showing nothing left out.
+  const shown=def=>Object.fromEntries(A.shownPinText(def).filter(t=>t.name||t.number).map(t=>[A.pointKey(t.end)+" "+(t.part||0),[t.name,t.number]]));
+  const saved=(def,model)=>({...def,...L.buildSymbol(model),sourceSymbolShapes:undefined});
+  assert.ok(WaffleParts.catalogue.length>=6);
+  for(const def of WaffleParts.catalogue){
+    const model=L.symbolModel(def.symbol,def);
+    assert.deepEqual(shown(saved(def,model)),shown(def),def.name+": an unedited save keeps the sheet's pin text");
+    const i=model.pins.findIndex(p=>!p.hidden&&p.name),pin=model.pins[i];if(!pin)continue;
+    const flip=JSON.parse(JSON.stringify(model));flip.pins[i].hideName=!pin.hideName;
+    const key=A.pointKey([pin.x,pin.y])+" "+(pin.part||0),before=shown(def),after=shown(saved(def,flip)),number=(before[key]||["",""])[1];
+    const expected={...before},text=[pin.hideName?pin.name:"",number];if(text[0]||text[1])expected[key]=text;else delete expected[key];
+    assert.deepEqual(after,expected,def.name+": Hide name on pin "+pin.number+" changes only that pin's name");
+  }
+  // Imported pin text keeps its own font and margins (Altium) through an unedited save.
+  const pinFont={family:"Arial",size:1.6},nameFont={family:"Arial",size:1.2};
+  const imported={id:"imp",name:"Imp",symbol:{pins:[{number:"1",name:"IN",x:-5.08,y:0},{number:"2",name:"OUT",x:5.08,y:0}],
+    shapes:[{kind:"path",style:"pin",points:[[-5.08,0],[-2.54,0]]},{kind:"path",style:"pin",points:[[5.08,0],[2.54,0]]}]},
+    schDrawing:{pinFont,pins:[{start:[-2.54,0],end:[-5.08,0],direction:[-1,0],name:"IN",number:"",nameFont,nameMargin:-1.5},{start:[2.54,0],end:[5.08,0],direction:[1,0],name:"",number:"2",numberMargin:2.4}]}};
+  const back=L.buildSymbol(L.symbolModel(imported.symbol,imported)).schDrawing;
+  assert.deepEqual(back,imported.schDrawing,"an imported symbol's pin text, font and margins come back unchanged");
+  // A gated symbol saved before its pin text moved into schDrawing keeps what its pin flags show.
+  const legacy={id:"old",name:"Old",symbol:{parts:2,pins:[{number:"1",name:"A",x:-7.62,y:0,orientation:"left",part:1},{number:"2",name:"B",x:-7.62,y:0,orientation:"left",part:2,hideName:true}],
+    shapes:[{kind:"text",text:"A",x:-5.68,y:.7,size:2.032,pinArt:true,part:1}]}};
+  const lm=L.symbolModel(legacy.symbol,legacy);assert.deepEqual(lm.pins.map(p=>!!p.hideName),[false,true]);
+  console.log("PASS Symbol Editor pin text: unedited saves keep the sheet's pin text for every demo part; Hide name changes only that pin");
 }
 {
   // Footprint DRC-lite.
