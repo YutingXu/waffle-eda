@@ -44,7 +44,7 @@ At high currents, IPC-2221 asks for much narrower tracks than IPC-2152. For exam
 - **Vias.** A via is checked as its plated barrel, A = π·(d + t)·t, where d is the finished hole and t the plating (25 µm by default). The barrel is checked on the IPC-2152 baseline chart, or as an IPC-2221 external conductor with the IPC-2221 method. This is conservative: the copper the barrel joins cools it.
 - **Pads.** A pad is checked at its narrowest cross-section, so a small pad on a wide power track (a neck) is flagged.
 
-Each conductor is treated as **isolated in still air**. Heat from neighbouring parts and copper adds to its rise. Use the Temperature Rise Map for the board as a whole.
+Each conductor is treated as **isolated in still air**. Heat from neighbouring parts and copper adds to its rise. Use the temperature rise map for the board as a whole.
 
 ### The Current Capacity rule
 
@@ -64,7 +64,7 @@ Each Current Capacity rule has these fields:
 - **PDN currents.** With PDN currents, each track and via is checked at the current it actually carries. Pads are checked only against the required current.
 - **What a violation says.** A violation names the current, the rise it causes, the allowed rise and the current the conductor carries at that rise. For example: "3.00 A raises this 0.25 mm track by 130.5 °C > 10 °C; it carries 924 mA at 10 °C". The DRC lists one violation per track, at its worst segment.
 
-## Temperature Rise Map (an estimate)
+## Temperature rise map (an estimate)
 
 The map is a **simple steady-state model**. It shows where heat collects and how vias, planes, heatsinks and air flow change that. It is not a substitute for a thermal simulation of critical parts. Expect about ±30 % on the rise.
 

@@ -1,8 +1,8 @@
 "use strict";
-// Thermal panel (Tools › Thermal): Current Capacity Check (IPC-2152, ipc2152.js) and Temperature
-// Rise Map (thermal.js). Non-modal and docked at the right like the PDN Analyzer, so the board
-// and the temperature overlay stay live. The map is an ESTIMATE: the panel says so, with its
-// assumptions. Design › Rules › Current Capacity opens the Rules editor on that rule type.
+// Thermal analysis (Tools › Thermal): the current capacity check (IPC-2152, ipc2152.js) and the temperature
+// rise map (thermal.js). Non-modal and docked at the right like the PDN analyser, so the board and the
+// temperature overlay stay live. The map is an ESTIMATE: the tool says so, with its assumptions.
+// Current capacity rule… opens the Rules editor on that rule type.
 //
 // The overlay draws through WaffleNavHost.addRenderer (no canvas.js change): the renderer
 // returns null unless the panel is open, the map is on and a result for this board exists, so a
@@ -30,7 +30,12 @@ globalThis.WaffleThermalView = (() => {
   const fmtA = v => CC()?.fmtA ? CC().fmtA(v) : String(v);
   const fmtT = v => !fin(v) ? "—" : v.toFixed(1) + " °C";
   const board = () => { const d = H?.doc?.(); return d?.kind === "pcb" ? d : null; };
-  const say = (t, kind) => { if (!ui) return; ui.status.textContent = t; ui.status.dataset.kind = kind || ""; };
+  const TONE = {error: "danger", warn: "warning", ok: "success"};
+  const say = (t, kind) => {
+    if (!ui) return;
+    ui.status.querySelector(".ui-status-text").textContent = t;
+    if (TONE[kind]) ui.status.dataset.tone = TONE[kind]; else delete ui.status.dataset.tone;
+  };
   // Is the PCB canvas dark? (the ramp runs dark → light on dark canvases, light → dark on light ones)
   function darkCanvas() {
     try {
@@ -52,7 +57,7 @@ globalThis.WaffleThermalView = (() => {
     if (tab) view.tab = tab;
     return globalThis.WaffleShell.openTool({
       id: "thermal",
-      title: "Thermal Analysis",
+      title: "Thermal analysis",
       scope: "pcb",
       defaultHost: "float",
       preferredDockArea: "right",
@@ -71,11 +76,13 @@ globalThis.WaffleThermalView = (() => {
         const badge = el("span", "Estimate", "ui-badge");
         sctx.setBadge(badge);
 
-        const tabs = el("div", null, "thm-seg ui-tabs", {role: "tablist", "aria-label": "Thermal check", "data-strip": ""});
-        const body = el("div", null, "ui-split-workspace", {id: "thm-mode-panel", role: "tabpanel"});
+        const body = el("div", null, "ui-split-workspace", {id: "thm-mode-panel"});
+        const tabs = WaffleUIKit.tabs([["map", "Temperature rise map"], ["current", "Current capacity (IPC-2152)"]],
+          {value: view.tab, strip: true, label: "Thermal check", panel: body, onChange: k => { view.tab = k; paint(); H.invalidate(); }});
         const footStart = el("div", null, "ui-split-foot-start");
-        const msgBtn = button("Send to Messages", () => { if (view.tab === "current") currentMessages(true); else mapMessages(true); }, "ui-button", "List thermal findings in Messages");
-        const status = el("span", "Steady-state thermal estimate", "thm-status", {role: "status", "aria-live": "polite"});
+        const msgBtn = button("Send to messages", () => { if (view.tab === "current") currentMessages(true); else mapMessages(true); }, "ui-button", "List thermal findings in Messages");
+        const status = WaffleUIKit.statusLine("Steady-state thermal estimate");
+        status.setAttribute("aria-live", "polite");
         footStart.append(msgBtn, status);
         const footEnd = el("div", null, "ui-split-foot-end");
 
@@ -124,50 +131,32 @@ globalThis.WaffleThermalView = (() => {
   }
   function paint() {
     if (!ui) return;
-    // The tabs are rebuilt on every paint: a tab chosen by keyboard keeps focus, one tab stop, arrows switch (WAI-ARIA tabs).
-    const active = activeDoc().activeElement, had = ui.tabs.contains(active), keys = ["map", "current"];
-    const resultTabs = ui.body.contains(active?.closest(".thm-tabs"));
-    const overlay = ui.body.contains(active?.closest(".thm-seg[role=radiogroup]"));
-    ui.tabs.replaceChildren();
-    for (const [k, t] of [["map", "Temperature Rise Map"], ["current", "Current Capacity (IPC-2152)"]]) {
-      const b = button(t, () => { view.tab = k; paint(); H.invalidate(); }, "thm-seg-b ui-tab");
-      b.setAttribute("role", "tab"); b.id = "thm-mode-" + k;
-      const selected = view.tab === k;
-      b.setAttribute("aria-selected", String(selected)); b.tabIndex = selected ? 0 : -1;
-      if (selected) b.setAttribute("aria-controls", ui.body.id);
-      ui.tabs.append(b);
-    }
-    ui.tabs.onkeydown = e => {
-      const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[e.key];
-      const end = e.key === "Home" ? 0 : e.key === "End" ? keys.length - 1 : -1;
-      if (!step && end < 0) return;
-      e.preventDefault();
-      view.tab = keys[end >= 0 ? end : (keys.indexOf(view.tab) + step + keys.length) % keys.length];
-      paint(); H.invalidate();
-    };
-    ui.body.setAttribute("aria-labelledby", "thm-mode-" + view.tab);
+    // The body is rebuilt on every paint; a result tab or overlay segment chosen by keyboard keeps the focus.
+    const active = activeDoc().activeElement;
+    const resultTabs = ui.body.contains(active?.closest(".thm-res-tabs"));
+    const overlay = ui.body.contains(active?.closest(".ui-segmented"));
+    ui.tabs.select(view.tab);
     ui.body.replaceChildren();
     ui.footEnd.replaceChildren();
     ui.redrawMap = null;
     if (view.tab === "current") paintCurrent(); else paintMap();
-    if (had) ui.tabs.querySelector('[aria-selected="true"]')?.focus({preventScroll: true});
-    if (resultTabs) ui.body.querySelector('.thm-tabs [aria-selected="true"]')?.focus({preventScroll: true});
-    if (overlay) ui.body.querySelector('.thm-seg [aria-checked="true"]')?.focus({preventScroll: true});
+    if (resultTabs) ui.body.querySelector('.thm-res-tabs [aria-selected="true"]')?.focus({preventScroll: true});
+    if (overlay) ui.body.querySelector('.ui-segmented [aria-pressed="true"]')?.focus({preventScroll: true});
   }
+  // A caption and its field; a number shows its unit inside the field's box.
   function propRow(label, input, unit) {
     if (input.matches?.("input,select,textarea")) {
       input.classList.add("ui-field");
       if (unit) input.classList.add("ui-field-number");
     }
-    const row = el("label", null, "ui-prop-row");
-    row.append(el("span", label));
-    if (unit) {
-      const m = el("span", null, "ui-field-measure");
-      m.append(input, el("span", unit, "ui-field-unit"));
-      row.append(m);
-    } else row.append(input);
-    return row;
+    if (!unit) return WaffleUIKit.propRow(label, input);
+    const m = el("span", null, "ui-field-measure");
+    m.append(input, el("span", unit, "ui-field-unit"));
+    return WaffleUIKit.propRow(label, m);
   }
+  const meta = text => el("span", text, "ui-split-meta");
+  // A quiet small button on a section's heading row.
+  const action = (text, run, title) => WaffleUIKit.button(text, {variant: "quiet", size: "sm", run, title});
   const numInput = (value, onValue, opts) => globalThis.WaffleUIKit.nullableNumber(value, onValue, {...opts, doc: activeDoc()});
   function select(options, value, onValue, label, cls) {
     const s = el("select", null, cls || "ui-field", {"aria-label": label});
@@ -175,12 +164,7 @@ globalThis.WaffleThermalView = (() => {
     s.onchange = () => onValue(s.value);
     return s;
   }
-  function check(label, on, onValue) {
-    const lab = el("label", null, "ui-checkbox-row"), c = el("input", null, "ui-checkbox", {type: "checkbox"});
-    c.checked = !!on; c.onchange = () => onValue(c.checked);
-    lab.append(c, el("span", label));
-    return lab;
-  }
+  const check = (label, on, onValue) => WaffleUIKit.checkbox(label, {checked: on, onChange: onValue});
   function statCell(label, value, tone) {
     const cell = el("div", null, "ui-stat-cell");
     const v = el("span", value, "ui-stat-value");
@@ -374,28 +358,19 @@ globalThis.WaffleThermalView = (() => {
       delete ui.badge.dataset.tone;
     }
 
-    const left = el("div", null, "ui-workspace-controls thm-form");
-    const notice = el("div", null, "ui-notice");
-    notice.append(el("span", null, "ui-dot"), el("div", hasRule
-      ? "Current Capacity rules set scopes and limits; the settings below apply where no rule matches."
-      : "No Current Capacity rule yet. Every net with a current is checked with these defaults.", "ui-notice-text"));
-    left.append(notice);
-
-    const sec = el("div", null, "ui-workspace-sec");
-    const sh = el("div", null, "ui-workspace-sec-hd"); sh.append(el("span", "IPC-2152 Parameters"));
-    sec.append(sh,
+    const left = el("div", null, "ui-workspace-controls");
+    left.append(WaffleUIKit.notice({text: hasRule
+      ? "Current capacity rules set scopes and limits; the settings below apply where no rule matches."
+      : "No current capacity rule yet. Every net with a current is checked with these defaults.", doc: activeDoc()}));
+    left.append(WaffleUIKit.section("IPC-2152 parameters", {},
       propRow("Allowed rise", numInput(o.max_rise, v => { o.max_rise = v > 0 ? v : 10; }, {min: "1", unit: "Δ°C", label: "Allowed temperature rise (°C)"}), "°C"),
       propRow("Method", select(Object.entries(CC().METHODS), o.method, v => { o.method = v; }, "Method")),
-      propRow("Current", select([["both", "Larger of required & PDN"], ["rule", "Required (Net/Class)"], ["pdn", "PDN Analyzer currents"]], o.source, v => { o.source = v; }, "Current source")));
-    left.append(sec);
-
-    const ruleRow = el("div", null, "thm-bar-row");
-    ruleRow.append(button("Current Capacity Rule…", () => rulesEditor(), "ui-button", "Design › Rules › Current Capacity"));
-    left.append(ruleRow);
+      propRow("Current", select([["both", "Larger of required and PDN"], ["rule", "Required (net or class)"], ["pdn", "PDN analyser currents"]], o.source, v => { o.source = v; }, "Current source")),
+      WaffleUIKit.propRow("", button("Current capacity rule…", () => rulesEditor(), "ui-button", "Design › Current capacity rules…"))));
 
     const right = el("div", null, "ui-workspace-stage thm-stage");
     const stHd = el("div", null, "ui-workspace-stage-hd");
-    stHd.append(el("span", "Conductor Capacity"), el("span", R ? R.res.summary.nets + " net" + (R.res.summary.nets === 1 ? "" : "s") : "Ready", "ui-badge"));
+    stHd.append(el("span", "Conductor capacity"), el("span", R ? R.res.summary.nets + " net" + (R.res.summary.nets === 1 ? "" : "s") : "Ready", "ui-badge"));
     right.append(stHd);
 
     const stats = el("div", null, "ui-stat-grid thm-stats");
@@ -407,28 +382,25 @@ globalThis.WaffleThermalView = (() => {
     right.append(stats);
 
     if (!R) {
-      const emp = el("div", null, "ui-empty", {"data-centred": ""});
-      emp.append(el("p", "No capacity check run yet", "ui-empty-title"),
-        el("p", "Click Check to evaluate every track, pad and via carrying a net or PDN current against IPC-2152."));
-      right.append(emp);
+      right.append(WaffleUIKit.empty({title: "No capacity check yet", centred: true,
+        text: "Click Analyse current capacity to evaluate every track, pad and via carrying a net or PDN current against IPC-2152."}));
     } else {
       const resBox = el("div", null, "thm-res-body");
       resBox.append(table(["Object", "Net", "Size", "Current", "Allowed", "Rise", ""], R.res.rows.slice(0, 500).map(x => ({id: x.id, at: x.at, status: x.ok ? "ok" : "fail",
         cells: [x.kind === "via" ? "Via" : x.kind === "pad" ? x.label.replace(/ \S+$/, "") : "Track " + x.layer, x.net, x.kind === "via" ? r2(x.drill) + " mm hole" : r2(x.width) + " mm",
-          fmtA(x.current) + (x.basis === "pdn" ? " PDN" : ""), fmtA(x.allowed), fmtT(x.rise), x.ok ? "OK" : "Over"]})), "No net has a current. Set one in a Current Capacity rule, or analyse power nets in Tools › PDN Analyzer."));
+          fmtA(x.current) + (x.basis === "pdn" ? " PDN" : ""), fmtA(x.allowed), fmtT(x.rise), x.ok ? "OK" : "Over"]})), "No net has a current. Set one in a current capacity rule, or analyse power nets in Tools › PDN analyser."));
       const notes = el("ul", null, "ui-tool-notes");
       for (const n of R.res.notes) notes.append(el("li", n));
-      notes.append(el("li", "Each conductor is treated as isolated in still air (IPC-2152). Neighbouring heat adds to the rise: see Temperature Rise Map."));
+      notes.append(el("li", "Each conductor is treated as isolated in still air (IPC-2152). Neighbouring heat adds to the rise: see Temperature rise map."));
       resBox.append(notes);
       right.append(resBox);
     }
 
     ui.body.append(left, right);
     ui.msgBtn.disabled = !R;
-    const checkBtn = button("Check", () => runCheck(), "ui-button", "Check every track, pad and via of nets with a current");
+    const checkBtn = button("Analyse current capacity", () => runCheck(), "ui-button", "Check every track, pad and via of nets with a current");
     checkBtn.dataset.variant = "primary";
     ui.footEnd.append(checkBtn);
-    globalThis.WaffleUI?.orderActions?.(ui.footEnd);
   }
   function runCheck() {
     const doc = board();
@@ -481,43 +453,25 @@ globalThis.WaffleThermalView = (() => {
     }
 
     // ---- Left controls pane
-    const left = el("div", null, "ui-workspace-controls thm-form");
-    const est = el("div", null, "ui-notice", {"data-tone": "warning"});
-    est.append(el("span", null, "ui-dot"), el("div", "Steady-state grid estimate of copper, dielectric & vias with convection. Verify critical parts with full thermal simulation.", "ui-notice-text"));
-    left.append(est);
+    const left = el("div", null, "ui-workspace-controls");
+    left.append(WaffleUIKit.notice({tone: "warning", text: "Steady-state grid estimate of copper, dielectric and vias with convection. Verify critical parts with full thermal simulation.", doc: activeDoc()}));
 
-    // Environment & Cooling
-    const envSec = el("div", null, "ui-workspace-sec");
-    const envHd = el("div", null, "ui-workspace-sec-hd"); envHd.append(el("span", "Environment & Cooling"));
     const airSel = select([["natural", "Natural air (h 10)"], ["forced-1", "Forced air ≈ 1 m/s (h 25)"], ["forced-3", "Forced air ≈ 3 m/s (h 50)"], ["forced-5", "Forced air ≈ 5 m/s (h 80)"], ["custom", "Custom h"]], S.air,
       v => { S.air = v; if (v !== "custom") { S.hTop = S.hBottom = TH().AIR[v]; } paint(); }, "Air");
-    envSec.append(envHd,
+    const env = [
       propRow("Ambient", numInput(S.ambient, v => { S.ambient = v ?? 25; }, {label: "Ambient temperature (°C)"}), "°C"),
-      propRow("Air", airSel));
-    if (S.air === "custom") {
-      const pair = el("div", null, "thm-two");
-      pair.append(
-        propRow("h top", numInput(S.hTop, v => { S.hTop = v ?? 10; }, {min: "0.1", label: "Top face h (W/m²·K)"}), "W/m²K"),
-        propRow("h bottom", numInput(S.hBottom, v => { S.hBottom = v ?? 10; }, {min: "0.1", label: "Bottom face h (W/m²·K)"}), "W/m²K"));
-      envSec.append(pair);
-    }
-    envSec.append(propRow("Board edges", select([["adiabatic", "Insulated"], ["convective", "Convective"], ["fixed", "Held at ambient"]], S.edge, v => { S.edge = v; paint(); }, "Board edges")));
-    if (S.edge === "convective") envSec.append(propRow("h edge", numInput(S.hEdge, v => { S.hEdge = v ?? 10; }, {min: "0", label: "Edge h (W/m²·K)"}), "W/m²K"));
-    left.append(envSec);
+      propRow("Air", airSel)];
+    if (S.air === "custom") env.push(
+      propRow("h top", numInput(S.hTop, v => { S.hTop = v ?? 10; }, {min: "0.1", label: "Top face h (W/m²·K)"}), "W/m²K"),
+      propRow("h bottom", numInput(S.hBottom, v => { S.hBottom = v ?? 10; }, {min: "0.1", label: "Bottom face h (W/m²·K)"}), "W/m²K"));
+    env.push(propRow("Board edges", select([["adiabatic", "Insulated"], ["convective", "Convective"], ["fixed", "Held at ambient"]], S.edge, v => { S.edge = v; paint(); }, "Board edges")));
+    if (S.edge === "convective") env.push(propRow("h edge", numInput(S.hEdge, v => { S.hEdge = v ?? 10; }, {min: "0", label: "Edge h (W/m²·K)"}), "W/m²K"));
+    left.append(WaffleUIKit.section("Environment and cooling", {}, ...env));
 
-    // Heat Sources
-    const srcSec = el("div", null, "ui-workspace-sec");
-    const srcHd = el("div", null, "ui-workspace-sec-hd"); srcHd.append(el("span", "Heat Sources"), el("span", totalPower + " W", "ui-badge"));
-    const inc = el("div", null, "thm-checks");
-    inc.append(check("Component power", S.includeParts, v => { S.includeParts = v; }), check("PDN I²R losses", S.includePDN, v => { S.includePDN = v; }), check("Coupled electro-thermal (ρ(T))", S.coupled, v => { S.coupled = v; }));
-    srcSec.append(srcHd, inc);
+    left.append(WaffleUIKit.section("Heat sources", {actions: [meta(totalPower + " W")]},
+      check("Component power", S.includeParts, v => { S.includeParts = v; }), check("PDN I²R losses", S.includePDN, v => { S.includePDN = v; }), check("Coupled electro-thermal (ρ(T))", S.coupled, v => { S.coupled = v; })));
 
-    // Component powers disclosure
-    const more = el("details", null, "thm-more");
-    if (list.length > 0 && list.length <= 6) more.open = true;
-    more.append(el("summary", "Component power (" + list.length + " part" + (list.length === 1 ? "" : "s") + ", " + totalPower + " W)", "ui-disclosure-marker"));
-    const mBody = el("div", null, "thm-more-body");
-    const pFrame = el("div", null, "thm-tbl-frame");
+    // Part power: each powered part's power, editable
     const pt = el("table", null, "ui-tool-table thm-powers"), tb = el("tbody"), hr = el("tr");
     for (const c of ["Part", "Power", "From"]) hr.append(el("th", c, null, {scope: "col"}));
     const th = el("thead"); th.append(hr); pt.append(th, tb);
@@ -529,28 +483,18 @@ globalThis.WaffleThermalView = (() => {
       tr.append(el("td", p.ref), td, el("td", p.source));
       tb.append(tr);
     }
-    if (!list.length) {
-      const tr = el("tr");
-      tr.append(el("td", "No part has a power. Add \"Power Dissipation\" (W) to parts, or add selected parts below.", "ui-tool-empty", {colspan: "3"}));
-      tb.append(tr);
-    }
-    pFrame.append(pt);
-    const pbar = el("div", null, "thm-bar-row");
-    pbar.append(button("Add selected", () => {
+    const addSelected = action("Add selected", () => {
       const ids = new Set(H.selection()), parts = doc.items.filter(i => ids.has(i.id) && i.kind === "part" && i.ref);
       if (!parts.length) { say("Select parts on the board first."); return; }
       for (const p of parts) if (!(S.power[p.ref] > 0)) S.power[p.ref] = .5;
       paint();
-    }, "ui-button", "Give the selected parts a power (0.5 W; edit it in the table)"));
-    mBody.append(pFrame, pbar);
-    more.append(mBody);
-    srcSec.append(more);
+    }, "Give the selected parts a power (0.5 W; edit it in the table)");
+    left.append(WaffleUIKit.section("Part power (" + list.length + " part" + (list.length === 1 ? "" : "s") + ", " + totalPower + " W)",
+      {collapsible: true, open: list.length > 0 && list.length <= 6, actions: [addSelected]},
+      list.length ? pt : WaffleUIKit.empty({text: "No part has a power. Add \"Power Dissipation\" (W) to parts, or add selected parts."})));
 
-    // Heatsinks disclosure
-    const hs = el("details", null, "thm-more");
-    hs.append(el("summary", "Heatsinks (" + S.sinks.length + ")", "ui-disclosure-marker"));
-    const hbody = el("div", null, "thm-more-body");
-    S.sinks.forEach((s, i) => {
+    // Heatsinks
+    const sinks = S.sinks.map((s, i) => {
       const row = el("div", null, "thm-sink-row");
       const valMeasure = el("span", null, "ui-field-measure");
       const valNum = s.mode === "fixed"
@@ -562,7 +506,7 @@ globalThis.WaffleThermalView = (() => {
         select([["h", "h"], ["fixed", "Held at"]], s.mode, v => { s.mode = v; paint(); }, "Heatsink kind"),
         valMeasure,
         button("Remove", () => { S.sinks.splice(i, 1); paint(); }, "ui-button", "Remove this heatsink"));
-      hbody.append(row);
+      return row;
     });
     const addSink = side => () => {
       const ids = new Set(H.selection()), sel = doc.items.filter(i => ids.has(i.id));
@@ -575,47 +519,32 @@ globalThis.WaffleThermalView = (() => {
       S.sinks.push({id: "sink" + Date.now().toString(36), name: "", side, box: b, mode: "h", h: 1000, rise: 0});
       paint();
     };
-    const sbar = el("div", null, "thm-bar-row");
-    sbar.append(button("Add on top", addSink("top"), "ui-button", "Add a heatsink on the top face over selected objects"),
-      button("Add on bottom", addSink("bottom"), "ui-button", "Add a heatsink or cold plate on the bottom face"));
-    hbody.append(sbar);
-    hs.append(hbody);
-    srcSec.append(hs);
+    left.append(WaffleUIKit.section("Heatsinks (" + S.sinks.length + ")", {collapsible: true, open: false, actions: [
+      action("Add on top", addSink("top"), "Add a heatsink on the top face over selected objects"),
+      action("Add on bottom", addSink("bottom"), "Add a heatsink or cold plate on the bottom face")]}, ...sinks));
 
-    // Grid & materials disclosure
-    const adv = el("details", null, "thm-more");
-    adv.append(el("summary", "Grid & materials", "ui-disclosure-marker"));
-    const ag = el("div", null, "thm-more-body");
-    ag.append(
+    left.append(WaffleUIKit.section("Grid and materials", {collapsible: true, open: false},
       propRow("Grid pitch", numInput(S.pitch, v => { S.pitch = v; }, {min: "0", label: "Grid pitch (mm)", placeholder: "auto"}), "mm"),
       propRow("Node cap", numInput(S.maxNodes / 1000, v => { S.maxNodes = Math.round((v ?? 300) * 1000); }, {min: "1", label: "Grid node cap (thousands)"}), "k"),
       propRow("Dielectric k ⊥", numInput(S.kz, v => { S.kz = v ?? .3; }, {min: "0.01", label: "FR-4 through-plane conductivity (W/m·K)"}), "W/m·K"),
       propRow("Dielectric k ∥", numInput(S.kxy, v => { S.kxy = v ?? .8; }, {min: "0.01", label: "FR-4 in-plane conductivity (W/m·K)"}), "W/m·K"),
-      propRow("Via plating", numInput(r2(S.plating * 1000), v => { S.plating = (v ?? 25) / 1000; }, {min: "1", label: "Via plating (µm)"}), "µm"));
-    adv.append(ag);
-    srcSec.append(adv);
-    left.append(srcSec);
+      propRow("Via plating", numInput(r2(S.plating * 1000), v => { S.plating = (v ?? 25) / 1000; }, {min: "1", label: "Via plating (µm)"}), "µm")));
 
     // ---- Right live PCB stage
     const right = el("div", null, "ui-workspace-stage thm-stage");
     const stHd = el("div", null, "ui-workspace-stage-hd");
-    stHd.append(el("span", R ? "Temperature Rise Map" : "Live PCB Thermal Map"));
+    stHd.append(el("span", R ? "Temperature rise map" : "Live PCB thermal map"));
     const stCtl = el("div", null, "thm-stage-ctl");
     if (R) {
-      const seg = el("div", null, "thm-seg ui-segmented", {role: "radiogroup", "aria-label": "Overlay"});
-      for (const [k, t] of [["on", "Map on"], ["off", "Off"]]) {
-        const b = button(t, () => { view.show = k; paint(); H.invalidate(); }, "thm-seg-b ui-segment");
-        b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(view.show === k));
-        b.tabIndex = view.show === k ? 0 : -1; seg.append(b);
-      }
-      const layerSel = el("select", null, "ui-field ui-compact-field", {"aria-label": "Layer shown"});
+      const seg = WaffleUIKit.segmented([["on", "Map on"], ["off", "Off"]], {value: view.show, label: "Overlay", size: "sm", onChange: k => { view.show = k; paint(); H.invalidate(); }});
+      const layerSel = el("select", null, "ui-compact-field", {"aria-label": "Layer shown"});
       option(layerSel, "active", "Active layer", view.layer === "active");
       for (const l of R.report.layers) option(layerSel, l.layer, l.layer + " (+" + l.maxRise + " °C)", view.layer === l.layer);
       layerSel.onchange = () => { view.layer = layerSel.value; images.clear(); ui?.redrawMap?.(); H.invalidate(); };
       stCtl.append(seg, layerSel);
     } else {
       const b = boardBounds(doc);
-      stCtl.append(el("span", Math.round(b.maxX - b.minX) + " × " + Math.round(b.maxY - b.minY) + " mm · " + list.length + " powered", "ui-badge"));
+      stCtl.append(meta(Math.round(b.maxX - b.minX) + " × " + Math.round(b.maxY - b.minY) + " mm · " + list.length + " powered"));
     }
     stHd.append(stCtl);
     right.append(stHd);
@@ -634,7 +563,7 @@ globalThis.WaffleThermalView = (() => {
       bar.style.backgroundImage = TH().gradient(dark);
       legend.append(el("span", "+" + scale(R).lo.toFixed(1) + " °C", "ui-tool-tick"), bar, el("span", "+" + s.maxRise + " °C", "ui-tool-tick"));
       right.append(legend);
-      ui.readout = el("p", (R.revision !== H.revision() ? "Board changed since solve — solve again · " : "") + "Hover over the board for a reading.", "thm-readout", {"aria-live": "off"});
+      ui.readout = el("p", (R.revision !== H.revision() ? "Board changed since the analysis — analyse again · " : "") + "Hover over the board for a reading.", "thm-readout", {"aria-live": "off"});
       right.append(ui.readout);
     } else ui.readout = null;
 
@@ -649,33 +578,14 @@ globalThis.WaffleThermalView = (() => {
 
     // Results tabs & table (or clean centered empty state before solve)
     if (!R) {
-      const emp = el("div", null, "ui-empty", {"data-centred": ""});
-      emp.append(el("p", "Ready to solve thermal field", "ui-empty-title"),
-        el("p", "Click Solve to compute steady-state board temperatures, hotspot locations and copper heat spreading."));
-      right.append(emp);
+      right.append(WaffleUIKit.empty({title: "No thermal solution yet", centred: true,
+        text: "Click Analyse temperatures to compute steady-state board temperatures, hotspot locations and copper heat spreading."}));
     } else {
-      const rKeys = ["hotspots", "parts", "model"];
-      const rTabs = el("div", null, "thm-tabs thm-res-tabs ui-tabs", {role: "tablist", "aria-label": "Temperature results", "data-underline": ""});
-      for (const [k, t] of [
-        ["hotspots", "Hotspots (" + R.report.hotspots.length + ")"],
-        ["parts", "Parts (" + R.report.parts.length + ")"],
-        ["model", "Model"]
-      ]) {
-        const b = button(t, () => { view.sub = k; paint(); }, "thm-tab ui-tab");
-        b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(view.sub === k));
-        b.id = "thm-results-tab-" + k; b.tabIndex = view.sub === k ? 0 : -1;
-        if (view.sub === k) b.setAttribute("aria-controls", "thm-results-panel");
-        rTabs.append(b);
-      }
-      rTabs.onkeydown = e => {
-        const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[e.key];
-        const end = e.key === "Home" ? 0 : e.key === "End" ? rKeys.length - 1 : -1;
-        if (!step && end < 0) return;
-        e.preventDefault();
-        view.sub = rKeys[end >= 0 ? end : (rKeys.indexOf(view.sub) + step + rKeys.length) % rKeys.length];
-        paint();
-      };
-      const rBody = el("div", null, "thm-res-body", {id: "thm-results-panel", role: "tabpanel", "aria-labelledby": "thm-results-tab-" + view.sub});
+      const rBody = el("div", null, "thm-res-body");
+      const rTabs = WaffleUIKit.tabs([["hotspots", "Hotspots (" + R.report.hotspots.length + ")"], ["parts", "Parts (" + R.report.parts.length + ")"], ["model", "Model"]],
+        {value: view.sub, label: "Temperature results", panel: rBody, onChange: k => { view.sub = k; paint(); }});
+      rTabs.classList.add("thm-res-tabs");
+      rTabs.dataset.underline = "";
       const rep = R.report, s = rep.summary;
       if (view.sub === "hotspots") rBody.append(table(["Where", "Layer", "Rise", "Temp"], rep.hotspots.map(h => ({id: h.id, at: h.at, status: h.temperature >= WARN_C ? "fail" : "",
         cells: [(h.ref ? h.ref + " · " : "") + h.at[0].toFixed(1) + ", " + h.at[1].toFixed(1), h.layer, "+" + h.rise.toFixed(1) + " °C", h.temperature.toFixed(1) + " °C"]}))));
@@ -703,11 +613,10 @@ globalThis.WaffleThermalView = (() => {
 
     ui.body.append(left, right);
     ui.msgBtn.disabled = !R;
-    ui.run = button("Solve", () => solveMap(), "ui-button", "Solve the temperature rise");
+    ui.run = button("Analyse temperatures", () => solveMap(), "ui-button", "Solve the temperature rise");
     ui.run.dataset.variant = "primary";
     if (job) ui.run.disabled = true;
     ui.footEnd.append(ui.run);
-    globalThis.WaffleUI?.orderActions?.(ui.footEnd);
   }
   function current() {
     const doc = board(), R = state.map;
