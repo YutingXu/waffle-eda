@@ -871,14 +871,14 @@ extension Desktop {
 
         var cancelled: Bool?
         Desktop.reviewBeforeQuit { cancelled = $0 }
-        let label = "Not saved yet (imported from \(format))"
+        let label = "was imported from \(format) and is not saved yet."
         let asked = await until(12) { await self.truthy("""
             const d = document.querySelector('dialog.foreign-import-close[open]');
             return !!d && d.textContent.includes(label) &&
-                [['save','Save'],['keep','Keep for Later'],['discard','Discard'],['cancel','Cancel']].every(([key,text]) =>
+                [['save','Save'],['keep','Keep for later'],['discard','Don’t save'],['cancel','Cancel']].every(([key,text]) =>
                     d.querySelector('[data-choice='+key+']')?.textContent === text);
             """, ["label":label]) }
-        log(asked, "Quit identifies the unsaved import and offers Save, Keep for Later, Discard, and Cancel",
+        log(asked, "Quit identifies the unsaved import and offers Save, Keep for later, Don’t save and Cancel",
             await js("return document.querySelector('dialog.foreign-import-close[open]')?.textContent"))
         guard asked else { return finish() }
         _ = await js("document.querySelector('dialog.foreign-import-close[open] [data-choice=cancel]').click(); return true")
@@ -892,7 +892,7 @@ extension Desktop {
         // A real application quit must wait for the private draft rather than create a sibling.
         RunLoop.main.perform(inModes:[.default]) { NSApp.terminate(nil) }
         guard await until(12, { await self.truthy("return !!document.querySelector('dialog.foreign-import-close[open] [data-choice=keep]')") }) else {
-            log(false, "the real quit offers Keep for Later"); return finish()
+            log(false, "the real quit offers Keep for later"); return finish()
         }
         print("RESULT kept foreign draft"); fflush(stdout)
         _ = await js("document.querySelector('dialog.foreign-import-close[open] [data-choice=keep]').click(); return true")
@@ -1497,15 +1497,15 @@ extension Desktop {
         let expectedHost = ["architecture": SupportDiagnostics.architecture,
                             "displays": SupportDiagnostics.displayCount(NSScreen.screens.count)]
         let diagnostic = await until(8) { await truthy("""
-            const text = document.querySelector('dialog.diagnostics-dialog[open] textarea')?.value;
+            const text = document.querySelector('dialog.diagnostics-dialog[open] .ui-code-block')?.textContent;
             if (!text) return false;
             const report = JSON.parse(text);
             return report.format === 'waffle-diagnostics' && report.host.platform === 'macos' &&
               report.host.architecture === architecture && report.rendererTerminations.terminated === 'one' &&
               report.host.availableDisplays === displays && !['Private fixture draft', 'Demo.waffle', 'file://'].some(value => text.includes(value));
             """, expectedHost) }
-        log(diagnostic, "Crash Diagnostics exposes the local renderer failure without project data")
-        if diagnostic, let preview = await js("return document.querySelector('dialog.diagnostics-dialog[open] textarea').value") as? String {
+        log(diagnostic, "Crash diagnostics exposes the local renderer failure without project data")
+        if diagnostic, let preview = await js("return document.querySelector('dialog.diagnostics-dialog[open] .ui-code-block').textContent") as? String {
             let copied = await truthy("""
                 const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
                 let copied;

@@ -74,13 +74,17 @@ globalThis.WaffleAutosave = (() => {
     return {action: prompt ? "prompt" : "none", slot, unclean: true, restarted: true, dismissed, snapshots: prompt ? snapshots : []};
   }
   const fmtSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? Math.round(n / 1024) + " KB" : n + " B";
-  function fmtTime(ts, now = Date.now()) {
+  // When a snapshot was taken: its clock time (with the date after the first hour) and, within the hour, its age.
+  function when(ts, now = Date.now()) {
     const d = new Date(ts), age = now - ts, clock = d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
-    if (age < MIN) return "just now · " + clock;
-    if (age < HOUR) return Math.round(age / MIN) + " min ago · " + clock;
-    return d.toLocaleDateString([], {month: "short", day: "numeric", year: new Date(now).getFullYear() === d.getFullYear() ? undefined : "numeric"}) + " " + clock;
+    if (age < MIN) return {age: "just now", clock};
+    if (age < HOUR) return {age: Math.round(age / MIN) + " min ago", clock};
+    return {age: null, clock: d.toLocaleDateString([], {month: "short", day: "numeric", year: new Date(now).getFullYear() === d.getFullYear() ? undefined : "numeric"}) + " " + clock};
   }
+  const fmtTime = (ts, now = Date.now()) => { const {age, clock} = when(ts, now); return age ? age + " · " + clock : clock; };
   const REASONS = {auto: "autosave", exit: "on close", saved: "after save", open: "on open", hidden: "autosave"};
+  // Why a snapshot was taken, what it holds and whether it was saved.
+  const facts = m => ({reason: REASONS[m.reason] || m.label || m.reason, objects: (m.items || 0).toLocaleString() + " objects", state: m.dirty ? "unsaved changes" : "saved"});
 
   function create(env = {}) {
     const G = globalThis, now = env.now || (() => Date.now()), perf = () => G.performance?.now?.() ?? Date.now();
@@ -766,8 +770,11 @@ globalThis.WaffleAutosave = (() => {
       // shared between snapshots, numbered parts, or localStorage). Rejects when it is gone.
       read: id => readData(id).then(({meta, json}) => ({meta, text: json})),
       foreignHeads, list: allMetas, remove: removeIds, recent: () => { const open = openSlots(); return recentCache.filter(r => !open.has(r.slot)); }, refreshRecent, stats: () => ({...stats, backend, pending: !!timer}),
-      slot: () => state.slot, session: SESSION, backend: () => backend, describe: m => [fmtTime(m.ts, now()), fmtSize(m.size), (m.items || 0).toLocaleString() + " objects",
-        REASONS[m.reason] || m.label || m.reason, m.dirty ? "unsaved changes" : "saved"].join(" · "), fmtTimeNow: ts => fmtTime(ts, now())};
+      slot: () => state.slot, session: SESSION, backend: () => backend, describe: m => { const f = facts(m); return [fmtTime(m.ts, now()), fmtSize(m.size), f.objects, f.reason, f.state].join(" · "); },
+      // One snapshot as a list row: its time; its age and size; why it was taken, what it holds and its state.
+      parts: m => { const {age, clock} = when(m.ts, now()), f = facts(m), detail = [f.reason, f.objects, f.state].join(" · ");
+        return {time: clock, meta: [age, fmtSize(m.size)].filter(Boolean).join(" · "), detail: detail[0].toUpperCase() + detail.slice(1)}; },
+      fmtTimeNow: ts => fmtTime(ts, now())};
     return self;
   }
 

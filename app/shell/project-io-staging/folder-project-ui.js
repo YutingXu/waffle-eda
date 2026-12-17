@@ -535,11 +535,12 @@ globalThis.WaffleFolderProjectUI = (() => {
     if (conflicts.has(grant)) return conflicts.get(grant);
     const inspect = async () => {
       const H = globalThis.WaffleHost, info = await H.folderConflict({grant});
-      const paths = new Set(info.paths), rows = [];
+      const paths = new Set(info.paths), rows = [], K = await globalThis.WaffleLazy.need("WaffleUIKit");
       const message = document.createElement("p");
       message.textContent = "Compare the saved transaction with the files on disk and choose a version for each path.";
-      const feedback = document.createElement("p");
-      feedback.setAttribute("role","status");
+      // What went wrong (a choice missing, an export or the apply failed) is the footer's status.
+      let dialog;
+      const say = (text,tone) => dialog.update({status:K.statusLine(text,{tone})});
       async function download(member,side) {
         const parts = [];
         let offset = 0, eof = false;
@@ -554,34 +555,27 @@ globalThis.WaffleFolderProjectUI = (() => {
         let at = 0; for (const part of parts) {bytes.set(part,at);at += part.length;}
         await ctx.host().exportFile(member.path.split("/").pop(),bytes);
       }
+      // Each path is one row: the version to keep, the merged records when the user writes them, and an export of
+      // each side that exists, stacked in the value column.
       for (const member of info.plan.filter(row => paths.has(row.path))) {
-        const row = document.createElement("div"), name = document.createElement("label"), caption = document.createElement("span"), choose = document.createElement("select");
-        name.className = "work-row";
-        caption.textContent = member.path;
-        choose.className = "ui-field";
-        const action = (value,text) => {
-          const option = document.createElement("option"); option.value = value; option.textContent = text; choose.append(option);
-        };
-        action("","Choose a version");
-        action("external","Keep disk version"); action("staged","Use saved transaction");
-        if (/\.(waffle|wsch|wpcb|wdraw|wpanel|wlib|wblock)$/.test(member.path)) action("merged","Enter merged records");
-        const merged = document.createElement("textarea");
-        merged.setAttribute("aria-label","Merged records for " + member.path); merged.hidden = true; merged.spellcheck = false;
+        const choose = K.select([["","Choose a version"],["external","Keep disk version"],["staged","Use saved transaction"],
+          ...(/\.(waffle|wsch|wpcb|wdraw|wpanel|wlib|wblock)$/.test(member.path) ? [["merged","Enter merged records"]] : [])],{label:member.path});
+        const merged = K.el("textarea","ui-field");
+        merged.setAttribute("aria-label","Merged records for " + member.path); merged.hidden = true; merged.spellcheck = false; merged.rows = 3;
         choose.onchange = () => { merged.hidden = choose.value !== "merged"; };
-        name.append(caption,choose);row.append(name,merged);
-        for (const [side,text,exists] of [["external","Export disk file",member.current],["staged","Export saved file",member.desired]]) if (exists) {
-          const button = document.createElement("button"); button.type = "button"; button.textContent = text;
-          button.onclick = () => download(member,side).catch(error => {feedback.textContent = label(error);});
-          row.append(button);
-        }
-        rows.push({row,member,choose,merged});
+        const exports = [["external","Export disk file",member.current],["staged","Export saved file",member.desired]].filter(([, , exists]) => exists)
+          .map(([side,text]) => K.button(text,{size:"sm",run:() => download(member,side).catch(error => say(label(error),"danger"))}));
+        const value = K.el("div","external-choice"), sides = K.el("div","external-exports");
+        sides.append(...exports);
+        value.append(choose,merged,...(exports.length ? [sides] : []));
+        rows.push({row:K.propRow(member.path,value,{top:true}),member,choose,merged});
       }
       if (!rows.length) throw Error("The folder is awaiting recovery. Open it again when recovery completes.");
       let resolved = false;
-      const dialog = globalThis.WaffleShell.dialog({title:"Saved, external conflict",body:[message,...rows.map(r => r.row),feedback],
-        actions:[{label:"Cancel"},{label:"Apply Choices",primary:true,async run() {
+      dialog = globalThis.WaffleShell.dialog({title:"Resolve external changes",labelWidth:120,body:[message,...rows.map(r => r.row)],
+        actions:[{label:"Cancel",role:"dismiss"},{label:"Apply choices",role:"primary",async run() {
           if (rows.some(r => !r.choose.value || r.choose.value === "merged" && !r.merged.value.trim())) {
-            feedback.textContent = "Choose one version for each path."; return false;
+            say("Choose one version for each path."); return false;
           }
           const choices = rows.map(({member,choose,merged}) => ({path:member.path,current:member.current,use:choose.value,
             ...(choose.value === "merged" ? {text:merged.value} : {})}));
@@ -594,7 +588,7 @@ globalThis.WaffleFolderProjectUI = (() => {
             }
             resolved = !!(await H.folderResolve({grant,transaction:info.transaction,choices}))?.saved;
           }
-          catch (error) { feedback.textContent = label(error); }
+          catch (error) { say(label(error),"danger"); }
           return resolved;
         }}]});
       await dialog.done;

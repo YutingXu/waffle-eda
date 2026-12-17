@@ -204,7 +204,7 @@ function cases(page) {
         const drafts = await WaffleLazy.need("WaffleForeignDrafts");
         window.geometryDraftReview = drafts.review(WaffleNavHost);
       });
-      await button(modal(/^Close .+\?$/),"Keep for Later").waitFor();
+      await button(modal(/^Save changes to “.+” before closing\?$/),"Keep for later").waitFor();
     }},
     {name:"Private imported drafts recovery",async open() {
       await withImport();
@@ -213,7 +213,7 @@ function cases(page) {
         const host = WaffleNavHost, drafts = await WaffleLazy.need("WaffleForeignDrafts");
         window.geometryDraftReview = drafts.review(host);
       });
-      await button(modal(/^Close .+\?$/),"Keep for Later").click();
+      await button(modal(/^Save changes to “.+” before closing\?$/),"Keep for later").click();
       assert.ok(await page.evaluate(() => geometryDraftReview));
       await restoreDemo();
       await page.evaluate(async () => {
@@ -221,7 +221,7 @@ function cases(page) {
         if (!heads.length) throw Error("The retained KiCad draft is unavailable.");
         WaffleForeignDraftUI.prompt(heads,WaffleNavHost);
       });
-      await button(modal("Recover imported projects"),"Restore Draft").waitFor();
+      await button(modal("Recover imported projects"),"Restore draft").waitFor();
     }},
     {name:"Retry opening History after its view fails to load",async open() {
       await page.evaluate(() => {
@@ -355,8 +355,8 @@ function cases(page) {
     }},
     {name:"Open a saved transaction with an external conflict",async open() {
       assert.ok(await openWorkshop("journal"));
-      await modal("Saved, external conflict").getByRole("combobox").selectOption("merged");
-      await modal("Saved, external conflict").getByRole("textbox",{name:"Merged records for Sensor.wsch"}).waitFor();
+      await modal("Resolve external changes").getByRole("combobox").selectOption("merged");
+      await modal("Resolve external changes").getByRole("textbox",{name:"Merged records for Sensor.wsch"}).waitFor();
     }},
     {name:"Open a folder with a retained private draft",async open() {
       await page.evaluate(() => { delete window.WaffleHost; });

@@ -1,67 +1,72 @@
 "use strict";
+// The dialogs of an unsaved foreign import (foreign-drafts.js): the close question, and the recovery of imported
+// drafts, whose rows File › Recover… (recover.js) shows too. Built with WaffleShell.dialog and WaffleUIKit rows.
 globalThis.WaffleForeignDraftUI = (() => {
   const G=globalThis;
   const WaffleI18n=G.WaffleI18n || {define:e=>(key,args)=>e[key].replace(/\{(\w+)\}/g,(s,k)=>args?.[k]??s)};
   const t=WaffleI18n.define({
     "foreignDraft.status":"Not saved yet (imported from {format})",
-    "foreignDraft.close":"Close {name}?",
+    "foreignDraft.close":"Save changes to “{name}” before closing?",
+    "foreignDraft.closeDetail":"“{name}” was imported from {format} and is not saved yet. Keep it as a draft to decide later, or close it without saving.",
     "foreignDraft.recover":"Recover imported projects",
-    "foreignDraft.restore":"Restore Draft",
-    "foreignDraft.keep":"Keep for Later",
-    "foreignDraft.discard":"Discard",
+    "foreignDraft.restore":"Restore draft",
+    "foreignDraft.keep":"Keep for later",
+    "foreignDraft.dontSave":"Don’t save",
+    "foreignDraft.discard":"Discard draft",
     "foreignDraft.save":"Save",
     "foreignDraft.cancel":"Cancel"
   });
   const status=p=>t("foreignDraft.status",{format:p.formatLabel});
-  function el(tag,text) { const n=document.createElement(tag); if (text) n.textContent=text; return n; }
-  function button(id,run) {
-    const keys={cancel:"foreignDraft.cancel",keep:"foreignDraft.keep",discard:"foreignDraft.discard",
-      save:"foreignDraft.save",restore:"foreignDraft.restore"};
-    const b=el("button",t(keys[id])); b.type="button"; b.dataset.choice=id; b.className="ui-button";
-    b.dataset.variant=id==="save"||id==="restore"?"primary":id==="discard"?"danger":"secondary";
-    b.addEventListener("click",run); return b;
-  }
-  function dialog(title,cls) {
-    const d=el("dialog"); d.className="recover-dialog "+cls;
-    d.append(el("h2",title)); d.addEventListener("close",()=>d.remove(),{once:true}); return d;
-  }
+  // Each button keeps its answer as data-choice, which the native harnesses and tests press.
+  const choices=actions=>{for(const a of actions)a.button.dataset.choice=a.value;};
+
+  // Closing an unsaved import asks Save, Don't save (discard), Keep for later or Cancel. Escape, or a close from
+  // outside, is Cancel.
   function closeChoice(p) {
-    const d=dialog(t("foreignDraft.close",{name:p.name}),"foreign-import-close"), actions=el("div");
-    const detail=el("p",status(p));
-    d.append(detail,actions);
-    return new Promise(resolve=>{
-      let decision="cancel";
-      for (const key of ["cancel","keep","discard","save"]) {
-        const b=button(key,()=>{decision=key;d.close();});
-        if(key==="save") b.autofocus=true;
-        actions.append(b);
-      }
-      WaffleShell.adoptDialog(d,{title:d.firstElementChild,body:detail,actions,initialFocus:actions.querySelector("[autofocus]")});
-      d.addEventListener("close",()=>resolve(decision),{once:true}); document.body.append(d); d.showModal();
-    });
+    const detail=document.createElement("p");
+    detail.textContent=t("foreignDraft.closeDetail",{name:p.name,format:p.formatLabel});
+    const actions=[{label:t("foreignDraft.keep"),value:"keep"},{label:t("foreignDraft.dontSave"),value:"discard"},
+      {label:t("foreignDraft.cancel"),role:"dismiss",value:"cancel"},{label:t("foreignDraft.save"),role:"primary",value:"save"}];
+    const d=G.WaffleShell.dialog({title:t("foreignDraft.close",{name:p.name}),body:[detail],actions,className:"foreign-import-close"});
+    choices(actions);
+    return d.done.then(choice=>choice||"cancel");
   }
-  function append(heads,container,modal,host,afterDiscard) {
-    for (const head of heads) {
-      const row=el("section");row.className="recover-group foreign-import-draft";
-      row.append(el("h3",head.pending.name),el("p",status(head.pending)));
+  // One row per imported draft: its name, its state, Restore draft and Discard draft. A restore that worked runs
+  // restored (which closes the dialog); a discarded row leaves, then discarded runs. A failure shows under the row's text.
+  function rows(heads,host,{restored,discarded}) {
+    const K=G.WaffleUIKit;
+    return heads.map(head=>{
+      let row;
       const busy=async fn=>{
         const buttons=[...row.querySelectorAll("button")];
         for(const b of buttons)b.disabled=true;
-        try { await fn(); } catch(e) { host.info?.(e.message); let error=row.querySelector("[role=alert]"); if(!error){error=el("p");error.setAttribute("role","alert");row.append(error);}error.textContent=e.message; }
+        try { await fn(); } catch(e) {
+          host.info?.(e.message);
+          let error=row.querySelector("[role=alert]");
+          if(!error){error=K.el("span","ui-row-detail");error.setAttribute("role","alert");row.querySelector(".ui-row-text").append(error);}
+          error.textContent=e.message;
+        }
         finally { for(const b of buttons)b.disabled=false; }
       };
-      row.append(button("restore",()=>busy(async()=>{if(await G.WaffleForeignDrafts.restore(head,host))modal.close();})),
-        button("discard",()=>busy(async()=>{await G.WaffleForeignDrafts.discard(head);row.remove();afterDiscard?.();})));
-      container.append(row);
-    }
+      const restore=K.button(t("foreignDraft.restore"),{size:"sm",run:()=>busy(async()=>{if(await G.WaffleForeignDrafts.restore(head,host))restored();})});
+      const discard=K.button(t("foreignDraft.discard"),{size:"sm",run:()=>busy(async()=>{await G.WaffleForeignDrafts.discard(head);row.remove();discarded();})});
+      restore.dataset.choice="restore"; discard.dataset.choice="discard";
+      row=K.row({title:head.pending.name,detail:status(head.pending),actions:[restore,discard]});
+      row.classList.add("foreign-import-draft");
+      row.tabIndex=0;
+      return row;
+    });
   }
+  // At launch: every unsaved import, kept for later unless the user restores or discards it.
   function prompt(heads,host) {
-    const d=dialog(t("foreignDraft.recover"),"foreign-import-recovery"), body=el("div"), foot=el("div");
-    d.append(body,foot);
-    append(heads,body,d,host,()=>{if(!body.childElementCount)d.close();});
-    const keep=button("keep",()=>d.close());foot.append(keep);
-    WaffleShell.adoptDialog(d,{title:d.firstElementChild,body,actions:foot,initialFocus:keep});
-    document.body.append(d);d.showModal();return d;
+    const K=G.WaffleUIKit, keep={label:t("foreignDraft.keep"),role:"primary dismiss",value:"keep"};
+    const list=K.list(rows(heads,host,{restored:()=>d.close(),discarded:()=>{if(!list.childElementCount)d.close();}}),{label:t("foreignDraft.recover")});
+    list.firstElementChild?.setAttribute("aria-selected","true");
+    // The selected row shows its actions (hover and focus do too): the row the user moves to becomes the selected one.
+    list.addEventListener("focusin",e=>{for(const r of list.children)r.setAttribute("aria-selected",String(r.contains(e.target)));});
+    const d=G.WaffleShell.dialog({title:t("foreignDraft.recover"),frame:"banded",className:"foreign-import-recovery",body:[list],
+      actions:[keep],initialFocus:()=>keep.button});
+    return d;
   }
-  return Object.freeze({status,closeChoice,append,prompt});
+  return Object.freeze({status,closeChoice,rows,prompt});
 })();

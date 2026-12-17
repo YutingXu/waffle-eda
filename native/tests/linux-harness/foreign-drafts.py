@@ -37,7 +37,7 @@ class ForeignDraftProbe(Probe):
     def review(self, window):
         self.on_gtk(window.close)
         wait_for("per-project native Quit review", lambda: self.js(window,
-            "return document.querySelector('.foreign-import-close p')?.textContent==='Not saved yet (imported from KiCad)'"))
+            "return !!document.querySelector('.foreign-import-close p')?.textContent.includes('was imported from KiCad and is not saved yet.')"))
 
     def first_save(self, window):
         panel = self.dialog(window, Gtk.MessageDialog)

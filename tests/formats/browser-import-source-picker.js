@@ -262,7 +262,7 @@ async function run(browser) {
     await abandoned.close();
     const recovery=await open([],"cancel");
     await recovery.getByRole("dialog",{name:"Recover imported projects"})
-      .getByRole("button",{name:"Restore Draft",exact:true}).click();
+      .getByRole("button",{name:"Restore draft",exact:true}).click();
     await settle(recovery);
     const restored=await recovery.evaluate(id=>{
       const host=WaffleNavHost;
