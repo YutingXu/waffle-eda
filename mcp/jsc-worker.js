@@ -17,6 +17,9 @@
 // line. The server writes and removes the files in a private folder, and kills the process at
 // the call's time or memory limit. No design data is ever evaluated as code.
 (() => {
+  // The helper's timers fire only after this script returns, which it never does between calls, so a
+  // timer would park a call until its time limit. Like the in-process context, the worker has none.
+  delete globalThis.setTimeout;
   const loaded = new Set();
   for (;;) {
     const line = readline();

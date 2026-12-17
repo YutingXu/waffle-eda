@@ -233,18 +233,24 @@ require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(borrowed.spatial(first.bounds),[firstPad.id]);
   assert.equal(borrowed.spatial(first.bounds),undefined);
 
+  // The macOS jsc helper's timers fire only after its script returns, so a build pauses through the caller's function.
   const controller = new AbortController(), performance = Object.getOwnPropertyDescriptor(globalThis,"performance");
-  let ticks = 0;
+  const timer = globalThis.setTimeout;
+  let ticks = 0, pauses = 0;
+  const yieldTask = () => { pauses++; return Promise.resolve(); };
   Object.defineProperty(globalThis,"performance",{configurable:true,value:{now:() => (ticks += 5)}});
+  globalThis.setTimeout = () => 0;
   try {
-    const preparing = g.prepareSpatial({signal:controller.signal});
+    const preparing = g.prepareSpatial({signal:controller.signal,yieldTask});
     controller.abort();
     assert.equal(await preparing,false,"interrupted work cannot accept a partial spatial projection");
+    assert.equal(await g.prepareSpatial({yieldTask}),true);
+    assert.ok(pauses > 1,"the build paused through the injected function");
   } finally {
+    globalThis.setTimeout = timer;
     if (performance) Object.defineProperty(globalThis,"performance",performance);
     else delete globalThis.performance;
   }
-  assert.equal(await g.prepareSpatial(),true);
   assert.deepEqual(g.spatial(first.bounds),[anchor.id]);
 
   // P0-5 & P1-4: padStack extremes fallback, arc/fill/region/polygon/keepout physical geometry, non-Map geoCache.
