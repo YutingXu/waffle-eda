@@ -105,4 +105,51 @@ const entries = [...bar.matchAll(/<span class="tool-divider"[^>]*>|<button\b([^>
     {schematic:{select:"pan", "insert-palette":{id:"widget:todo", label:"To-do list", icon:"", group:"widgets"}}});
   assert.deepEqual(B.cleanFaces("[]"), {});
 }
+{
+  // A markup tool advertises a flyout (corner mark, aria-haspopup, "hold for more") on a document kind only where its
+  // built-in group has two rows or more for that kind (app/shell/workbench/active-bar.js). A group the markup names
+  // that is not built in is a drawing's own (drawing tools only) or one a module provides (Widgets, schematic only).
+  // The tools the bar shows on each kind come from the markup's data-scope and data-hide-kind; titles() runs on a
+  // stand-in for the page that holds those buttons.
+  const tools = [...bar.matchAll(/<button\b([^>]*)>/g)].map(m => {
+    const attrs = Object.fromEntries([...m[1].matchAll(/\s([\w-]+)="([^"]*)"/g)].map(([, k, v]) => [k, v]));
+    const dataset = Object.fromEntries(Object.entries(attrs).filter(([k]) => k.startsWith("data-"))
+      .map(([k, v]) => [k.slice(5).replace(/-(\w)/g, (_, c) => c.toUpperCase()), v]));
+    const classes = new Set((attrs.class || "").split(/\s+/).filter(Boolean));
+    return {id:dataset.action, group:dataset.toolGroup, scope:dataset.scope || "", hide:(dataset.hideKind || "").split(/\s+/), dataset, title:attrs.title || "",
+      classList:{contains:c => classes.has(c), toggle:(c, on) => (on ? classes.add(c) : classes.delete(c), on), add:c => classes.add(c), remove:c => classes.delete(c)},
+      getAttribute:k => k in attrs ? attrs[k] : null, setAttribute:(k, v) => { attrs[k] = String(v); }, removeAttribute:k => { delete attrs[k]; }};
+  }).filter(t => t.group);
+  const page = {readyState:"loading", addEventListener() {}, body:{dataset:{}},
+    querySelectorAll:sel => tools.filter(t => sel.includes("data-tool-group") ? t.group : t.id)};
+  const saved = {document:globalThis.document, nav:globalThis.WaffleNavCommon, keymap:globalThis.WaffleKeymap};
+  globalThis.document = page;
+  globalThis.WaffleNavCommon = {shortcutTitle:(b, title) => { b.title = title; }};
+  delete globalThis.WaffleKeymap;
+  require(appFile("shell/workbench/active-bar.js"));
+  const A = globalThis.WaffleActiveBar, advertised = {};
+  for (const kind of ["schematic", "pcb", "drawing", "panel"]) {
+    page.body.dataset.kind = kind;
+    A.titles();
+    const shown = tools.filter(t => (!t.scope || t.scope === kind) && !t.hide.includes(kind));
+    advertised[kind] = shown.filter(t => t.getAttribute("aria-haspopup") === "menu").map(t => t.id);
+    for (const t of shown) {
+      const on = t.getAttribute("aria-haspopup") === "menu";
+      assert.equal(t.classList.contains("has-flyout"), on, `${t.id} on ${kind}: its corner mark follows aria-haspopup`);
+      if (t.id !== "route" && t.id !== "label") assert.equal(/hold for more/.test(t.title), on, `${t.id} on ${kind}: "${t.title}"`);
+    }
+  }
+  // Panel documents: Place component and Net label hold only Component, Draw wire holds nothing (Junction is a
+  // schematic tool). Widgets (insert-palette) and the drawing tools are groups their modules provide.
+  assert.deepEqual(advertised.panel, ["select", "pan", "measure"], "on a panel document only groups with two rows or more advertise a flyout");
+  assert.deepEqual(advertised.schematic, ["select", "pan", "library", "route", "junction", "label", "insert-palette", "measure"]);
+  assert.deepEqual(advertised.pcb, ["select", "pan", "library", "route", "via", "polygon-pour", "label", "measure"]);
+  for (const t of tools.filter(t => !A.GROUPS[t.group])) assert.ok(["drawing", "schematic"].includes(t.scope), t.id + " names a group it does not own");
+  for (const kind of ["schematic", "pcb", "drawing", "panel"]) for (const t of tools.filter(t => A.GROUPS[t.group])) {
+    const rows = A.rows(t.group, kind).length;
+    assert.equal(A.flyout(t.group, kind), rows > 1, `${t.id} on ${kind}: ${rows} row(s)`);
+  }
+  globalThis.document = saved.document; globalThis.WaffleNavCommon = saved.nav;
+  if (saved.keymap) globalThis.WaffleKeymap = saved.keymap;
+}
 console.log("bars model: ok");

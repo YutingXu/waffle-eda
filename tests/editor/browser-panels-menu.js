@@ -312,7 +312,35 @@ module.exports = async function panelsMenu(browser) {
     assert.deepEqual(sch.untipped, [], "a label cut short shows its full name as its tooltip");
     await page.evaluate(right => {const L = WaffleDock.current(); if (right == null) delete L.sizes.right; else L.sizes.right = right; delete L.open; WaffleDock.apply(L, {quiet:true});}, wide);
     await page.locator('#document-tabs [data-kind="pcb"]').first().click();
-    for (const id of ["nets", "messages", "pcb-list", "library", "scripting"]) if (!await open(page, id)) await windowPanel(page, id);
+    for (const id of ["nets", "pcb-list"]) if (!await open(page, id)) await windowPanel(page, id);
+    await settle();
+    // A hidden × takes no pointer: at rest every tab's centre is the tab, and on touch (where only the selected tab
+    // shows its ×) every other tab's centre is too, so the first tap selects it. On hover a tab 50 px wide or more
+    // keeps its centre clear of its ×. Still wrong, left with the tab minimum width (#528): on a tab under 50 px
+    // (PCB List) hover shows the × over the centre, so a mouse click there closes the tab, and on touch the selected
+    // short tab's × covers its centre.
+    const centres = () => page.evaluate(() => [...document.querySelectorAll('[data-dock-group^="right:"] .dock-tab')].filter(t => t.getClientRects().length).map(t => {
+      const r = t.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
+      return {id:t.dataset.dockTab, width:Math.round(r.width), selected:t.getAttribute("aria-selected") === "true", x, y, hit:hit === t || t.contains(hit) ? "tab" : hit?.className};
+    }));
+    const notTab = list => list.filter(t => t.hit !== "tab");
+    const roomy = await page.evaluate(() => WaffleDock.current().sizes.right ?? null); // room for every tab
+    await page.evaluate(() => WaffleDock.apply({...WaffleDock.current(), open:undefined, sizes:{...WaffleDock.current().sizes, right:560}}, {quiet:true}));
+    await page.evaluate(() => WaffleDock.reveal("nets")); await settle();
+    const tabs = await centres();
+    const short = tabs.find(t => t.id === PCB_LIST_MODULE);
+    assert.ok(short && short.width < 50 && !short.selected, "PCB List's tab shows, under 50 px wide, behind Nets: " + JSON.stringify(tabs));
+    assert.deepEqual(notTab(tabs), [], "at rest, every tab's centre is the tab");
+    for (const t of tabs.filter(t => t.width >= 50)) {
+      await page.mouse.move(t.x, t.y);
+      assert.deepEqual(notTab((await centres()).filter(c => c.id === t.id)), [], "on hover, " + t.id + "'s centre is the tab");
+    }
+    await page.mouse.move(600, 500);
+    await page.evaluate(() => { document.documentElement.dataset.pointer = "touch"; });
+    assert.deepEqual(notTab((await centres()).filter(t => !t.selected)), [], "on touch, every tab but the selected one has its centre free");
+    await page.evaluate(() => { delete document.documentElement.dataset.pointer; });
+    await page.evaluate(right => {const L = WaffleDock.current(); if (right == null) delete L.sizes.right; else L.sizes.right = right; delete L.open; WaffleDock.apply(L, {quiet:true});}, roomy);
+    for (const id of ["messages", "library", "scripting"]) if (!await open(page, id)) await windowPanel(page, id);
     await settle();
     // Nets in front: narrow docks run out of room at the minimum width, and the counted overflow button takes the rest.
     await page.evaluate(() => WaffleDock.reveal("nets"));
@@ -441,6 +469,49 @@ module.exports = async function panelsMenu(browser) {
     // The menu item for each panel carries the check role (no aria-expanded on a menu item).
     const roles = await page.locator(ITEM("nets")).evaluate(n => [n.getAttribute("role"), n.hasAttribute("aria-expanded")]);
     assert.deepEqual(roles, ["menuitemcheckbox", false], "Panels items are check items");
+
+    // Selection Memory and View Configuration belong to the active pane (WafflePaneHost.adoptFloats): they follow it
+    // when another pane becomes active and when their pane closes, stay open with their menu check, and one press
+    // closes them. The closed pane's stage is let go: no ResizeObserver still watches it.
+    await page.evaluate(() => {
+      const held = new Map(), P = ResizeObserver.prototype, {observe, unobserve, disconnect} = P;
+      P.observe = function (t, ...rest) { (held.get(this) || held.set(this, new Set()).get(this)).add(t); return observe.call(this, t, ...rest); };
+      P.unobserve = function (t) { held.get(this)?.delete(t); return unobserve.call(this, t); };
+      P.disconnect = function () { held.delete(this); return disconnect.call(this); };
+      globalThis.__heldStages = () => [...held.values()].flatMap(s => [...s]).filter(n => n.classList?.contains("split-pane") && !n.isConnected).length;
+    });
+    const act = a => page.evaluate(async a => { const n = WaffleLazy.forAction(a, document.body.dataset.kind); if (n) await WaffleLazy.need(n); WaffleNavHost.act(a); }, a);
+    // The board in both panes (View Configuration is a board card), the second one active.
+    for (const card of [{action:"selection-memory", api:"WaffleSelectionMemory", sel:".sm-panel", check:true},
+      {action:"view-config", api:"WaffleViewConfig", sel:".vc-panel"}]) {
+      await page.locator('#document-tabs [data-kind="pcb"]').first().click(); await settle();
+      await page.evaluate(() => WaffleNavHost.openSplit("right", WaffleNavHost.doc().id)); await settle();
+      if (await page.evaluate(() => document.querySelector(".split-pane.is-active")?.id) !== "canvas-stage-2") await act("focus-pane-other");
+      assert.equal(await page.evaluate(() => document.body.dataset.kind), "pcb", "the second pane shows the board");
+      await act(card.action);
+      await page.waitForFunction(api => globalThis[api]?.isOpen?.(), card.api); await settle();
+      const where = () => page.evaluate(({api, sel}) => {
+        const n = document.querySelector(sel), item = document.querySelector('#sub-window-panels [data-action="selection-memory"]');
+        return {stage:n?.parentElement?.id || n?.parentElement?.tagName, active:document.querySelector(".split-pane.is-active")?.id || "canvas-stage",
+          open:globalThis[api].isOpen(), checked:item?.getAttribute("aria-checked")};
+      }, card);
+      let at = await where();
+      assert.ok(at.open && at.stage === "canvas-stage-2" && at.active === "canvas-stage-2", card.action + " opens in the second pane's stage: " + JSON.stringify(at));
+      await act("focus-pane-other"); await settle();
+      at = await where();
+      assert.ok(at.open && at.stage === "canvas-stage" && at.active === "canvas-stage", card.action + " follows the active pane: " + JSON.stringify(at));
+      await act("focus-pane-other"); await settle();
+      assert.equal((await where()).stage, "canvas-stage-2", card.action + " follows the active pane back");
+      await act("split-close"); await settle();
+      at = await where();
+      assert.ok(at.open && at.stage === "canvas-stage", card.action + " stays open in the remaining pane when its pane closes: " + JSON.stringify(at));
+      if (card.check) assert.equal(at.checked, "true", card.action + " keeps its Window › Panels check");
+      await act(card.action); await settle();
+      at = await where();
+      assert.ok(!at.open, card.action + " closes with one press: " + JSON.stringify(at));
+      if (card.check) assert.equal(at.checked, "false", card.action + " drops its check");
+      assert.equal(await page.evaluate(() => __heldStages()), 0, "no ResizeObserver still watches a closed pane's stage");
+    }
 
     assert.deepEqual(errors, [], "no page errors");
     console.log("PASS panels menu: no rail; Window › Panels opens, checks and closes every panel; 1480×950 schematic strip; narrow docks list hidden tabs; closed panels come back");

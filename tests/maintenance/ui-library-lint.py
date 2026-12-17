@@ -18,7 +18,8 @@ Fails when feature code adds an ad hoc control instead of using the library in a
   menu      a script or index.html marks a button as opening a menu (aria-haspopup "menu" or "true") but does not
             open it through the shared menu helpers, WaffleContextMenu.dropdown or WaffleNavCommon.actionMenu
             (or, in index.html, a menu bar summary, a submenu trigger, the Projects menu buttons or an
-            Active Bar tool group). The helpers make every menu button toggle: a second press closes the menu
+            Active Bar tool group, and a script line that gives an Active Bar tool group, .has-flyout, its
+            flyout state back). The helpers make every menu button toggle: a second press closes the menu
             and it stays closed, in WebKit too (tests/editor/browser-menu-toggle.js). MENU_OK lists the few
             surfaces with their own reviewed menu, with the reason;
   titlebar  a stylesheet pins a fixed surface to the top of the window (top, inset, inset-block or
@@ -115,7 +116,7 @@ def menu_findings(rel, text, html=False):
     helper = re.search(r"\.dropdown\(|\bactionMenu\(", text)
     for m in MENU_ATTR.finditer(text):
         line = text[text.rfind("\n", 0, m.start()) + 1:text.find("\n", m.end())]
-        if helper or re.search(r"""["']menuitem["']|submenu-trigger""", line):
+        if helper or re.search(r"""["']menuitem["']|submenu-trigger|has-flyout""", line):
             continue
         yield "line " + str(text.count("\n", 0, m.start()) + 1)
 

@@ -71,8 +71,8 @@
 .eco-held {color:var(--warn-mark);font-weight:var(--fw-semibold)}
 .eco-msg {color:var(--muted);overflow-wrap:anywhere;min-width:100px}
 .eco-row-tools {width:1%;white-space:nowrap;text-align:right}
-.eco-never {opacity:0;transition:opacity var(--motion-instant) var(--ease-standard)}
-.eco-row:hover .eco-never,.eco-row.is-focus .eco-never,.eco-never:focus-visible,.eco-row:has(.eco-badge-ignored) .eco-never {opacity:1}
+.eco-never {transition:opacity var(--motion-instant) var(--ease-standard)}
+:where(:root:not([data-pointer=touch])) .eco-row:not(:hover,.is-focus,:has(.eco-badge-ignored)) .eco-never:not(:focus-visible) {opacity:0;pointer-events:none}
 .eco-empty-wrap {flex:1 1 auto;display:flex;align-items:center;justify-content:center;padding:var(--s-24)}
 .eco-empty-wrap[hidden] {display:none}
 .eco-more td {text-align:center;padding:var(--s-8)}

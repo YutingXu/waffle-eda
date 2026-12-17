@@ -235,19 +235,25 @@ globalThis.WaffleViewConfig=(()=>{
     foot.append(reset);
     panel.append(head,tabs,body,foot);
     panel.addEventListener("keydown",e=>{if(e.key==="Escape"&&!e.isComposing){e.preventDefault();e.stopPropagation();api.close();}});
-    // Drag by the title bar, like a floating Altium panel.
+    // Drag by the title bar, like a floating Altium panel, within the canvas stage; it then keeps its place there.
     head.addEventListener("pointerdown",e=>{
       if(e.target.closest("button"))return;
       const r=panel.getBoundingClientRect(),dx=e.clientX-r.left,dy=e.clientY-r.top;
       const move=m=>{
-        panel.style.left=Math.max(0,Math.min(innerWidth-60,m.clientX-dx))+"px";
-        panel.style.top=Math.max((parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0),Math.min(innerHeight-40,m.clientY-dy))+"px"; // below the title barpanel.style.right="auto";
+        const s=panel.parentElement.getBoundingClientRect();
+        panel.dataset.moved="";
+        panel.style.left=m.clientX-dx-s.left+"px";
+        panel.style.top=m.clientY-dy-s.top+"px";
+        WafflePaneHost.placeCard(panel);
       };
       globalThis.WafflePointerDrag.follow(head,e,{move});
     });
-    document.body.append(panel);
+    WafflePaneHost.watchCard(panel,body,{follow:true});
   }
+  // The panel is a card in the active canvas stage, placed clear of the canvas controls.
+  const stage=()=>WaffleNavHost.canvas().parentElement;
   function showPanel(open) {
+    if(open&&panel.parentElement!==stage())stage().append(panel);
     const surface=globalThis.WaffleSurfaceMotion;
     if(surface)surface.popover(panel,open);
     else panel.hidden=!open;
@@ -258,12 +264,13 @@ globalThis.WaffleViewConfig=(()=>{
       if(!panel)build();
       showPanel(true);
       render();
+      WafflePaneHost.placeCard(panel);
       panel.querySelector(".vc-tabs button[aria-selected=true]")?.focus({preventScroll:true});
       return panel;
     },
     close(){if(panel){const inside=panel.contains(document.activeElement);showPanel(false);if(inside)globalThis.WaffleNavHost?.canvas?.()?.focus();try{ctx?.closed?.();}catch{}}},
     toggle(next){return api.isOpen()?api.close():api.open(next);},
-    isOpen:()=>!!panel && !panel.hidden,
+    isOpen:()=>!!panel && panel.isConnected && !panel.hidden, // a card whose pane went away is closed
     // Re-read visibility, layers and colors, e.g. after the active document,
     // layer or layer mode changes in the editor.
     // Cheap when nothing it shows has changed, so callers may run it on every

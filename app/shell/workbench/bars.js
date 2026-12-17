@@ -100,7 +100,7 @@ globalThis.WaffleBars = (() => {
   if (!D) return Object.freeze(model);
 
   // ------------------------------------------------------------------ storage
-  const K = () => G.WaffleKeymap, C = () => G.WaffleNavCommon, M = () => G.WaffleActiveBarMenu;
+  const K = () => G.WaffleKeymap, C = () => G.WaffleNavCommon, M = () => G.WaffleActiveBarMenu, A = () => G.WaffleActiveBar;
   const kind = () => D.body.dataset.kind || "schematic";
   const stored = () => { try { return normalize(G.WafflePref?.get(PREF)); } catch { return null; } };
   const listFor = k => stored()?.active[k] ?? null;
@@ -185,7 +185,7 @@ globalThis.WaffleBars = (() => {
     if (id.startsWith("power:")) return id.slice(6);
     const own = template(id);
     if (own) return K()?.command(id)?.titles?.[k] || base(own);
-    for (const key of Object.keys(M()?.GROUPS || {})) { const r = M().rows(key, k)?.find(x => x.id === id); if (r) return r.label; }
+    for (const key of Object.keys(A()?.GROUPS || {})) { const r = A().rows(key, k)?.find(x => x.id === id); if (r) return r.label; }
     const m = [...D.querySelectorAll('.menubar .menu-items [data-action]:not([data-power-net])')].find(b => b.dataset.action === id);
     if (m) return C()?.menuLabel(m) || id;
     const c = K()?.command(id);
@@ -282,7 +282,7 @@ globalThis.WaffleBars = (() => {
   function holds(key, id, k) {
     if (groups.has(key)) return groups.get(key).includes(id) && drawable(id, k);
     if (key === "widgets") return known.get(id)?.group === key;
-    return !!M()?.rows(key, k)?.some(r => r.id === id);
+    return !!A()?.rows(key, k)?.some(r => r.id === id);
   }
   const divider = () => { const s = D.createElement("span"); s.className = "tool-divider"; s.setAttribute("aria-hidden", "true"); made.add(s); return s; };
 
@@ -323,10 +323,10 @@ globalThis.WaffleBars = (() => {
         if (!drawable(id, k)) continue;
         const ext = extNode(id);
         let n;
-        if (object(x) && members(x).length > 1) { const key = "bar-" + g++; groups.set(key, members(x)); n = asFace(ext || build(id, k), key, ext ? null : template(id)); slots.set(n, id); n = face(id, key, n); }
+        if (object(x) && members(x).filter(m => drawable(m, k)).length > 1) { const key = "bar-" + g++; groups.set(key, members(x)); n = asFace(ext || build(id, k), key, ext ? null : template(id)); slots.set(n, id); n = face(id, key, n); }
         else if (ext) n = ext;
         else if (object(x)) {
-          // A group whose flyout was emptied: the button alone.
+          // A group whose flyout was emptied, or holds only its face on this kind: the button alone.
           n = build(id, k); slots.set(n, id); n.classList.remove("has-flyout");
           for (const a of ["data-tool-group", "aria-haspopup", "aria-expanded"]) n.removeAttribute(a);
         } else {
@@ -405,7 +405,7 @@ globalThis.WaffleBars = (() => {
     const parts = [...bar.querySelectorAll(":scope > [data-overflow]")].filter(n => !isDivider(n) && !n.hidden).map(n => {
       const one = [{id:idOf(n), label:base(n), run:() => n.click()}];
       if (!n.dataset.toolGroup) return one;
-      return Promise.resolve(flyout(n, k) ?? M()?.rows(n.dataset.toolGroup, k)).then(rows => {
+      return Promise.resolve(flyout(n, k) ?? A()?.rows(n.dataset.toolGroup, k)).then(rows => {
         const items = rows?.filter(r => r && r.id && !r.sep && !r.heading);
         return items?.length ? items.map(r => ({...r, owner:n})) : one;
       }, () => one);
@@ -502,7 +502,7 @@ globalThis.WaffleBars = (() => {
     const key = template(x)?.dataset.toolGroup;
     if (!key) return [];
     if (key === "widgets") return [];
-    return M()?.rows(key, k)?.map(r => r.id) || [];
+    return A()?.rows(key, k)?.map(r => r.id) || [];
   }
   // What the Toolbars page shows for an id on a kind's bar.
   const info = (id, k) => ({id, label:id.startsWith("power:") ? t("bars.power_port", {net:id.slice(6)}) : name(id, k), icon:iconOf(id, k),

@@ -96,7 +96,7 @@
 .active-bar > [data-overflow] {display:none}
 .active-bar .tool:has(> .tool-text) {inline-size:auto;max-inline-size:calc(var(--chrome-icon-width) * 4);padding:0 var(--s-8)}
 .active-bar .tool-text {display:block;overflow:hidden;font-size:var(--fs-12);line-height:1;white-space:nowrap;text-overflow:ellipsis}
-.active-bar .tool[data-tool-group]:not([data-tool-group=overflow])::after {content:"";position:absolute;inset-inline-end:var(--s-2);inset-block-end:var(--s-2);width:5px;height:5px;
+.active-bar .tool.has-flyout:not([data-tool-group=overflow])::after {content:"";position:absolute;inset-inline-end:var(--s-2);inset-block-end:var(--s-2);width:5px;height:5px;
   background:currentColor;opacity:.6;clip-path:polygon(100% 0,100% 100%,0 100%);pointer-events:none}
 
 /* ---------------------------------------------------------------- status bar */

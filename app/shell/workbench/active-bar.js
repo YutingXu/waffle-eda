@@ -1,15 +1,45 @@
 "use strict";
 // Active Bar tooltips and flyout gestures; the flyout and custom bars are lazy (active-bar-menu.js, bars.js).
 globalThis.WaffleActiveBar = (() => {
+  // Rows in each built-in tool group: [action, label, scope?]
+  const GROUPS = {
+    select:[["select", "Select"], ["pan", "Pan"], ["move-object", "Move Object"], ["select-all", "Select All"], ["deselect", "Deselect All"]],
+    library:[["library", "Component"], ["via", "Via", "pcb"], ["pcb-pad", "Pad", "pcb"], ["polygon-pour", "Polygon Pour", "pcb"], ["pcb-pour-cutout", "Polygon Pour Cutout", "pcb"], ["label", "String", "pcb"], ["logo", "Graphic / Logo from Image…", "pcb"],
+      ["via-fence", "Via Fencing…", "pcb"], ["junction", "Junction", "schematic"], ["label", "Net Label", "schematic"],
+      ["sch-power", "Power Port", "schematic"], ["sch-port", "Port", "schematic"], ["sch-text", "Text String…", "schematic"]],
+    via:[["via", "Via", "pcb"], ["pcb-pad", "Pad", "pcb"], ["via-fence", "Via Fencing…", "pcb"]],
+    polygon:[["polygon-pour", "Polygon Pour", "pcb"], ["pcb-pour-cutout", "Polygon Pour Cutout", "pcb"], ["pcb-region", "Solid Region", "pcb"], ["pcb-fill", "Fill", "pcb"],
+      ["pcb-keepout-region", "Keepout Region", "pcb"], ["pcb-keepout-track", "Keepout Track", "pcb"],
+      ["board-cutout-poly", "Board Cutout (Polygon)", "pcb"], ["board-cutout-rect", "Board Cutout (Rectangle)", "pcb"]],
+    route:[["route", "Interactive Routing", "pcb"], ["route-diffpair", "Interactive Differential Pair Routing", "pcb"], ["length-tune", "Interactive Length Tuning", "pcb"],
+      ["length-tune-pair", "Interactive Diff Pair Length Tuning", "pcb"], ["length-tune-skew", "Diff Pair Skew Tuning", "pcb"], ["autoroute-net", "Auto Route » Net…", "pcb"],
+      ["fanout", "Auto Route » Fanout…", "pcb"], ["route", "Wire", "schematic"], ["split-wire", "Split Wire", "schematic"]],
+    measure:[["measure", "Measure Distance"], ["goto-location", "Jump to Location…"], ["goto-object", "Jump to Object…"]]
+  };
   let want = null, pressTimer = 0, suppress = false;
-  const G = globalThis, D = document, kind = () => D.body.dataset.kind || "schematic", M = () => G.WaffleActiveBarMenu;
+  const G = globalThis, D = G.document, kind = () => D.body.dataset.kind || "schematic", M = () => G.WaffleActiveBarMenu;
   const load = () => G.WaffleLazy.need("WaffleActiveBarMenu");
+  // The rows of a built-in group (or a drawing's) for a document kind: [{id, label}].
+  function rows(key, k) {
+    const group = GROUPS[key] || (k === "drawing" && G.WaffleDrawing?.toolGroups?.[key]);
+    return group ? group.filter(([, , scope]) => !scope || scope === k).map(([id, label]) => ({id, label})) : null;
+  }
+  // A tool advertises a flyout (its corner mark, aria-haspopup and "hold for more") only where its built-in group has
+  // two rows or more for the document kind; a group bars.js or a module provides draws its own (bars.js).
+  const flyout = (key, k) => !GROUPS[key] || rows(key, k).length > 1;
   function titles() {
+    const k = kind();
+    for (const b of D.querySelectorAll("#tools .tool[data-tool-group]")) {
+      const on = flyout(b.dataset.toolGroup, k);
+      if (on === b.classList.contains("has-flyout")) continue;
+      if (b.classList.toggle("has-flyout", on)) { b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false"); }
+      else for (const a of ["aria-haspopup", "aria-expanded", "aria-controls"]) b.removeAttribute(a);
+    }
     for (const b of D.querySelectorAll("#tools .tool[data-action]")) {
       const a = b.dataset.action;
       if (a === "route" || a === "label") continue; // named by the editor
       const base = b.dataset.baseTitle || (b.dataset.baseTitle = (b.getAttribute("aria-label") || b.dataset.tooltip || b.title || "").replace(/\s*\(.*\)$/, ""));
-      const key = G.WaffleKeymap?.menuHintKey(b, kind()), more = b.dataset.toolGroup ? " · hold for more" : "";
+      const key = G.WaffleKeymap?.menuHintKey(b, k), more = b.classList.contains("has-flyout") ? " · hold for more" : "";
       G.WaffleNavCommon?.shortcutTitle(b, key ? base : base + more, key, more);
     }
   }
@@ -21,7 +51,7 @@ globalThis.WaffleActiveBar = (() => {
   }
   function open(button) {
     if (M()) return M().open(button);
-    if (!button.dataset.toolGroup) return null;
+    if (!button.classList.contains("has-flyout")) return null;
     want = button; button.setAttribute("aria-expanded", "true");
     load().then(m => { if (want === button) { want = null; m.open(button); } }, e => { if (want === button) { cancel(false); G.WaffleNavHost?.info(e.message); } });
     return null;
@@ -58,7 +88,7 @@ globalThis.WaffleActiveBar = (() => {
     new ResizeObserver(() => { if (bar.scrollWidth > bar.clientWidth + 1) bars(true); }).observe(bar);
     // Every flyout owner opens the same way: a markup tool, a user's group, More tools.
     bar.addEventListener("pointerdown", e => {
-      const b = e.target.closest?.(".tool[data-tool-group]");
+      const b = e.target.closest?.(".tool.has-flyout");
       if (!b || e.button !== 0) return;
       clearTimeout(pressTimer);
       pressTimer = setTimeout(() => {suppress = true; open(b);}, 380);
@@ -67,12 +97,12 @@ globalThis.WaffleActiveBar = (() => {
     bar.addEventListener("click", e => {if (suppress) {suppress = false; e.preventDefault(); e.stopPropagation();}}, true);
     bar.addEventListener("contextmenu", e => {
       const b = e.target.closest?.(".tool");
-      if (b && !b.dataset.toolGroup) return;
+      if (b && !b.classList.contains("has-flyout")) return;
       e.preventDefault();
       if (b) open(b); else load().then(() => G.WaffleBars.menu(), () => {});
     });
     bar.addEventListener("keydown", e => {
-      const b = e.target.closest?.(".tool[data-tool-group]");
+      const b = e.target.closest?.(".tool.has-flyout");
       if (b && e.key === "ArrowDown") {e.preventDefault(); e.stopPropagation(); open(b);}
     });
     D.addEventListener("keydown", e => {
@@ -80,8 +110,8 @@ globalThis.WaffleActiveBar = (() => {
     }, true);
     for (const t of ["pointerdown", "focusin"]) D.addEventListener(t, e => {if (want && !want.contains(e.target)) cancel(false);}, true);
   }
-  if (typeof document !== "undefined") {
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", attach, {once:true}); else attach();
+  if (D) {
+    if (D.readyState === "loading") D.addEventListener("DOMContentLoaded", attach, {once:true}); else attach();
   }
-  return {open, close: (...a) => M() ? M().close(...a) : cancel(...a), titles};
+  return {open, close: (...a) => M() ? M().close(...a) : cancel(...a), titles, rows, flyout, GROUPS};
 })();

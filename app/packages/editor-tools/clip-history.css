@@ -18,10 +18,10 @@
 .clip-kind-schematic {color:var(--info)}
 .clip-kind-pcb {color:var(--warning)}
 /* The actionable row keeps its controls beside the artwork at every pointer size. */
-.clip-actions {position:absolute;left:var(--s-2);bottom:var(--s-2);display:flex;gap:var(--s-2);padding:1px;border-radius:var(--r-sm);background:var(--overlay);box-shadow:var(--elev-1);opacity:0}
+.clip-actions {position:absolute;left:var(--s-2);bottom:var(--s-2);display:flex;gap:var(--s-2);padding:1px;border-radius:var(--r-sm);background:var(--overlay);box-shadow:var(--elev-1)}
 [data-butter-visual-history] .clip-actions {position:static;align-self:flex-start;align-items:center;padding:0;background:transparent;box-shadow:none}
-.clip-item:focus-within .clip-actions,.clip-item:hover .clip-actions,.clip-item[aria-selected="true"] .clip-actions,.clip-item.is-pinned .clip-actions {opacity:1}
-.clip-item.is-pinned:not(:hover):not([aria-selected="true"]) .clip-actions > :not(.clip-pin) {display:none}
+:where(:root:not([data-pointer=touch])) .clip-item:not(:focus-within,:hover,[aria-selected="true"],.is-pinned) .clip-actions {opacity:0;pointer-events:none}
+:where(:root:not([data-pointer=touch])) .clip-item.is-pinned:not(:hover):not([aria-selected="true"]) .clip-actions > :not(.clip-pin) {display:none}
 .clip-pin[aria-pressed="true"] .icon {fill:currentColor}
 .clip-rename-input {min-width:0;min-block-size:0;block-size:var(--ctl-h-sm);padding-inline:var(--s-4)}
 .ui-dock-empty[hidden],.clip-note[hidden] {display:none}
@@ -44,6 +44,6 @@
 .clip-search[hidden] {display:none}
 .clip-search > .ui-search {flex:1;min-width:0}
 @media (pointer:coarse) {
-  [data-butter-visual-history] .clip-actions {opacity:1}
+  [data-butter-visual-history] .clip-item .clip-actions {opacity:1;pointer-events:auto}
   [data-butter-visual-history] .clip-actions button,.clip-filter {min-height:32px;min-width:32px}
 }
