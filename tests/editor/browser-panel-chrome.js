@@ -5,7 +5,8 @@
 //  - scrolling never changes layout width: no native scrollbar takes space or paints a track (overlay
 //    thumbs, shell/ui/overlay-scroll.js), checked with Chrome's classic scrollbars turned on;
 //  - Properties shows only properties: an imported design's report lives in Reports › Import Report and the
-//    project's ⋯ menu, not in a Properties section.
+//    project's ⋯ menu, not in a Properties section;
+//  - a dock panel's list never scrolls sideways: its rows fit its width (issue 528).
 // Run standalone or with integration-browser.cjs --panel-chrome-only.
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -61,11 +62,24 @@ function headerGeometry() {
   return out;
 }
 
+// Each open dock panel's lists that scroll sideways (with fit: whether there are none).
+function sideways(fit) {
+  const out = [], shown = n => n.getClientRects().length > 0;
+  for (const p of document.querySelectorAll("[data-dock-panel]")) {
+    if (!shown(p) || p.hidden || p.classList.contains("dock-inactive")) continue;
+    const name = n => p.dataset.dockPanel + " " + n.localName + "." + [...n.classList].join(".");
+    for (const n of p.querySelectorAll(".ui-dock-list, .ui-list, [role=list], [role=listbox], [role=tree]")) {
+      if (shown(n) && n.scrollWidth > n.clientWidth + .5) out.push(name(n) + ": list " + n.scrollWidth + " px in " + n.clientWidth + " px");
+    }
+  }
+  return fit ? !out.length : out;
+}
+
 async function headers(browser) {
   const {page, errors} = await boot(browser);
   try {
     const actions = await page.evaluate(() => [...document.querySelectorAll("#sub-window-panels [data-action]")].map(n => n.dataset.action));
-    const seen = new Map();
+    const seen = new Map(), wide = new Set();
     for (const action of actions) {
       await page.evaluate(a => WaffleNavHost.act(a), action);
       // The editor runs a lazy action after its modules load, so wait for the panel the action opens, not only its code.
@@ -76,7 +90,13 @@ async function headers(browser) {
         return !id || !!panel?.getClientRects().length && !panel.classList.contains("dock-inactive");
       }, action);
       for (const g of await page.evaluate(headerGeometry)) seen.set(g.panel + " · " + g.button, g);
+      // History has no dock target to wait for above: wait for its rows (the rail that overflowed by 4 px, issue 528).
+      if (action === "history-panel") await page.locator(".hist-rail > .hist-row").first().waitFor();
+      // A panel may lay its rows out a frame after it shows: wait for its lists to fit, then record any that never do.
+      if (!await page.waitForFunction(sideways, true, {timeout:1500}).then(() => true, () => false))
+        for (const line of await page.evaluate(sideways, false)) wide.add(line);
     }
+    assert.deepEqual([...wide], [], "no dock list scrolls sideways");
     const panels = new Set([...seen.values()].map(g => g.panel));
     assert.ok(panels.size >= 8 && panels.has("messages"), "header buttons measured on " + [...panels].join(", "));
     const off = [...seen.entries()].filter(([, g]) => Math.abs(g.off) > .5 || Math.abs(g.iconOff) > .5).map(([k, g]) => k + " " + g.off + "/" + g.iconOff);

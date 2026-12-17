@@ -28,6 +28,20 @@ async function editorChrome(browser) {
             const at = rect(button), mid = centre(at), icon = centre(rect(button.querySelector(".icon")));
             return {width:at.width, height:at.height, offset:[mid[0] - icon[0], mid[1] - icon[1], mid[1] - centre(title)[1]]};
           }),
+          // Every pixel column from 8 px before + to 8 px after ⋯, on the centre line and 21 px above and below it:
+          // what a tap there reaches (add, more, the project row, or none of them) and what it lies on.
+          taps:(() => {
+            const [add, more] = document.querySelectorAll(".project-entry:first-child [data-project-menu]"), a = rect(add), m = rect(more);
+            const row = document.querySelector(".project-entry:first-child > .project-tree > summary"), y = a.top + a.height / 2, out = [];
+            const what = (x, dy) => { const n = document.elementFromPoint(x, y + dy);
+              return add.contains(n) ? "add" : more.contains(n) ? "more" : row.contains(n) ? "row" : "none"; };
+            for (let x = Math.floor(a.left) - 8; x < m.right + 8; x++) {
+              const c = x + .5, on = c < a.left ? "before" : c < a.right ? "add" : c < m.left ? "gap" : c < m.right ? "more" : "after";
+              // A column within a pixel of a face's edge may round either way.
+              if (![a.left, a.right, m.left, m.right].some(edge => Math.abs(c - edge) < 1)) out.push({x, on, hit:[-21, 0, 21].map(dy => what(c, dy))});
+            }
+            return out;
+          })(),
           rail:document.querySelectorAll(".panel-rail").length,
           dockMenu:!!document.querySelector("#properties .dock-tab-more[aria-label=Panels]")?.getClientRects().length,
         };
@@ -39,9 +53,28 @@ async function editorChrome(browser) {
       assert.equal(projects.rail,0,"no icon rail on the right edge");
       assert.equal(projects.dockMenu,true);
       assert.equal(projects.actions.length,2);
-      const actionSize = touch ? 44 : 24;
+      // The actions stay compact on touch, so the project name keeps its room (issue 528).
       assert.ok(projects.actions.every(({width, height, offset}) =>
-        width === actionSize && height === actionSize && offset.every(value => Math.abs(value) <= .5)));
+        width === 24 && height === 24 && offset.every(value => Math.abs(value) <= .5)), JSON.stringify(projects.actions));
+      // A tap on a face reaches that face's button, and on touch 21 px above and below it too (the 44 px hit area);
+      // in the gap it reaches one of the two; beside them it reaches neither, and just before + it reaches the project row.
+      const wrong = projects.taps.filter(({on, hit:[up, mid, down]}) => {
+        if (on === "add" || on === "more") return mid !== on || (touch ? up !== on || down !== on : false);
+        if (on === "gap") return touch && [up, mid, down].some(h => h !== "add" && h !== "more");
+        return (on === "before" && mid !== "row") || [up, mid, down].some(h => h === "add" || h === "more");
+      });
+      assert.deepEqual(wrong, [], "each tap reaches the control it lies on");
+      if (touch) {
+        // A tap on the project row just before + toggles the project, not Add.
+        const add = await page.locator(".project-entry:first-child [data-project-menu=add]").boundingBox(), tree = page.locator(".project-entry:first-child > .project-tree");
+        const open = () => tree.evaluate(node => node.open);
+        const was = await open();
+        await page.touchscreen.tap(add.x - 3, add.y + add.height / 2);
+        await page.waitForFunction(was => document.querySelector(".project-entry:first-child > .project-tree").open !== was, was);
+        await page.touchscreen.tap(add.x - 3, add.y + add.height / 2);
+        await page.waitForFunction(was => document.querySelector(".project-entry:first-child > .project-tree").open === was, was);
+        assert.equal(await page.locator(".nav-menu[role=menu]:not([inert])").count(), 0, "no Add menu opened");
+      }
       const launcher = page.getByRole("button", {name:"Insert at pointer", exact:true});
       const glyph = tab => tab.locator(".document-tab-close").evaluate(node => getComputedStyle(node).opacity);
       assert.equal(await launcher.isVisible(),touch);
