@@ -215,6 +215,38 @@ module.exports = async function tooltips(browser) {
     assert.equal(await row.getAttribute("aria-describedby"), null, "cut text is already the row's name, not a description");
     await gallery.keyboard.press("Escape");
     await tip.waitFor({state:"hidden"});
+
+    // Library tables in a fixed fixture: a cut cell; the same cell in a surface that opts out; a column's resize
+    // grip, which is not the header's text; only drawn text (never aria-hidden or display:none spans); no field value.
+    await gallery.evaluate(() => {
+      const box = document.createElement("div"), cell = 'style="max-inline-size:80px"';
+      box.id = "cut-fixture";
+      box.style.cssText = "position:fixed;inset-block-start:120px;inset-inline-start:520px;z-index:900;background:var(--surface);inline-size:260px";
+      box.innerHTML = `<table class="ui-table" style="table-layout:fixed;inline-size:240px"><colgroup><col style="inline-size:120px"><col style="inline-size:120px"></colgroup>
+        <tr><th id="cut-head" style="position:relative">Manufacturer Part Number<span class="ui-sheet-resize" style="position:absolute;inset-block:0;inset-inline-end:0;inline-size:10px"></span></th>
+          <td id="cut-cell" ${cell}>Thick-film chip resistor 0402</td></tr>
+        <tr><td id="cut-hidden" ${cell}><span>Drawn words that run long</span><span aria-hidden="true"> SECRET-A</span><span style="display:none"> SECRET-B</span></td>
+          <td id="cut-secret"><input type="password" value="hunter2-hunter2-hunter2-hunter2" style="inline-size:100%"></td></tr></table>
+        <table class="ui-table" data-no-cut-tooltip style="table-layout:fixed;inline-size:120px"><tr><td id="cut-quiet">Messages keep their own long line</td></tr></table>`;
+      document.body.append(box);
+    });
+    assert.deepEqual(await gallery.evaluate(() => ["#cut-head", "#cut-cell", "#cut-hidden", "#cut-quiet"].filter(s => { const n = document.querySelector(s); return n.scrollWidth > n.clientWidth + 1; })),
+      ["#cut-head", "#cut-cell", "#cut-hidden", "#cut-quiet"], "every fixture cell is cut");
+    await shows(gallery.locator("#cut-cell"), "Thick-film chip resistor 0402", "a cut table cell");
+    await quiet(gallery.locator("#cut-quiet"), "a cut cell inside a [data-no-cut-tooltip] surface stays quiet");
+    assert.equal(await gallery.locator("#cut-quiet").evaluate(n => WaffleTooltip.text(n)), "");
+    await quiet(gallery.locator("#cut-head .ui-sheet-resize"), "a resize grip is not its header's text");
+    await shows(gallery.locator("#cut-head"), "Manufacturer Part Number", "the header's own text still shows when cut");
+    await shows(gallery.locator("#cut-hidden"), "Drawn words that run long", "only drawn text, never aria-hidden or display:none text");
+    assert.deepEqual(await gallery.evaluate(() => ["#cut-secret", "#cut-secret input"].map(s => WaffleTooltip.text(document.querySelector(s)))), ["", ""], "a password field is never read");
+
+    // A cut text that changes while it shows is followed: new text replaces it, text that fits hides it.
+    const status = gallery.locator("#ui-toast .ui-status-line").first();
+    await shows(status, "Saved 2 minutes ago", "a cut status line before it changes");
+    await status.evaluate(n => { n.querySelector(".ui-status-text").textContent = "Counting matches in every sheet"; });
+    await gallery.waitForFunction(() => { const t = document.getElementById("waffle-tooltip"); return !t.hidden && t.textContent === "Counting matches in every sheet"; });
+    await status.evaluate(n => { n.querySelector(".ui-status-text").textContent = "OK"; });
+    await tip.waitFor({state:"hidden"});
   } finally { await gallery.close(); }
 
   const context = await browser.newContext({hasTouch:true,isMobile:true,viewport:{width:480,height:800}});
@@ -258,12 +290,23 @@ module.exports = async function tooltips(browser) {
     const touchGallery = await context.newPage();
     await touchGallery.goto(url + "#ui-gallery");
     await touchGallery.waitForFunction(() => document.querySelector(".ui-gallery") && !document.querySelector("dialog.sp-dialog[open]"));
-    const cut = await touchGallery.evaluate(narrow), held = await touchGallery.locator("#cut-row").boundingBox();
+    assert.match(await touchGallery.evaluate(narrow), /^Sensor board/, "the held row is cut");
     const hold = await context.newCDPSession(touchGallery), heldTip = touchGallery.locator("#waffle-tooltip");
-    await hold.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:held.x+held.width/2,y:held.y+held.height/2}]});
-    await heldTip.waitFor({state:"visible"});
-    assert.equal(await heldTip.textContent(),cut,"a touch hold on a cut row shows its text in full");
-    await hold.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+    // A hold shows cut text only where it did before (a property row here); on a row, cut or not, a hold belongs to
+    // the surface (its menu, a drag), and the tap after it is not swallowed.
+    const holdOn = async (locator, wait) => {
+      await locator.evaluate(n => n.scrollIntoView({block:"center",behavior:"instant"}));
+      const b = await locator.boundingBox();
+      await hold.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:b.x+b.width/2,y:b.y+b.height/2}]});
+      if (wait) await heldTip.waitFor({state:"visible"}); else await touchGallery.waitForTimeout(800);
+      const shown = await heldTip.isVisible() && await heldTip.textContent();
+      await hold.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+      return shown;
+    };
+    assert.equal(await holdOn(touchGallery.locator("#ui-prop-row [data-clip]"), true), "Waffle standard parts · passive components · thick-film chip resistors, 0402", "a hold on a cut property value shows it in full");
+    await heldTip.waitFor({state:"hidden",timeout:3000});
+    assert.equal(await holdOn(touchGallery.locator("#cut-row"), false), false, "a hold on a cut row shows nothing, as before");
+    assert.equal(await holdOn(touchGallery.locator("#ui-row [role=tree] .ui-row").last(), false), false, "a hold on a row whose text fits shows nothing");
   } finally { await context.close(); }
   console.log("PASS tooltip cold/warm timing, dynamic labels, keycaps, native dialogs, disabled controls, keyboard, cut text, protected canvas placement, reduced motion and real touch");
 };

@@ -214,6 +214,7 @@ globalThis.WaffleCollabPresence = (() => {
     face.setAttribute("aria-haspopup", "dialog");
     wrap.append(face, tip);
     // No hover pop-ups: the name and document show for keyboard focus; a click opens People here.
+    wrap.dataset.noCutTooltip = "";
     wrap.addEventListener("focusin", () => wrap.classList.remove("is-dismissed"));
     return wrap;
   }

@@ -607,6 +607,15 @@ globalThis.WaffleLazy = (() => {
   register("WaffleMinimap", {scripts: ["shell/canvas-host/minimap.js"], css: ["shell/canvas-host/camera.css"], deps: ["WaffleCamera", "WaffleSchClusters"]}, ["minimap"]);
   register("WaffleMotionUI", {scripts: ["shell/ui/motion.js"]});
   register("WaffleSpatialMotion", {scripts: ["shell/ui/spatial-motion.js"], css: ["shell/ui/spatial-motion.css"], deps: ["WaffleMotionUI"]});
+  // What the tooltip owner (shell/ui/tooltip.js) reads, defined once here so the first pointer can wake it
+  // without loading it. Hosts hold text the library cuts short with an ellipsis: a control's label, a list row's
+  // title and detail, a status line, a property row, a table cell. [data-no-cut-tooltip] on a surface keeps its
+  // cut text quiet; a touch hold shows cut text only in `held` (dock tabs, status lines, property rows).
+  const tooltipInteractive = "button, a[href], input, select, textarea, summary, [role=button], [role=tab], [role=menuitem], [role=img], img";
+  const tooltipControls = tooltipInteractive + ", [role=menuitemcheckbox], [role=menuitemradio], [role=treeitem], [role=option]";
+  const TOOLTIP_TARGETS = Object.freeze({interactive: tooltipInteractive, controls: tooltipControls,
+    hosts: tooltipControls + ", .ui-row, .ui-status-line, .ui-dialog-status, .ui-prop-row, td, th",
+    quiet: "[data-no-cut-tooltip]", held: "[data-dock-tab], .ui-status-line, .ui-dialog-status, .ui-prop-row"});
   register("WaffleTooltip", {scripts:["shell/ui/tooltip.js"],deps:["WaffleMotionUI","WaffleCanvasHover"]});
   register("WaffleSurfaceMotion", {scripts:["shell/ui/surface-motion.js"], deps:["WaffleMotionUI"]});
   register("WaffleMotion", {scripts: ["shell/workbench/editor-motion.js"], deps:["WaffleSurfaceMotion"]});
@@ -1467,9 +1476,10 @@ globalThis.WaffleLazy = (() => {
           if (firstHint?.target === event.target) firstHint = null;
           return;
         }
-        // A tooltip of its own, or text cut short under the pointer (tooltip.js shows it in full).
+        // A tooltip of its own, or text cut short in a host the owner reads (layout is read only for a host).
         const target = event.target;
-        if (!target?.closest?.("[title],[data-tooltip],[data-tooltip-label]") && !(target.scrollWidth > target.clientWidth + 1)) return;
+        if (!target?.closest?.("[title],[data-tooltip],[data-tooltip-label]") &&
+            !(target?.closest?.(TOOLTIP_TARGETS.hosts) && !target.closest(TOOLTIP_TARGETS.quiet) && target.scrollWidth > target.clientWidth + 1)) return;
         firstHint = event;
         loadHint();
       };
@@ -1514,6 +1524,6 @@ globalThis.WaffleLazy = (() => {
       delete input.dataset.queryFilter;
     };
   }
-  return Object.freeze({need, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
+  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
     modules: () => Object.keys(MODULES), actions: () => Object.keys(ACTIONS), board: () => [...BOARD]});
 })();

@@ -14,15 +14,12 @@ globalThis.WaffleTooltip = (() => {
   const attributes = ["title", "data-tooltip", "data-tooltip-label", "data-tooltip-shortcut", "data-tooltip-shortcut-suffix", "disabled", "aria-disabled"];
   const selector = "[title], [data-tooltip], [data-tooltip-label]";
   const labels = new WeakMap(), descriptions = new WeakMap(), boxes = new WeakMap(), cleanups = new WeakMap();
-  const interactive = "button, a[href], input, select, textarea, summary, [role=button], [role=tab], [role=menuitem], [role=img], img";
-  const controls = interactive + ", [role=menuitemcheckbox], [role=menuitemradio], [role=treeitem], [role=option]";
-  // Where the library cuts text short with an ellipsis: a control's label, a list row's title and detail, a
-  // status line, a property row, a table cell. Without a tooltip of its own, cut text shows in full as the tooltip.
-  const hosts = controls + ", .ui-row, .ui-status-line, .ui-dialog-status, .ui-prop-row, td, th";
-  const unseen = "svg, .ui-shortcut, .visually-hidden, .sr-only, [hidden]";
+  // Controls, and the hosts whose text cut short shows in full when they have no tooltip of their own (lazy.js).
+  const {interactive, controls, hosts, quiet, held} = G.WaffleLazy.tooltipTargets;
+  const unseen = "svg, .ui-shortcut, .visually-hidden, .sr-only, [hidden]", unread = unseen + ", [aria-hidden=true]";
   const disabled = ":disabled, [aria-disabled=true]", lettering = /[\p{L}\p{N}]/u;
   const halo = 8, slop = 4;
-  let trigger, visible, timer, warmUntil = 0, touch, spatial;
+  let trigger, visible, timer, warmUntil = 0, touch, spatial, following;
   const remaining = (event,ms) => {
     const now = (winOf(event?.target)?.performance || performance).now();
     return Math.max(0,ms-Math.max(0,now-event.timeStamp));
@@ -66,16 +63,23 @@ globalThis.WaffleTooltip = (() => {
   function label(element) {
     return element.getAttribute("data-tooltip-label") || element.getAttribute("data-tooltip") || "";
   }
+  // The boxes a text node is drawn in, or null when it is not drawn (hidden, display:none) or sits inside `skip`.
+  function drawn(node, skip) {
+    const parent = node.parentElement, d = docOf(node) || doc, css = winOf(d).getComputedStyle || getComputedStyle;
+    if (!parent || parent.closest(skip) || css(parent).visibility !== "visible") return null;
+    const range = d.createRange();
+    range.selectNodeContents(node);
+    const rects = [...range.getClientRects()].filter(rect=>rect.width && rect.height);
+    return rects.length ? rects : null;
+  }
   // Each word of element's text that is drawn, with the box that cuts it short (null while it shows whole).
   function words(element) {
     const d = docOf(element) || doc, w = winOf(d), css = w.getComputedStyle || getComputedStyle;
-    const walker = d.createTreeWalker(element,NodeFilter.SHOW_TEXT), range = d.createRange(), found = [];
+    const walker = d.createTreeWalker(element,NodeFilter.SHOW_TEXT), found = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const rects = lettering.test(node.textContent) && drawn(node,unseen);
+      if (!rects) continue;
       const parent = node.parentElement;
-      if (!lettering.test(node.textContent) || parent.closest(unseen) || css(parent).visibility !== "visible") continue;
-      range.selectNodeContents(node);
-      const rects = [...range.getClientRects()].filter(rect=>rect.width && rect.height);
-      if (!rects.length) continue;
       let cut = null;
       for (let clip = parent; !cut && element.contains(clip); clip = clip.parentElement) {
         if (css(clip).overflowX === "visible" || !clip.clientWidth) continue;
@@ -91,11 +95,12 @@ globalThis.WaffleTooltip = (() => {
     const found = words(element);
     return found.length > 0 && found.every(cut => !cut);
   }
-  // The full text of each box that cuts element's text short (a row's detail with its title), or of a closed
-  // select's chosen option when its field is too narrow for it; "" while everything shows whole.
+  // The drawn text of each box that cuts element's text short (a row's detail with its title), or a closed
+  // select's chosen option when its field is too narrow for it; "" while everything shows whole, inside a
+  // [data-no-cut-tooltip] surface, and for any field's value (a password is never read).
   let ink;
   function clipped(element) {
-    if (!element.matches(hosts)) return "";
+    if (!element.matches(hosts) || element.matches("input, textarea, [contenteditable]") || element.closest(quiet)) return "";
     const d = docOf(element) || doc;
     if (element.localName === "select") {
       const text = element.multiple || element.size > 1 ? "" : element.selectedOptions[0]?.label.trim() || "";
@@ -116,7 +121,7 @@ globalThis.WaffleTooltip = (() => {
     return boxes.map(box => {
       const walker = d.createTreeWalker(box,NodeFilter.SHOW_TEXT);
       let text = "";
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement.closest(unseen)) text += node.textContent;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) if (drawn(node,unread)) text += node.textContent;
       return text.replace(/\s+/g," ").trim();
     }).filter(Boolean).join(" · ");
   }
@@ -126,9 +131,26 @@ globalThis.WaffleTooltip = (() => {
     return own ? (hasVisibleLabel(element) ? "" : own) : clipped(element);
   }
   // The element whose tooltip a pointer or focus on node asks for: the nearest with a tooltip of its own (it
-  // always wins), else the nearest that may hold cut text.
+  // always wins), else the nearest host that may hold cut text, when node is that host or part of its text (a
+  // column's resize grip, an icon or another child with no text of its own does not ask for it). No layout.
   function anchor(node) {
-    return node?.closest?.(selector) || node?.closest?.(hosts);
+    const own = node?.closest?.(selector), host = !own && node?.closest?.(hosts);
+    if (!host) return own || null;
+    for (let n = node; n !== host; n = n.parentElement) if (!lettering.test(n.textContent)) return null;
+    return host;
+  }
+  // While cut text shows, it follows its host's text: new text replaces it, text that now fits hides it.
+  function follow(element) {
+    following?.disconnect();
+    following = null;
+    if (!element || label(element)) return;
+    const MO = winOf(element).MutationObserver || G.MutationObserver;
+    if (typeof MO !== "function") return;
+    following = new MO(() => {
+      if (visible?.element !== element) return;
+      if (tip(element)) show(element,null,visible.source); else hide();
+    });
+    following.observe(element,{subtree:true,childList:true,characterData:true});
   }
   // Nodes that were scanned while they stood in the document, were taken out whole and are put back as they
   // were (a Properties form kept for the next object, editor.js): their owner says so, and they are not
@@ -171,6 +193,7 @@ globalThis.WaffleTooltip = (() => {
   function hide(instant = false) {
     clearTimeout(timer);
     trigger = null;
+    follow(null);
     const last = visible;
     if (!last && !instant) return;
     visible = null;
@@ -251,6 +274,7 @@ globalThis.WaffleTooltip = (() => {
       targetBox.hidden = true;
       if (visible?.element) describe(visible.element, false, visible.box);
       visible = null;
+      follow(null);
       return false;
     }
     targetBox.style.left = place.left + "px";
@@ -260,6 +284,7 @@ globalThis.WaffleTooltip = (() => {
       text !== element.getAttribute("aria-label") && text !== element.textContent.trim())) describe(element, true, targetBox);
     const offset = card && {bottom:"translateY(2px)", top:"translateY(-2px)", right:"translateX(2px)", left:"translateX(-2px)"}[place.side];
     visible = {element, card, source, offset, box: targetBox};
+    if (!refresh || !following) follow(card ? null : element);
     if (!refresh && moving) {
       if (canFade(source,moving)) {
         const from = {opacity:0};
@@ -416,8 +441,11 @@ globalThis.WaffleTooltip = (() => {
     stopSpatial();
     hide();
     if (event.pointerType !== "touch" || !event.isPrimary) return;
+    // A hold shows a tooltip of its own, and cut text only in the hosts that had it before (`held`): elsewhere
+    // a hold belongs to the surface (its menu, a drag).
     const element = anchor(event.target);
-    if (!element || element.matches("input, textarea, select, [contenteditable], [data-tool-group]")) return;
+    if (!element || element.matches("input, textarea, select, [contenteditable], [data-tool-group]") ||
+        !element.matches(selector) && !element.matches(held)) return;
     manage(element);
     if (!tip(element)) return;
     touch = {x:event.clientX,y:event.clientY,pointer:event.pointerId,element,timer:setTimeout(() => {

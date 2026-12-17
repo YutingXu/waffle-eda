@@ -8,7 +8,7 @@
 //   compareWith(ctx)    Compare with Revision…: picks a revision, opens the visual diff (diff-view.js)
 //   newFrom(ctx)        New Revision From…  ·  release(ctx)  Release Revision…
 //   blocked(p)          called by WaffleRevisions.guard when an edit hits a released revision
-// No hover pop-ups: everything is a click, a key or a visible line of text.
+// No hover pop-ups: everything is a click, a key or a visible line of text (its dialogs opt out of cut-text tooltips).
 globalThis.WaffleRevisionsUI = (() => {
   const G = globalThis, RV = () => G.WaffleRevisions;
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
@@ -99,7 +99,7 @@ globalThis.WaffleRevisionsUI = (() => {
     if (!hasDOM()) throw Error("Board revisions need a window.");
     document.querySelectorAll("dialog.revisions-dialog").forEach(d => d.close());
     const c = ctxOf(ctx), R = RV();
-    const d = el("dialog", null, "work-dialog ui-dialog revisions-dialog", {"aria-labelledby": "revisions-heading"});
+    const d = el("dialog", null, "work-dialog ui-dialog revisions-dialog", {"aria-labelledby": "revisions-heading", "data-no-cut-tooltip": ""});
     const heading = el("h2", "Board Revisions", null, {id: "revisions-heading"}), summary = el("p", null, "revisions-summary", {role: "status"});
     const head = el("header", null, "revisions-head"), titles = el("div");
     titles.append(heading, summary);
@@ -370,6 +370,7 @@ globalThis.WaffleRevisionsUI = (() => {
       initialFocus = listBox;
     }
     d = G.WaffleShell.dialog({title, label: title, className: "revisions-pick", body: [body], actions, initialFocus});
+    d.dataset.noCutTooltip = "";
     return d;
   }
 

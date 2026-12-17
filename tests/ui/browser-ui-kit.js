@@ -157,7 +157,7 @@ module.exports = async function uiKit(browser) {
     const status = form.locator(".ui-dialog-status"), tip = page.getByRole("tooltip");
     const longStatus = "Checking project files. ".repeat(25).trim();
     await status.hover();
-    assert.equal(await status.evaluate(node => globalThis.WaffleTooltip?.text(node) || ""), "", "short status needs no tooltip");
+    assert.equal(await status.evaluate(node => WaffleLazy.need("WaffleTooltip").then(owner => owner.text(node))), "", "short status needs no tooltip");
     await status.evaluate((node, text) => { node.textContent = text; }, longStatus);
     await field.hover();
     await status.hover();

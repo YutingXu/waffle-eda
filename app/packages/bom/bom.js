@@ -1657,6 +1657,7 @@ globalThis.WaffleBOM = (() => {
     }
     function hintStrip(row, span) {
       const tr = el("tr", null, "bom-hint-strip"), td = el("td");
+      tr.dataset.noCutTooltip = ""; // click and keyboard only, no hover pop-ups (bom.css)
       td.colSpan = span;
       // Animates once when it opens, not on the repaints that scrolling makes.
       const box = el("div", null, "bom-hint-box" + (stripFresh ? " entering" : ""));
