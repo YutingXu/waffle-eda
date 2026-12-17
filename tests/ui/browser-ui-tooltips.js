@@ -307,6 +307,62 @@ module.exports = async function tooltips(browser) {
     await heldTip.waitFor({state:"hidden",timeout:3000});
     assert.equal(await holdOn(touchGallery.locator("#cut-row"), false), false, "a hold on a cut row shows nothing, as before");
     assert.equal(await holdOn(touchGallery.locator("#ui-row [role=tree] .ui-row").last(), false), false, "a hold on a row whose text fits shows nothing");
+
+    // Where main showed a repeat title on a hold (Library rows, Constraint Manager cells), a hold still shows the
+    // cut text, and nothing while it fits.
+    const site = await context.newPage(), siteHold = await context.newCDPSession(site), siteTip = site.locator("#waffle-tooltip");
+    await site.goto(url);
+    await site.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await site.waitForFunction(() => WaffleNavHost.doc().items.length && globalThis.WaffleTooltip);
+    const holdSite = async (locator, wait) => {
+      const b = await locator.boundingBox();
+      await siteHold.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:b.x+b.width/2,y:b.y+b.height/2}]});
+      if (wait) await siteTip.waitFor({state:"visible"}); else await site.waitForTimeout(800);
+      const shown = await siteTip.isVisible() && await siteTip.textContent();
+      await siteHold.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+      if (shown) await siteTip.waitFor({state:"hidden",timeout:3000});
+      return shown;
+    };
+    const libraryCut = await site.evaluate(async () => {
+      await WaffleLazy.need("WaffleLibrary");
+      const def = WaffleNavHost.project().library.find(d => d.name), list = document.createElement("div");
+      list.className = "ui-list"; list.id = "held-library"; list.setAttribute("role", "tree");
+      list.style.cssText = "position:fixed;inset-block-start:160px;inset-inline-start:20px;z-index:900;inline-size:190px;background:var(--surface)";
+      list.append(WaffleLibraryRows.componentRow({def, facts:{prefix:"U", pkg:"SOT-23-5", pins:5}}));
+      document.body.append(list);
+      return WaffleTooltip.text(list.firstElementChild);
+    });
+    assert.ok(libraryCut, "the narrowed Library row is cut");
+    const libraryRow = site.locator("#held-library .lib-row");
+    assert.equal(await holdSite(libraryRow, true), libraryCut, "a hold on a cut Library row shows it in full");
+    await site.locator("#held-library").evaluate(n => { n.style.inlineSize = "640px"; });
+    assert.equal(await holdSite(libraryRow, false), false, "a hold on a Library row that fits shows nothing");
+    await site.locator("#held-library").evaluate(n => n.remove());
+    await site.evaluate(() => WaffleNavHost.act("constraints"));
+    const manager = site.locator("dialog[open]:has(.cm-search)");
+    await manager.waitFor();
+    // The grid repaints its rows, so the cell is found again by row key and column after the column narrows.
+    const at = await manager.evaluate(d => {
+      const td = [...d.querySelectorAll("td[data-c]")].find(n => n.textContent.trim().length > 4 && !n.children.length);
+      const table = td.closest("table"), col = table.querySelectorAll("col")[td.cellIndex];
+      table.style.width = parseFloat(table.style.width) - parseFloat(col.style.width) + 28 + "px";
+      col.style.width = "28px";
+      td.scrollIntoView({block:"center",inline:"start",behavior:"instant"});
+      return {key: td.parentElement.dataset.key, c: td.dataset.c};
+    });
+    await site.waitForTimeout(300);
+    const cell = await manager.evaluate((d, at) => {
+      const td = [...d.querySelectorAll("tr")].find(tr => tr.dataset.key === at.key)?.querySelector(`td[data-c="${at.c}"]`);
+      const b = td.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
+      const under = d.ownerDocument.elementFromPoint(x, y);
+      return {text: td.textContent, cut: td.scrollWidth > td.clientWidth + 1, under: under === td, x, y, seen: under?.outerHTML.slice(0, 80), vw: innerWidth};
+    }, at);
+    assert.deepEqual({cut: cell.cut, under: cell.under}, {cut: true, under: true}, "the Constraint Manager cell is cut and under the finger " + JSON.stringify(cell));
+    await siteHold.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:cell.x,y:cell.y}]});
+    await siteTip.waitFor({state:"visible"});
+    assert.equal(await siteTip.textContent(), cell.text, "a hold on a cut Constraint Manager cell shows it in full");
+    await siteHold.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+    await site.close();
   } finally { await context.close(); }
   console.log("PASS tooltip cold/warm timing, dynamic labels, keycaps, native dialogs, disabled controls, keyboard, cut text, protected canvas placement, reduced motion and real touch");
 };

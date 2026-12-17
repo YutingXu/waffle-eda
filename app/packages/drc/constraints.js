@@ -1217,7 +1217,7 @@ globalThis.WaffleConstraints = (() => {
       tr.dataset.key = row.key; tr.className = (i % 2 ? "odd" : "") + (state.sel.has(row.key) ? " sel" : "");
       cols.forEach((c, cIdx) => {
         const v = value(row, m, c), td = el("td");
-        td.dataset.c = c.key;
+        td.dataset.c = c.key; td.dataset.cutTooltipHold = ""; // a hold shows a cut value (tooltip.js)
         if (c.key === "status") { const s = el("span", m.status === "fail" ? "Fail" : m.status === "pass" ? "Pass" : "—", "ui-badge cm-badge"); if (m.status === "fail" || m.status === "pass") s.dataset.tone = m.status === "fail" ? "danger" : "success"; td.append(s); }
         else td.textContent = fmt(c, v);
         if (isNumCol(c)) td.classList.add("num");

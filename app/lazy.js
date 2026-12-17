@@ -610,12 +610,13 @@ globalThis.WaffleLazy = (() => {
   // What the tooltip owner (shell/ui/tooltip.js) reads, defined once here so the first pointer can wake it
   // without loading it. Hosts hold text the library cuts short with an ellipsis: a control's label, a list row's
   // title and detail, a status line, a property row, a table cell. [data-no-cut-tooltip] on a surface keeps its
-  // cut text quiet; a touch hold shows cut text only in `held` (dock tabs, status lines, property rows).
+  // cut text quiet; a touch hold shows cut text only in `held` (dock tabs, status lines, property rows, and the
+  // Library rows, Constraint Manager cells and channel override rows marked [data-cut-tooltip-hold]).
   const tooltipInteractive = "button, a[href], input, select, textarea, summary, [role=button], [role=tab], [role=menuitem], [role=img], img";
   const tooltipControls = tooltipInteractive + ", [role=menuitemcheckbox], [role=menuitemradio], [role=treeitem], [role=option]";
   const TOOLTIP_TARGETS = Object.freeze({interactive: tooltipInteractive, controls: tooltipControls,
     hosts: tooltipControls + ", .ui-row, .ui-status-line, .ui-dialog-status, .ui-prop-row, td, th",
-    quiet: "[data-no-cut-tooltip]", held: "[data-dock-tab], .ui-status-line, .ui-dialog-status, .ui-prop-row"});
+    quiet: "[data-no-cut-tooltip]", held: "[data-dock-tab], .ui-status-line, .ui-dialog-status, .ui-prop-row, [data-cut-tooltip-hold]"});
   register("WaffleTooltip", {scripts:["shell/ui/tooltip.js"],deps:["WaffleMotionUI","WaffleCanvasHover"]});
   register("WaffleSurfaceMotion", {scripts:["shell/ui/surface-motion.js"], deps:["WaffleMotionUI"]});
   register("WaffleMotion", {scripts: ["shell/workbench/editor-motion.js"], deps:["WaffleSurfaceMotion"]});

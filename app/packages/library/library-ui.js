@@ -88,6 +88,7 @@ globalThis.WaffleLibraryRows = (() => {
       role: o.role || "treeitem"
     });
     row.classList.add("lib-row");
+    row.dataset.cutTooltipHold = ""; // a hold shows a cut name and package (tooltip.js)
     row.dataset.lifecycle = life.state;
     if (row.getAttribute("role") === "treeitem") treeLevel(row, o.depth);
     if (o.extraClass) row.classList.add(o.extraClass);

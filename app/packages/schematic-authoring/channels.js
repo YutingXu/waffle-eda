@@ -2656,6 +2656,7 @@ globalThis.WaffleSchChannels = (() => {
             }, null, names.push, {variant: "quiet", size: "sm", ariaLabel: names.push})
           ]
         });
+        row.dataset.cutTooltipHold = ""; // a hold shows a cut override (tooltip.js)
         return row;
       });
       sections.push(K.section("Overrides", {}, K.list(rows, {label: "Channel overrides"})));
