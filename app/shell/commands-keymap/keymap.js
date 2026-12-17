@@ -131,41 +131,110 @@ globalThis.WaffleKeymap = (() => {
     focus:s=>s.focus||"",
     true:()=>true,false:()=>false
   };
-  const whenCache=new Map();
-  function compileWhen(src){
+  const whenCache=new Map(),CMP=["==","!=",">=","<=",">","<"];
+  // A context as a tree: {or:[…]}, {and:[…]}, {not}, {cmp,left,right}, or a value {name}, {num}, {str}.
+  // compileWhen runs it, whenText prints it and describeWhen words it, so the three cannot disagree.
+  function parseWhen(src){
     src=String(src??"").trim();if(!src)return null;
-    if(whenCache.has(src))return whenCache.get(src);
     const tokens=[],re=/\s*(\(|\)|&&|\|\||!=|==|>=|<=|>|<|!|[A-Za-z_][\w.-]*|-?\d+(?:\.\d+)?|'[^']*'|"[^"]*")/y;
     let at=0;
     while(at<src.length){re.lastIndex=at;const m=re.exec(src);if(!m){if(/^\s*$/.test(src.slice(at)))break;throw Error("Cannot read context “"+src+"” at “"+src.slice(at).trim()+"”.");}tokens.push(m[1]);at=re.lastIndex;}
     let n=0;const peek=()=>tokens[n],next=()=>tokens[n++];
     function value(tok,literal){
       if(tok===undefined)throw Error("Context “"+src+"” ends early.");
-      if(/^-?\d/.test(tok)){const v=Number(tok);return ()=>v;}
-      if(/^['"]/.test(tok)){const v=tok.slice(1,-1);return ()=>v;}
-      if(literal)return ()=>tok;
-      if(VARS[tok])return VARS[tok];
-      const path=tok.split(".");
-      return s=>{let v=s;for(let i=0;i<path.length&&v!=null;i++)v=v[path[i]];return v===undefined&&s.__assume?true:v;};
+      if(/^-?\d/.test(tok))return {num:Number(tok)};
+      if(/^['"]/.test(tok))return {str:tok.slice(1,-1)};
+      return literal?{str:tok}:{name:tok};
     }
     function atom(){
       const t=next();
       if(t==="("){const e=or();if(next()!==")")throw Error("Missing “)” in “"+src+"”.");return e;}
-      if(t==="!"){const e=atom();return (s,c)=>!e(s,c);}
+      if(t==="!")return {not:atom()};
       if(t===")"||t==="&&"||t==="||")throw Error("Unexpected “"+t+"” in “"+src+"”.");
       const left=value(t),op=peek();
-      if(!["==","!=",">=","<=",">","<"].includes(op))return left;
-      next();const right=value(next(),op==="=="||op==="!=");
-      switch(op){
+      if(!CMP.includes(op))return left;
+      next();return {cmp:op,left,right:value(next(),op==="=="||op==="!=")};
+    }
+    const chain=(op,key,sub)=>{const list=[sub()];while(peek()===op){next();list.push(sub());}return list.length>1?{[key]:list}:list[0];};
+    const and=()=>chain("&&","and",atom),or=()=>chain("||","or",and);
+    const tree=or();if(n<tokens.length)throw Error("Unexpected “"+tokens[n]+"” in “"+src+"”.");
+    return tree;
+  }
+  function compileNode(e){
+    if(e.or){const list=e.or.map(compileNode);return (s,c)=>list.some(f=>!!f(s,c));}
+    if(e.and){const list=e.and.map(compileNode);return (s,c)=>list.every(f=>!!f(s,c));}
+    if(e.not){const f=compileNode(e.not);return (s,c)=>!f(s,c);}
+    if(e.cmp){
+      const left=compileNode(e.left),right=compileNode(e.right);
+      switch(e.cmp){
         case "==":return (s,c)=>left(s,c)==right(s,c);case "!=":return (s,c)=>left(s,c)!=right(s,c);
         case ">=":return (s,c)=>left(s,c)>=right(s,c);case "<=":return (s,c)=>left(s,c)<=right(s,c);
         case ">":return (s,c)=>left(s,c)>right(s,c);default:return (s,c)=>left(s,c)<right(s,c);
       }
     }
-    function and(){let e=atom();while(peek()==="&&"){next();const a=e,b=atom();e=(s,c)=>!!a(s,c)&&!!b(s,c);}return e;}
-    function or(){let e=and();while(peek()==="||"){next();const a=e,b=and();e=(s,c)=>!!a(s,c)||!!b(s,c);}return e;}
-    const fn=or();if(n<tokens.length)throw Error("Unexpected “"+tokens[n]+"” in “"+src+"”.");
-    const test=(s,c)=>!!fn(s,c);whenCache.set(src,test);return test;
+    if(e.name===undefined){const v=e.num??e.str;return ()=>v;}
+    if(VARS[e.name])return VARS[e.name];
+    const path=e.name.split(".");
+    return s=>{let v=s;for(let i=0;i<path.length&&v!=null;i++)v=v[path[i]];return v===undefined&&s.__assume?true:v;};
+  }
+  function compileWhen(src){
+    src=String(src??"").trim();if(!src)return null;
+    if(whenCache.has(src))return whenCache.get(src);
+    const fn=compileNode(parseWhen(src)),test=(s,c)=>!!fn(s,c);whenCache.set(src,test);return test;
+  }
+  // The tree as source; `inside` is the binding strength around it (1 within &&, 2 after !).
+  function whenText(e,inside=0){
+    const group=(level,text)=>inside>level?"("+text+")":text;
+    if(e.or)return group(0,e.or.map(x=>whenText(x,0)).join(" || "));
+    if(e.and)return group(1,e.and.map(x=>whenText(x,1)).join(" && "));
+    if(e.not)return "!"+whenText(e.not,2);
+    if(e.cmp)return whenText(e.left,3)+" "+e.cmp+" "+(e.right.str!==undefined&&(e.cmp==="=="||e.cmp==="!=")&&/^[A-Za-z_][\w.-]*$/.test(e.right.str)?e.right.str:whenText(e.right,3));
+    // A string has no escapes: quote it with the mark it does not hold.
+    return e.name??(e.num!==undefined?String(e.num):e.str.includes("'")?'"'+e.str+'"':"'"+e.str+"'");
+  }
+  // A binding's whole context: the command's scope, then each clause of the binding's own context it
+  // does not already hold. "pcb" and "pcb && !placing" give "pcb && !placing".
+  function contextOf(scope,when){
+    const clauses=[],seen=new Set();
+    try{
+      for(const src of [scope,when]){const e=parseWhen(src);if(e)for(const t of e.and||[e]){const text=whenText(t,1);if(!seen.has(text)){seen.add(text);clauses.push(t);}}}
+    }catch{return [scope,when].filter(Boolean).join(" && ");}
+    return clauses.length?whenText(clauses.length>1?{and:clauses}:clauses[0]):"";
+  }
+  // ---------------------------------------------------------------- when, in words
+  const WHEN_WORDS={pcb:"on boards","!pcb":"not on boards",schematic:"on schematics","!schematic":"not on schematics",
+    routing:"while routing","!routing":"not routing",placing:"while placing","!placing":"not placing",interactive:"while a tool is active","!interactive":"no tool active",
+    moving:"while moving","!moving":"not moving",selection:"something selected","!selection":"nothing selected",canvas:"canvas focused","!canvas":"outside the canvas",
+    rotatable:"selection can rotate","!rotatable":"nothing to rotate",tuning:"while length tuning","!tuning":"not tuning",canProperties:"tool has properties","!canProperties":"tool has no properties",
+    suggestion:"route ghost shown",suggestTab:"Tab accepts the route ghost",busRouting:"while routing a bus",cursorAt:"keyboard cursor shown","!cursorAt":"no keyboard cursor",dragging:"while dragging","!dragging":"not dragging",
+    view3d:"in 3D view","!view3d":"outside 3D view",sticky:"while objects follow the pointer","!sticky":"no objects following the pointer",true:"always",false:"never"};
+  const TOOL_WORDS={select:"Select",route:"Route",via:"Via",place:"Place",pan:"Pan",label:"Label",measure:"Measure","move-object":"Move"};
+  // Lists that run their own keymap commands (registerCommand `focus`).
+  const FOCUS_WORDS={library:"in the Library list",views:"in the Saved views list",slides:"in the Slides strip"};
+  const COUNT_WORDS={">":"more than ","<":"fewer than ",">=":"at least ","<=":"at most ","==":"exactly ","!=":"not exactly "};
+  const isKind=t=>/^(pcb|schematic)$/.test((t.not||t).name);
+  // One clause in words. Inside a group (`nested`), && reads "and"; a negated group reads "unless …".
+  // An || group `beside` other clauses reads "either … or …", so its grouping stays visible.
+  function clauseWords(e,nested,beside){
+    if(e.or)return (beside?"either ":"")+e.or.map(x=>clauseWords(x,true,false)).join(" or ");
+    if(e.and)return e.and.map(x=>clauseWords(x,true,true)).join(nested?" and ":", ");
+    if(e.not)return e.not.name!==undefined?WHEN_WORDS["!"+e.not.name]||"not "+clauseWords(e.not,true,false):"unless "+clauseWords(e.not,true,false);
+    if(e.cmp){
+      const name=e.left.name,right=e.right.str??e.right.num??e.right.name,eq=e.cmp==="=="||e.cmp==="!=";
+      if(name==="tool"&&eq)return (e.cmp==="=="?"with the ":"not with the ")+(TOOL_WORDS[right]||right)+" tool";
+      if(name==="focus"&&e.cmp==="==")return FOCUS_WORDS[right]||"in the "+right+" list";
+      if(name==="selection.count"&&e.right.num!==undefined)return COUNT_WORDS[e.cmp]+right+" selected";
+      return clauseWords(e.left,true,false)+({"==":" is ","!=":" is not ",">":" above ","<":" below ",">=":" at least ","<=":" at most "})[e.cmp]+right;
+    }
+    return e.name!==undefined?WHEN_WORDS[e.name]||e.name:String(e.num??e.str);
+  }
+  // "pcb && !placing" → "On boards, not placing"; "pcb && (placing || dragging)" → "On boards, either while placing or while dragging".
+  function describeWhen(src){
+    let e;try{e=parseWhen(src);}catch{return String(src??"").trim();}
+    if(!e)return "";
+    const text=(e.or||[e]).map(alt=>{const terms=alt.and||[alt];
+      return [...terms.filter(isKind),...terms.filter(t=>!isKind(t))].map(t=>clauseWords(t,false,terms.length>1)).join(", ");}).join(" or ");
+    return text.charAt(0).toUpperCase()+text.slice(1);
   }
 
   // ---------------------------------------------------------------- commands
@@ -372,7 +441,7 @@ globalThis.WaffleKeymap = (() => {
   let commandOrder=0;
   function addCommand(spec,builtin){
     const focus=typeof spec.focus==="string"&&/^[A-Za-z_][\w-]*$/.test(spec.focus)?spec.focus:"";
-    const when=[focus&&"focus == "+focus,spec.when&&(focus&&/\|\|/.test(spec.when)?"("+spec.when+")":spec.when)].filter(Boolean).join(" && ");
+    const when=contextOf(focus&&"focus == "+focus,spec.when);
     const cmd={id:spec.id,title:String(spec.title||spec.id),category:spec.category||"Extensions",when,focus,
       action:spec.action??spec.id,param:spec.param,repeatable:!!spec.repeatable,inForms:!!spec.inForms,short:spec.short,
       titles:spec.titles||null,icon:spec.icon,nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,palette:builtin?spec.palette:spec.palette===false?false:undefined,builtin,order:commandOrder++};
@@ -893,7 +962,7 @@ globalThis.WaffleKeymap = (() => {
   const api={
     CTRL,SHIFT,ALT,META,MODS,MODIFIER,SPACE,ESCAPE,ENTER,
     eventKey,eventMask,impliesShift:k=>k>=0&&shifted[k],table,isPrefix,live,anyPass,firstPass,hintText,invoke,
-    parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,
+    parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,contextOf,describeWhen,
     commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,categories:()=>CATEGORIES.slice(),
     documentFitRegistration,documentFitEntry,documentFitBinding,
     registerCommand,unregisterCommand,
@@ -908,7 +977,6 @@ globalThis.WaffleKeymap = (() => {
     exportJSON:()=>JSON.stringify(data(),null,2),
     importJSON(text){return applyData(typeof text==="string"?JSON.parse(text):text);},
     conflicts,kinds,cheatSheet,hintKey,hintFor,menuHintKey,applyMenuHints,resolve,focusBinding,
-    describeWhen:src=>globalThis.WaffleKeymapEditor?.describeWhen?.(src)??String(src??"").trim(),
     onChange(fn){listeners.add(fn);return ()=>listeners.delete(fn);},
     // Tests: choose the platform and a storage object.
     setPlatform(isMac){if(!!isMac!==mac)bindingRevision++;mac=!!isMac;compiled=null;markPlatform();},

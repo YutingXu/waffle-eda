@@ -22,7 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "app")
 OUT = os.path.join(ROOT, "docs", "shortcuts.md")
 OUT_MODERN = os.path.join(ROOT, "docs", "keymap-modern-mac.md")
-EXTRA_MODULES = ["shell/commands-keymap/keymap-presets.js", "shell/commands-keymap/keymap-editor.js", "lazy.js", "shell/prefs-theme-i18n/theme.js", "shell/prefs-theme-i18n/prefs.js", "packages/schematic-authoring/multichannel.js", "packages/pcb-editing/rooms.js", "packages/library/library-panel.js", "packages/pcb-routing/bus-route.js", "packages/pcb-routing/route-suggest.js"]
+EXTRA_MODULES = ["shell/commands-keymap/keymap-presets.js", "lazy.js", "shell/prefs-theme-i18n/theme.js", "shell/prefs-theme-i18n/prefs.js", "packages/schematic-authoring/multichannel.js", "packages/pcb-editing/rooms.js", "packages/library/library-panel.js", "packages/pcb-routing/bus-route.js", "packages/pcb-routing/route-suggest.js"]
 
 HARNESS = r"""
 var APP = %(app)s, EXTRA = %(extra)s, FIXTURE = %(fixture)s;
@@ -73,13 +73,6 @@ for (var n = 0; n < FIXTURE.length; n++) {
   origin[spec.id] = spec.source || "fixture";
   kindOf[spec.id] = spec.registration || "computed";
 }
-function bindingContext(commandWhen, bindingWhen) {
-  if (!commandWhen || commandWhen === bindingWhen) return bindingWhen;
-  if (!bindingWhen) return commandWhen;
-  if (!/[()|]/.test(bindingWhen) && bindingWhen.split(/\s*&&\s*/).includes(commandWhen)) return bindingWhen;
-  const group = when => when.includes("||") ? "(" + when + ")" : when;
-  return group(commandWhen) + " && " + group(bindingWhen);
-}
 K.presets().forEach(function (p) {
   K.setPreset(p.id);
   var rows = K.commands().map(function (c) {
@@ -87,7 +80,7 @@ K.presets().forEach(function (p) {
     return {id: c.id, title: c.title, category: c.category, when: c.when || "",
       action: c.action || c.id, source: origin[c.id] || "registerCommand", registration: registration,
       bindings: K.bindingsFor(c.id).map(function (b) {
-        var ctx = bindingContext(c.when || "", b.when || "");
+        var ctx = K.contextOf(c.when, b.when);
         return {key: b.key, when: ctx, words: K.describeWhen(ctx)};
       })};
   });
@@ -97,7 +90,7 @@ out.decisions = (globalThis.WaffleKeymapPresets && globalThis.WaffleKeymapPreset
 var KP = globalThis.WaffleKeymapPresets || {};
 out.allegro = KP.allegroDecisions || [];
 out.modern = (KP.modern || []).map(function (r) {
-  var command = K.command(r[1]) || {}, ctx = bindingContext(command.when || "", r[2] || "");
+  var command = K.command(r[1]) || {}, ctx = K.contextOf(command.when, r[2]);
   return {key: K.normalize(r[0]), id: r[1], when: ctx, words: K.describeWhen(ctx),
     title: command.title || r[1], lead: !!(r[5] && r[5].lead)};
 });
@@ -174,27 +167,6 @@ def fmt_key(key):
     # "Mod+Shift+P" -> `Mod+Shift+P`; "P W" (sequence) -> `P` `W`
     parts = key.split(" ")
     return " ".join("`%s`" % p.replace("|", "\\|") for p in parts)
-
-
-WORDS = [("tool == place", "with the Place tool"), ("!pcb", "not on boards"), ("!schematic", "not on schematics"),
-         ("pcb", "on boards"), ("schematic", "on schematics"), ("!routing", "not routing"), ("routing", "while routing"),
-         ("!placing", "not placing"), ("placing", "while placing"), ("!dragging", "not dragging"), ("dragging", "while dragging"),
-         ("!moving", "not moving"), ("moving", "while moving"), ("!selection", "nothing selected"), ("selection", "something selected"),
-         ("!rotatable", "nothing to rotate"), ("rotatable", "selection can rotate"), ("!view3d", "outside 3D view"),
-         ("view3d", "in 3D view"), ("!tuning", "not tuning"), ("tuning", "while length tuning"), ("canvas", "canvas focused")]
-
-
-def words(text):
-    """The app's describeWhen returns grouped expressions verbatim; put those into words too."""
-    if "&&" not in text and "||" not in text and "(" not in text:
-        return text
-    import re
-    out = text
-    for k, v in WORDS:
-        out = re.sub(r"(?<![\w!.])" + re.escape(k) + r"(?![\w.])", v, out)
-    out = out.replace("&&", ",").replace("||", "or")
-    out = re.sub(r"\s+,", ",", re.sub(r"\s+", " ", out)).strip()
-    return out[:1].upper() + out[1:]
 
 
 def esc(text):
@@ -319,7 +291,7 @@ def render(data):
                     w("| %s | — | |" % esc(r["title"]))
                     continue
                 for n, b in enumerate(r["bindings"]):
-                    w("| %s | %s | %s |" % (esc(r["title"]) if n == 0 else "", fmt_key(b["key"]), esc(words(b["words"]) or "Always")))
+                    w("| %s | %s | %s |" % (esc(r["title"]) if n == 0 else "", fmt_key(b["key"]), esc(b["words"] or "Always")))
             w("")
     if data.get("skipped"):
         w("<!-- Modules skipped while generating: %s -->" % "; ".join(data["skipped"]))
@@ -368,7 +340,7 @@ def render_modern(data):
         note = why.get(r["key"]) or ""
         if r["lead"]:
             note = (note + " " if note else "") + "(Lead of the ⌘K chords.)"
-        w("| %s | %s | %s | %s |" % (fmt_key(r["key"]), esc(r["title"]), esc(words(r["words"]) or "Always"), esc(note)))
+        w("| %s | %s | %s | %s |" % (fmt_key(r["key"]), esc(r["title"]), esc(r["words"] or "Always"), esc(note)))
     w("")
     w("Module commands keep their own keys, except that Interactive Bus Routing moves from `P` `M` to `Shift+B` and the room "
       "sequences (`D` `M` …) and the library editors' `T` … sequences are cleared, and the Library panel moves to `Mod+Alt+P`; "
