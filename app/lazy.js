@@ -196,7 +196,7 @@ globalThis.WaffleLazy = (() => {
     // Pressing a part's Designator, Comment or visible parameter on a sheet takes that text (editor.js).
     WaffleSchFields: {scripts: ["packages/schematic-authoring/sch-fields.js"]},
     WaffleTabDrop: {scripts: ["shell/navigation/tab-drop.js"]},
-    WaffleDesignatorPlan: {scripts: ["packages/pcb-placement/designator-plan.js"], deps: ["WaffleDesignators"]},
+    WaffleDesignatorPlan: {scripts: ["packages/pcb-placement/designator-plan.js"], deps: ["WaffleDesignators", "WaffleFabPresetsJLCPCB"]}, // the preset's minimum text (textFloor)
     WafflePalette: {scripts: ["shell/palette-search/palette.js"], deps: ["WaffleCrossProbe"]},
     WafflePalettePersonal: {scripts: ["shell/palette-search/palette-personal.js"], css: ["shell/palette-search/palette-personal.css"]},
     // i18n: plurals, Intl formatting and other locales (the eager i18n.js shim is English only).
@@ -445,6 +445,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleFabPresets", {scripts: ["packages/fab-outputs/fab-presets.js"], css: ["packages/fab-outputs/fab-presets.css"], deps: ["WaffleRules"]}, ["fab-preset"]); // fab-presets: + data, dfm.js
   register("WaffleFabPresetsJLCPCB", {scripts: ["packages/fab-outputs/presets/jlcpcb.js"], deps: ["WaffleFabPresets"]});
   register("WaffleDFM", {scripts: ["packages/dfm-dfa/dfm.js"], deps: ["WaffleFabPresetsJLCPCB", "WaffleMessages", "WaffleMaskOpenings", "WafflePCBTextRich", "WaffleDesignators"]}, ["dfm-check"]);
+  on(["WaffleOutputJobs", "WaffleFabOutputs"], "dfm-check"); // mask openings as the board's Gerber job set plots them (dfm.js maskPolicies)
   // Design › HDI Via Setup… (hdi.js; the HDI model and checks are in viastack.js). hdi-ui
   register("WaffleHDI", {scripts: ["packages/pcb-stackup/hdi.js"], css: ["packages/pcb-stackup/hdi.css"], deps: ["WaffleViaStack", "WaffleRules"]}, ["hdi-setup"]);
   // SI-lite and component stress (si.js, stress.js): Tools menu, loaded on first use.
@@ -649,7 +650,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleDynamicSymbol"], "dynamic-connector", "dynamic-connector-pins");
   register("WaffleGenericPartsUI", {scripts: ["packages/library/generic-parts.js", "packages/library/connector-gen.js", "packages/library/placeholder-parts.js", "packages/library/generic-parts-ui.js", "packages/library/placeholder-ui.js"], css: ["packages/library/generic-parts.css"], deps: ["WaffleLibrary", "WaffleDynamicSymbol", "WaffleSymbolWizard"]}, [..."resistor capacitor polarised electrolytic inductor ferrite diode led crystal fuse testpoint jumper part connector bind placeholder".split(" ").map(a => "generic-" + a), "placeholder-resolve", "dynamic-connector-finalise", "dynamic-connector-add-part"]); // generic parts
   on(["WaffleRooms"], "room-move", "rooms-fit", "rooms-lock", "rooms-show", "room-delete", "mc-sync", "multichannel");
-  on(["WaffleRooms", "WafflePCBEdit", "WaffleStackup"], "room-replicate"); // a side change flips parts (pcb-edit.js); a mirror reads the stack
+  on(["WaffleRooms", "WafflePCBEdit", "WaffleStackup", "WaffleRules", "WaffleConnectivity"], "room-replicate"); // a side change flips parts (pcb-edit.js); a mirror reads the stack; copies keep clearance (rules.js) of copper islands (connectivity.js)
   on(["WaffleSchChannels"], "sch-repeat-channels");
   on(["WaffleECO", "WaffleRooms"], "eco");
   // Lazy-dispatch audit (round 3, bug 4): every action whose handler reaches a lazy module is

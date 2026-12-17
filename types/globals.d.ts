@@ -194,6 +194,8 @@ interface WaffleModelAPI {
   };
   footprintPadKeys(definition: string, pad: PadDef, index: number, count: number): {padKey: string; padFallback?: string};
   padCornerRatio(pad?: {roundrectRadiusRatio?: number} | null): number;
+  /** A pin orientation's body-to-tip direction in the symbol's own axes. */
+  readonly PIN_DIR: Readonly<Record<string, readonly number[]>>;
   /** A symbol pin's line, inversion bubble and clock wedge, each marked pinArt. */
   pinArt(pin: {x: number; y: number; inverted?: boolean; clock?: boolean}, dir: readonly number[], length: number, tag?: object): Shape[];
   /** The pin names and numbers a definition shows on the sheet (its stored pin text), or none. */
@@ -323,6 +325,8 @@ interface WaffleModelAPI {
   nextRef(proj: Project, prefix: string): string;
   /** A new part for `def` at p, with the next free designator (or other's ref, value and link). */
   instantiate(proj: Project, def: Definition, p: Point, angle?: number, other?: {ref?: string; value?: string; link?: string} | null): Built<PartItem, "kind">;
+  /** A later gate takes its package's link, value and parameters; the given value and parameters win. */
+  joinGate<T extends object>(item: T, pkg: any, own?: {value?: string; parameters?: Record<string, any>}): T;
   /** A wire's connecting vertices: its ends and bends, without collinear pass-through points (app/model.js). */
   wireVertices<T extends readonly number[]>(points: readonly T[]): T[];
   /** The kinds isNetTag accepts. */
@@ -475,6 +479,8 @@ interface WaffleConnectivityAPI {
   inspect(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, journal?: WaffleGen<"WaffleUndoStore">, o?: {airwires?: boolean; project?: Project; rules?: unknown}): BoardConnectivity;
   /** The whole pass without the per-document cache (the reference for inspect; tests). */
   inspectFull(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, o?: {airwires?: boolean; project?: Project; rules?: unknown}): BoardConnectivity;
+  /** The copper islands as the full pass joins them (pads, contacts, the stored pours' links unless pours is false; net ties not resolved). */
+  islands(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, o?: {project?: Project; rules?: unknown; pours?: boolean}): {id: string; net: string; kind: string; anchors: {at: Point}[]}[][];
   /** A fill outline split into convex pieces, or null when it is degenerate. */
   fillPieces(points: Point[]): Point[][] | null;
   /** Inclusive copper layer indices for a track, via or pad, or null when it has no copper span. */

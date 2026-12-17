@@ -207,8 +207,15 @@ globalThis.WaffleMCPFolder = (() => {
       retained_inputs: inputs.length}, JSON.stringify(files)];
   }
 
+  // open_project create: the editor's template, validated, for initial() to write.
+  function template({id, name}) {
+    const project = globalThis.WaffleTemplates.make(id, {name});
+    globalThis.Waffle.validate(project);
+    return [{}, JSON.stringify(project)];
+  }
+
   const actions = {start, feed, owner, project, refresh, version:()=>({source_sha256:opened?.version}),
-    read_rules: readRules, export_provenance: exportProvenance, initial};
+    read_rules: readRules, export_provenance: exportProvenance, initial, template};
   function run(args, body) {
     const action = actions[args.action];
     if (!action) throw Error("Unknown native folder reader operation.");

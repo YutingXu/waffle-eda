@@ -172,6 +172,56 @@ class MCPTests(Client, unittest.TestCase):
         self.assertEqual(sorted(i["id"] for i in self.tool("list_items", {"document_id": "sheet", "net": "GND"})["items"]), ["nl", "os", "pt", "pw"])
         self.assertEqual([(n["name"], n["objects"]) for n in self.tool("list_nets", {"document_id": "sheet"})["items"]], [("GND", 4), ("VCC", 1)])
 
+    def test_list_items_chooses_fields_and_pages_within_a_byte_budget(self):
+        # 1,200 tracks of 30 points each are about 600 KB, so a 1,000-item page ends early near 200 KB.
+        tracks = [{"kind": "track", "id": f"t{n}", "net": "GND", "layer": "Top", "width": 0.2,
+                   "points": [[n + k / 7, k / 3] for k in range(30)]} for n in range(1200)]
+        self.design["documents"][0]["items"] = self.design["documents"][0]["items"][:-1] + tracks
+        write_design(self.path, self.design)
+        self.open_project(self.path)
+        self.initialize()
+        ids, offset, pages = [], 0, 0
+        while offset is not None:
+            listed = self.tool("list_items", {"kinds": ["track"], "limit": 1000, "offset": offset})
+            self.assertLess(len(json.dumps(listed["items"])), 210_000)
+            ids += [i["id"] for i in listed["items"]]
+            offset, pages = listed["next_offset"], pages + 1
+            if offset is not None:
+                self.assertEqual(offset, len(ids))
+        self.assertEqual(ids, [t["id"] for t in tracks])
+        self.assertGreater(pages, 2)
+        slim = self.tool("list_items", {"kinds": ["track"], "fields": ["width", "net"], "limit": 1000})
+        self.assertEqual((len(slim["items"]), slim["next_offset"], slim["total"]), (1000, 1000, 1200))
+        self.assertEqual(slim["items"][0], {"id": "t0", "kind": "track", "width": 0.2, "net": "GND"})
+        parts = self.tool("list_items", {"fields": ["ref", "pinNets"], "limit": 1000})["items"]
+        self.assertEqual(parts[0], {"id": "c1", "kind": "part", "ref": "R1", "pinNets": {"1": "GND", "2": "SIG"}})
+        self.assertEqual(parts[4], {"id": "t0", "kind": "track"})
+        error = self.tool("list_items", {"kinds": ["track"], "fields": ["ref", "drill"]}, error=True)
+        self.assertIn("Unknown field(s) drill, ref", error)
+        self.assertIn("points", error)
+        # Kinds with no items have no fields to check the names against: the page is empty, not an error.
+        none = self.tool("list_items", {"kinds": ["dimension"], "fields": ["drill"]})
+        self.assertEqual((none["items"], none["total"]), ([], 0))
+        self.tool("list_items", {"limit": 1001}, error=True)
+        self.tool("list_components", {"limit": 201}, error=True)
+
+    def test_run_command_description_groups_the_commands(self):
+        sys.path.insert(0, str(SERVER.parent))
+        import commands
+        instructions = self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}})["result"]["instructions"]
+        self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        for name in ("add_items", "slide_track", "route_gloss", "via_fence", "align", "distribute", "edit_components", "list_commands"):
+            self.assertIn(name, instructions)
+        tool = next(t for t in self.request("tools/list", {})["result"]["tools"] if t["name"] == "run_command")
+        description = tool["description"]
+        self.assertLess(len(description), 2000)
+        for group in commands.GROUPS:
+            self.assertIn(group + ": ", description)
+        self.assertIn("routing clean-up: diffpair_gloss, diffpair_retrace, length_tune, route_gloss", description)
+        named = set(re.findall(r"[a-z_]+", description))
+        self.assertEqual({n for n in tool["inputSchema"]["properties"]["command"]["enum"] if not n.startswith("butter.")} - named, set())
+        self.assertIn("butter.<feature>.<command>", description)
+
     def test_headless_performance_session_uses_the_shared_snapshot(self):
         self.open_project(make_sample(Path(self.temp.name) / "performance", "Sensor.waffle"),
                           "--read-only", "--enable-butter", "motion")
@@ -681,6 +731,7 @@ class HeadlessToolTests(HeadlessFixture):
         # Import: KiCad symbols paired with the footprints in the given files, as drafts, in a proposal.
         r = self.tool("library_import", {"paths": ["lib/Lab_Amp.kicad_sym", "lib/Lab_Package.pretty"], "components": ["OPA_DUAL", "LDO_Test"]}, timeout=60)
         self.assertEqual(r["added"], 2)
+        self.assertEqual(r["ids"], [c["id"] for c in r["untrusted_design_text"]["components"]], "the new definitions' IDs, trusted")
         self.assertEqual(r["pin_pad_mismatches"], 1)
         self.assertEqual(sorted(c["name"] for c in r["untrusted_design_text"]["components"]), ["LDO_Test", "OPA_DUAL"])
         self.assertEqual(len(self.proposals()), 1)
@@ -1095,6 +1146,41 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(self.proposals(), [])
         self.assertEqual(revision(self.path), self.digest)
 
+    def test_rule_change_places_rules_and_compiles_scopes(self):
+        """A rule added through MCP takes priority 1, as the editor's new rule does (Altium), unless the caller gives one, and the
+        result says which rule decides its scope. query rule_applicability names the openings a mask rule decides. A scope the
+        DRC's compiler refuses is refused by name before any proposal is written."""
+        self.start("--allow-write")
+        self.tool("apply_fab_preset", {"preset": "jlcpcb-2l", "mode": "write"})
+        added = self.tool("propose_rule_change", {"mode": "write", "changes": [
+            {"action": "add", "type": "solderMask", "name": "Tent all", "set": {"tentTop": True, "tentBottom": True}}]})
+        self.assertEqual(added["priorities"], [{"rule": "Tent all", "type": "solderMask", "priority": 1, "decides_own_scope": "Tent all", "tried_before": []}])
+        masks = sorted(self.tool("list_rules", {"type": "solderMask"})["items"], key=lambda r: r["priority"])
+        self.assertEqual(masks[0]["name"], "Tent all")
+        self.assertGreater(len(masks), 1, "the preset's own mask rule stays, behind it")
+        later = self.tool("propose_rule_change", {"mode": "write", "changes": [
+            {"action": "add", "type": "solderMask", "name": "Open top", "set": {"priority": 2, "tentTop": False}}]})["priorities"][0]
+        self.assertEqual((later["priority"], later["decides_own_scope"], later["tried_before"]), (2, "Tent all", ["Tent all"]))
+        applies = lambda name: self.tool("query", {"action": "rule_applicability", "rule_id": name, "limit": 200})["untrusted_design_text"]
+        vias = {i["id"] for i in next(d for d in read_design(self.path)["documents"] if d["kind"] == "pcb")["items"] if i["kind"] == "via"}
+        self.assertTrue(vias, "the fixture board has vias")
+        self.assertTrue(vias <= {row["id"] for row in applies("Tent all")["winners"]["rows"]})
+        self.assertEqual(applies("Open top")["winners"]["count"], 0, "Tent all decides every opening first")
+
+        def scoped(source, mode="proposal"):
+            return {"mode": mode, "changes": [{"action": "add", "type": "width", "name": "Narrow", "set": {"scope": {"languageVersion": 1, "source": source}}}]}
+        proposals = self.proposals()
+        refused = self.tool("propose_rule_change", scoped("pad in component U1 where width < 0.3 mm"), error=True)
+        self.assertIn("changes[0].set.scope does not compile", refused)
+        self.assertIn("“where”", refused)
+        self.assertIn("is followed by and", refused)
+        self.assertIn("changes[0].set.scope", self.tool("propose_rule_change", scoped("pad where widht < 0.3 mm"), error=True))
+        self.assertIn("changes[0].set.scope", self.tool("propose_rule_change", scoped("trak"), error=True))
+        self.assertEqual(self.proposals(), proposals, "a refused change writes no proposal")
+        self.tool("propose_rule_change", scoped("pad in component U1 and width < 0.3 mm", "write"))
+        drc = self.tool("run_drc", {}, timeout=60)
+        self.assertNotIn("complete", drc, drc.get("diagnostics"))
+
     def test_edit_tools_write_reviewable_proposals(self):
         self.start()
         plan = self.tool("annotate", {"action": "update"})
@@ -1338,6 +1424,21 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(result["steps"][1]["result"]["total"], 1)
         self.assertEqual(result["steps"][3]["result"]["total"], 0)
         self.assertNotIn("unannotated", result["steps"][5]["result"]["by_check"])
+        drc_before, drc_after, erc = (result["steps"][i]["result"] for i in (1, 3, 5))
+        self.assertEqual((drc_before["passed"], drc_after["passed"]), (False, True))
+        # Checks after an edit describe the working copy, not the saved file their file_revision names.
+        self.assertEqual((drc_before["working_copy"], drc_before["file_revision"]), (True, self.digest))
+        # The top level says what was checked, before the steps: the last run of each check, and stale because the pour
+        # followed the last run_drc.
+        self.assertTrue(result["executed"])
+        self.assertLess(list(result).index("verification"), list(result).index("steps"))
+        check = result["verification"]
+        self.assertEqual((check["ran"], check["passed"], check["stale"], check["errors"]),
+                         (["run_drc", "run_erc"], None, True, erc["counts"]["Fatal"] + erc["counts"]["Error"]))
+        self.assertEqual(check["by_check"], {"run_drc": {}, "run_erc": erc["by_check"]})
+        # Against the saved project, the rule change clears the thin track's width finding.
+        self.assertEqual(check["introduced"], {"total": 0, "items": []})
+        self.assertEqual([(r["type"], r["rule_id"], r["id"]) for r in check["resolved"]["items"]], [("width", "width-1", "thin")])
         proposal = json.loads(Path(result["proposal_file"]).read_text())
         self.assertEqual((proposal["version"], proposal["tool"]), (2, "pipeline"))
         self.assertEqual(proposal["summary"]["edits"], ["annotate", "propose_rule_change", "pour_polygons"])
@@ -1352,6 +1453,112 @@ class HeadlessToolTests(HeadlessFixture):
         self.tool("pipeline", {"steps": [{"tool": "run_drc", "args": {"mode": "proposal"}}]}, error=True)
         self.assertEqual(len(self.proposals()), 1)
         self.assertEqual(revision(self.path), self.digest)
+
+    def test_pipeline_verification_compares_with_the_saved_project(self):
+        self.start()
+        short = {"tool": "run_command", "args": {"command": "add_items", "args": {"document_id": self.pcb, "items": [
+            {"kind": "track", "layer": "Top", "net": "VDD", "width": 0.3, "points": [[7, 17], [7, 19]]}]}}}
+        result = self.tool("pipeline", {"steps": [short, {"tool": "run_drc", "args": {"limit": 1}}]}, timeout=30)
+        check, drc = result["verification"], result["steps"][1]["result"]
+        self.assertEqual((check["ran"], check["passed"], check["errors"]), (["run_drc"], False, drc["total"]))
+        added = result["steps"][0]["result"]["untrusted_design_text"]["added"][0]
+        introduced = [(r["type"], r["rule_id"], sorted([r["id"], r["other_id"]])) for r in check["introduced"]["items"]]
+        self.assertIn(("short", "short-1", sorted([added, "thin"])), introduced)
+        self.assertEqual((check["introduced"]["total"], len(introduced), check["resolved"]["total"]), (3, 3, 0))
+        # A failing check still leaves the proposal for review.
+        self.assertTrue(Path(result["proposal_file"]).is_file())
+        # Deleting the thin track clears its width finding.
+        fixed = self.tool("pipeline", {"steps": [{"tool": "delete_items", "args": {"ids": ["thin"]}}, {"tool": "run_drc"}]}, timeout=30)
+        self.assertIn(("width", "thin"), [(r["type"], r["id"]) for r in fixed["verification"]["resolved"]["items"]])
+        # No check step: nothing claims a pass.
+        unchecked = self.tool("pipeline", {"steps": [short]}, timeout=30)
+        self.assertEqual((unchecked["executed"], unchecked["verification"]), (True, {"ran": [], "passed": None}))
+        # The saved project alone: no working copy, nothing to compare.
+        saved = self.tool("pipeline", {"steps": [{"tool": "run_drc"}]}, timeout=30)
+        self.assertEqual((saved["verification"]["passed"], saved["verification"]["by_check"]["run_drc"]), (False, {"unrouted": 3, "width": 1}))
+        self.assertNotIn("working_copy", saved["steps"][0]["result"])
+        self.assertNotIn("introduced", saved["verification"])
+        # A check that an edit follows no longer describes the design: it cannot pass.
+        shorts = {"tool": "run_drc", "args": {"rules": ["short"]}}
+        stale = self.tool("pipeline", {"steps": [shorts, short]}, timeout=30)["verification"]
+        self.assertEqual((stale["ran"], stale["passed"], stale["stale"], stale["errors"]), (["run_drc"], None, True, 0))
+        rechecked = self.tool("pipeline", {"steps": [shorts, short, shorts]}, timeout=30)["verification"]
+        self.assertEqual((rechecked["passed"], rechecked["errors"]), (False, 1))
+        self.assertNotIn("stale", rechecked)
+        # Stale when an edit follows any check it reports, not only the last one.
+        erc_first = self.tool("pipeline", {"steps": [{"tool": "run_erc"}, {"tool": "annotate", "args": {"action": "update"}}, {"tool": "run_drc"}]}, timeout=30)
+        self.assertEqual((erc_first["verification"]["passed"], erc_first["verification"]["stale"]), (None, True))
+        # errors counts the open findings that decide passed: a rule named alone, on a board with other findings.
+        named = self.tool("pipeline", {"steps": [{"tool": "run_drc", "args": {"rules": ["ShortCircuit"]}}]}, timeout=30)["verification"]
+        self.assertEqual((named["passed"], named["errors"]), (True, 0))
+        # A board the saved project lacks has nothing to compare with; its own check stands.
+        spare = {"tool": "run_command", "args": {"command": "add_document", "args": {"kind": "pcb", "name": "Spare"}}}
+        added = self.tool("pipeline", {"steps": [spare, {"tool": "run_drc", "args": {"document_id": "Spare"}}]}, timeout=30)
+        self.assertEqual(added["verification"]["ran"], ["run_drc"])
+        self.assertIn("has no board", added["verification"]["comparison"])
+        self.assertNotIn("introduced", added["verification"])
+
+    def edited_pipeline(self, edit, *steps):
+        """A pipeline whose first step (run_script) leaves the working copy as edit(project) makes it."""
+        from server import Server
+        from board_runner import BoardRunner
+        from unittest.mock import patch
+
+        def script(modules, request, project, timeout):
+            edited = json.loads(project)
+            edit(edited)
+            return {"log": [], "error": None, "result": 0, "transactions": 1}, json.dumps(edited)
+
+        server = Server(self.path)
+        self.addCleanup(server.close)
+        with patch.object(BoardRunner, "sandbox", side_effect=script):
+            return server.call("pipeline", {"steps": [{"tool": "run_script", "args": {"code": "return 0"}}, *steps]})
+
+    def test_pipeline_comparison_never_fails_the_check(self):
+        """A rule set only the working copy has: run_drc checks with it and says why there is no comparison."""
+        def shop(project):
+            project["ruleSets"] = {"version": 1, "sets": [{"name": "Shop", "rules": dict(rules_book(0.04), version=2)}]}
+        result = self.edited_pipeline(shop, {"tool": "run_drc", "args": {"rule_set": "Shop"}})
+        drc = result["steps"][1]["result"]
+        self.assertEqual((drc["rule_set"], drc["by_check"]), ("Shop", {"unrouted": 3}))
+        self.assertIn("No rule set is named Shop", result["verification"]["comparison"])
+        self.assertNotIn("introduced", result["verification"])
+
+    def test_pipeline_change_counts_findings_per_identity(self):
+        """Findings are compared as counts per identity: a second unrouted C1-R1 connection is one introduced finding,
+        though the saved board already has one between the same parts. max_per_rule shortens the list, not the comparison."""
+        def second_net(project):
+            parts = {i.get("ref"): i for d in project["documents"] if d["kind"] == "pcb" for i in d["items"] if i["kind"] == "part"}
+            parts["R1"]["pinNets"]["1"] = parts["C1"]["pinNets"]["2"] = "SECOND"
+        result = self.edited_pipeline(second_net, {"tool": "run_drc", "args": {"rules": ["unrouted"]}})
+        pair = lambda r: sorted([r["id"], r["other_id"]])
+        self.assertEqual([pair(r) for r in result["verification"]["introduced"]["items"]].count(["b-C1", "b-R1"]), 1)
+        self.assertNotIn("comparison", result["verification"])
+        capped = self.edited_pipeline(second_net, {"tool": "run_drc", "args": {"max_per_rule": 1}})["verification"]
+        self.assertNotIn("comparison", capped)
+        self.assertEqual([pair(r) for r in capped["introduced"]["items"]].count(["b-C1", "b-R1"]), 1)
+
+    def test_pipeline_analysis_steps_read_the_edited_copy(self):
+        self.start()
+        vdd = [[3.8, 8.46], [7.2, 8.46], [9.16, 6.5], [14.5, 6.5], [15.9, 5.1], [19.7, 5.1]]
+        edit = {"tool": "run_command", "args": {"command": "add_items", "args": {"document_id": self.pcb, "items": [
+            {"kind": "track", "layer": "Top", "net": "VOUT", "width": 0.32, "points": [[32.2, 9.03], [36, 9.03]]},
+            {"kind": "track", "layer": "Bottom", "net": "VDD", "width": 1.5, "points": vdd},
+            {"kind": "track", "layer": "Top", "net": "VIN", "width": 2, "points": [[3.8, 11], [9.1, 11]]}]}}}
+        analyses = [("si_analysis", {"nets": ["VOUT"]}, lambda r: r["items"][0]["length"]),
+                    ("current_capacity_check", {"currents": {"VOUT": 1}, "nets": ["VOUT"]}, lambda r: r["summary"]["checked"]),
+                    ("si_simulate", {"net": "VOUT", "corners": ["typ"]}, lambda r: r["metrics"]),
+                    ("pdn_analyze", {"net": "VDD"}, lambda r: r["results"][0]["loads"][0]["drop_v"]),
+                    ("thermal_map", {"power": {"R1": 1}}, lambda r: r["summary"]["maxRise"])]
+        result = self.tool("pipeline", {"steps": [edit, *({"tool": t, "args": a} for t, a, _ in analyses)]}, timeout=60)
+        for (tool, args, measure), step in zip(analyses, result["steps"][1:]):
+            with self.subTest(tool):
+                self.assertTrue(step["result"]["working_copy"])
+                self.assertNotEqual(measure(step["result"]), measure(self.tool(tool, args, timeout=30)))
+        # field_solve takes the layer's geometry from the stack-up the pipeline changed.
+        solve = {"layer": "Top", "geometry": {"w": 0.3}}
+        stacked = self.tool("pipeline", {"steps": [{"tool": "stackup_propose", "args": {"preset": "4"}}, {"tool": "field_solve", "args": solve}]}, timeout=30)
+        self.assertNotEqual(stacked["steps"][1]["result"]["geometry"]["h"], self.tool("field_solve", solve)["geometry"]["h"])
 
     def test_annotation_uses_the_prepared_board_changes(self):
         model = json.loads(evaluate("""JSON.stringify((()=>{
@@ -2256,6 +2463,21 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertIn("issues", dfm)
         self.assertEqual(self.tool("dfm_check", {"preset": "jlcpcb-2l", "checks": ["minHole"]})["errors"], 0)
 
+    def test_pours_on_a_board_without_pours(self):
+        """A board without pours repours, repours stale pours and lists to empty lists, alone and after a fab preset in a pipeline."""
+        board = next(d for d in self.design["documents"] if d["kind"] == "pcb")
+        board["items"] = [i for i in board["items"] if i["kind"] != "polygon"]
+        write_design(self.path, self.design)
+        self.start()
+        for action in ("repour", "repour_stale", "list"):
+            out = self.tool("pour_polygons", {"action": action}, timeout=20)
+            self.assertEqual((out["polygons"], out["pours"], out.get("regions", 0), out.get("poured", [])), (0, [], 0, []), action)
+        self.assertIn("No polygon has the ID", self.tool("pour_polygons", {"polygon_ids": ["missing"]}, error=True))
+        self.assertIn("polygon_ids", self.tool("pour_polygons", {"settings": {"neck_width": 0.3}}, error=True))
+        piped = self.tool("pipeline", {"steps": [{"tool": "apply_fab_preset", "args": {"preset": "jlcpcb-2l"}}, {"tool": "pour_polygons"}]}, timeout=60)
+        self.assertEqual(piped["steps"][1]["result"]["regions"], 0)
+        self.assertEqual(json.loads(Path(piped["proposal_file"]).read_text())["summary"]["edits"], ["apply_fab_preset", "pour_polygons"])
+
     def test_list_insights(self):
         """Design Insights: read-only advice with keys, checks, severities and locations; never a write."""
         self.start()
@@ -2447,7 +2669,10 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertIn("saved project changed", self.tool("export_design", dict(args, source_sha256="0" * 64), error=True).lower())
         exported = self.tool("export_design", args)
         self.assertEqual((exported["report"]["translator"], exported["report"]["direction"]), ("excellon", "export"))
-        self.assertTrue(any(row["references"] for row in exported["report"]["kinds"]))
+        kept = next(row for row in exported["report"]["kinds"] if row["kept"])
+        self.assertNotIn("references", kept)
+        page = self.tool("export_design", dict(args, report_page={"kind": kept["kind"], "limit": 1}))["report"]["referencePage"]
+        self.assertEqual((page["total"], len(page["items"])), (kept["referenceCount"], 1))
         self.assertTrue(any(b"M48" in Path(f["path"]).read_bytes() for f in exported["files"]))
         cli = subprocess.run([sys.executable, "-B", str(SERVER), "--project", str(self.path), "--cli", "export_design",
                               "--args", json.dumps(dict(args, output_dir="cli-excellon"))], capture_output=True, text=True, timeout=30)
@@ -2460,20 +2685,24 @@ class HeadlessToolTests(HeadlessFixture):
                          [(f["path"], f["sha256"]) for f in exported["files"]])
         self.assertEqual(revision(self.path), self.digest)
 
-    @unittest.skipUnless(shutil.which("node"), "Node is required to check the shared reference decoder")
-    def test_translator_reports_retain_later_object_references(self):
-        self.start()
-        source = self.dir / "Provenance.kicad_pcb"
+    def track_board(self, name, count=320):
+        source = self.dir / name
         tracks = [
             f'(segment (start 1 {i}) (end 9 {i}) (width 0.2) (layer "F.Cu") (net 1) (tstamp 10000000-0000-4000-8000-{i:012d}))'
-            for i in range(320)
+            for i in range(count)
         ]
         source.write_text("\n".join([
             '(kicad_pcb (version 20240108) (generator pcbnew)',
             '(general (thickness 1.6))', '(layers (0 "F.Cu" signal) (31 "B.Cu" signal))',
             '(net 0 "")', '(net 1 "SUPPLY")', *tracks, ')',
         ]), encoding="utf-8")
-        args = {"paths": [source.name], "translator": "kicad", "mode": "save-as"}
+        return source
+
+    def test_translator_reports_retain_later_object_references(self):
+        self.start()
+        source = self.track_board("Provenance.kicad_pcb")
+        args = {"paths": [source.name], "translator": "kicad", "mode": "save-as",
+                "report_page": {"kind": "track", "offset": 300, "limit": 50}}
         imported = self.tool("import_design", args)
         cli = subprocess.run([sys.executable, "-B", str(SERVER), "--project", str(self.path), "--cli", "import_design",
                               "--args", json.dumps(args)], capture_output=True, text=True, timeout=30)
@@ -2481,42 +2710,57 @@ class HeadlessToolTests(HeadlessFixture):
         cli_import = json.loads(cli.stdout)
         track = next(row for row in imported["report"]["kinds"] if row["kind"] == "track")
         self.assertGreater(track["referenceCount"], 256)
-        imports = "\n".join(f"require({json.dumps(str(path))});" for _, path in resolve(("translator-registry",)))
-        parser = imports + '''
-const report = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-let match, targetId;
-for (const kind of [...report.kinds, ...report.modelObjects]) {
-  kind.references = Array.from(WaffleTranslatorRegistry.references(kind), ({id, ...reference}) => {
-    if (reference.source.object === process.argv[1]) {
-      if (reference.status === "kept") match = reference;
-      if (id != null) targetId = id;
-    }
-    return reference;
-  });
-}
-process.stdout.write(JSON.stringify({report, match, targetId}));
-'''
         expected = "segment 10000000-0000-4000-8000-000000000319 #326"
 
-        def reference_report(result):
-            decoded = subprocess.run([shutil.which("node"), "-e", parser, expected], input=json.dumps(result["report"]),
-                                     capture_output=True, text=True, timeout=30)
-            self.assertEqual(decoded.returncode, 0, decoded.stderr)
-            decoded = json.loads(decoded.stdout)
-            ref = decoded["match"]
+        def reference_page(result):
+            page = result["report"]["referencePage"]
+            self.assertEqual((page["kind"], page["offset"], page["total"], page["nextOffset"]), ("track", 300, 320, None))
+            ref, = [ref for ref in page["items"] if ref["source"].get("object") == expected]
             self.assertEqual(ref["status"], "kept")
             self.assertEqual(ref["source"], {"file": source.name, "object": expected})
             manifest = Path(result["path"])
             provenance, = retained_provenance(manifest)
             row, = [row for row in provenance["fields"] if row["type"] == "item" and
                     row["values"].get("kicadSourceId") == "10000000-0000-4000-8000-000000000319"]
-            self.assertEqual(decoded["targetId"], row["id"])
             project = read_design(manifest)
             item = next(i for d in project["documents"] for i in d["items"] if i["id"] == row["id"])
             self.assertEqual((item["kind"], item["width"], item["points"]), ("track", 0.2, [[1, 319], [9, 319]]))
-            return decoded["report"]
+            return page
 
-        self.assertEqual(reference_report(cli_import), reference_report(imported))
+        self.assertEqual(reference_page(cli_import), reference_page(imported))
+
+    def test_translation_reports_in_results_are_counts_and_reasons(self):
+        self.start()
+        source = self.track_board("Bounded.kicad_pcb")
+        imported = self.tool("import_design", {"paths": [source.name], "translator": "kicad", "mode": "save-as"})
+        track = next(row for row in imported["report"]["kinds"] if row["kind"] == "track")
+        self.assertEqual((track["referenceCount"], track["kept"], track["dropped"], track["reasons"]), (320, 320, 0, []))
+        fab = subprocess.run([sys.executable, "-B", str(SERVER), "--project", imported["path"], "--cli", "generate_fabrication",
+                              "--args", json.dumps({"include": ["gerber", "drill"], "date": "2026-01-02T00:00:00Z"})],
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(fab.returncode, 0, fab.stderr)
+        self.assertLess(len(fab.stdout), 16 << 10)
+        exported = self.tool("import_design", {"paths": [source.name], "translator": "kicad", "mode": "export", "destination": "Bounded-export"})
+        for result in (imported, json.loads(fab.stdout), exported):
+            self.assertNotIn('"references"', json.dumps(result))
+        self.assertTrue(exported["report"]["kinds"] and exported["import_report"]["kinds"])
+
+        # Dropped objects stay reported by count and reason; report_page lists only the status asked for.
+        records = ["|RECORD=DrawingTemplate|INDEX=%d" % i for i in range(300)]
+        (self.dir / "Templates.PcbDoc").write_text("\n".join(["|RECORD=Board|VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=10mm", *records]),
+                                                    encoding="utf-8")
+        args = {"paths": ["Templates.PcbDoc"], "mode": "preview"}
+        row = next(r for r in self.tool("import_design", args)["report"]["kinds"] if r["kind"] == "Unsupported PCB record")
+        reason, = row["reasons"]
+        self.assertEqual((row["dropped"], reason["status"], reason["count"]), (300, "dropped", 300))
+        self.assertRegex(reason["reason"], "(?i)unsupported")
+        page = self.tool("import_design", dict(args, report_page={"kind": row["kind"], "status": "dropped", "offset": 290, "limit": 20}))
+        page = page["report"]["referencePage"]
+        self.assertEqual((page["status"], page["total"], len(page["items"]), page["nextOffset"]), ("dropped", 300, 10, None))
+        self.assertTrue(all(ref["status"] == "dropped" and ref["reason"] == reason["reason"] for ref in page["items"]))
+        kept = self.tool("import_design", dict(args, report_page={"kind": row["kind"], "status": "kept"}))["report"]["referencePage"]
+        self.assertEqual((kept["total"], kept["items"]), (0, []))
+        self.assertIn("1 to 200", self.tool("import_design", dict(args, report_page={"kind": row["kind"], "limit": 201}), error=True))
 
     def test_import_design_pairs_schlib_and_pcblib(self):
         # SchLib + PcbLib together: complete components (app/packages/import-export-altium/library-import-altium.js), drafts with provenance.
@@ -2560,7 +2804,7 @@ process.stdout.write(JSON.stringify({report, match, targetId}));
         profile, = exported["files"]
         translation, = exported["report"]["outputs"][0]["translationReports"]
         self.assertEqual((translation["translator"], translation["direction"]), ("fabrication", "export"))
-        self.assertTrue(any(row["kept"] for row in translation["kinds"]))
+        self.assertTrue(any(row["kept"] and "references" not in row for row in translation["kinds"]))
         self.assertTrue(profile["name"].endswith(".GKO"))
         content = Path(profile["path"]).read_text()
         self.assertIn("%ADD10C,0.254*%", content)
@@ -3027,9 +3271,11 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
         self.assertRegex(polys["document_sha256"], r"^[0-9a-f]{64}$")
         poly = next(i for i in polys["items"] if i["id"] == "poly-pour-test")
         self.assertNotIn("poured", poly)
-        self.assertEqual(poly["island_count"], 1)
-        full_poly = self.tool("inspect_item", {"item_id": "poly-pour-test", "include_pour_geometry": True})["item"]
-        self.assertIn("poured", full_poly)
+        self.assertNotIn("island_count", poly)
+        self.assertEqual(polys["island_counts"]["poly-pour-test"], 1)
+        full = self.tool("inspect_item", {"item_id": "poly-pour-test", "include_pour_geometry": True})
+        self.assertIn("poured", full["item"])
+        self.assertEqual(full["island_count"], 1)
         # inspect_item with document_id uses Format 2.0 scoped provenance; omitted document_id uses full file_revision.
         scoped_item = self.tool("inspect_item", {"item_id": "poly-pour-test", "document_id": pcb["id"]})
         self.assertIsNone(scoped_item["file_revision"])
@@ -3163,6 +3409,8 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
             ("sheet_setup", {"document_id": pcb["id"], "size": "A3"}, ["document_id", "is a PCB layout", "schematic sheet"]),
             ("sheet_setup", {"document_id": "Nowhere", "size": "A3"}, ["no document Nowhere"]),
             ("add_document", {"kind": "pcb", "name": "Board 2", "size": "A3"}, ["size sets up a schematic sheet", 'kind is "pcb"']),
+            ("add_items", {"document_id": sch["id"], "items": [{"kind": "track", "layer": "Top", "width": 0.2, "points": [[1, 1], [2, 1]]}]},
+             [sch["name"], "is a schematic sheet", 'items[0].kind "track" goes on a PCB layout']),
         ]
         for name, args, words in refusals:
             message = command(name, args, error=True)
@@ -3184,10 +3432,14 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
             sheet, = [Path(f["path"]) for f in exported["files"] if f["path"].endswith(".kicad_sch")]
             self.assertIn(paper, sheet.read_text(encoding="utf-8"))
         # list_commands gives an editor action without a headless path its recorded reason.
-        found = self.tool("list_commands", {"action": "Sheet Template"})
-        self.assertEqual([(a["action"], a["status"]) for a in found["actions"]], [("sch-sheet-template", "interactive")])
-        self.assertIn("Headless sheet_setup sets a sheet's size and orientation", found["actions"][0]["reason"])
+        # Menu labels find actions too: "Sheet Template…" and the drawing's "Sheet Templates…".
+        found = {a["action"]: a for a in self.tool("list_commands", {"action": "Sheet Template"})["actions"]}
+        self.assertEqual(sorted(found), ["drawing-templates", "sch-sheet-template"])
+        self.assertEqual(found["sch-sheet-template"]["status"], "interactive")
+        self.assertIn("Headless sheet_setup sets a sheet's size and orientation", found["sch-sheet-template"]["reason"])
         self.assertEqual(self.tool("list_commands", {"action": "sch-sheet-symbol"})["actions"], [{"action": "sch-sheet-symbol", "status": "command", "target": "add_items"}])
+        found = {a["action"]: a for a in self.tool("list_commands", {"action": "New Project"})["actions"]}
+        self.assertEqual((found["new"]["status"], found["new"]["target"]), ("tool", "open_project"))
 
     def test_board_cutouts_arc_tracks_symbol_rules_and_pipeline(self):
         self.start_server("--allow-write")
@@ -3272,7 +3524,6 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
             ({"kind": "label", "x": 5, "y": 5, "text": "HI", "height": 1.2}, "size"),
             ({"kind": "track", "points": [[0, 0], [5, 0]], "bulge": 0.5}, "arc:"),
             ({"kind": "graphic", "points": [[0, 0], [5, 0]], "isKeepout": True}, "keepout: true"),
-            ({"kind": "label", "x": 5, "y": 5, "text": "HI", "layer": "Top Overlay"}, "Silk"),
             ({"kind": "via", "x": 5, "y": 5, "diameter": 0}, "diameter > 0"),
             ({"kind": "via", "x": 5, "y": 5, "diameter": 0.6, "drillSize": 0.3}, "unknown key(s): drillSize"),
             ({"kind": "graphic", "points": [[0, 0], [5, 0]], "keepoutRestriction": 31}, "unknown key(s): keepoutRestriction"),
@@ -3340,6 +3591,150 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
         ]})
         self.assertEqual(len(pipe["steps"]), 8)
         self.assertTrue(pipe["steps"][-1]["result"]["added"])
+
+    def test_run_command_new_ids_and_refusal_hints(self):
+        self.start_server("--allow-write")
+        self.initialize()
+        uuid7 = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+
+        def run(command, args, error=False):
+            return self.tool("run_command", {"command": command, "args": args, "mode": "write"}, error=error, timeout=60)
+
+        # IDs the server generated are trusted, at the top level; the old fields stay, and an ID the caller chose is not among them.
+        added = run("add_items", {"document_id": "pcb", "items": [{"kind": "via", "x": 5, "y": 5, "diameter": 0.6, "drill": 0.3},
+                                                                  {"kind": "via", "x": 8, "y": 5, "diameter": 0.6, "drill": 0.3, "id": "my-via"}]})
+        self.assertEqual(added["untrusted_design_text"]["added"][1], "my-via")
+        self.assertEqual(added["ids"], added["untrusted_design_text"]["added"][:1])
+        self.assertRegex(added["ids"][0], uuid7)
+        dup = run("duplicate", {"document_id": "pcb", "ids": added["ids"]})
+        self.assertEqual((dup["added"], dup["ids"]), (1, [x["id"] for x in dup["untrusted_design_text"]["items"]]))
+        self.assertRegex(dup["ids"][0], uuid7)
+        generic = self.tool("place_generic_part", {"family": "resistor", "x": 50.8, "y": 50.8, "mode": "write"}, timeout=60)
+        self.assertEqual(generic["part_id"], generic["untrusted_design_text"]["part_id"])
+        # Refusals name the field, the kind's fields and the near miss.
+        hole = run("add_items", {"document_id": "pcb", "items": [{"kind": "via", "x": 1, "y": 1, "diameter": 0.6, "hole": 0.3}]}, error=True)
+        for needle in ("items[0].hole", "drill?", "fromLayer"):
+            self.assertIn(needle, hole)
+        text = run("add_items", {"document_id": "pcb", "items": [{"kind": "text", "x": 1, "y": 1, "text": "A"}]}, error=True)
+        self.assertIn("items[0].kind \"text\": use kind label", text)
+        ref = run("edit_components", {"changes": [{"ref": "R1", "dnp": True}]}, error=True)
+        self.assertIn("ref renames", ref)
+        self.assertIn("designator selects", ref)
+        self.assertIn("list_commands is a tool", self.tool("run_command", {"command": "list_commands"}, error=True))
+
+    def test_off_grid_schematic_edits_warn(self):
+        # Exact mm is kept (no snapping), with a warning naming what is off the sheet grid, as ERC's offGrid check finds it.
+        self.start_server("--allow-write")
+        self.initialize()
+
+        def run(command, args):
+            return self.tool("run_command", {"command": command, "args": args, "mode": "write"}, timeout=60)
+
+        on = run("add_items", {"document_id": "sch", "items": [{"kind": "netlabel", "x": 2.54, "y": 2.54, "text": "ON"}]})
+        self.assertNotIn("warnings", on["untrusted_design_text"])
+        off = run("add_items", {"document_id": "sch", "items": [{"kind": "netlabel", "x": 1, "y": 2.54, "text": "OFF"}]})
+        self.assertIn("off the 1.27 mm grid of Analog front end: netlabel OFF at 1, 2.54", off["untrusted_design_text"]["warnings"][0])
+        moved = run("edit_components", {"document_id": "sch", "changes": [{"designator": "R2", "x": 100.1}]})
+        self.assertIn("R2 pin", moved["untrusted_design_text"]["warnings"][0])
+        part = next(i for d in read_design(self.path)["documents"] if d["kind"] == "schematic" for i in d["items"] if i.get("ref") == "R2")
+        self.assertEqual(part["x"], 100.1)
+
+    def test_add_items_layer_keys(self):
+        # Only a key the board plots is stored: a display or Altium name maps to its key, anything else is refused.
+        self.start_server("--allow-write")
+        self.initialize()
+
+        def add(items, error=False):
+            return self.tool("run_command", {"command": "add_items", "args": {"document_id": "pcb", "items": items}, "mode": "write"}, error=error, timeout=60)
+
+        line = {"kind": "graphic", "points": [[1, 1], [4, 1]], "width": 0.2}
+        add([dict(line, layer="Top paste")])
+        mapped = add([dict(line, layer="Top Paste"), {"kind": "pad", "x": 6, "y": 6, "w": 3, "h": 3, "drill": 2.5, "layer": "Multi-Layer"},
+                      {"kind": "track", "points": [[1, 2], [4, 2]], "width": 0.2, "layer": "top"}])
+        self.assertEqual(mapped["untrusted_design_text"]["layers"], [{"item": 0, "given": "Top Paste", "layer": "Top paste"},
+                                                                     {"item": 1, "given": "Multi-Layer", "layer": "Multi"},
+                                                                     {"item": 2, "given": "top", "layer": "Top"}])
+        stored = {i["id"]: i.get("layer") for d in read_design(self.path)["documents"] if d["kind"] == "pcb" for i in d["items"]}
+        self.assertEqual([stored[i] for i in mapped["ids"]], ["Top paste", "Multi", "Top"])
+        nonsense = add([dict(line, layer="Nonsense layer")], error=True)
+        for needle in ("items[0].layer", "Nonsense layer", "Top paste", "Bottom silk", "Mechanical"):
+            self.assertIn(needle, nonsense)
+        self.assertIn("items[0].layer", add([dict(line, layer="Inner 5")], error=True))
+
+    def test_query_refuses_unknown_fields(self):
+        self.start_server()
+        self.initialize()
+        # Properties the pad rows carry (number, shape) read as before, besides the declared fields.
+        pads = self.tool("query", {"query": 'pad where component = "C1"', "document_id": "pcb", "fields": ["x", "rotation", "number", "shape"]}, timeout=60)
+        self.assertEqual(pads["count"], 2)
+        self.assertTrue(all("number" in r["fields"] and r["fields"]["shape"] == "roundrect" for r in pads["untrusted_design_text"]["rows"]))
+        # A name that matches nothing is refused as every query error is: no rows, status error and a diagnostic naming the fields.
+        refused = self.tool("query", {"query": 'pad where component = "C1"', "document_id": "pcb", "fields": ["x", "rotaton"]}, timeout=60)
+        self.assertEqual((refused["complete"], refused["untrusted_design_text"]["status"]), (False, "error"))
+        for needle in ('"rotaton"', "rotation", "width", "shape"):
+            self.assertIn(needle, refused["untrusted_design_text"]["diagnostic"]["message"])
+
+    def test_edit_components_designator_height_and_visibility(self):
+        self.start_server("--allow-write")
+        self.initialize()
+        done = self.tool("run_command", {"command": "edit_components", "mode": "write", "args": {
+            "document_id": "pcb", "changes": [{"designator": "R2", "designator_height": 1.2, "show_ref": False}]}}, timeout=60)
+        self.assertEqual(done["count"], 1)
+        part = next(i for d in read_design(self.path)["documents"] if d["kind"] == "pcb" for i in d["items"] if i.get("ref") == "R2")
+        self.assertEqual((part["designator"]["height"], part["showRef"]), (1.2, False))
+        refused = self.tool("run_command", {"command": "edit_components", "mode": "write", "args": {
+            "document_id": "sch", "changes": [{"designator": "R2", "designator_height": 1.2}]}}, error=True, timeout=60)
+        self.assertIn("changes[0].designator_height", refused)
+        self.assertIn("PCB", refused)
+
+    def test_listed_item_of_every_kind_adds_back_unchanged(self):
+        # A read gives model fields only and add_items takes every persisted one: one listed object of each kind,
+        # without its id, plans cleanly. The sample gains the fields and kinds it lacks (an image needs a staged asset).
+        design = read_design(self.path)
+        pcb = next(d for d in design["documents"] if d["kind"] == "pcb")
+        sch = next(d for d in design["documents"] if d["kind"] == "schematic")
+        pcb_part = next(i for i in pcb["items"] if i["kind"] == "part")
+        pcb_part.update(showRef=False, showValue=True, designator={"x": 0, "y": -2, "angle": 0, "height": 1})
+        next(i for i in sch["items"] if i["kind"] == "part")["channelGroup"] = "bank"
+        next(i for i in pcb["items"] if i["kind"] == "polygon")["width"] = 0.25
+        track = next(i for i in pcb["items"] if i["kind"] == "track")
+        pcb["items"].append({"id": "drop", "kind": "graphic", "layer": track.get("layer", "Top"), "net": track.get("net"),
+                             "points": [[0, 0], [1, 0], [0, 1]], "closed": True, "fill": True, "width": 0, "teardrop": True,
+                             "teardropTrack": track["id"], "teardropAnchor": "pad", "groupId": "teardrop:pad",
+                             "teardropStyle": {"style": "curved", "length": 1, "width": 1}})
+        write_design(self.path, design)
+        self.start_server("--allow-write")
+        self.initialize()
+        created = {sch["id"]: [
+            {"kind": "power", "x": 10, "y": 10, "text": "VCC"}, {"kind": "port", "x": 12, "y": 10, "text": "P1"},
+            {"kind": "offsheet", "x": 14, "y": 10, "text": "O1"}, {"kind": "sheetsymbol", "x": 30, "y": 30, "w": 20, "h": 10, "name": "S1"},
+            {"kind": "bus", "points": [[0, 40], [20, 40]]}, {"kind": "busentry", "x": 5, "y": 40}, {"kind": "noerc", "x": 16, "y": 10},
+            {"kind": "textframe", "x": 50, "y": 50, "w": 20, "h": 10, "text": "note"}, {"kind": "graphic", "points": [[0, 70], [10, 70]]},
+            {"kind": "directive", "x": 20, "y": 70, "directiveKind": "netClass", "netClass": "PWR"},
+            {"kind": "compilemask", "x": 60, "y": 0, "w": 5, "h": 5}, {"kind": "blanket", "x": 70, "y": 0, "w": 5, "h": 5},
+            {"kind": "signalharness", "points": [[0, 80], [10, 80]]}, {"kind": "harnessconnector", "x": 20, "y": 80, "w": 5, "h": 10},
+        ], pcb["id"]: [{"kind": "via", "x": 7, "y": 7, "diameter": 0.6, "drill": 0.3}]}
+        for doc_id, items in created.items():
+            self.tool("run_command", {"command": "add_items", "mode": "write", "args": {"document_id": doc_id, "items": items}})
+        refused, kinds = [], set()
+        for doc_id in created:
+            first, offset = {}, 0
+            while offset is not None:
+                listed = self.tool("list_items", {"document_id": doc_id, "limit": 200, "offset": offset})
+                for item in listed["items"]:
+                    first.setdefault(item["kind"], item)
+                offset = listed["next_offset"]
+            for kind, item in first.items():
+                kinds.add(kind)
+                back = {k: v for k, v in item.items() if k != "id"}
+                result = self.request("tools/call", {"name": "run_command", "arguments": {
+                    "command": "add_items", "mode": "plan", "args": {"document_id": doc_id, "items": [back]}}})["result"]
+                if result["isError"]:
+                    refused.append(result["content"][0]["text"])
+        self.assertEqual("\n".join(refused), "")
+        self.assertTrue({"track", "via", "pad", "polygon", "part", "label", "graphic", "wire", "junction", "netlabel", "power", "port", "offsheet",
+                         "sheetsymbol", "bus", "busentry", "noerc", "textframe", "directive", "compilemask", "blanket",
+                         "signalharness", "harnessconnector"} <= kinds, kinds)
 
     def test_polish_validation_roundtrip_and_edit_components(self):
         self.start_server("--allow-write")

@@ -3,6 +3,7 @@
 //
 //   WaffleTemplates.list()                 -> [{id, title, summary, detail, outline, thumbnail, needs}]
 //   WaffleTemplates.build(id, {name, prefs, starter}) -> Promise<project>
+//   WaffleTemplates.make(id, {name, prefs, starter})  -> unvalidated project, synchronously (needs already loaded)
 //   WaffleTemplates.register(spec)          -> adds a template (extensions and contributions)
 //   WaffleTemplates.preview(id)             -> Promise<declared thumbnail geometry, or null>
 //   WaffleTemplates.base(ctx)               -> {project, sch, pcb}: the starting project a build() extends
@@ -153,21 +154,23 @@ globalThis.WaffleTemplates = (() => {
       return project;
     }});
 
-  async function build(id, ctx = {}) {
+  function find(id) {
     const t = TEMPLATES.find(x => x.id === id);
-    if (!t) throw Error("Unknown template " + id + ".");
-    const L = globalThis.WaffleLazy;
+    if (!t) throw Error("Unknown template " + id + ". Choose one of: " + TEMPLATES.map(x => x.id).join(", ") + ".");
+    return t;
+  }
+  // The unvalidated project, built synchronously from the modules already loaded: build() loads a template's
+  // needs and the starter library first, and the headless server (open_project create) loads them up front.
+  const make = (id, ctx = {}) => find(id).build({...ctx, starter: ctx.starter === true ? globalThis.WaffleStarterLibrary?.defs() || null : ctx.starter});
+  async function build(id, ctx = {}) {
+    const t = find(id), L = globalThis.WaffleLazy;
     if (L && t.needs.length) await L.need(t.needs.filter(n => globalThis[n] == null));
-    let starter = ctx.starter;
-    if (starter === true) {
-      if (L && !globalThis.WaffleStarterLibrary) await L.need("WaffleStarterLibrary");
-      starter = globalThis.WaffleStarterLibrary?.defs() || null;
-    }
-    const project = t.build({...ctx, starter});
+    if (L && ctx.starter === true && !globalThis.WaffleStarterLibrary) await L.need("WaffleStarterLibrary");
+    const project = make(id, ctx);
     if (L?.validatorsFor) await L.need(L.validatorsFor(project));
     A().validate(project);
     return project;
   }
   async function preview(id) { return TEMPLATES.find(t => t.id === id)?.thumbnail ?? null; }
-  return Object.freeze({list, build, register, preview, base});
+  return Object.freeze({list, build, make, register, preview, base});
 })();

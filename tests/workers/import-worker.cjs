@@ -412,6 +412,10 @@ if (!isMainThread) {
       assert.equal(new Set(references.map(r => r.source.object)).size,320);
       assert.equal(references[309].source.file,"templates.PcbDoc");
       assert.deepEqual(measured.report.referencePage,{kind:row.kind,offset:309,total:320,items:[references[309]],nextOffset:310});
+      assert.deepEqual(WaffleTranslatorRegistry.referencePage(measured.report,{kind:row.kind,status:"dropped",offset:309,limit:1}),
+        {kind:row.kind,status:"dropped",offset:309,total:320,items:[references[309]],nextOffset:310});
+      assert.deepEqual(WaffleTranslatorRegistry.referencePage(measured.report,{kind:row.kind,status:"kept"}),
+        {kind:row.kind,status:"kept",offset:0,total:0,items:[],nextOffset:null});
       assert.match(references[309].source.object,/ASCII record#\d+$/);
       assert.match(references[309].reason,/unsupported/i);
       assert.deepEqual(view,example,"the caller retained its input for a later attempt");

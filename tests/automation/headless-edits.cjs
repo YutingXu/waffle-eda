@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "stackup", "viastack", "hdi",
   "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour",
-  "wire-edit", "eco", "pcb-edit", "sch-author", "sch-appearance"])
+  "wire-edit", "eco", "pcb-edit", "query-fields", "sch-author", "sch-appearance", "erc"])
   require(appFile(name + ".js"));
 const A = Waffle, H = WaffleCommandsHeadless;
 
@@ -97,7 +97,7 @@ const A = Waffle, H = WaffleCommandsHeadless;
   assert.deepEqual(run({size: "A3"}).size, "A3");
   assert.equal(sch.sheet, kept, "the same size again changes nothing");
   const refused = [
-    [{document_id: pcb.id, size: "A3"}, "document_id " + JSON.stringify(pcb.id) + " is a PCB layout; this command takes a schematic sheet. list_documents lists the documents with their IDs."],
+    [{document_id: pcb.id, size: "A3"}, "document_id " + JSON.stringify(pcb.id) + " (Board layout) is a PCB layout; this command takes a schematic sheet. list_documents lists the documents with their IDs."],
     [{size: "B5"}, "size \"B5\" is not a size this sheet offers; it is one of " + WaffleSchAppearance.sheetSizes.map(s => s.name).join(", ") + ", none (none: an infinite sheet)."],
     [{size: "source"}, /^size "source" is not a size this sheet offers; it is one of A4, A3, /],
     [{orientation: "upright"}, "orientation \"upright\" is not an orientation; it is one of landscape, portrait."],
@@ -139,6 +139,42 @@ const A = Waffle, H = WaffleCommandsHeadless;
   assert.equal(H.run(project, "rotate", {ids: [j1.id]}).document_id, pcb.id);
   // An id that is not on the searched document is an error, not zero matches.
   assert.throws(() => H.run(project, "find_replace", {query: "J1", scope: "selection", ids: [j1.id], document_id: sch.id}), /has no object/);
+}
+
+// On a project whose first document is a sheet of notes, a command goes where its objects belong: board-only
+// item kinds to the first PCB layout, a designator to the one document that holds it. A document of the wrong
+// kind, a batch mixing board-only and schematic-only kinds, and a designator on several documents or none are refused.
+{
+  const project = WaffleParts.example(), [sch, pcb] = project.documents, notes = A.sheet("schematic", "00 Notebook");
+  project.documents.unshift(notes);
+  pcb.items.find(i => i.ref === "C2").ref = "C505";
+  const track = {kind: "track", layer: "Top", width: .2, points: [[1, 1], [2, 1]], net: "GND"}, wire = {kind: "wire", points: [[0, 0], [10.16, 0]]};
+  const via = {kind: "via", x: 3, y: 3, diameter: .6, drill: .3};
+  const added = H.run(project, "add_items", {items: [track, via]});
+  assert.equal(added.document_id, pcb.id, "a track and a via go to the board");
+  assert.deepEqual(notes.items, []);
+  const before = JSON.stringify(project);
+  assert.throws(() => H.run(project, "add_items", {document_id: notes.id, items: [track]}),
+    {message: "document_id " + JSON.stringify(notes.id) + " (00 Notebook) is a schematic sheet; items[0].kind \"track\" goes on a PCB layout. list_documents lists the documents with their IDs."});
+  assert.throws(() => H.run(project, "add_items", {document_id: pcb.name, items: [wire]}), /^Error: document_id "Sensor board" is a PCB layout; items\[0\]\.kind "wire" goes on a schematic sheet/);
+  assert.throws(() => H.run(project, "add_items", {items: [track, wire]}), {message: "items[0].kind \"track\" goes on a PCB layout and items[1].kind \"wire\" on a schematic sheet: send them in separate calls."});
+  assert.equal(JSON.stringify(project), before, "a refusal adds nothing");
+  assert.equal(H.run(project, "add_items", {document_id: notes.id, items: [{kind: "label", x: 0, y: 0, text: "Notes"}]}).document_id, notes.id, "text goes on either");
+  for (const item of [{kind: "textframe", x: 0, y: 0, w: 10, h: 5, text: "Board note"}, {kind: "image", x: 0, y: 0, w: 5, h: 5, src: "data:image/png;base64,iVBORw0KGgo="}])
+    assert.equal(H.run(project, "add_items", {items: [item]}).document_id, pcb.id, item.kind + " is not forced to a sheet");
+  const selected = H.run(project, "select", {kinds: ["track", "via"]});
+  assert.ok(selected.document_id === pcb.id && added.added.every(id => selected.ids.includes(id)), "select with board-only kinds: the board");
+  assert.equal(H.run(project, "select", {kinds: ["part"]}).document_id, pcb.id, "without a target or a board-only kind, the board (as list_items)");
+  assert.deepEqual(H.run(project, "rotate", {designators: ["C505"]}).rotated, [pcb.items.find(i => i.ref === "C505").id]);
+  for (const command of ["rotate", "set_locked"])
+    assert.throws(() => H.run(project, command, {designators: ["R1"], locked: true}),
+      {message: "More than one document holds designators R1 (Analog front end, Sensor board). Give document_id; list_documents lists the documents."}, command);
+  assert.throws(() => H.run(project, "rotate", {designators: ["Q9"]}), {message: "No one document holds designators Q9. Give document_id; list_documents lists the documents."});
+  assert.throws(() => H.run(project, "edit_components", {changes: [{designator: "R1", value: "1k"}]}), /More than one document holds designators R1 /);
+  assert.equal(H.run(project, "edit_components", {changes: [{designator: "C505", value: "1u"}]}).document_id, pcb.id);
+  const grid = notes.grid;
+  assert.equal(H.run(project, "set_grid", {grid: .5}).document_id, pcb.id, "set_grid without document_id: the board");
+  assert.equal(notes.grid, grid);
 }
 
 // An HDI preset must fit before the command changes the board or its rules.
