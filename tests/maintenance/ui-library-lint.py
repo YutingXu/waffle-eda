@@ -31,8 +31,9 @@ Fails when feature code adds an ad hoc control instead of using the library in a
             tests/editor/browser-titlebar-safe-area.cjs checks the same at runtime.
   hover     an app stylesheet changes a border on hover or gives hover feedback a duration other
             than --motion-instant, including transitions on the corresponding resting rule.
-  dialog    a script builds its own <dialog> (el("dialog"), createElement("dialog")) or index.html declares one,
-            instead of opening it through WaffleShell.dialog (shell/ui/dialog.js, docs/ui-library.md › Dialogs).
+  dialog    a script builds its own <dialog> (el("dialog"), createElement("dialog")), index.html declares one,
+            or the Library package opens one with its own ui.dialog, instead of opening it through
+            WaffleShell.dialog (shell/ui/dialog.js, docs/ui-library.md › Dialogs).
 Each existing site is listed once in tests/maintenance/ui-library-legacy.json. A listed entry that no longer
 matches fails too, so the list only shrinks: delete the entry when the site moves to the library.
 Its "settled" map labels the entries the user kept as settled exceptions (docs/ui-library.md › Settled
@@ -287,12 +288,14 @@ def findings():
             found.append(("menu", rel, "", what))
         for _ in hand_built_dialogs(text, html=path.suffix == ".html"):
             found.append(("dialog", rel, "", "hand-built <dialog>"))
+        for _ in LIBRARY_DIALOG.findall(text):
+            found.append(("dialog", rel, "", "Library ui.dialog"))
     return found
 
 
 # One definition of a dialog constructor and of a static <dialog>, shared with the dialog inventory.
 _INVENTORY = runpy.run_path(str(ROOT / "tests/editor/dialog-inventory.py"))
-HAND_BUILT_DIALOG, STATIC_DIALOG = _INVENTORY["CONSTRUCTOR"], _INVENTORY["STATIC"]
+HAND_BUILT_DIALOG, STATIC_DIALOG, LIBRARY_DIALOG = _INVENTORY["CONSTRUCTOR"], _INVENTORY["STATIC"], _INVENTORY["LIBRARY"]
 
 
 def hand_built_dialogs(text, *, html=False):
@@ -362,6 +365,8 @@ def self_test():
         got = len(hand_built_dialogs(text))
         assert got == want, f"ui-library-lint self-test: {got} hand-built dialog(s), expected {want}, in: {text!r}"
     assert len(hand_built_dialogs('<dialog id="a"></dialog><dialogue>', html=True)) == 1
+    for text, want in [("ui.dialog({title})", 1), ("U.dialog(spec)", 1), ("WaffleShell.dialog({title})", 0), ("menu.dialog(x)", 0)]:
+        assert len(LIBRARY_DIALOG.findall(text)) == want, f"ui-library-lint self-test: Library ui.dialog count in {text!r}"
     for text, want in cases:
         got = len(list(home_made_listboxes(text)))
         assert got == want, f"ui-library-lint self-test: {got} home-made listbox(es), expected {want}, in: {text!r}"
@@ -442,7 +447,8 @@ def main():
     for k, n in sorted(counts.items()):
         if n > legacy.get(k, 0):
             kind, rel, sel, what = k.split(" | ", 3)
-            problems.append(f"FAIL {rel}: {kind}: {sel} {what} — use the UI library (docs/ui-library.md)")
+            fix = "open a new dialog with WaffleShell.dialog (docs/ui-library.md › Dialogs)" if kind == "dialog" else "use the UI library (docs/ui-library.md)"
+            problems.append(f"FAIL {rel}: {kind}: {sel} {what} — {fix}")
     for k, n in sorted(legacy.items()):
         if counts.get(k, 0) < n:
             problems.append(f"FAIL stale allow-list entry (site moved or changed; lower or delete it in tests/maintenance/ui-library-legacy.json): {k}")

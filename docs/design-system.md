@@ -111,8 +111,8 @@ The [UI library](ui-library.md) is the full component reference. The notes below
   standard-padded dialog’s action row visible while its content scrolls. [Dialog inventory](dialog-inventory.md)
 - **Dialog actions.** In-app action rows place the primary action last, at the far end of the row,
   on every platform (owner, 2026-12-18; Windows used to put it first). The builder orders its footer by action
-  role: utilities and the status line at the start; alternatives, the dismiss, Back and the primary at the end.
-  Escape runs the dismiss action. The DOM order also sets the keyboard order. Pass
+  role: options for the primary, utilities and the status line at the start; alternatives, the dismiss, Back and
+  the primary at the end. Escape runs the dismiss action. The DOM order also sets the keyboard order. Pass
   `order:"provided"` for an action row with a meaningful fixed sequence. Operating
   system file pickers and native sheets use the host’s controls and order. Builder
   actions can set `variant`, `size`, `default` and `focus`. To set an explicit Enter
