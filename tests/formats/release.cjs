@@ -587,7 +587,7 @@ require("../support/async-suite.cjs")(async () => {
     const readFilm = (release, ext) => parseGerber(text(output(release, new RegExp("\\." + ext + "$")).data));
     const small = film("Small", .03), large = film("Large", .26);
     assert.equal(gateOf(job(small)).status, "pass");
-    assert.equal(standalone().length, 0);
+    assert.deepEqual(standalone().map(i => i.id), ["top"], "with no job set the open top takes the export's default 0.1016 mm expansion");
     const released = R.releaseSync(p, job(large), {date});
     const gate = gateOf(job(large)), manifest = released.packages[0].manifest.gates.find(row => row.id === "dfm");
     assert.equal(manifest.status, "warn");
@@ -612,6 +612,10 @@ require("../support/async-suite.cjs")(async () => {
     delete via.tent;
     assert.equal(gateOf(job(small)).status, "pass", "the job's default tents inherited vias");
     assert.deepEqual(gateOf(job(film("Opened", .26, {tentVias:false}))).items.map(i => i.target.id), ["top", "bottom"]);
+    assert.deepEqual(standalone(), [], "stand-alone DFM tents the via as the export's default does");
+    p.outputJobs = [job(film("Opened", .26, {tentVias:false}))];
+    assert.deepEqual(standalone().map(i => i.id), ["top", "bottom"], "stand-alone DFM reads the board's own Gerber output settings");
+    delete p.outputJobs;
     via.ipc4761 = "I";
     via.ipcSides = "top";
     const opened = film("IPC", .26);

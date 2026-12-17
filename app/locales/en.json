@@ -797,6 +797,7 @@
   "dfm.info": "Info",
   "dfm.keep_copper_away_from_v_score_lines_and_mouse_bi": "Keep copper away from V-score lines and mouse-bite tabs, or change the panel separation.",
   "dfm.manufacturability_dfm": "Manufacturability (DFM)",
+  "dfm.mask_openings_follow_the_gerber_export_defaults": "Mask openings follow the Gerber export defaults: the output job sets were not loaded.",
   "dfm.move_the_component_holes_apart": "Move the component holes apart.",
   "dfm.move_the_copper_away_from_the_hole_or_move_the_h": "Move the copper away from the hole, or move the hole.",
   "dfm.move_the_hole_further_from_the_board_edge": "Move the hole further from the board edge.",

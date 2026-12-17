@@ -3,8 +3,8 @@ if (!globalThis.WaffleLandContours && typeof require === "function") require("./
 
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../../packages/pcb-editing/pcb-appearance.js");
 
-// Solder-mask openings have a physical face and an authored policy. DFM and
-// plotters can settle that policy against different defaults.
+// Solder-mask openings have a physical face and an authored policy. Every
+// consumer settles that policy against the Gerber output settings, else DEFAULTS.
 globalThis.WaffleMaskOpenings = (() => {
   const FACES = Object.freeze(["Top", "Bottom"]);
   const DEFAULTS = Object.freeze({maskExpansion:.1016,pasteExpansion:0,tentVias:true,overrideExpansions:false});
@@ -35,22 +35,22 @@ globalThis.WaffleMaskOpenings = (() => {
     const {angle,mirror} = L.place(g,parent);
     return {...g,angle,...(mirror&&g.poly?{poly:g.poly.map(([x,y])=>[-x,y])}:null)};
   }
-  function rulesFor(board, project) {
+  function rulesFor(board, project, kind = "solder") {
     const R = globalThis.WaffleRules;
     if (!R?.maskRuleResolver) return null;
     const stored = project?.rules || board?.rules ? R.stored(board, project) : null;
     // The rule engine synthesizes its generic mask default for a v1 or
     // missing rule book. Only fabrication uses that default in this case.
     return {
-      find: stored && stored.version !== 1 ? R.maskRuleResolver(board, "solder", {project}) : null,
-      defaultExpansion: R.types.solderMask.fields.find(field => field.key === "expansion").def
+      find: stored && stored.version !== 1 ? R.maskRuleResolver(board, kind, {project}) : null,
+      defaultExpansion: R.types[kind === "paste" ? "pasteMask" : "solderMask"].fields.find(field => field.key === "expansion").def
     };
   }
 
   function candidate(item, parent, face, rules, open) {
     const rule = rules?.find?.(item, parent, face);
     return {
-      open, face,
+      open, face, rule: rule?.name,
       ownExpansion: own(item, "maskExpansion"),
       ruleExpansion: rule?.expansion,
       ruleTent: open == null ? rule?.[face === "Top" ? "tentTop" : "tentBottom"] : undefined
@@ -87,12 +87,21 @@ globalThis.WaffleMaskOpenings = (() => {
     }
   }
 
+  // Whether the opening is covered, and what decided it: by "own" (the object's
+  // tenting or IPC-4761 type), "rule" (named) or "export" (the output settings).
+  function decide(opening, policy) {
+    const respectRules = !policy.overrideExpansions;
+    if (opening.open != null) return {covered: !opening.open, by: "own"};
+    if (respectRules && typeof opening.ruleTent === "boolean") return {covered: opening.ruleTent, by: "rule", rule: opening.rule};
+    if (opening.via) return {covered: !!((opening.face === "Top" ? policy.tentTop : policy.tentBottom) ?? policy.tentVias), by: "export"};
+    return opening.ownExpansion != null ? {covered: false, by: "own"} : respectRules && opening.ruleExpansion != null ?
+      {covered: false, by: "rule", rule: opening.rule} : {covered: false, by: "export"};
+  }
+
   // Null is a covered or collapsed aperture. Each expansion is in board millimetres.
   function aperture(opening, land, policy, ruleDefault) {
+    if (decide(opening, policy).covered) return null;
     const respectRules = !policy.overrideExpansions;
-    const faceTent=opening.face==="Top"?policy.tentTop:policy.tentBottom;
-    if (opening.open == null && (respectRules && typeof opening.ruleTent === "boolean" ? opening.ruleTent : opening.via && (faceTent??policy.tentVias)))
-      return null;
     const expansion = opening.ownExpansion ?? (respectRules ? opening.ruleExpansion ?? ruleDefault : undefined) ?? policy.maskExpansion;
     return expandPad(land, expansion);
   }
@@ -147,6 +156,6 @@ globalThis.WaffleMaskOpenings = (() => {
     }
   }
 
-  return Object.freeze({FACES, DEFAULTS, openingShape:L.core, rulesFor, rulesForView, collect, pad, via, maskSeeds, aperture, padShape:(raw,w,h)=>L.shape(raw,w,h,true),
+  return Object.freeze({FACES, DEFAULTS, openingShape:L.core, rulesFor, rulesForView, collect, pad, via, maskSeeds, decide, aperture, padShape:(raw,w,h)=>L.shape(raw,w,h,true),
     padGeom:L.profile, padFaces, padLand, expandPad, placedProfile, paste, plotPad});
 })();

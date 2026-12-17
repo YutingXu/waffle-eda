@@ -179,6 +179,35 @@ test("relayout keeps a moved part's clean designator and re-places one it now co
   void bBefore;
 });
 
+test("designators meet the fab preset's minimum text, and a hand-set height stays", () => {
+  const {appFile} = require("../support/app-source-paths.cjs");
+  for (const m of ["rules", "query", "stackup", "impedance", "fab-presets", "packages/fab-outputs/presets/jlcpcb"]) require(appFile(m + ".js"));
+  const L = WaffleFabPresets.limits("jlcpcb-2l"), def = catalogue.get("std-c");
+  const board = extra => {
+    const items = [part("std-c", 6, 6), part("std-c", 16, 6), part("std-c", 6, 16)];
+    return {kind: "pcb", grid: .25, items, outline: [[0, 0], [30, 0], [30, 24], [0, 24]], ...extra};
+  };
+  const heights = doc => doc.items.map(i => D.label(i, def).height);
+  const plain = board();
+  D.apply(plain, D.plan(plain, catalogue));
+  assert.deepEqual(heights(plain), [.8, .8, .8], "with no preset the default stands");
+  const fab = board({fabPreset: {id: "jlcpcb-2l"}});
+  D.apply(fab, D.plan(fab, catalogue));
+  for (const i of fab.items) {
+    const l = D.label(i, def);
+    assert.ok(l.height >= L.silkHeight && l.stroke >= L.silkWidth, i.ref + " is " + l.height + " mm with a " + l.stroke + " mm stroke");
+  }
+  verify(fab, catalogue);
+  const [first, second] = fab.items;
+  first.designator.height = 1.2;
+  D.apply(fab, D.plan(fab, catalogue));
+  assert.equal(first.designator.height, 1.2, "a re-run keeps the hand-set height");
+  const covered = D.label(second, def);
+  first.x = covered.center[0]; first.y = covered.center[1] + 2;
+  D.apply(fab, D.relayout(fab, catalogue, [first.id]));
+  assert.equal(first.designator.height, 1.2, "a moved part keeps the hand-set height");
+});
+
 test("sample board: every designator placed, legal and readable", () => {
   const proj = WaffleParts.example(), doc = proj.documents.find(d => d.kind === "pcb"), defs = new Map(proj.library.map(d => [d.id, d]));
   const r = D.plan(doc, defs, {project: proj});

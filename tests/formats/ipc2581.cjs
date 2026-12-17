@@ -706,3 +706,19 @@ assert.match(mutate("<LogisticHeader>", "<LogisticHeader><Bogus/>").errors.join(
   assert.ok((set.match(/<PolyStepCurve /g) || []).length >= arcs, "IPC-2581 writes the pour's arcs as curves, not chords");
 }
 console.log("PASS ipc2581 contour plan and pour arcs");
+
+// ---- Via net points are covered or exposed as the solder mask Gerber plots them -
+{
+  const p = A.project("ViaExposureIPC", []), pcb = p.documents.find(d => d.kind === "pcb");
+  pcb.outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
+  const via = (id, x, extra) => ({id, kind: "via", layer: "Multi", x, y: 10, diameter: .6, drill: .3, net: "N", ...extra});
+  pcb.items.push(via("open-top", 5, {tent: {top: false}}), via("plain", 15));
+  const exposure = o => Object.fromEntries(all(X.parse(X.build(p, pcb, {date, ...o}).content), "PhyNetPoint").filter(pt => pt.attrs.via === "true")
+    .map(pt => [pt.attrs.x + " " + pt.attrs.layerRef, pt.attrs.exposure]));
+  const masks = o => ["GTS", "GBS"].map(ext => F.build(p, pcb, {date, ...o}).files.find(f => f.name.endsWith("." + ext)).stats.flashes);
+  assert.deepEqual(masks({}), [1, 0], "the Gerber opens only the via's own open top");
+  assert.deepEqual(Object.values(exposure({})).sort(), ["COVERED", "COVERED", "COVERED", "EXPOSED"], "IPC-2581 exposes the same opening");
+  assert.deepEqual(masks({tentVias: false}), [2, 2]);
+  assert.deepEqual(Object.values(exposure({tentVias: false})), ["EXPOSED", "EXPOSED", "EXPOSED", "EXPOSED"]);
+}
+console.log("PASS ipc2581 via exposure follows the solder mask");
