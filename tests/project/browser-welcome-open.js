@@ -276,6 +276,70 @@ module.exports=async function welcomeOpen(browser){
       await recentPage.waitForFunction(() => globalThis.WaffleNavHost?.project().name === "PCB-PiDP11IOExpander", null, {timeout:30000});
       await recentPage.waitForFunction(() => !document.querySelector(".status-progress"));
     } finally { await recentPage.close(); await served.close(); }
+    await launchOpenEnds(browser,errors);
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 };
+
+// A project the host opens at launch (Finder, Open Recent, a new window) holds back Home, recovery and the
+// workbench until that open ends. Refused by the host, failed after selection, or with nothing selected, it
+// ends once: the reason stays readable, Home follows as for a launch with no file, and Open works again.
+async function launchOpenEnds(browser,errors){
+  const refused="Opening the selected project folder failed: Operation not permitted.";
+  const board={name:"Launch board.kicad_pcb",bytes:[...fs.readFileSync(path.join(__dirname,"../fixtures/import/demo.kicad_pcb"))]};
+  const served=await require("../support/browser-app-server.cjs")();
+  try{
+    for(const first of ["refuse","fail","cancel"]){
+      const page=await browser.newPage({viewport:{width:1280,height:800}});
+      page.on("pageerror",e=>errors.push(first+": "+e.message));
+      try{
+        // The host's launch flag and a host whose first Open answers as `first`; later answers are set by the test.
+        await page.addInitScript(({first,refused})=>{
+          window.__waffleOpeningProject=true;
+          globalThis.__acks=[];globalThis.__opens=0;globalThis.__next=first;
+          globalThis.WaffleHost={
+            async open(){
+              globalThis.__opens++;
+              const next=globalThis.__next;globalThis.__next=null;
+              if(next==="refuse")throw Error(refused);
+              if(next==="fail")return [new File(["{}"],"a.wsch"),new File(["{}"],"b.wsch")];
+              return Array.isArray(next)?next.map(f=>new File([new Uint8Array(f.bytes)],f.name)):[];
+            },
+            // Earlier bridges also cleared the page's flag here; the editor must not depend on either.
+            finishedOpening(ok){window.__waffleOpeningProject=false;globalThis.__acks.push(ok);},
+            refreshRecentFiles:async()=>[],recentFiles:()=>[]
+          };
+        },{first,refused});
+        await page.goto(served.url);
+        await page.waitForFunction(()=>globalThis.WaffleNavHost&&globalThis.WafflePrefs&&document.readyState==="complete");
+        await page.waitForTimeout(300);
+        assert.deepEqual(await page.evaluate(()=>({held:window.__waffleOpeningProject,home:!!document.querySelector("dialog.sp-dialog[open]")})),
+          {held:true,home:false},first+": the launch open holds Home back");
+        // The host's own Open command, as main.swift issue("open") sends it.
+        await page.evaluate(()=>WaffleNavHost.act("open"));
+        const home=page.locator("dialog.sp-dialog[open]");
+        if(first!=="cancel"){
+          const report=page.getByRole("dialog",{name:"Couldn’t open this file",exact:true});
+          await report.waitFor({timeout:10000});
+          const message=first==="refuse"?refused:"Open or add one Waffle document or component file at a time.";
+          assert.ok((await report.textContent()).includes(message),first+": the dialog says why");
+          assert.deepEqual(await page.evaluate(()=>({held:window.__waffleOpeningProject,acks:__acks,status:document.getElementById("status").textContent,
+            home:!!document.querySelector("dialog.sp-dialog[open]")})),
+            {held:false,acks:first==="refuse"?[]:[false],status:message,home:false},
+            first+": the open ended once, the host heard only of a selection it handed over, and Home waits for the reason to be read");
+          await report.getByRole("button",{name:"Done",exact:true}).click();
+        }
+        await home.waitFor({timeout:10000});
+        await page.waitForFunction(()=>WaffleLazy.has(["WafflePCBEdit","WaffleDock","WaffleTabDrop"]),null,{timeout:10000});
+        assert.deepEqual(await page.evaluate(()=>({held:window.__waffleOpeningProject,acks:__acks,opens:__opens,starter:WaffleNavHost.isStarter()})),
+          {held:false,acks:first==="fail"?[false]:[],opens:1,starter:true},first+": Home and the workbench start as for a launch with no file");
+        await page.evaluate(board=>{globalThis.__next=[board];},board);
+        await home.locator('[data-start-action="open"]').click();
+        await page.waitForFunction(()=>!WaffleNavHost.isStarter(),null,{timeout:30000});
+        await page.waitForFunction(()=>!document.querySelector("dialog.sp-dialog[open]"));
+        assert.deepEqual(await page.evaluate(()=>({acks:__acks,opens:__opens})),
+          {acks:first==="fail"?[false,true]:[true],opens:2},first+": Open works again and is acknowledged once");
+      }finally{await page.close();}
+    }
+  }finally{await served.close();}
+}

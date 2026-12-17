@@ -306,7 +306,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(await WaffleEditorFiles.open(selection,{},{
       folderUI, folderContext:()=>({}), info(){}
     }),true);
-    assert.deepEqual(acknowledgements,[true],"the native open is acknowledged after the session opens");
+    assert.deepEqual(acknowledgements,[],"the editor's finishedOpening acknowledges the native open, once, not the file reader");
   } finally {delete globalThis.WaffleHost;}
   assert.deepEqual(disk.reads,[disk.manifest,disk.doc(1),"libraries/part.wlib"]);
   assert.equal(p.project.documents.length,1);

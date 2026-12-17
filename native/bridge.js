@@ -763,7 +763,8 @@
     nativeMemberCommit(options){return request("nativeMemberCommit",options);},
     nativeMemberExportCopy(options){return request("nativeMemberExportCopy",options);},
     nativeMemberClose(options){return request("nativeMemberClose",typeof options === "string" ? {grant:options} : options);},
-    finishedOpening(success){window.__waffleOpeningProject=false;channel.postMessage(JSON.stringify({action:"finishedOpening",success:success===true}));},
+    // The editor's finishedOpening (editor.js) ends the page's opening state; this tells the host.
+    finishedOpening(success){channel.postMessage(JSON.stringify({action:"finishedOpening",success:success===true}));},
     acceptHistorySource(files) {
       const selected = files.map(f => historyFiles.get(f)).filter(Boolean);
       this.clearProjectPath();

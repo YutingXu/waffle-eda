@@ -2198,7 +2198,12 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             } catch {
                 DispatchQueue.main.async {
                     guard self.currentRequest(id) else { return }
-                    if asFile { self.clearOpening() }
+                    if asFile {
+                        // The page sends no finishedOpening for a refused open: a file queued behind it opens now.
+                        let queued = self.openingProject && !self.incoming.isEmpty
+                        self.clearOpening()
+                        if queued { self.issue("open") }
+                    }
                     self.reply(id,error:error.localizedDescription)
                 }
             }

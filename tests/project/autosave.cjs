@@ -383,6 +383,27 @@ async function main() {
     assert.equal((await C.list()).length, 1, "discard keeps the snapshot for File › Recover…");
   }
 
+  // ---- an open at launch that opened nothing (refused, failed, cancelled): recovery as with no file ---
+  {
+    const idb = fakeIDB(), ls = fakeStorage();
+    const A = AS.create({indexedDB: idb, localStorage: ls, now, schedule: cb => cb(), locks: null});
+    A.attach(fakeHost(project("Crashy"))); await A.boot(); await A.save();
+    clock += 5 * MIN;
+    globalThis.__waffleOpeningProject = true;
+    const B = AS.create({indexedDB: idb, localStorage: ls, now, schedule: cb => cb(), locks: null});
+    const host = fakeHost(project("Starter"));
+    B.attach(host);
+    assert.equal((await B.boot()).openingFile, true, "recovery waits for the file the host opens at launch");
+    delete globalThis.__waffleOpeningProject;
+    B.resumeLaunch();
+    const plan = await B.boot();
+    assert.equal(plan.action, "prompt", "once that open ends without a project, recovery offers the last session");
+    assert.equal(plan.snapshots[0].name, "Crashy");
+    B.resumeLaunch();
+    assert.equal(await B.boot(), plan, "recovery resumes once");
+    assert.equal(host.replaced.length, 0);
+  }
+
   // ---- localStorage fallback (no IndexedDB) -----------------------------------------------------
   {
     const ls = fakeStorage();

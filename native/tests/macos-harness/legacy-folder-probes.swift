@@ -11,6 +11,24 @@ extension Harness {
         log(suffixes.contains("waffle"),"File Open offers the current project extension")
         d.window.endSheet(panel,returnCode:.cancel)
         _ = await js("for (const d of document.querySelectorAll('dialog[open]')) d.close(); return true")
+        // A project folder the host may not open (permissions, or macOS privacy) ends the Finder open it started:
+        // the page leaves its opening state and says why in a dialog, and the next Finder open uses this window.
+        // The folder can be searched (its manifest reads) but not listed, so the folder itself fails to open.
+        let refused = work.appendingPathComponent("refused",isDirectory:true)
+        try? fm.createDirectory(at:refused,withIntermediateDirectories:true)
+        try? fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:refused.path)
+        try! Data("{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p0\",\"name\":\"Refused\"}\n".utf8)
+            .write(to:refused.appendingPathComponent("Refused.waffle"))
+        try! fm.setAttributes([.posixPermissions:0o100],ofItemAtPath:refused.path)
+        d.application(NSApp,openFiles:[refused.appendingPathComponent("Refused.waffle").path])
+        let explained = await until(12) { await self.truthy("""
+            return !globalThis.__waffleOpeningProject && WaffleNavHost.isStarter() &&
+                [...document.querySelectorAll('dialog[open]')].some(d => /Couldn’t open this file/.test(d.textContent) && /project folder/.test(d.textContent));
+            """) }
+        if !explained { note("Refused state " + String(describing:await js("return {opening:globalThis.__waffleOpeningProject,status:document.getElementById('status')?.textContent,dialog:[...document.querySelectorAll('dialog[open]')].map(d=>d.textContent.slice(0,140))}"))) }
+        log(explained,"a refused Finder open ends the page's opening state and shows why")
+        try? fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:refused.path)
+        _ = await js("for (const d of document.querySelectorAll('dialog[open]')) d.close(); return true")
         let good = folder.appendingPathComponent("Current.waffle")
         let sheet = folder.appendingPathComponent("Power.wsch")
         try! Data(("{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Current\"}\n" +
@@ -29,5 +47,6 @@ extension Harness {
             }
         }
         log(current,"Finder opens the declared sheet of the current project")
+        log(d.visibleFolder?.manifest.path == canon(good),"after a refused open, the next Finder open still uses this window")
     }
 }

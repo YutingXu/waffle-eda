@@ -7,15 +7,16 @@ globalThis.WaffleProjectWindows = (() => {
     channel.port1.onmessage = async e => {
       channel.port1.close();
       window.opener = null;
+      let opened = false;
       try {
         const {files,handles} = Array.isArray(e.data) ? {files:e.data} : e.data || {};
         if (Array.isArray(files) && files.every(file => file instanceof File)) {
           if (location.protocol !== "file:" && Array.isArray(handles) && typeof FileSystemFileHandle === "function")
             for (const [index,file] of files.entries()) if (handles[index] instanceof FileSystemFileHandle)
               Object.defineProperty(file,"fileHandle",{value:handles[index]});
-          await globalThis.WaffleNavHost.openFiles(files);
+          opened = await globalThis.WaffleNavHost.openFiles(files);
         }
-      } finally { window.__waffleOpeningProject = false; }
+      } finally { globalThis.WaffleNavHost.finishedOpening(opened, {selected:false}); }
     };
     parent.postMessage({openProject:token}, location.protocol === "file:" ? "*" : location.origin, [channel.port2]);
     try { history.replaceState(null, "", location.href.split("#")[0]); } catch {}
