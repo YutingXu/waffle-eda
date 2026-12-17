@@ -192,7 +192,7 @@ globalThis.WaffleMultiRoute = (() => {
     } catch (e) { host.info(e.message); }
   }
   const R6Layer = (layer, starts) => RT().core.layerIndex(layer) >= 0 ? layer : starts.find(s => s.layer)?.layer || "Top";
-  // The action id stays: Route › Interactive Bus Routing (bus-route.js, which loads this module first) registers it again and
+  // The action id stays: Route › Interactive bus routing (bus-route.js, which loads this module first) registers it again and
   // runs the live ribbon router. This click-to-end flow remains for builds without bus-route.js.
   const ACTION = "route-multi";
   function attach(h) { host = h; h.registerAction(ACTION, () => { (globalThis.WaffleBusRoute?.interactive || interactive)().catch(e => h.info?.(e.message)); }); }

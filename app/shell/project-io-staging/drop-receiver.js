@@ -284,7 +284,7 @@ globalThis.WaffleDrop = (() => {
   function unsupportedReason(name) {
     const ext = suffix(String(name || ""));
     if (ext && Object.hasOwn(exportOnlyExtensions, ext)) return exportOnlyExtensions[ext];
-    if (ext && gerberExtensions.has(ext)) return "Drop ." + ext + " files on the window or open Reports \u203A Gerber Viewer.";
+    if (ext && gerberExtensions.has(ext)) return "Drop ." + ext + " files on the window or open Reports \u203A Gerber viewer.";
     return ext ? "Waffle cannot open ." + ext + " files." : "Waffle cannot accept that type of file here.";
   }
 

@@ -22,7 +22,7 @@ globalThis.WaffleAltiumExport = (() => {
   const AR = globalThis.WaffleAltiumRecords;
   const MIL = AR.MIL, DXP = AR.DXP, FRAC = AR.TICK;
   const stepNotice = "Altium Designer can open ASCII STEP body references as plain extrusions, even with the STEP files beside the board. To restore a body in Altium, open its 3D Body properties, choose Embed Model and select its STEP file. Check the position and rotation.";
-  const nativeBodyRoute = "For an imported binary PCB, choose File → Export → Export Design… → Altium source copy and select the original .PcbDoc to preserve embedded models with supported edits.";
+  const nativeBodyRoute = "For an imported binary PCB, choose File → Export → Export design… → Altium source copy and select the original .PcbDoc to preserve embedded models with supported edits.";
   const encode = s => AR.encodeCp1252(s, true), clean = AR.cleanField, record = AR.record;
   const T = AR.T, TRUE = AR.TRUE, n4 = AR.n4, uniqueId = AR.uniqueId, mod = AR.mod, dxp = AR.dxp;
   const notebook = () => { const m = new Map(); return {add: s => m.set(s, (m.get(s) || 0) + 1), list: () => [...m].map(([s, k]) => s + (k > 1 ? " (" + k + " instances)" : ""))}; };

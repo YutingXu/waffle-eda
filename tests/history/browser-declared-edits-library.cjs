@@ -334,7 +334,7 @@ async function dockDialogs(page) {
   });
 }
 
-// Place › Generic Component adds the definition without an undo step of its own and takes it out again when
+// Place › Generic component adds the definition without an undo step of its own and takes it out again when
 // placement ends with nothing placed. Neither is a step to undo: each is recorded from its declaration.
 async function quickPlace(page) {
   const recorded = async (label, run) => {

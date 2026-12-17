@@ -115,7 +115,7 @@ globalThis.WaffleTemplates = (() => {
       const rows = [["J1", "starter-hdr-1x8", [27.94, 2.54]], ["J2", "starter-hdr-1x8", [50.8, 2.54]], ["J3", "starter-hdr-1x8", [30.48, 50.8]], ["J4", "starter-hdr-1x6", [53.34, 50.8]]];
       rows.forEach(([ref, id, at], i) => pair(project, sch, pcb, id, ref, [50.8 + i * 25.4, 76.2, 0], [at[0], at[1], 90]));
       // The headers are deliberately unwired, so a fresh shield compiles clean (Place › Directives
-      // › No ERC on Unused Pins does the same for any part).
+      // › No ERC on unused pins does the same for any part).
       globalThis.WaffleSchPlace?.noErcUnused(sch, new Map(project.library.map(d => [d.id, d])));
       return project;
     }});

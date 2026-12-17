@@ -754,7 +754,7 @@ globalThis.WaffleAutosave = (() => {
       });
       h.registerAction?.("recover", () => { openBrowser(); });
       h.registerAction?.("crash-diagnostics", () => { openDiagnostics(); });
-      G.WaffleNavCommon?.menuItem?.("file", "save-as", "Save As…", {after: "save"});
+      G.WaffleNavCommon?.menuItem?.("file", "save-as", "Save as…", {after: "save"});
       G.WaffleNavCommon?.menuItem?.("file", "recover", "Recover…", {after: "save-as"});
       // After first paint; the deadline keeps busy pages from postponing the prompt.
       const later = env.schedule || (cb => (G.WaffleIdle ? G.WaffleIdle.idle(cb, {timeout: 400}) : G.requestIdleCallback ? G.requestIdleCallback(cb, {timeout: 400}) : setTimeout(cb, 1)));

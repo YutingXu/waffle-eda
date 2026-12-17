@@ -19,7 +19,7 @@ repository scripts, so CI and a local run do exactly the same thing.
 
 ## Build the developer preview locally
 
-On macOS with Xcode, Python 3.9 or later and the pinned Rust toolchain, run `scripts/release-preview.sh` from the tested commit. The command generates the runtime assets from a clean Git archive. The command stages the universal app, disk image, Windows portable ZIP, and Debian package in a temporary directory. It uses the pinned .NET SDK for the Windows cross-build, or the SDK selected by `DOTNET`. Pass `--repository OWNER/REPO` to set the release feed that Help › Check for Updates… reads (`scripts/release-manifest.py configure`); without it the packages cannot check for updates.
+On macOS with Xcode, Python 3.9 or later and the pinned Rust toolchain, run `scripts/release-preview.sh` from the tested commit. The command generates the runtime assets from a clean Git archive. The command stages the universal app, disk image, Windows portable ZIP, and Debian package in a temporary directory. It uses the pinned .NET SDK for the Windows cross-build, or the SDK selected by `DOTNET`. Pass `--repository OWNER/REPO` to set the release feed that Help › Check for updates… reads (`scripts/release-manifest.py configure`); without it the packages cannot check for updates.
 
 The command checks the packages before moving the complete set to `dist/preview-<version>`. Pass a path to use a different new or empty folder. `SHA256SUMS` covers the downloadable packages and the accompanying release notes. The macOS package uses ad hoc signing unless `WAFFLE_SIGN_IDENTITY` selects the stable identity (below). This command runs locally.
 
@@ -280,7 +280,7 @@ The notebook probes check four on-screen formula results after paste and fill. T
 
 ### Recording component performance
 
-Open **Help › Troubleshooting › Frame Monitor** and reproduce the operation. The monitor shows the five operations with the longest p95 times. **Crash Diagnostics…** previews the shareable report. The latest capture stays in memory after the monitor closes and is replaced when the next capture starts. A browser test can acquire its own recording lease. Closing the monitor or completing a test releases only that caller’s lease.
+Open **Help › Troubleshooting › Frame monitor** and reproduce the operation. The monitor shows the five operations with the longest p95 times. **Crash diagnostics…** previews the shareable report. The latest capture stays in memory after the monitor closes and is replaced when the next capture starts. A browser test can acquire its own recording lease. Closing the monitor or completing a test releases only that caller’s lease.
 
 Crash Diagnostics keeps six editor failure counts per UTC day for today and the previous six UTC days. The report contains only the combined count ranges. **Clear error counts** resets those counters for windows sharing the same local storage and updates the preview and subsequent copies and saves. On upgrade, the editor counts eligible entries from the previous detailed log once and removes that log. Older totals without dates are discarded because their retention window cannot be determined.
 

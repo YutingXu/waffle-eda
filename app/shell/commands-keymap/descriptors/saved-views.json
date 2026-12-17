@@ -2,8 +2,8 @@
   "feature": "savedViews",
   "title": "Saved Views",
   "editorActions": [
-    {"id":"panel","title":"Saved Views Panel","module":"WaffleViewsPanel"},
-    {"id":"capture-current","title":"Save Current View","module":"WaffleViewsPanel"}
+    {"id":"panel","title":"Saved views panel","module":"WaffleViewsPanel"},
+    {"id":"capture-current","title":"Save current view","module":"WaffleViewsPanel"}
   ],
   "modules": {
     "editor": ["WaffleSavedViews"],

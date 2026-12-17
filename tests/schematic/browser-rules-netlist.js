@@ -96,7 +96,7 @@ function metrics(project) {
             const board=project.documents.find(d=>d.kind==="pcb"),row=WaffleRules.sourceReport(board.sourceRules,board).find(r=>r.status==="source-only");
             // The project's ⋯ menu opens the report; without a retained import it is the Import details sheet.
             await page.locator('[data-project-menu="more"]').click();
-            await page.locator(".nav-menu [role=menuitem]",{hasText:"Import Report"}).click();
+            await page.locator(".nav-menu [role=menuitem]",{hasText:"Import report"}).click();
             const report=page.getByRole("dialog").filter({has:page.getByRole("heading",{name:"Import details"})});
             await report.locator("details > summary").filter({hasText:board.name+" · "+board.sourceRules.length+" Altium design rules"}).click();
             await report.getByText(row.name+" · Source only",{exact:true}).click();

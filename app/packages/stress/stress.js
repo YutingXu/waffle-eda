@@ -1,5 +1,5 @@
 "use strict";
-// Component stress and derating check (Tools › Component Stress…), after PSpice's smoke
+// Component stress and derating check (Tools › Component stress…), after PSpice's smoke
 // analysis: every fitted capacitor, resistor and diode/LED of the active assembly variant is
 // checked against its ratings from the part parameters, with the net voltages it sees.
 //

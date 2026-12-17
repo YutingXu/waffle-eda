@@ -4,7 +4,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 //
 // propose(project, doc, defs, options) places footprints inside the board outline and
 // returns scored alternatives; nothing in `doc` changes. An AI client (MCP propose_placement,
-// the in-app AI Assistant) or the user (Tools › Auto Place (Proposal)…) reviews the result
+// the in-app AI Assistant) or the user (Tools › Auto place (proposal)…) reviews the result
 // as a proposal and applies it as one undo step.
 //
 // Pipeline, per alternative (a strategy and a seed):

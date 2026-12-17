@@ -224,7 +224,7 @@ async function run(browser) {
     await page.locator('[data-dock-tab="history"]').hover(); // the tab's × shows on hover (2026-12-01)
     await page.getByRole("button",{name:"Close History",exact:true}).click();
     assert.deepEqual(errors, []);
-    console.log("Project History: 500 commits, metadata " + metadataMs.toFixed(1) + " ms, first summary " + firstMs.toFixed(1) +
+    console.log("Project history: 500 commits, metadata " + metadataMs.toFixed(1) + " ms, first summary " + firstMs.toFixed(1) +
       " ms, row update max " + paintMax.toFixed(1) + " ms, frame interval p95 " + frameP95 + " ms across " + frames.length +
       " frames. Root/merge, both editors, ordered Compare, worker cancellation and reload cache passed (" + Math.round(performance.now() - start) + " ms).");
   } finally {

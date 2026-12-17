@@ -244,7 +244,7 @@ async function countRows(page){
 }
 async function compileProject(page){
   await selectDoc(page,"power");
-  await menuAction(page,"project","Validate Project (ERC)");
+  await menuAction(page,"project","Validate project (ERC)");
   const messages=page.getByRole("region",{name:"Messages",exact:true});
   await messages.getByText("Unconnected pin R1-1",{exact:true}).waitFor();
   const observed=await page.evaluate(()=>WaffleMessages.messages().filter(m=>m.group==="Compiler" && m.check==="unconnectedPins")
@@ -257,7 +257,7 @@ async function compileProject(page){
 }
 async function drc(page,id){
   await selectDoc(page,id);
-  await menuAction(page,"tools","Run Design Rule Check");
+  await menuAction(page,"tools","Run design rule check");
   await page.getByRole("region",{name:"Messages",exact:true}).waitFor();
   await page.waitForFunction(id=>globalThis.WaffleMessages?.messages().some(m=>m.group==="DRC" && m.documentId===id && m.source==="DRC"),id);
   return page.evaluate(id=>WaffleMessages.messages().filter(m=>m.group==="DRC" && m.documentId===id && m.drc)
@@ -316,7 +316,7 @@ async function boundScope(browser,page,dir,commits,folder){
   const before=readAll(dir),previousCommits=commits.length;
   await ruleEditor(page,source);
   assert.equal((await state(page)).dirty,true);
-  await menuAction(page,"file","Save All");
+  await menuAction(page,"file","Save all");
   await page.waitForFunction(()=>!WaffleNavHost.isDirty());
   const after=readAll(dir);
   assert.deepEqual(commits.slice(previousCommits),[[manifest]]);
@@ -359,7 +359,7 @@ async function savedRules(browser,page,dir,original,commits,folder){
   await ruleEditor(page);
   const h=await state(page);
   assert.equal(h.dirty,true);
-  await menuAction(page,"file","Save All");
+  await menuAction(page,"file","Save all");
   await page.waitForFunction(()=>!WaffleNavHost.isDirty());
   const scope={languageVersion:1,source:targetScope};
   const manifestSha256=compareScopeSave(original,readAll(dir),scope);
@@ -410,7 +410,7 @@ async function incompleteChecks(browser,folder){
     assert.equal(finding.scopeDiagnostic.code,"dimension");
     assert.equal(invalidBoardScope.slice(...finding.scopeDiagnostic.span),"1 V");
     assert.equal(finding.actual,undefined);
-    await selectDoc(page,"power");await menuAction(page,"project","Validate Project (ERC)");
+    await selectDoc(page,"power");await menuAction(page,"project","Validate project (ERC)");
     await page.waitForFunction(()=>globalThis.WaffleMessages?.messages().some(m=>m.group==="Compiler" && m.check==="ruleScope"));
     const failure=await page.evaluate(()=>WaffleMessages.messages().filter(m=>m.ruleId==="low-ohms" && m.check==="ruleScope").map(m=>({severity:m.class,description:m.text})));
     assert.equal(failure.length,1);

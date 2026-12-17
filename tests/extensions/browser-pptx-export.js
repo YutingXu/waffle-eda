@@ -112,7 +112,7 @@ async function verifyProfile(browser, profileName) {
     await palette.waitFor();
     const searchInput = palette.locator('[role="combobox"]').first();
     await searchInput.fill(">PowerPoint");
-    await palette.getByText(/Export Slides as PowerPoint/).first().waitFor();
+    await palette.getByText(/Export slides as PowerPoint/).first().waitFor();
     await page.keyboard.press("Escape");
     await palette.waitFor({state: "hidden"});
     assert.equal(await page.evaluate(() => WaffleExtensions.workers.some(w => w.members.includes("waffle.pptx"))), false);
@@ -159,13 +159,13 @@ async function verifyProfile(browser, profileName) {
     await menu.waitFor({state: "hidden"});
     assert.equal(await exportBtn.getAttribute("aria-expanded"), "false");
 
-    // 4. Disabled extension state shows disabled item + Enable PowerPoint Export… -> opens Manager.
+    // 4. Disabled extension state shows disabled item + Enable PowerPoint export… -> opens Manager.
     await page.evaluate(() => WaffleExtensions.setEnabled("waffle.pptx", false));
     await press(exportBtn);
     await menu.waitFor();
     const disabledPptx = menu.getByRole("menuitem", {name: "Export PowerPoint (.pptx)…", exact: true});
     assert.equal(await disabledPptx.isDisabled(), true);
-    const enableEntry = menu.getByRole("menuitem", {name: "Enable PowerPoint Export…", exact: true});
+    const enableEntry = menu.getByRole("menuitem", {name: "Enable PowerPoint export…", exact: true});
     await enableEntry.click();
     const manager = page.getByRole("dialog", {name: "Extensions", exact: true});
     await manager.waitFor();

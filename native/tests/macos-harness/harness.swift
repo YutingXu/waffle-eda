@@ -1053,7 +1053,7 @@ extension Desktop {
             && extInfo?["value"] as? Double == 4700 && extInfo?["sandbox"] as? String == "allow-scripts"
             && extInfo?["srcdoc"] as? Bool == true, "extension activates in the sandboxed about:srcdoc frame", ext)
 
-        // 3. Pause All Extensions with ⌘⇧Esc
+        // 3. Pause all extensions with ⌘⇧Esc
         var how = keyEquivalentPause()
         var paused = await until(3) { await truthy("return WaffleExtensions.safeMode === true") }
         if !paused {
@@ -1130,11 +1130,11 @@ extension Desktop {
         let originalBound = await bound(to: demo)
         log(editor(for: other) != nil && originalBound, "a second project opens in its own window")
         let file = NSApp.mainMenu?.items.first { $0.submenu?.title == "File" }?.submenu
-        let recentMenu = file?.items.first { $0.title == "Open Recent" }?.submenu
+        let recentMenu = file?.items.first { $0.title == "Open recent" }?.submenu
         if let menu = recentMenu {
             d.menuNeedsUpdate(menu)
             let titles = menu.items.map { $0.isSeparatorItem ? "—" : $0.title }
-            log(titles == ["Other.waffle", "Demo.waffle", "—", "Clear Menu"] && titles.last == "Clear Menu", "File › Open Recent lists the projects", titles)
+            log(titles == ["Other.waffle", "Demo.waffle", "—", "Clear menu"] && titles.last == "Clear menu", "File › Open recent lists the projects", titles)
             if let index = menu.items.firstIndex(where: { $0.title == "Demo.waffle" }) {
                 let wasActive = NSApp.isActive
                 menu.performActionForItem(at: index)

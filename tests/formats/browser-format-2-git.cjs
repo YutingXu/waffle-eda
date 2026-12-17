@@ -231,7 +231,7 @@ async function run() {
     assert.deepEqual(await fs.readFile(indexPath), index);
     assert.equal(await git("diff", "--cached", "--name-only", "-z"), unrelatedPath + "\0");
     assert.deepEqual(errors, []);
-    console.log("Folder Open, merge driver consent, Project History, merge Compare, Changes Since Last Save and explicit staged Commit passed in Chrome.");
+    console.log("Folder Open, merge driver consent, Project history, merge Compare, Changes since last save and explicit staged Commit passed in Chrome.");
   } finally {
     if (browser) await browser.close();
     if (server.listening) await new Promise(resolve => server.close(resolve));

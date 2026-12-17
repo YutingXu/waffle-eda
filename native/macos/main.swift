@@ -1288,26 +1288,26 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             return item
         }
         let file = section("File")
-        command(file, "New Project…", "n", "new")
+        command(file, "New project…", "n", "new")
         command(file, "Open…", "o", "open")
-        let recentItem = file.addItem(withTitle: "Open Recent", action: nil, keyEquivalent: "")
-        let recentMenu = NSMenu(title: "Open Recent")
+        let recentItem = file.addItem(withTitle: "Open recent", action: nil, keyEquivalent: "")
+        let recentMenu = NSMenu(title: "Open recent")
         recentMenu.delegate = self
         recentItem.submenu = recentMenu
         openRecentMenu = recentMenu
         menuNeedsUpdate(recentMenu)
-        command(file, "Save Project…", "s", "save")
-        command(file, "Save Project As…", "", "save-as")
+        command(file, "Save project", "s", "save")
+        command(file, "Save project as…", "", "save-as")
         command(file, "Recover…", "", "recover")
-        command(file, "Close Project", "", "close-project")
+        command(file, "Close project", "", "close-project")
         file.addItem(.separator())
-        let close = file.addItem(withTitle: "Close Window", action: #selector(closeWindow(_:)), keyEquivalent: "w")
+        let close = file.addItem(withTitle: "Close window", action: #selector(closeWindow(_:)), keyEquivalent: "w")
         close.target = self
         let edit = section("Edit")
         command(edit, "Undo", "z", "undo")
         command(edit, "Redo", "z", "redo", shift: true)
         edit.addItem(.separator())
-        for (title, action, key) in [("Cut","cut","x"), ("Copy","copy","c"), ("Paste","paste","v"), ("Select All","select-all","a")] {
+        for (title, action, key) in [("Cut","cut","x"), ("Copy","copy","c"), ("Paste","paste","v"), ("Select all","select-all","a")] {
             command(edit, title, key, action)
         }
         let view = section("View")
@@ -1316,22 +1316,22 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         Self.documentFitMenuItem = documentFit
         view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f").keyEquivalentModifierMask = [.control, .command]
         let extensions = section("Extensions")
-        let pause = extensions.addItem(withTitle: "Pause All Extensions", action: #selector(pauseExtensions(_:)), keyEquivalent: "\u{1b}")
+        let pause = extensions.addItem(withTitle: "Pause all extensions", action: #selector(pauseExtensions(_:)), keyEquivalent: "\u{1b}")
         pause.keyEquivalentModifierMask = [.command, .shift]
         pause.target = self
         NSApp.windowsMenu = section("Window")
         let help = section("Help")
         let troubleshooting = NSMenu(title: "Troubleshooting")
         help.addItem(withTitle: "Troubleshooting", action: nil, keyEquivalent: "").submenu = troubleshooting
-        command(troubleshooting, "Crash Diagnostics…", "", "crash-diagnostics")
-        command(troubleshooting, "Input Diagnostics…", "", "input-diagnostics")
-        command(troubleshooting, "Frame Monitor", "", "frame-monitor")
-        command(troubleshooting, "UI Gallery", "", "ui-gallery")
+        command(troubleshooting, "Crash diagnostics…", "", "crash-diagnostics")
+        command(troubleshooting, "Input diagnostics…", "", "input-diagnostics")
+        command(troubleshooting, "Frame monitor", "", "frame-monitor")
+        command(troubleshooting, "UI gallery", "", "ui-gallery")
         NSApp.helpMenu = help
         NSApp.mainMenu = bar
     }
 
-    // File › Open Recent lists the remembered projects each time it opens.
+    // File › Open recent lists the remembered projects each time it opens.
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === openRecentMenu else { return }
         menu.removeAllItems()
@@ -1344,7 +1344,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             item.toolTip = path
         }
         if !entries.isEmpty { menu.addItem(.separator()) }
-        let clear = menu.addItem(withTitle: "Clear Menu", action: entries.isEmpty ? nil : #selector(clearRecentProjects(_:)), keyEquivalent: "")
+        let clear = menu.addItem(withTitle: "Clear menu", action: entries.isEmpty ? nil : #selector(clearRecentProjects(_:)), keyEquivalent: "")
         clear.target = self
     }
 

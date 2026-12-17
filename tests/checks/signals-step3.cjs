@@ -58,14 +58,14 @@ const host = p => ({project: () => p, edit: fn => fn(), info: m => { host.said =
   const signalEntries = c => CM.TYPES.track.filter(e => Array.isArray(e) && e[1] === "signals-panel" && (!e[2].kind || e[2].kind === c.kind) && (!e[2].when || e[2].when(c)));
   // DATA_P / DATA_N match by name: the pair is offered (not declared); CLK has no signal: declare one.
   let es = signalEntries(ctx("DATA_P"));
-  assert.deepEqual(es.map(e => e[0]), ["Declare Differential Pair"]);
+  assert.deepEqual(es.map(e => e[0]), ["Declare differential pair"]);
   assert.match(es[0][2].label(ctx("DATA_P")), /DATA.*DATA_P.*DATA_N/, "the label names the pair and its nets");
   assert.equal(p.signals, undefined, "offering declares nothing");
   es[0][2].run(ctx("DATA_P"));
   assert.ok(p.signals.signals.some(s => s.kind === "diff" && s.legs[0].nets[0] === "DATA_P"), "declared on the click");
-  assert.deepEqual(signalEntries(ctx("DATA_N")).map(e => e[0]), ["Show Signal"]);
+  assert.deepEqual(signalEntries(ctx("DATA_N")).map(e => e[0]), ["Show signal"]);
   es = signalEntries(ctx("CLK"));
-  assert.deepEqual(es.map(e => e[0]), ["Declare Signal from Net"]);
+  assert.deepEqual(es.map(e => e[0]), ["Declare signal from net"]);
   es[0][2].run(ctx("CLK"));
   assert.equal(S.model(p, b).signalOf("CLK").name, "CLK");
   assert.match(signalEntries(ctx("CLK"))[0][2].label(ctx("CLK")), /CLK$/);

@@ -410,7 +410,7 @@ globalThis.WaffleImport = (() => {
   // the read results in `files` order). Schematic or board documents open as their own project,
   // as Altium and KiCad open a project and as File › Open does with a .waffle file (the editor
   // asks first when the open project has unsaved edits); libraries alone join the open project.
-  // into (Projects panel › Add Existing to Project…): the documents join a copy of the open project.
+  // into (Projects panel › Add existing to project…): the documents join a copy of the open project.
   // -> {after, newDoc, openLib, libraryTarget}
   function assemble(all, files, project, current, into = false) {
     const A = Waffle, L = WaffleImportLink;

@@ -1,6 +1,6 @@
 "use strict";
 
-// Closing a comparison releases it. The Change table (Project › Compare › Change Table…) is opened,
+// Closing a comparison releases it. The Change table (Project › Compare › Change table…) is opened,
 // filled from a saved project ZIP and closed several times, with the pointer crossing its lists as a
 // user's would. After the first round (which loads the comparison modules and their styles once) the
 // document's node count stays flat and no closed dialog survives as a detached tree. The overlay

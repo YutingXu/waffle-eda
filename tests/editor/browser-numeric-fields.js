@@ -237,7 +237,7 @@ async function leftByPress(browser) {
   await (await typeIn(["a"],padWidth,"11 mm")).press("Tab");
   await page.evaluate(()=>document.getElementById("probe-text").focus());
   await page.keyboard.press("ControlOrMeta+A");await page.keyboard.type("z");await settled();
-  assert.deepEqual([(await board()).a,await page.evaluate(()=>document.getElementById("probe-text").value)],[11,"z"],"Select All and typing in a text field during the wait");
+  assert.deepEqual([(await board()).a,await page.evaluate(()=>document.getElementById("probe-text").value)],[11,"z"],"Select all and typing in a text field during the wait");
   await page.evaluate(()=>{for(const el of document.querySelectorAll("#probe-button,#probe-text,fieldset,[name=probe-radio]"))el.remove();});
   // Cut during the wait cuts what the click selected, after the length has landed.
   await typeIn(["a"],padWidth,"11.5 mm");

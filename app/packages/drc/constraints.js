@@ -1,5 +1,5 @@
 "use strict";
-// Constraint Manager (Design › Constraint Manager…), after Allegro's Constraint Manager:
+// Constraint Manager (Design › Constraint manager…), after Allegro's Constraint Manager:
 // one spreadsheet of every net, net class, differential pair and matched group with its
 // constraints, the actual values and live pass/fail; a Physical sheet (width and via
 // limits per class or layer), a Spacing sheet (class-to-class clearance matrix) and the
@@ -1775,7 +1775,7 @@ globalThis.WaffleConstraints = (() => {
         vt.append(tr);
       }
       const note = el("p", res.violations.length ? res.violations.length + " DFA violation" + (res.violations.length === 1 ? "" : "s") + " among " + res.parts + " components (" + res.ms + " ms). Click one to show it." : "No DFA violations among " + res.parts + " components.", "cm-hint" + (res.violations.length ? " bad" : ""));
-      matrix.replaceChildren(head2, el("p", "Package-pair gaps. Blank cells use the type–any entries, then the default gap (grey shows the effective value). Live while placing and dragging (Tools › Live DFA Spacing Check).", "cm-hint"), t, note, vt);
+      matrix.replaceChildren(head2, el("p", "Package-pair gaps. Blank cells use the type–any entries, then the default gap (grey shows the effective value). Live while placing and dragging (Tools › Live DFA spacing check).", "cm-hint"), t, note, vt);
     }
     // -------- CSV
     async function exportCsv() {
@@ -1810,7 +1810,7 @@ globalThis.WaffleConstraints = (() => {
     return d;
   }
 
-  // Design › Constraint Manager… (editor action "constraints", loaded on first use by WaffleLazy).
+  // Design › Constraint manager… (editor action "constraints", loaded on first use by WaffleLazy).
   if (globalThis.WaffleNavCommon?.ready && typeof document !== "undefined")
     WaffleNavCommon.ready(h => h.registerAction("constraints", () => open({project: h.project(), doc: h.doc(), defs: h.defs(), info: h.info, edit: h.edit, exportFile: h.exportFile})));
 

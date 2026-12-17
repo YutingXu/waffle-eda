@@ -10,7 +10,7 @@ Everything lives in **File › Import**, **File › Export** and the **MCAD pane
 
 ## The IDX round trip
 
-1. **File › Export › IDX Baseline…** writes the board for MCAD, and Waffle records it as the baseline. The file contains:
+1. **File › Export › IDX baseline…** writes the board for MCAD, and Waffle records it as the baseline. The file contains:
    - the board outline (exact arcs), cutouts and thickness;
    - every component as a placed body: designator, value, package, height, side, a locked flag and its 3D model's file name;
    - plated and non-plated holes: free holes, plus the non-plated holes of footprints (mounting pegs); a slot is its outline;
@@ -18,13 +18,13 @@ Everything lives in **File › Import**, **File › Export** and the **MCAD pane
    - rigid-flex bend regions (angle, radius and the bend line);
    - mechanical constraints (maximum component height, top and bottom).
 2. MCAD moves, rotates or flips components, changes the outline, and adds holes and keep-outs. It sends a change file back.
-3. **File › Import › MCAD Changes (IDX)…** reads it (IDF `.emn` files are accepted here too). The MCAD panel then lists one proposal per change:
+3. **File › Import › MCAD changes (IDX)…** reads it (IDF `.emn` files are accepted here too). The MCAD panel then lists one proposal per change:
    - **Accept** applies it as one undo step. **Reject** leaves the board as it is.
    - Hovering a proposal previews it on the canvas. Clicking it zooms there.
    - **Review…** opens the visual diff of the board with every pending proposal applied.
    - **Accept All** and **Reject All** apply or reject everything in one undo step.
-4. **File › Export › IDX Response…** sends the answer back: each change marked accepted or rejected, with the reason you typed.
-5. Later Waffle edits go out with **File › Export › IDX Changes…**. This exports only what changed since the baseline or the last change set (added, changed and deleted objects, each a new version of its IDX item).
+4. **File › Export › IDX response…** sends the answer back: each change marked accepted or rejected, with the reason you typed.
+5. Later Waffle edits go out with **File › Export › IDX changes…**. This exports only what changed since the baseline or the last change set (added, changed and deleted objects, each a new version of its IDX item).
 
 **Identity.** Waffle keeps IDX identifiers stable across round trips:
 
@@ -43,7 +43,7 @@ Accepting a change also records it as MCAD's state, so it is not sent back as a 
   - place, route and via keep-outs and place regions, with heights;
   - placements (locked parts are ECAD-owned);
   - one `.ELECTRICAL` package per footprint and height; a mirrored part has its own, reflected package.
-- **Import.** Choose an `.emn` in File › Import › MCAD Changes (IDX)…. IDF has no identifiers, so components match by designator and holes by position and diameter.
+- **Import.** Choose an `.emn` in File › Import › MCAD changes (IDX)…. IDF has no identifiers, so components match by designator and holes by position and diameter.
 
 ## Enclosures and STEP
 
@@ -56,7 +56,7 @@ Accepting a change also records it as MCAD's state, so it is not sent back as a 
 - **Derive** proposes board geometry from the enclosure:
   - **Section** cuts the enclosure at a height (default 0.5 mm above the board). The wall round the board, pulled in by the inset, becomes the outline, and islands inside it become keep-outs.
   - **Face** picks a horizontal face (a boss or rib underside). Its loops become component keep-outs whose height is the face's distance above the board.
-- **File › Import › Board Outline (STEP)…** reads a board that MCAD edited and saved as STEP:
+- **File › Import › Board outline (STEP)…** reads a board that MCAD edited and saved as STEP:
   - The board top is the largest upward face. A section half way through the board gives the outline and its inner loops.
   - Round loops up to 6.5 mm become holes; other loops become cutouts.
   - The changes come in as proposals. Plating is not in a STEP file, so new holes are proposed as non-plated.

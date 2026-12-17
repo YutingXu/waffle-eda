@@ -420,7 +420,7 @@ globalThis.WaffleRooms = (() => {
     if (!needBoard()) return;
     const doc = H.doc(), rooms = list(doc);
     if (a === "rooms-show") {shown = !shown; globalThis.WaffleNavCommon?.setChecked?.("rooms-show", shown); H.info(shown ? "Rooms shown." : "Rooms hidden."); H.redraw(); return;}
-    if (!rooms.length) {H.info("This board has no rooms. Place one with Design › Rooms › Place Rectangular Room, or use Design › Update Board from Channels for channel rooms."); return;}
+    if (!rooms.length) {H.info("This board has no rooms. Place one with Design › Rooms › Place rectangular room, or use Design › Update board from channels for channel rooms."); return;}
     if (a === "room-move") return moveRoom(doc);
     if (a === "rooms-fit") {
       const sel = new Set(H.selection()), picked = rooms.filter(r => members(doc, r).some(p => sel.has(p.id))).map(r => r.id);
@@ -446,12 +446,12 @@ globalThis.WaffleRooms = (() => {
   // Delete Room: the rooms go, their components and copper stay. One undo step; locked rooms are kept.
   function deleteRooms(target) {
     const doc = H.doc(), kept = target.filter(r => r.locked), ids = target.filter(r => !r.locked).map(r => r.id);
-    if (!ids.length) {H.info((kept.length === 1 ? "Room " + kept[0].name + " is" : "These rooms are") + " locked: unlock with Design › Rooms › Lock / Unlock Rooms first."); return;}
+    if (!ids.length) {H.info((kept.length === 1 ? "Room " + kept[0].name + " is" : "These rooms are") + " locked: unlock with Design › Rooms › Lock / unlock rooms first."); return;}
     let gone = [];
     H.edit(() => {gone = remove(doc, ids);}, undefined, roomsHint(doc));
     if (!gone.length) return;
     H.info("Deleted room" + (gone.length === 1 ? " " + gone[0].name : "s " + gone.map(r => r.name).join(", ")) + (kept.length ? " · locked, kept: " + kept.map(r => r.name).join(", ") : "") +
-      (gone.some(r => r.channel) ? " · Update Board from Channels adds channel rooms back" : "") + ".");
+      (gone.some(r => r.channel) ? " · Update board from channels adds channel rooms back" : "") + ".");
     H.redraw();
   }
   const ACTIONS = ["room-move", "rooms-fit", "rooms-lock", "rooms-show", "room-delete"];
@@ -465,11 +465,11 @@ globalThis.WaffleRooms = (() => {
     host.on("document", () => {drag = null;});
     const NC = globalThis.WaffleNavCommon;
     if (NC?.menuItem) {
-      NC.menuItem("design", "room-move", "Rooms: Move Room", {scope:"pcb"});
-      NC.menuItem("design", "rooms-fit", "Rooms: Fit Rooms to Components", {after:"room-move", scope:"pcb"});
-      NC.menuItem("design", "rooms-lock", "Rooms: Lock / Unlock Rooms", {after:"rooms-fit", scope:"pcb"});
-      NC.menuItem("design", "rooms-show", "Rooms: Show Rooms", {after:"rooms-lock", scope:"pcb", checkable:true});
-      NC.menuItem("design", "room-delete", "Rooms: Delete Room", {after:"rooms-show", scope:"pcb"});
+      NC.menuItem("design", "room-move", "Rooms: Move room", {scope:"pcb"});
+      NC.menuItem("design", "rooms-fit", "Rooms: Fit rooms to components", {after:"room-move", scope:"pcb"});
+      NC.menuItem("design", "rooms-lock", "Rooms: Lock / unlock rooms", {after:"rooms-fit", scope:"pcb"});
+      NC.menuItem("design", "rooms-show", "Rooms: Show rooms", {after:"rooms-lock", scope:"pcb", checkable:true});
+      NC.menuItem("design", "room-delete", "Rooms: Delete room", {after:"rooms-show", scope:"pcb"});
       NC.setChecked?.("rooms-show", shown);
     }
     const K = globalThis.WaffleKeymap;

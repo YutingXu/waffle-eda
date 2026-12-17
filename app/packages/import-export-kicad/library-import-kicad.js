@@ -152,7 +152,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
         symbols.push({...r, name: entry.name, library, file});
       }
     }
-    if (power) notes.push(power + " power symbol" + (power === 1 ? " was" : "s were") + " skipped: Waffle draws power ports with Place › Power Port.");
+    if (power) notes.push(power + " power symbol" + (power === 1 ? " was" : "s were") + " skipped: Waffle draws power ports with Place › Power port.");
     if (failed) notes.push(failed + " symbol" + (failed === 1 ? "" : "s") + " could not be read.");
     return {symbols, notes, power, derived};
   }

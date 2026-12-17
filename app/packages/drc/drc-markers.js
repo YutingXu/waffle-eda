@@ -22,7 +22,7 @@ if (!globalThis.WaffleLandContours && typeof require === "function") require("..
 //
 // Markers follow layer visibility (a violation whose objects are all on hidden layers is
 // not drawn) and the selection filter (filtered-out objects draw dimmed and ignore the
-// pointer). View → DRC Markers hides them all. Choosing a violation in Messages zooms to it.
+// pointer). View → DRC markers hides them all. Choosing a violation in Messages zooms to it.
 
 globalThis.WaffleDRCMarkers = (() => {
   const C = () => globalThis.WaffleNavCommon, A = () => globalThis.Waffle, R = () => globalThis.WaffleRules;

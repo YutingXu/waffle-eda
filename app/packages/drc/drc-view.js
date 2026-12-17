@@ -1,7 +1,7 @@
 "use strict";
 // DRC in the docked Messages panel, violation markers on the board, and online DRC.
 //
-// Tools → Run Design Rule Check runs every rule (WaffleRules.drc) and lists the result in
+// Tools → Run design rule check runs every rule (WaffleRules.drc) and lists the result in
 // Messages (grouped "DRC", one row per violation plus a rule summary) with Run DRC,
 // Rules… and Report… buttons. The board shows each violation Altium-style: the
 // offending primitives outlined plus a marker glyph at `at` (drc-markers.js). Hovering a
@@ -1036,7 +1036,7 @@ globalThis.WaffleDRCView = (() => {
       for (const d of visibleBoards()) if (!batchCurrent(d)) { writeMarkers(d, null, null, null, true); publish(d); }
       host?.invalidate();
     }
-    host?.info(enabled ? "Online DRC on: edits are re-checked as you work (budget " + budget + " ms)." : "Online DRC off. Tools → Run Design Rule Check still runs the batch checks.");
+    host?.info(enabled ? "Online DRC on: edits are re-checked as you work (budget " + budget + " ms)." : "Online DRC off. Tools → Run design rule check still runs the batch checks.");
   }
   // ------------------------------------------------------------------ pre-commit drag preview
   const PREVIEW_SETTLE_MS = 120;
@@ -1521,8 +1521,8 @@ globalThis.WaffleDRCView = (() => {
     schedule();
     if (typeof document === "undefined") return;
     let after = "drc";
-    for (const [id, label, checkable] of [["drc-online", "Online DRC", true], ["drc-check-net", "Run DRC on Net"],
-      ["drc-clear", "Clear DRC Markers"], ["drc-waivers", "DRC Waivers…"], ["drc-next", "Next Violation"], ["drc-prev", "Previous Violation"]]) {
+    for (const [id, label, checkable] of [["drc-online", "Online DRC", true], ["drc-check-net", "Run DRC on net"],
+      ["drc-clear", "Clear DRC markers"], ["drc-waivers", "DRC waivers…"], ["drc-next", "Next violation"], ["drc-prev", "Previous violation"]]) {
       C.menuItem("tools", id, label, {after, ...(checkable ? {checkable} : null), scope: "pcb"}); after = id;
     }
     C.setChecked("drc-online", enabled);

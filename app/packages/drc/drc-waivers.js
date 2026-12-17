@@ -10,7 +10,7 @@
 // A waived violation is hidden from the board markers and the violation counts; Messages lists it in
 // a collapsible "Waived (N)" group, and DRC reports and exports keep it, marked waived. A waiver that
 // no longer holds is never removed behind the user's back: it turns stale (the violation shows
-// again) until the user keeps, re-waives or removes it ("Ignore Until Next Check" stays the
+// again) until the user keeps, re-waives or removes it ("Ignore until next check" stays the
 // session-only alternative).
 //
 // Headless API (pure; no DOM):
@@ -32,7 +32,7 @@ globalThis.WaffleDRCWaivers = (() => {
   const touched = doc => W().touched(null, doc);
   function add(doc, v, {note = "", holds} = {}) {
     if (!doc || doc.kind !== "pcb") throw Error("Waivers belong to a PCB layout.");
-    if (!canWaive(v)) throw Error("This violation names no object, so it cannot be waived. Ignore Until Next Check hides it for this session.");
+    if (!canWaive(v)) throw Error("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session.");
     return W().waive(scope(doc), v, {note, holds, doc});
   }
   function remove(doc, which) {return Array.isArray(doc?.drcWaivers) ? W().remove(scope(doc), which) : 0;}
@@ -95,7 +95,7 @@ globalThis.WaffleDRCWaivers = (() => {
   // Waive… on a marker: a note, then one undoable edit.
   function waiveDialog(host, v, done) {
     const doc = host.doc();
-    if (!canWaive(v)) {host.info("This violation names no object, so it cannot be waived. Ignore Until Next Check hides it for this session."); return null;}
+    if (!canWaive(v)) {host.info("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session."); return null;}
     const S = globalThis.WaffleShell, R = globalThis.WaffleRules;
     const rule = (v.ruleName || R?.types?.[v.type]?.title || v.type);
     const commit = note => {

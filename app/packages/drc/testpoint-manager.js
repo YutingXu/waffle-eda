@@ -1,6 +1,6 @@
 "use strict";
 if (!globalThis.WaffleMoreRules && typeof require === "function") require("./more-rules.js");
-// Testpoint Manager (Tools › Testpoint Manager…):
+// Testpoint Manager (Tools › Testpoint manager…):
 // Reuses WaffleMoreRules testpoint collection/eligibility for per-net fabrication
 // and assembly coverage, scoped rule validation, single-edit auto-assignment/clearing,
 // CSV reporting, and a UI dialog built on WaffleUIKit / WaffleShell.openDialog.

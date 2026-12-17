@@ -364,7 +364,7 @@ globalThis.WafflePinSwap = (() => {
   function backAnnotate(project, board, affected = null, touched = null) {
     const E = globalThis.WaffleECO;
     if (!project.documents.some(d => d.kind === "schematic")) return {applied: 0, failed: 0, messages: ["No schematic to update."]};
-    if (!E?.update || !register()) return {applied: 0, failed: 0, messages: ["The ECO module is not loaded; use Design › Update Schematics to back-annotate."]};
+    if (!E?.update || !register()) return {applied: 0, failed: 0, messages: ["The ECO module is not loaded; use Design › Update schematics to back-annotate."]};
     const sheets = touched ? project.documents.filter(d => d.kind === "schematic").map(d => [d, d.items.slice()]) : [];
     const r = E.update(project, {direction: "sch", board: board.id, only: ["gateSwap", "pinSwap"]});
     const rows = r.report.rows.filter(x => x.action === "gateSwap" || x.action === "pinSwap");

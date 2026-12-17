@@ -2129,7 +2129,7 @@ void main(){
   function fallback(v) {
     v.closed = false; v.fallback = true;
     const box = el("div", "v3d-fallback ui-popover"); box.setAttribute("role", "alert");
-    const exp = button("Export 3D STEP…", "File → Export 3D STEP…", () => {
+    const exp = button("Export 3D model…", "File → Export → 3D model…", () => {
       if (typeof CustomEvent === "function") globalThis.dispatchEvent(new CustomEvent("atrium-command", {detail: "step"}));
     }, "ui-button"); exp.dataset.variant = "primary";
     const back = button("Back to 2D", "Back to 2D layout", () => { v.close(); if (typeof CustomEvent === "function") globalThis.dispatchEvent(new CustomEvent("atrium-command", {detail: "view-2d"})); }, "ui-button");
@@ -2140,7 +2140,7 @@ void main(){
     v.root.append(box);
     Object.assign(v, {command: a => a === "escape" ? (v.close(), true) : false, refresh() { if (!alive(v)) v.close(); }, stats: () => ({webgl: 0}),
       close() { if (v.closed) return; v.closed = true; v.root.remove(); viewers.delete(v.stage); }, renderNow() {}});
-    v.ctx.info?.("3D view is unavailable: WebGL is not supported here. Use File → Export 3D STEP… instead.");
+    v.ctx.info?.("3D view is unavailable: WebGL is not supported here. Use File → Export → 3D model… instead.");
     exp.focus();
   }
 

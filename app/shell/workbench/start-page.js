@@ -2,7 +2,7 @@
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 // Start page: new project (blank or from a template), open, recent projects, the example design
 // and an offline Getting Started guide. Shown at launch when no project is open (Preferences › General)
-// and from File › Start Page; File › New project opens it on the templates.
+// and from File › Start page; File › New project opens it on the templates.
 //
 //   WaffleStartPage.open({focus: "templates"|"recent", launch, welcome})  WaffleStartPage.close()
 //   WaffleStartPage.recent() -> Promise<[{name, path, when, timeKind, kind, badge, badgeKind, thumbnail, open()}]>

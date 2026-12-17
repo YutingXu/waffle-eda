@@ -1,5 +1,5 @@
 "use strict";
-// Fab Capability Presets (Design › Fab Preset…).
+// Fab Capability Presets (Design › Apply fab profile…).
 //
 // A preset is one board house's offer as data: design rules, the layer stack (with the house's
 // own impedance stack-up and calculator inputs), board limits, DFM limits and the files the house
@@ -427,7 +427,7 @@ globalThis.WaffleFabPresets = (() => {
     fail("Unknown fab preset operation " + op + ".");
   }
 
-  // ---------------------------------------------------------------- dialog (Design › Fab Preset…)
+  // ---------------------------------------------------------------- dialog (Design › Apply fab profile…)
   function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
   function button(text, act, cls, title) { const b = el("button", text, cls); b.type = "button"; b.classList.add("ui-button"); b.onclick = act; if (title) b.title = title; return b; }
   const fmtMM = v => v == null ? "—" : Array.isArray(v) ? v.join(" × ") + " mm" : typeof v === "number" ? round(v) + " mm" : String(v);
@@ -550,7 +550,7 @@ globalThis.WaffleFabPresets = (() => {
       const doc = host.doc?.();
       if (doc?.kind !== "pcb" || !doc.fabPreset || seen.has(doc.id)) return;
       seen.add(doc.id);
-      loadAll().then(() => { const u = update(host.project(), doc, {defs: host.defs()}); if (u?.outdated) host.info?.("New " + u.recorded.vendor + " preset data (" + u.current.dataVersion + "): Design › Fab Preset… shows the changes."); }, () => {});
+      loadAll().then(() => { const u = update(host.project(), doc, {defs: host.defs()}); if (u?.outdated) host.info?.("New " + u.recorded.vendor + " preset data (" + u.current.dataVersion + "): Design › Apply fab profile… shows the changes."); }, () => {});
     });
   }
   globalThis.WaffleNavCommon?.ready?.(attach);

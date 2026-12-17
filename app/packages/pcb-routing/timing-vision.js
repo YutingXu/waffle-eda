@@ -18,7 +18,7 @@
 //                 (o.targetDelay, ps) or the delay target of its group or rule.
 //   DRC           drc(doc, defs, {R, active, flag, notes}) checks Propagation Delay and Matched
 //                 Delays rules (rules.js calls it).
-//   UI            View → Timing Vision colours constrained tracks blue (short), green (ok),
+//   UI            View → Timing vision colours constrained tracks blue (short), green (ok),
 //                 red (long) while routing and tuning, or always; a HUD near the cursor shows
 //                 the length or delay against the target with the tolerance band.
 globalThis.WaffleTiming = (() => {
@@ -773,7 +773,7 @@ globalThis.WaffleTiming = (() => {
     const C = globalThis.WaffleNavCommon;
     C?.setChecked("timing-vision", always); C?.setChecked("timing-vision-live", live);
     if (typeof document === "undefined") return;
-    C?.menuItem("view", "timing-vision-live", "Timing Vision While Routing", {after: "timing-vision", scope: "pcb", checkable: true});
+    C?.menuItem("view", "timing-vision-live", "Timing vision while routing", {after: "timing-vision", scope: "pcb", checkable: true});
     C?.setChecked("timing-vision-live", live);
     let hitAt = 0;
     document.addEventListener("pointermove", e => {

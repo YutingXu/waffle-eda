@@ -2,7 +2,7 @@
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleDrawingFab && typeof require === "function") require("./drawing-fab.js");
 if (!globalThis.WaffleDrawingTemplates && typeof require === "function") require("./drawing-templates.js");
-// Drawings (Project › Add New Drawing…): fabrication and assembly drawings kept live against
+// Drawings (Project › Add drawing…): fabrication and assembly drawings kept live against
 // the board, in the manner of a draftsman document. A drawing is a project document of kind
 // "drawing" that holds sheets with placed views. Views store only references and placement;
 // every view, table and dimension reads the board as it is now (drawing-views.js), so board
@@ -850,7 +850,7 @@ globalThis.WaffleDrawing = (() => {
   function build(project, o = {}) {
     const all = drawingsOf(project), want = Array.isArray(o.documents) && o.documents.length ? o.documents : null;
     const docs = want ? want.map(r => all.find(d => d.id === r || d.name === r) || fail("The project has no drawing " + r + ".")) : all;
-    if (!docs.length) fail("The project has no drawings. Add one with Project › Add New Drawing….");
+    if (!docs.length) fail("The project has no drawings. Add one with Project › Add drawing….");
     const out = [], notes = [], started = Date.now();
     for (const d of docs) {
       const r = pages(project, d, o);
@@ -918,7 +918,7 @@ globalThis.WaffleDrawing = (() => {
   }
   async function downloadSVG(host) {
     const d = liveDoc();
-    if (!d) { host?.info?.("Open a drawing first: Project › Add New Drawing…"); return; }
+    if (!d) { host?.info?.("Open a drawing first: Project › Add drawing…"); return; }
     const exporter = host?.exportFile || globalThis.WaffleIO?.exportFile;
     if (!exporter) { host?.info?.("File export is unavailable."); return; }
     const date = new Date();
@@ -1211,10 +1211,10 @@ globalThis.WaffleDrawing = (() => {
   }
   function startTool(action) {
     const d = liveDoc();
-    if (!d) { H.info("Open a drawing first: Project › Add New Drawing…"); return; }
+    if (!d) { H.info("Open a drawing first: Project › Add drawing…"); return; }
     const t = TOOLS[action];
     if (t[0] === "callout" && !d.drawing.notes.length) { H.info("Add a note first (Properties › Notes)."); return; }
-    if (["section", "detail", "break"].includes(t[0]) && !d.drawing.views.some(v => V().BOARD_TYPES.has(v.type))) { H.info("Add a board or assembly view first (Place › Drawing View…)."); return; }
+    if (["section", "detail", "break"].includes(t[0]) && !d.drawing.views.some(v => V().BOARD_TYPES.has(v.type))) { H.info("Add a board or assembly view first (Place › Drawing view…)."); return; }
     setTool(t[0], t[1]);
   }
   function pointerSheet(e, d) {
@@ -1519,11 +1519,11 @@ globalThis.WaffleDrawing = (() => {
     v.restoreCamera(N.cameraFor(b, c.clientWidth || 800, c.clientHeight || 600, v.camera(), {margin: .06}));
     H.redraw();
   }
-  // Place › Drawing View… (every placed view type) and Place › Table… (tables only). Section and
+  // Place › Drawing view… (every placed view type) and Place › Table… (tables only). Section and
   // detail views are drawn with their own tools: the dialog starts those.
   function addView(host, preset, tables) {
     const d = liveDoc();
-    if (!d) { host.info("Open a drawing first: Project › Add New Drawing…"); return; }
+    if (!d) { host.info("Open a drawing first: Project › Add drawing…"); return; }
     const types = tables ? TABLE_TYPES : VIEW_TYPES;
     modal(tables ? "Add Table" : "Add Drawing View", form => {
       const type = selectOf(types.map(t => [t, VIEW_LABELS[t] + (t === "section" || t === "detail" ? " (draw it on a board view)" : "")]), preset || types[0], tables ? "Table" : "View");
@@ -1570,8 +1570,8 @@ globalThis.WaffleDrawing = (() => {
   // schematic and board ones), flyout groups, the drawing tab icon and the status-bar kind. All of
   // it is set here, from this lazy module, so nothing eager grows.
   const GROUPS = {
-    "drawing-view": [["drawing-view", "Drawing View…"], ["drawing-section", "Section View"], ["drawing-detail", "Detail View"], ["drawing-break", "Break Lines"]],
-    "drawing-dim-linear": [["drawing-dim-linear", "Linear Dimension"], ["drawing-dim-radial", "Radial Dimension"], ["drawing-dim-ordinate", "Ordinate Dimension"]],
+    "drawing-view": [["drawing-view", "Drawing view…"], ["drawing-section", "Section view"], ["drawing-detail", "Detail view"], ["drawing-break", "Break lines"]],
+    "drawing-dim-linear": [["drawing-dim-linear", "Linear dimension"], ["drawing-dim-radial", "Radial dimension"], ["drawing-dim-ordinate", "Ordinate dimension"]],
     "drawing-text": [["drawing-text", "Text"], ["drawing-line", "Line"]]
   };
   const tr = globalThis.WaffleI18n?.define?.({"drawing.kind": "Drawing"});
@@ -1801,20 +1801,20 @@ globalThis.WaffleDrawing = (() => {
   // ---------------------------------------------------------------- install
   function install() {
     const N = globalThis.WaffleNavCommon;
-    N?.menuItem?.("place", "drawing-view", "Drawing View…", {scope: "drawing"});
-    N?.menuItem?.("place", "drawing-section", "Section View", {scope: "drawing", after: "drawing-view"});
-    N?.menuItem?.("place", "drawing-detail", "Detail View", {scope: "drawing", after: "drawing-section"});
-    N?.menuItem?.("place", "drawing-break", "Break Lines", {scope: "drawing", after: "drawing-detail"});
-    N?.menuItem?.("place", "drawing-dim-linear", "Linear Dimension", {scope: "drawing", after: "drawing-break"});
-    N?.menuItem?.("place", "drawing-dim-radial", "Radial Dimension", {scope: "drawing", after: "drawing-dim-linear"});
-    N?.menuItem?.("place", "drawing-dim-ordinate", "Ordinate Dimension", {scope: "drawing", after: "drawing-dim-radial"});
-    N?.menuItem?.("place", "drawing-callout", "Note Callout", {scope: "drawing", after: "drawing-dim-ordinate"});
+    N?.menuItem?.("place", "drawing-view", "Drawing view…", {scope: "drawing"});
+    N?.menuItem?.("place", "drawing-section", "Section view", {scope: "drawing", after: "drawing-view"});
+    N?.menuItem?.("place", "drawing-detail", "Detail view", {scope: "drawing", after: "drawing-section"});
+    N?.menuItem?.("place", "drawing-break", "Break lines", {scope: "drawing", after: "drawing-detail"});
+    N?.menuItem?.("place", "drawing-dim-linear", "Linear dimension", {scope: "drawing", after: "drawing-break"});
+    N?.menuItem?.("place", "drawing-dim-radial", "Radial dimension", {scope: "drawing", after: "drawing-dim-linear"});
+    N?.menuItem?.("place", "drawing-dim-ordinate", "Ordinate dimension", {scope: "drawing", after: "drawing-dim-radial"});
+    N?.menuItem?.("place", "drawing-callout", "Note callout", {scope: "drawing", after: "drawing-dim-ordinate"});
     N?.menuItem?.("place", "drawing-table", "Table…", {scope: "drawing", after: "drawing-callout"});
     N?.menuItem?.("place", "drawing-text", "Text", {scope: "drawing", after: "drawing-table"});
     N?.menuItem?.("place", "drawing-line", "Line", {scope: "drawing", after: "drawing-text"});
-    N?.menuItem?.("place", "drawing-sheet", "Drawing Sheet", {scope: "drawing", after: "drawing-line"});
-    N?.menuItem?.("place", "drawing-title-block", "Edit Title Block…", {scope: "drawing", after: "drawing-sheet"});
-    N?.menuItem?.("place", "drawing-templates", "Sheet Templates…", {scope: "drawing", after: "drawing-title-block"});
+    N?.menuItem?.("place", "drawing-sheet", "Drawing sheet", {scope: "drawing", after: "drawing-line"});
+    N?.menuItem?.("place", "drawing-title-block", "Edit title block…", {scope: "drawing", after: "drawing-sheet"});
+    N?.menuItem?.("place", "drawing-templates", "Sheet templates…", {scope: "drawing", after: "drawing-title-block"});
     N?.menuItem?.("file", "drawing-export-svg", "Drawing SVG…", {after: "export-pdf", scope: "drawing"});
     N?.ready?.(host => {
       H = host;
@@ -1825,7 +1825,7 @@ globalThis.WaffleDrawing = (() => {
       host.registerAction("drawing-templates", () => globalThis.WaffleDrawingTitleBlockUI?.openTemplatesDialog?.(host));
       host.registerAction("drawing-export-svg", () => downloadSVG(host));
       for (const a of Object.keys(TOOLS)) host.registerAction(a, () => startTool(a));
-      host.registerAction("drawing-sheet", () => { if (!liveDoc()) { host.info("Open a drawing first: Project › Add New Drawing…"); return; } run([{op: "add_sheet"}], "Sheet added."); });
+      host.registerAction("drawing-sheet", () => { if (!liveDoc()) { host.info("Open a drawing first: Project › Add drawing…"); return; } run([{op: "add_sheet"}], "Sheet added."); });
       host.addRenderer?.((d, info) => d?.kind === "drawing" && info?.active ? {overlay: (c, env) => paintScreen(c, d, env)} : null);
       host.on?.("document", () => { endDrag(true);state.sel = null; state.tool = null; state.pending = null; state.flash = null; shell(); });
       host.on?.("change", shell);

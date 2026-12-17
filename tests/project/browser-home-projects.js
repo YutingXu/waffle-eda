@@ -4,7 +4,7 @@
 //  1. Right-click anywhere opens the app's menu or none; the browser's own menu (Reload, Back…) is
 //     left only to text fields. The Projects panel, the empty left pane and the tabs open project and
 //     document menus as Altium's Projects panel does.
-//  2. Close Project asks about unsaved edits (Cancel keeps them), then returns to Home and an empty
+//  2. Close project asks about unsaved edits (Cancel keeps them), then returns to Home and an empty
 //     workspace. Add Existing to Project adds a document beside the open ones, once.
 //  3. An Altium .PrjPcb chosen alone asks for its folder and opens every document it lists.
 //  4. Welcome and Get set up: first-run choices apply a preset. The returning Home filters
@@ -166,7 +166,7 @@ module.exports = async function homeProjects(browser) {
     await home.waitFor({state:"hidden"});
     const fileMenu = page.locator('.work-menu[data-menu="file"]');
     const fileMenuButton = fileMenu.locator(':scope > summary');
-    const fileClose = fileMenu.getByRole("menuitem", {name:"Close Project", exact:true});
+    const fileClose = fileMenu.getByRole("menuitem", {name:"Close project", exact:true});
     await fileMenuButton.press("Enter");
     await fileClose.waitFor();
     assert.ok(await fileClose.isDisabled(), "File cannot close the empty starter workspace");
@@ -194,7 +194,7 @@ module.exports = async function homeProjects(browser) {
     assert.ok(await filter.evaluate(input=>document.activeElement===input),"clicking the search icon focuses the recent project filter");
     assert.deepEqual(await rightClick(filter), [true], "Home text fields use the application editing menu");
     const editing = page.getByRole("menu", {name:"Text", exact:true});
-    await editing.getByRole("menuitem", {name:"Select All"}).waitFor();
+    await editing.getByRole("menuitem", {name:"Select all"}).waitFor();
     await page.keyboard.press("Escape");
     await editing.waitFor({state:"hidden"});
     const openShortcut=await page.evaluate(()=>WaffleKeymap.mac?"Meta+o":"Control+o");
@@ -223,7 +223,7 @@ module.exports = async function homeProjects(browser) {
     await home.waitFor({state:"hidden"});
     await fileMenuButton.press("Enter");
     await fileClose.waitFor();
-    assert.ok(await fileClose.isEnabled(), "opening a real project enables File Close Project");
+    assert.ok(await fileClose.isEnabled(), "opening a real project enables File Close project");
     await page.keyboard.press("Escape");
     for (const selector of [".appbar .brand", ".quick-access .command-link", "#status", "#inspector", "#tools", ".editor-tabbar"]) {
       assert.deepEqual(await rightClick(selector), [true], selector + ": no browser menu");
@@ -231,10 +231,10 @@ module.exports = async function homeProjects(browser) {
       await page.locator(".nav-menu-portal").waitFor({state: "detached"});
     }
     for (const [selector, where, want] of [
-      [".project-tree > summary", null, ["Validate Project", "Add New to Project", "Add Existing to Project…", "Save Project", "Save Project As…", "Close Project", "Open Project…", "Project Options…"]],
-      ["#navigator", box => [box.x + box.width / 2, box.y + box.height - 20], ["Add Existing to Project…", "Close Project"]],
-      ["#documents [data-doc]", null, ["Open Document", "Rename Document…", "Save Project"]],
-      ["#document-tabs [data-tab]", null, ["Open Document", "Rename Document…"]]]) {
+      [".project-tree > summary", null, ["Validate project", "Add new to project", "Add existing to project…", "Save project", "Save project as…", "Close project", "Open project…", "Project options…"]],
+      ["#navigator", box => [box.x + box.width / 2, box.y + box.height - 20], ["Add existing to project…", "Close project"]],
+      ["#documents [data-doc]", null, ["Open document", "Rename document…", "Save project"]],
+      ["#document-tabs [data-tab]", null, ["Open document", "Rename document…"]]]) {
       assert.deepEqual(await rightClick(selector, where), [true], selector + ": the app's menu, not the browser's");
       await menu().waitFor();
       const got = await entries();
@@ -243,7 +243,7 @@ module.exports = async function homeProjects(browser) {
       await menu().waitFor({state: "detached"});
     }
 
-    // ---- 2. Add Existing to Project, then Close Project.
+    // ---- 2. Add Existing to Project, then Close project.
     // Undo, like Add Existing, replaces the project object, and the Projects panel follows in its next frame. A
     // right-click on the project, or a press on its menu button, before that frame opens the project's menu.
     assert.deepEqual(await page.evaluate(async () => {
@@ -261,10 +261,10 @@ module.exports = async function homeProjects(browser) {
       };
       undoUnseen();
       summary.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, button:2, clientX:box.left + 12, clientY:box.top + box.height / 2}));
-      await shown("Add Existing to Project…");
+      await shown("Add existing to project…");
       H.historyGo(1); undoUnseen();
       summary.closest(".project-entry").querySelector('[data-project-menu="more"]').click();
-      await shown("Validate Project");
+      await shown("Validate project");
       return [opened, H.project() === original, menus];
     }), [true, true, [true, true]], "ordinary project replacement stays undoable, and the project's menus open before the panel follows it");
     // A refresh of the same project while its menu is open (a workspace window's mirror refresh; Add Existing and a
@@ -276,7 +276,7 @@ module.exports = async function homeProjects(browser) {
       const shown = H.project(), summary = document.querySelector(".project-tree > summary"), box = summary.getBoundingClientRect();
       summary.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, button:2, clientX:box.left + 12, clientY:box.top + box.height / 2}));
       await WaffleLazy.need("WaffleContextMenu");
-      const item = [...document.querySelectorAll(".nav-menu-portal .nav-menu-item")].find(row => row.textContent.startsWith("Project Options…"));
+      const item = [...document.querySelectorAll(".nav-menu-portal .nav-menu-item")].find(row => row.textContent.startsWith("Project options…"));
       const same = await H.replaceProject(Waffle.clone(shown), {workspaceMirror:true, force:true});
       H.act = action => { acted.push(action); };
       try { item.click(); } finally { H.act = act; }
@@ -288,7 +288,7 @@ module.exports = async function homeProjects(browser) {
     const addExisting = async during => {
       await rightClick(".project-tree > summary");
       await menu().waitFor();
-      const [chooser] = await Promise.all([page.waitForEvent("filechooser"), menu().locator(".nav-menu-item", {hasText: "Add Existing to Project…"}).click()]);
+      const [chooser] = await Promise.all([page.waitForEvent("filechooser"), menu().locator(".nav-menu-item", {hasText: "Add existing to project…"}).click()]);
       await during?.();
       await chooser.setFiles(path.join(ALTIUM, "PiDP11IOExpander.SchDoc"));
     };
@@ -348,7 +348,7 @@ module.exports = async function homeProjects(browser) {
     await page.locator("#layer-tabs .layer-tab").first().waitFor({state:"attached"});
     const closeProject = async answer => {
       await rightClick(".project-tree > summary");
-      await menu().locator(".nav-menu-item", {hasText: "Close Project"}).click();
+      await menu().locator(".nav-menu-item", {hasText: "Close project"}).click();
       const ask = page.locator("dialog.close-project-dialog[open]");
       await ask.waitFor();
       assert.deepEqual(await ask.locator("button").allInnerTexts(), ["Cancel", "Don’t Save", "Save"]);
@@ -382,7 +382,7 @@ module.exports = async function homeProjects(browser) {
     await page.waitForFunction(() => WaffleNavHost.isStarter() && WaffleStartPage.isOpen());
     assert.ok(await page.evaluate(() => !WaffleNavHost.isDirty() && WaffleNavHost.project().documents.every(d => !d.items.length) && document.title === "Waffle"),
       "Don't Save returns to Home with an empty workspace");
-    assert.deepEqual(await historySize(), [0, 0, 0], "Close Project retires undo, redo and alternate branches");
+    assert.deepEqual(await historySize(), [0, 0, 0], "Close project retires undo, redo and alternate branches");
     assert.equal(await page.locator("#layer-tabs .layer-tab").count(), 0, "Close removes the old PCB tab handlers");
     assert.deepEqual(await page.evaluate(() => {
       const H = WaffleNavHost;

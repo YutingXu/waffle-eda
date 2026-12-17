@@ -27,7 +27,7 @@ Add-AppxPackage -AllowUnsigned .\Waffle-0.8.0.msix
 - **Ctrl+Shift+O** follows the active keymap. It opens Jump to Object with the Altium-style profile and Quick Open with Modern. When the editor has no matching shortcut, it opens the native Open Recent menu.
 - **Ctrl+Shift+Pause** (or **Ctrl+Shift+F12**, for keyboards without a Pause key) pauses every extension, even while an extension dialog is open. Pressing **Esc three times** quickly does the same. macOS and Linux use Ctrl+Shift+Esc, but Windows reserves that for Task Manager.
 - **F11** zooms in with the Allegro-like profile and toggles full screen when the editor has no matching shortcut.
-- **Alt+Space** opens the window menu, which also offers Open Recent, Pause All Extensions and Full Screen.
+- **Alt+Space** opens the window menu, which also offers Open recent, Pause all extensions and Full screen.
 
 The editor's menus are in the window itself, as on Linux. There is no separate Windows menu bar.
 
@@ -91,7 +91,7 @@ Use the portable preview zip on a Windows 10 or 11 desktop. Record the package S
 3. Delete the remaining wire and use the window's close button. Choose **Cancel**. Verify the window remains open with the deletion still visible and the file hash unchanged. Close the window again, choose **Don't Save**, then reopen the file. Verify the saved wire returns and the file hash is unchanged. If offered a recovery draft, open the saved file for this check.
 4. Delete the wire again. Use the window's close button and choose **Save**. Wait for the window to close, then reopen and verify the saved project has no wires and its file hash changed. Repeat on an untitled project and cancel the native Save As picker. The unsaved project must stay open.
 5. Choose **Share**. Verify the Windows note explains that local-network hosting and discovery are unavailable. With a separate Waffle host sharing a synthetic design on a test network, enter its address and session code under **Join a session**, or paste a private invitation to a test relay. Verify the guest receives the project and sees one host edit. Choose **Leave Session** and verify the guest disconnects.
-6. In **Preferences › External Tools**, choose a known local ngspice executable. Open **Design › Simulate › Mixed Sim** with a synthetic voltage-source and equal-resistor divider bench. Select the ngspice engine and run an operating-point analysis. Cancel the first command approval and check that no run result appears. Repeat and approve after checking the displayed executable and arguments. A 5 V source with two 1 kΩ resistors should read about 2.5 V at the midpoint. Run the same bench again and verify the approved command completes.
+6. In **Preferences › External Tools**, choose a known local ngspice executable. Open **Design › Simulate › Mixed sim** with a synthetic voltage-source and equal-resistor divider bench. Select the ngspice engine and run an operating-point analysis. Cancel the first command approval and check that no run result appears. Repeat and approve after checking the displayed executable and arguments. A 5 V source with two 1 kΩ resistors should read about 2.5 V at the midpoint. Run the same bench again and verify the approved command completes.
 
 ### Additional desktop checks
 

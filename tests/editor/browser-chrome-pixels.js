@@ -152,7 +152,7 @@ async function testEditor(browser, {dpr, width, height, theme}) {
 
     const grid = page.locator("#status-grid-menu");
     await grid.locator("summary").click();
-    await grid.getByRole("menuitemcheckbox",{name:"Show Grid"}).waitFor();
+    await grid.getByRole("menuitemcheckbox",{name:"Show grid"}).waitFor();
     await check("Status Grid menu",["#status-grid-menu > .menu-items,#status-grid-menu [role^=menuitem]"]);
     await page.keyboard.press("Escape");
 

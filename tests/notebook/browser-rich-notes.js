@@ -78,8 +78,8 @@ const assert=require("node:assert/strict"), path=require("node:path"), fs=requir
       await hostCanvas.focus();await page.keyboard.press("/");await query.waitFor();await query.fill("todo Probe output rail");
       await page.waitForFunction(()=>document.querySelector("#palette [aria-selected=true] .nav-palette-label")?.textContent==="Checklist");
       await query.press("Enter");await page.waitForFunction(()=>WaffleNavHost.doc().items.some(i=>i.richText?.blocks[0]?.style==="check" && i.text.includes("Probe output rail")));
-      await hostCanvas.focus();await page.keyboard.press("/");await query.waitFor();await query.fill("Rich Text");
-      const row=page.locator("#palette[open] [role=option]").filter({has:page.getByText("Rich Text",{exact:true})}).first();await row.click();
+      await hostCanvas.focus();await page.keyboard.press("/");await query.waitFor();await query.fill("Rich text");
+      const row=page.locator("#palette[open] [role=option]").filter({has:page.getByText("Rich text",{exact:true})}).first();await row.click();
       await h.waitFor();await page.keyboard.type("Inserted with the palette");
       await page.getByRole("button",{name:"Finish editing"}).click();
       await page.waitForFunction(()=>WaffleNavHost.doc().items.some(i=>i.text==="Inserted with the palette"));

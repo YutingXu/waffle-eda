@@ -51,7 +51,7 @@ async function activateBoard(page) {
 async function openBlocks(page) {
   const menu = page.locator('.work-menu[data-menu="project"]');
   await menu.locator("summary").click();
-  await menu.getByRole("menuitem", {name: "Layout Blocks…", exact: true}).click();
+  await menu.getByRole("menuitem", {name: "Layout blocks…", exact: true}).click();
   return page.getByRole("dialog", {name: "Layout blocks", exact: true});
 }
 
@@ -215,7 +215,7 @@ async function objectHistory(browser, portable, blockName) {
       const menu = page.locator('.work-menu[data-menu="project"]');
       await menu.locator("summary").click();
       await menu.getByRole("menuitem", {name: "Git", exact: true}).click();
-      await menu.getByRole("menuitem", {name: "Show History of This Object", exact: true}).click();
+      await menu.getByRole("menuitem", {name: "Show history of this object", exact: true}).click();
       const view = page.locator('[role="tabpanel"][data-view="history"]:visible');
       const filter = view.getByRole("searchbox", {name:"Filter history"});
       await filter.waitFor();

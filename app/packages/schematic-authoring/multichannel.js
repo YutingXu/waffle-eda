@@ -832,7 +832,7 @@ globalThis.WaffleMultichannel = (() => {
       if (applyNamingBtn) applyNamingBtn.hidden = inlineOnly;
       if (syncBoardBtn) syncBoardBtn.hidden = inlineOnly;
       if (copyRoomsBtn) copyRoomsBtn.hidden = !(board && R().list(board).length);
-      if (!list.length && !inlineList.length) {table.append(el("p", "This project has no channels. Give a sheet symbol a Repeat(CH,1,4) designator, point several sheet symbols at one sheet, or use Edit › Repeat as Channels.", "work-note")); return;}
+      if (!list.length && !inlineList.length) {table.append(el("p", "This project has no channels. Give a sheet symbol a Repeat(CH,1,4) designator, point several sheet symbols at one sheet, or use Edit › Repeat as channels.", "work-note")); return;}
       const head = el("div", null, "mc-row mc-head"); for (const t of ["Channel", "Sheet", "Parts", "On board", "Room"]) head.append(el("span", t)); table.append(head);
       for (const c of list) {
         const row = el("div", null, "mc-row"), parts = insts.filter(i => i.channelScope === c.id).reduce((n, i) => n + i.doc.items.filter(isPart).length, 0);
@@ -875,7 +875,7 @@ globalThis.WaffleMultichannel = (() => {
     if (!board) {h.info("Add a board layout first."); return;}
     if (h.doc().id !== board.id) h.selectDocument(board.id);
     const rooms = R().list(board);
-    if (!rooms.length) {h.info("This board has no rooms. Use Design → Update Board from Channels to create channel rooms."); return;}
+    if (!rooms.length) {h.info("This board has no rooms. Use Design → Update board from channels to create channel rooms."); return;}
     const d = dialog("Copy Room Formats", "mc-replicate");
     const picked = R().roomFor(board, {selection: h.selection()});
     const form = el("div", null, "work-form mc-form"), refSel = el("select"); refSel.setAttribute("aria-label", "Reference room");
@@ -946,8 +946,8 @@ globalThis.WaffleMultichannel = (() => {
     const NC = globalThis.WaffleNavCommon;
     if (NC?.menuItem) {
       NC.menuItem("project", "multichannel", "Multichannel…", {after:"blocks"});
-      NC.menuItem("design", "mc-sync", "Update Board from Channels", {separator:true});
-      NC.menuItem("design", "room-replicate", "Rooms: Copy Room Formats…", {after:"mc-sync", scope:"pcb"});
+      NC.menuItem("design", "mc-sync", "Update board from channels", {separator:true});
+      NC.menuItem("design", "room-replicate", "Rooms: Copy room formats…", {after:"mc-sync", scope:"pcb"});
     }
     const K = globalThis.WaffleKeymap;
     if (K?.registerCommand) for (const [id, title, cat, key, when] of [["multichannel", "Multichannel…", "Project", null, ""],

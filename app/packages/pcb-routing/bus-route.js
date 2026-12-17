@@ -1,6 +1,6 @@
 "use strict";
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
-// Interactive Bus Routing (Route › Interactive Bus Routing, P M; MCP route_bus). Lazy: app/lazy.js loads it with the
+// Interactive Bus Routing (Route › Interactive bus routing, P M; MCP route_bus). Lazy: app/lazy.js loads it with the
 // router on the first use of "route-bus" (or the older "route-multi"). A whole memory byte lane or address/command group
 // is routed as one ribbon that follows the cursor like a single track. See docs/bus-routing.md.
 //
@@ -1504,7 +1504,7 @@ globalThis.WaffleBusRoute = (() => {
         const longest = Math.max(...rows.map(x => x.length));
         const totalViaCount = st.vias.reduce((s, v) => s + (v.parts?.length || 1), 0);
         const plan = {add, remove: [], modify, length: longest, swaps: st.swaps.slice(), nets: nets.slice(), done: st.done, hops: hops.filter(Boolean), loads: st.visited.map(id => inventory.byId.get(id)?.ref).filter(Boolean),
-          message: add.length ? "Bus placed: " + nets.length + " nets" + (totalViaCount ? ", " + totalViaCount + " vias" : "") + (st.swaps.length ? ", " + st.swaps.length + " pin swaps" : "") + (st.done ? "" : " (unfinished)") + ". Route › Tune Bus Group matches the lengths." : ""};
+          message: add.length ? "Bus placed: " + nets.length + " nets" + (totalViaCount ? ", " + totalViaCount + " vias" : "") + (st.swaps.length ? ", " + st.swaps.length + " pin swaps" : "") + (st.done ? "" : " (unfinished)") + ". Route › Tune bus group matches the lengths." : ""};
         // The editor applies pin swaps (pin-swap.js, with back-annotation) in the same undo step, before the copper.
         if (st.swaps.length) plan.beforeApply = (project, doc, defs2) => { const PS = globalThis.WafflePinSwap; if (PS?.applyPlans) PS.applyPlans(project, doc, defs2, st.swaps); else applySwapsToBoard(doc, st.swaps); };
         return plan;
@@ -2240,14 +2240,14 @@ globalThis.WaffleBusRoute = (() => {
   function reroute(id) {
     const d = host?.doc?.(); if (d?.kind !== "pcb") return;
     const sel = host.selection?.() || [], rec = recordOf(d, id) || sel.map(x => recordOf(d, x)).find(Boolean);
-    if (!rec) { host.info("Select a track of a bus routed in this session (Route › Interactive Bus Routing)."); return; }
+    if (!rec) { host.info("Select a track of a bus routed in this session (Route › Interactive bus routing)."); return; }
     let out;
     try { out = reroutePlan(d, host.defs(), rec); } catch (e) { host.info("Re-route bus: " + e.message + " The bus is unchanged."); return; }
     const plan = {add: out.r.plan.add, remove: out.remove, modify: out.r.plan.modify};
     const touched = []; host.edit(() => RT().apply(d, plan, touched), undefined, () => RT().planHint(d, plan, touched)); RT().invalidate?.(d);
     updateRecord(d, rec, plan.add, out.r.hops);
     rec.sig = padSig(d, rec);
-    host.info("Bus re-routed from its pads' new positions: " + out.r.tracks + " tracks, " + out.r.vias + " vias" + (out.r.done ? "." : " (unfinished, as before).") + " Tune Bus Group matches the lengths again.");
+    host.info("Bus re-routed from its pads' new positions: " + out.r.tracks + " tracks, " + out.r.vias + " vias" + (out.r.done ? "." : " (unfinished, as before).") + " Tune bus group matches the lengths again.");
   }
   // After an edit, a bus whose pads moved offers Re-route Bus in the status bar (and on its tracks' right-click menu).
   let offered = "";
@@ -2288,7 +2288,7 @@ globalThis.WaffleBusRoute = (() => {
       return;
     }
   }
-  // Route › Interactive Bus Routing: from selected tracks/vias, else a bus picked from a group or query.
+  // Route › Interactive bus routing: from selected tracks/vias, else a bus picked from a group or query.
   async function interactive() {
     if (!host) return;
     await globalThis.WaffleLazy?.need?.(["WaffleLength", "WafflePinSwap", "WaffleQuery"]).catch(() => null);
@@ -2311,7 +2311,7 @@ globalThis.WaffleBusRoute = (() => {
     if (!pick) return;
     const at = await host.pickPoint?.("Bus " + pick.nets.length + " nets: click near the source end (the pads or fanout to start from). Escape cancels.");
     if (!at) return;
-    if (host.doc?.() !== d) { host.info("The board changed. Run Interactive Bus Routing again."); return; }
+    if (host.doc?.() !== d) { host.info("The board changed. Run interactive bus routing again."); return; }
     const members = membersNear(d, host.defs(), pick.nets, at, {...options, layer:copperActive()});
     if (members.length < 2) { host.info("Fewer than two of these nets have copper near there."); return; }
     try { startSession(d, members, {at, opts: {order: pick.order}}); } catch (e) { host.info(e.message); }
@@ -2368,13 +2368,13 @@ globalThis.WaffleBusRoute = (() => {
   }
   // A click with the bus tool and no session: start the last bus again from its copper nearest the click.
   function restart(p) {
-    if (!host || !lastNets) { host?.info?.("Run Route › Interactive Bus Routing to pick a bus."); return; }
+    if (!host || !lastNets) { host?.info?.("Run Route › Interactive bus routing to pick a bus."); return; }
     const d = host.doc?.(); if (d?.kind !== "pcb") return;
     const members = membersNear(d, host.defs(), lastNets, p, {project:host.project(), revision:host.revision?.(), layer:copperActive()});
     if (members.length < 2) { host.info("No copper of the last bus near there."); return; }
     try { startSession(d, members, {at: p}); } catch (e) { host.info(e.message); }
   }
-  // Route › Tune Bus Group: the selected tracks' nets, or the last bus; previewed, then accepted as one undo step.
+  // Route › Tune bus group: the selected tracks' nets, or the last bus; previewed, then accepted as one undo step.
   async function tuneInteractive() {
     if (!host) return;
     await globalThis.WaffleLazy?.need?.(["WaffleLength"]).catch(() => null);

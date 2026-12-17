@@ -258,7 +258,7 @@ KM.setPreset("altium");
   KM.setPlatform(true);assert.equal(KM.hintFor("duplicate","pcb"),"⌘D");assert.equal(KM.hintFor("measure","pcb"),"⌃M");assert.equal(KM.hintFor("flip-board","pcb"),"V, B");KM.setPlatform(false);
   // Status-bar hints name the new prefixes.
   const hk=[],hh=WaffleEditorKeys.create(()=>{},t=>hk.push(t));
-  for(const [k,s,re] of [["r",P,/^Reports · M Measure distance   P Measure primitives   S Measure selected objects   B Bill of materials$/],["u",P,/^Route · .*A Auto Route….*U Un-Route…/],
+  for(const [k,s,re] of [["r",P,/^Reports · M Measure distance   P Measure primitives   S Measure selected objects   B Bill of materials$/],["u",P,/^Route · .*A Auto route….*U Un-route…/],
     ["e",P,/^Edit · D Delete   S Select…   M Move…   G Align…$/],["a",S,/^Align · L Left/],["c",S,/^Project · C Compile   M Annotate \(comment mode\)$/]]){
     hh.handle(event(k,{},"canvas"),{...s,documentId:"h"+k});assert.match(hk.at(-1),re);hh.clear();
   }

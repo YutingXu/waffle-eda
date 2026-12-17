@@ -1,4 +1,4 @@
-/* Tools › Via Stub Report… (via-stubs.js). Builds on .work-dialog from workflows.css. */
+/* Tools › Via stub report… (via-stubs.js). Builds on .work-dialog from workflows.css. */
 .vstub-dialog {width:min(1080px,calc(100vw - 32px));max-height:min(88vh,820px);display:flex;flex-direction:column}
 .vstub-dialog:not([open]) {display:none}
 .vstub-head h2 {margin:0}

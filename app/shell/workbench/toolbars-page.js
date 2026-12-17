@@ -30,10 +30,10 @@ globalThis.WaffleToolbarsPage = (() => {
     "toolbars.search": "Search commands and macros",
     "toolbars.remove": "Remove {name}",
     "toolbars.more": "More actions for {name}",
-    "toolbars.move_up": "Move Up",
-    "toolbars.move_down": "Move Down",
-    "toolbars.into_flyout": "Add to Flyout of Previous Button",
-    "toolbars.out_of_flyout": "Move Out of Flyout",
+    "toolbars.move_up": "Move up",
+    "toolbars.move_down": "Move down",
+    "toolbars.into_flyout": "Add to flyout of previous button",
+    "toolbars.out_of_flyout": "Move out of flyout",
     "toolbars.flyout": "Flyout: {names}",
     "toolbars.unavailable": "Not available now; kept for when it returns",
     "toolbars.not_here": "Not shown on this kind",
@@ -294,7 +294,7 @@ globalThis.WaffleToolbarsPage = (() => {
       }
       for (const n of D.querySelectorAll(".menubar [data-power-net]:not([data-power-net=''])")) {
         const id = "power:" + n.dataset.powerNet, label = B().info(id, kind).label;
-        if (!want || label.toLowerCase().includes(want)) keep(id, label, "Place › Power Port");
+        if (!want || label.toLowerCase().includes(want)) keep(id, label, "Place › Power port");
       }
       for (const c of G.WaffleKeymap?.commands() || []) {
         const label = c.titles?.[kind] || c.title;

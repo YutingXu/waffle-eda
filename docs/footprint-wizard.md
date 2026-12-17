@@ -12,7 +12,7 @@ datasheet, choose a density level, and get a footprint with the following:
 - silkscreen with a pin-1 or polarity mark;
 - paste and mask settings.
 
-Open it with **Design › Library › IPC Footprint Wizard…**, from the library panel, or with
+Open it with **Design › Library › IPC footprint wizard…**, from the library panel, or with
 **T F**.
 
 ## Choosing a package
@@ -49,7 +49,7 @@ smaller so it fits.
 | Mechanical | Mounting holes (M2–M6, unplated, plated, plated with a via ring) · fiducials · card-edge fingers · net ties |
 
 Headers, sockets, IDC, terminal blocks and card-edge fingers use the same generator as **Place ›
-Generic Part › Connector / Header…**. The wizard loads it the first time you pick one of these
+Generic part › Connector / header…**. The wizard loads it the first time you pick one of these
 families.
 
 ## Density levels
@@ -129,7 +129,7 @@ Some fields take text:
   - Fiducials get a mask opening 2–3 × the dot and no paste.
   - Test pads and net ties get no paste.
 
-Every preset is DFM-clean on the JLCPCB 2-layer preset (Tools › DFM Check) and passes the
+Every preset is DFM-clean on the JLCPCB 2-layer preset (Tools › DFM check) and passes the
 library footprint checks.
 
 ## Batch generation

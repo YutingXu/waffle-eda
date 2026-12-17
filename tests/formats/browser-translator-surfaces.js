@@ -163,7 +163,7 @@ async function checkTabs(browser) {
     // The import shows only its report: the board opens from the Projects panel.
     const boardId = await openDocument(page, await page.evaluate(() => WaffleNavHost.currentId()));
     await page.locator('[data-menu="file"] > summary').click();
-    await page.getByRole("menuitem",{name:"Fabrication Outputs…"}).click();
+    await page.getByRole("menuitem",{name:"Fabrication outputs…"}).click();
     const fab=page.getByRole("dialog",{name:"Fabrication outputs"});
     const manufacturing=page.waitForEvent("download");
     await fab.getByRole("button",{name:"Download all (.zip)"}).click();
@@ -182,7 +182,7 @@ async function checkTabs(browser) {
     assert.deepEqual(regions(Buffer.from(archive.get(bottom)).toString("utf8")), regions(expectedBottom), "the downloaded Gerber contains the complete bottom copper regions");
     await page.locator(".project-tree > summary").click({button:"right"});
     const choosing = page.waitForEvent("filechooser");
-    await page.getByRole("menuitem",{name:"Add Existing to Project…"}).click();
+    await page.getByRole("menuitem",{name:"Add existing to project…"}).click();
     await (await choosing).setFiles(path.join(fixtures,"import/child.kicad_sch"));
     const sheetTab = page.getByRole("tab",{name:/Import Report.*child.kicad_sch/});
     await sheetTab.waitFor();
@@ -193,7 +193,7 @@ async function checkTabs(browser) {
     await firstTab.focus(); await page.keyboard.press("Delete");
     await openDocument(page, boardId);
     await page.locator('[data-menu="reports"] > summary').click();
-    await page.getByRole("menuitem",{name:"Import Report",exact:true}).click();
+    await page.getByRole("menuitem",{name:"Import report",exact:true}).click();
     assert.equal(await firstTab.getAttribute("aria-selected"),"true");
     assert.ok((await view(page).innerText()).includes("demo.kicad_pcb"));
     assert.deepEqual(errors,[]);
@@ -430,7 +430,7 @@ async function checkFormat2(browser) {
       h.select([track.id]);
     });
     await fromFolder.locator('[data-menu="reports"] summary').click();
-    await fromFolder.getByRole("menuitem",{name:"Import Report",exact:true}).click();
+    await fromFolder.getByRole("menuitem",{name:"Import report",exact:true}).click();
     await checkOriginalLayout(fromFolder);await checkOriginalCommands(fromFolder);
     assert.deepEqual(await fs.readFile(source),original);
     assert.deepEqual(errors,[]);
