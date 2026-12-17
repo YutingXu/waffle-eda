@@ -2759,7 +2759,7 @@ globalThis.WaffleRules = (() => {
     if((!only||only.has("routingTopology"))&&R.byType.routingTopology.some(r=>TOPO_CHECKED.has(r.topology))){const T=globalThis.WaffleTopology;if(T)T.drc(doc,defs,{R,flag,notes,project:options.project});else notes.push("Routing topology checks need the topology module (topology.js).");}
     if(active("parallelSegment")){const P=globalThis.WaffleParallelSegment;if(P)stats.candidates+=P.drc(doc,defs,{R,rules:R.byType.parallelSegment,flag,notes})||0;else notes.push("Parallel segment checks need the parallel segment module (parallel-segment.js).");}
     if(active("returnPath")){const RP=globalThis.WaffleReturnPath;if(RP)RP.drc(doc,defs,{R,rules:R.byType.returnPath,flag,notes,project:options.project,boardNetsDoc:options.scopeDoc||doc});else notes.push("Return path checks need the return path module (return-path.js).");}
-    if(geo.unassigned&&pairedClearance)notes.push(geo.unassigned+" copper objects without a net were checked for clearance against copper of a net, not against each other.");
+    if(geo.unassigned&&active("clearance"))notes.push(geo.unassigned+" copper objects without a net were "+(pairedClearance?"checked for clearance against copper of a net, not against each other.":"not checked for clearance."));
     if(geo.excluded)notes.push(geo.excluded+" copper objects with unsupported shapes were not checked.");
     if((doc.pcbDrawing?.pours||[]).some(p=>!p.polygon)||(doc.notes||[]).some(n=>/polygon|pour|region/i.test(n)))notes.push("Imported copper pours and regions are not checked; Waffle polygon pours are checked for clearance and starved thermals.");
     const diagnostics=R.diagnostics.concat([...R.measurementIssues.values()]).filter(d=>!only||only.has(d.type));
