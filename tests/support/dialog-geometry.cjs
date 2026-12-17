@@ -147,7 +147,6 @@ async function fields(page, session, scope) {
         native, value, probe, date, column:column(node), text:native ? null : textRect(node), height:visualField.height, width:visualField.width, x:visualField.x,
         leftBorder:visualBorder, valueEnd, direction:style.direction, unitNumber:number && !boxed && !!node.parentElement.querySelector(".ui-field-unit,[data-field-unit]"),
         stepper:Boolean(stepper), touch:matchMedia("(any-pointer:coarse)").matches,
-        libraryFrame:!!node.closest(".shell-dialog, .ui-popover:has(> .ui-popover-head), .ui-tool-surface"),
         search, palette, valueWidth:native ? box.width - ["Left", "Right"].reduce((sum, side) =>
           sum + parseFloat(style[`border${side}Width`]) + parseFloat(style[`padding${side}`]), 0) : null};
     });
@@ -195,9 +194,8 @@ function fieldResults(items) {
       metrics.push(...checks.map(([kind, actual, expected]) => ({kind:`palette ${kind}`, label:item.name, actual, expected})));
       continue;
     }
-    // On touch a stepper in a library frame (builder dialog, K.popover, tool surface) paints at 28 px and its −/+ are
-    // pressed through 44 px hit areas (D1, 2026-12-17); elsewhere it grows to --ctl-h-touch (44 px), as before.
-    metrics.push({kind:"field height", label:item.name, actual:item.height, expected:item.stepper && item.touch && !item.libraryFrame ? 44 : 28});
+    // On touch, .ui-stepper grows to --ctl-h-touch (44px) high so its −/+ buttons meet touch target size.
+    metrics.push({kind:"field height", label:item.name, actual:item.height, expected:item.stepper && item.touch ? 44 : 28});
     if (item.search) {
       const {search, text, x, width, leftBorder} = item, rtl = item.direction === "rtl";
       const border = rtl ? search.rightBorder : leftBorder;

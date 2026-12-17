@@ -722,46 +722,6 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
   }
   .ui-button.ui-stepper-button {min-block-size:calc(var(--ctl-h-touch) - 2px)}
   .ui-stepper > .ui-stepper-value > input {block-size:calc(var(--ctl-h-touch) - 2px)}
-  /* Touch in what the library builds (the dialog standard's D1, decided 2026-12-17): in a builder dialog, K.popover and
-     a tool surface, buttons, tabs, segments and stepper buttons paint at the field height, 28 px, and are pressed
-     through a hit area that is not painted. The
-     control keeps main's 44 px line by reserving the difference as room above and below it (--ui-touch-room, a
-     margin), and its hit area is its own box plus that room: it never leaves its line, so it never takes a press from
-     a neighbour in the line above or below, and a line is as tall on touch as it was before (only the paint shrinks).
-     Inside a list or table row the room is the row's (36 px, --ui-hit-height, components.css). A segment and a
-     stepper button take their room from their group's margin; a tab takes all of it above, so it stays on its strip's
-     rule. A navigation list's items are rows, and the editor and dock tab strips are settled: both keep their 44 px
-     controls. A close is not a touch-sized control and keeps its own box. A feature that sizes a control itself in a
-     library frame sets --ui-touch-room:0px on it: no room, no reach. Hand-built dialogs and popovers and the workbench
-     keep the 44 px controls above until they migrate: CSS cannot tell a control a feature sized from one the library
-     sized, and room around a feature-sized control would grow its line. */
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :where(.ui-button,.ui-tab,.ui-segment)[data-size],
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :where(.ui-button,.ui-tab,.ui-segment) {--ui-control-height:var(--field-height)}
-  :where(nav,.ui-editor-tab-strip) :is(.ui-button,.ui-tab) {--ui-control-height:var(--ctl-h-touch)}
-  /* Declared on each control, so a row's --ui-hit-height reaches it. */
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :where(.ui-button,.ui-tab,.ui-segmented,.ui-stepper) {--ui-touch-room:calc((var(--ui-hit-height,var(--ctl-h-touch)) - var(--field-height)) / 2)}
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :where(.ui-button:not(.ui-close,.ui-stepper-button,:is(nav,.ui-editor-tab-strip) *),.ui-segmented,.ui-stepper) {margin-block:var(--ui-touch-room)}
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :where(.ui-tab:not(:is(nav,.ui-editor-tab-strip) *)) {margin-block-start:calc(2 * var(--ui-touch-room))}
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :where(.ui-button:not(.ui-close,:is(nav,.ui-editor-tab-strip) *),.ui-tab:not(:is(nav,.ui-editor-tab-strip) *),.ui-segment) {position:relative}
-  /* From the padding box: the room, the button's 1 px border, and in a row the row's own padding (--ui-hit-pad). */
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :where(.ui-button:not(.ui-close,.ui-stepper-button,:is(nav,.ui-editor-tab-strip) *))::before {
-    content:"";position:absolute;inset-inline:0;inset-block:calc(-1 * (var(--ui-touch-room) + var(--ui-hit-pad,0px)) - 1px)}
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :where(.ui-tab:not(:is(nav,.ui-editor-tab-strip) *))::before {
-    content:"";position:absolute;inset-inline:0;inset-block:calc(-2 * var(--ui-touch-room)) 0}
-  /* A segment (inside its group's 2 px padding) and a stepper button (inside the stepper's border) reach to the edge of
-     their group's room: centred on themselves, as tall as the line. */
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :where(.ui-segment,.ui-stepper-button)::before {
-    content:"";position:absolute;inset-inline:0;inset-block:calc((100% - var(--ui-hit-height,var(--ctl-h-touch))) / 2)}
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :where(.ui-stepper) {
-    grid-template-columns:minmax(0,1fr) var(--field-height) var(--field-height);
-    inline-size:var(--ui-stepper-width,calc(var(--field-stepper-width) + 2 * (var(--field-height) - var(--ctl-h))));
-  }
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) .ui-button.ui-stepper-button {min-block-size:calc(var(--field-height) - 2px)}
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) .ui-stepper > .ui-stepper-value > input {block-size:calc(var(--field-height) - 2px)}
-  /* The stepper clips its buttons to its rounded corners; on touch their hit areas reach out of it, so the last button
-     rounds its own end corners instead (to the stepper's radius, which keeps its fill inside the border's curve). */
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :where(.ui-stepper) {overflow:visible}
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) .ui-stepper > .ui-stepper-button:last-child {border-start-end-radius:var(--chrome-control-radius);border-end-end-radius:var(--chrome-control-radius)}
   :where(label.ui-field-row,.ui-field-measure) {min-block-size:var(--ctl-h-touch);align-content:center}
   /* The 44 px measure keeps its field at the top, so the caption is centred on the field, not on the measure: it takes
      the field's 28 px slot and centres its text there (trimmed to its cap height, unpadded, so two lines still fit).

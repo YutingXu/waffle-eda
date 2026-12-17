@@ -432,10 +432,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 /* A picker's list of fixed height (K.list(rows, {fixed})): eight rows that scroll inside the plain dialog's body, so the
    frame stays plain. Its rows keep their own height: a two-line row never shrinks to fit. */
 .ui-list[data-fixed] {block-size:calc(8 * var(--chrome-row-height));overflow:auto;grid-auto-rows:max-content}
-@media (any-pointer:coarse) {
-  .ui-list[data-fixed] {block-size:calc(8 * var(--ctl-h-lg))}
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) .ui-list[data-fixed] {block-size:calc(8 * var(--row-h-touch))}
-}
+@media (any-pointer:coarse) {.ui-list[data-fixed] {block-size:calc(8 * var(--ctl-h-lg))}}
 .ui-list[data-layout=flush] {display:var(--ui-list-display,block)}
 .ui-list[data-layout=stacked] {display:flex;flex-direction:column;gap:var(--s-2)}
 .ui-list[data-layout=flush][tabindex="0"] {outline:none}
@@ -526,21 +523,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :where([aria-expanded=false]) > :is(.ui-disclosure) {transform:rotate(-90deg)}
 :where([dir=rtl] [aria-expanded=false]) > :is(.ui-disclosure) {transform:rotate(90deg)}
 :is(.ui-tree-row:not([aria-expanded])) > :is(.ui-disclosure) {visibility:hidden}
-/* Touch in what the library builds (a builder dialog, K.popover, a tool surface; decided 2026-12-17): list and table
-   rows are 36 px, a two-line row as tall as it needs; hand-built surfaces and the workbench keep main's rows. A control in a row takes the row's height as its hit area (--ui-hit-height,
-   controls.css). A glyph in a row's actions (a K.row, or a table cell) is pressed through the row's height and 44 px
-   across when it is alone, so it never takes a press meant for the row above or below; a glyph beside another control
-   keeps its own width. Hand-built action groups (the Projects panel's) keep their own hit areas. */
-@media (any-pointer:coarse) {
-  :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)) {min-block-size:var(--ctl-h-lg)}
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)) {min-block-size:var(--row-h-touch)}
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :is(.ui-table) :where(tbody > tr) {block-size:var(--row-h-touch)}
-  /* A control in a row lives in the row's content (36 px less its 2 px padding); its hit area also takes the padding. */
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :where(.ui-row,.ui-table td) {--ui-hit-height:calc(var(--row-h-touch) - 2 * var(--s-2));--ui-hit-pad:var(--s-2)}
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :where(:is(.ui-row,.ui-table td) > .ui-row-actions > .ui-icon-button) {position:relative}
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :is(.ui-row,.ui-table td) > .ui-row-actions > .ui-icon-button::after {content:"";position:absolute;inset:calc((var(--ui-control-height) - var(--row-h-touch)) / 2) 0}
-  :where(:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface)) :is(.ui-row,.ui-table td) > .ui-row-actions > .ui-icon-button:only-child::after {inset-inline:calc((var(--ui-control-height) - var(--ctl-h-touch)) / 2)}
-}
+@media (any-pointer:coarse) {:is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)) {min-block-size:var(--ctl-h-lg)}}
 
 button.ui-choice {--ui-checked-line:var(--accent);border:1px solid transparent;border-radius:var(--r-sm);background:var(--surface)}
 button.ui-choice-marker {--ui-checked-fill:var(--accent);--ui-checked-ink:currentColor;width:20px;height:14px;padding:0;border-color:var(--button-line);background:var(--field)}
