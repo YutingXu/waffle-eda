@@ -55,6 +55,11 @@
   display:inline-flex;align-items:center;justify-content:center;min-width:var(--ctl-h);min-height:var(--ctl-h);padding:0;font-size:0!important;line-height:0;color:var(--icon-ink);border-radius:var(--r-sm);
   /* the × spans 12 of the glyph's 24 units, so its ink keeps 5.2 / 24 of the glyph box inside (the trailing edge) */
   --ui-edge-outdent:calc((var(--ctl-h) - var(--ui-dismiss-size,16px)) / 2 + var(--ui-dismiss-size,16px) * 5.2 / 24)}
+/* Touch: the close reaches 44 px through ::after; its ::before is the glyph, which stays centred. */
+@media (any-pointer:coarse) {
+  :where(.ui-close:is(button,a)) {position:relative}
+  .ui-close:is(button,a)::after {content:"";position:absolute;inset:calc((var(--ctl-h) - var(--ctl-h-touch)) / 2)}
+}
 :is(.ui-close:is(button,a),.ui-dismiss-glyph)::before {
   content:"";width:var(--ui-dismiss-size,16px);height:var(--ui-dismiss-size,16px);background:currentColor;
   -webkit-mask:var(--icon-close) center/contain no-repeat;mask:var(--icon-close) center/contain no-repeat}
@@ -424,7 +429,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 /* A picker's list of fixed height (K.list(rows, {fixed})): eight rows that scroll inside the plain dialog's body, so the
    frame stays plain. Its rows keep their own height: a two-line row never shrinks to fit. */
 .ui-list[data-fixed] {block-size:calc(8 * var(--chrome-row-height));overflow:auto;grid-auto-rows:max-content}
-@media (any-pointer:coarse) {.ui-list[data-fixed] {block-size:calc(8 * var(--ctl-h-lg))}}
+@media (any-pointer:coarse) {.ui-list[data-fixed] {block-size:calc(8 * var(--row-h-touch))}}
 .ui-list[data-layout=flush] {display:var(--ui-list-display,block)}
 .ui-list[data-layout=stacked] {display:flex;flex-direction:column;gap:var(--s-2)}
 .ui-list[data-layout=flush][tabindex="0"] {outline:none}
@@ -505,7 +510,17 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :where([aria-expanded=false]) > :is(.ui-disclosure) {transform:rotate(-90deg)}
 :where([dir=rtl] [aria-expanded=false]) > :is(.ui-disclosure) {transform:rotate(90deg)}
 :is(.ui-tree-row:not([aria-expanded])) > :is(.ui-disclosure) {visibility:hidden}
-@media (any-pointer:coarse) {:is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)) {min-block-size:var(--ctl-h-lg)}}
+/* Touch (decided 2026-12-17): list and table rows are 36 px, a two-line row as tall as it needs. A row's glyph keeps a
+   44 px wide hit area that stays inside its row, so it never takes a press meant for the row above or below; a glyph
+   beside another control keeps its own width, so neither takes the other's press. */
+@media (any-pointer:coarse) {
+  :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)) {min-block-size:var(--row-h-touch)}
+  :is(.ui-table) :where(tbody > tr) {block-size:var(--row-h-touch)}
+  :where(.ui-row,.ui-table td) {--ui-hit-height:var(--row-h-touch)}
+  :where(.ui-row-actions > .ui-icon-button) {position:relative}
+  :is(.ui-row-actions) > :is(.ui-icon-button)::after {content:"";position:absolute;inset:calc((var(--ui-control-height) - var(--row-h-touch)) / 2) 0}
+  :is(.ui-row-actions) > :is(.ui-icon-button):only-child::after {inset-inline:calc((var(--ui-control-height) - var(--ctl-h-touch)) / 2)}
+}
 
 button.ui-choice {--ui-checked-line:var(--accent);border:1px solid transparent;border-radius:var(--r-sm);background:var(--surface)}
 button.ui-choice-marker {--ui-checked-fill:var(--accent);--ui-checked-ink:currentColor;width:20px;height:14px;padding:0;border-color:var(--button-line);background:var(--field)}

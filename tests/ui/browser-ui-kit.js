@@ -78,7 +78,7 @@ module.exports = async function uiKit(browser) {
       });
       assert.deepEqual(presentation, {
         sheet:true, radius:true, surface:true, elevation:true, padding:true, fills:true,
-        sizes:{Delete:touch ? 44 : 20, Cancel:touch ? 44 : 24, Save:touch ? 44 : 28}
+        sizes:{Delete:touch ? 28 : 20, Cancel:touch ? 28 : 24, Save:touch ? 28 : 28}
       });
       await field.press("Shift+Tab");
       assert.ok(await focused(dlg.getByRole("button", {name:"Save"})));
@@ -510,7 +510,7 @@ async function edges(page, frame) {
   }, frame);
 }
 
-// The heights of the parts the capitals rule trims: trimming a text to its capitals pads it back, so no
+// The heights of the parts the capitals rule trims and touch sizes: trimming a text to its capitals pads it back, so no
 // row, option, caption, button or tab changes height (within the engine's 1/64 px layout unit).
 function heights(page) {
   return page.evaluate(async () => {
@@ -533,6 +533,58 @@ function heights(page) {
     host.remove();
     return out;
   });
+}
+
+// Touch (decided 2026-12-17): controls paint at 28 px and are pressed through a 44 px hit area that grows above and
+// below only; a row's glyph is pressed through a 44 px wide hit area inside its 36 px row; the close's glyph stays at
+// its centre. Each press is a real tap.
+async function touchTargets(page) {
+  const at = await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), host = K.el("div");
+    host.style.cssText = "position:fixed;inset:120px auto auto 120px;inline-size:420px;display:grid;gap:24px";
+    window.taps = [];
+    const tap = name => () => window.taps.push(name);
+    const pair = K.el("div"); pair.style.cssText = "display:flex;gap:8px";
+    pair.append(K.button("Cancel", {run:tap("Cancel")}), K.button("Save", {variant:"primary", run:tap("Save")}));
+    const rows = K.list([1, 2].map(n => K.row({title:"Row " + n, meta:"0402", actions:[K.iconButton("delete", "Remove row " + n, {size:"sm", run:tap("Remove row " + n)})]})), {label:"Rows"});
+    // A worded row action, and a feature's compact chips (20 px, 2 px apart, as the comparison header's).
+    const worded = K.list([1, 2].map(n => K.row({title:"Copy " + n, actions:[K.button("Restore", {size:"sm", run:tap("Restore " + n)})], reveal:false})), {label:"Copies"});
+    const chips = K.el("div"); chips.style.cssText = "display:grid;row-gap:2px;justify-items:start";
+    chips.append(...["Upper", "Lower"].map(name => { const c = K.button(name, {size:"sm", run:tap(name)}); c.style.cssText = "min-height:20px;block-size:20px"; return c; }));
+    const close = K.closeButton(tap("Close"), "Close"); // a close that is also a button (Preferences' window close)
+    close.classList.add("ui-button");
+    const step = K.stepper({value:"4", min:0, max:9, label:"Copies"});
+    host.append(pair, rows, worded, chips, step, close);
+    document.body.append(host);
+    window.touchHost = host;
+    const r = n => n.getBoundingClientRect(), [cancel, save] = pair.children, [glyph1] = rows.querySelectorAll(".ui-icon-button"), row1 = rows.firstElementChild;
+    const before = getComputedStyle(close, "::before");
+    return {cancel:r(cancel).toJSON(), save:r(save).toJSON(), glyph:r(glyph1).toJSON(), row:r(row1).toJSON(),
+      stepper:r(step).toJSON(), increase:r(step.increase).toJSON(),
+      worded:r(worded.querySelector("button")).toJSON(), wordedRow:r(worded.firstElementChild).toJSON(), upper:r(chips.firstElementChild).toJSON(),
+      closeGlyph:before.position};
+  });
+  const tap = async (x, y) => { await page.touchscreen.tap(x, y); return page.evaluate(() => window.taps.splice(0)); };
+  const centre = b => [b.x + b.width / 2, b.y + b.height / 2];
+  assert.deepEqual([at.cancel.height, at.save.height, at.row.height], [28, 28, 36], "touch: buttons paint at 28 px, rows are 36 px");
+  assert.deepEqual(await tap(...centre(at.cancel)), ["Cancel"]);
+  assert.deepEqual(await tap(at.cancel.x + at.cancel.width / 2, at.cancel.y - 7), ["Cancel"], "the hit area reaches 8 px above the painted button");
+  assert.deepEqual(await tap(at.save.x + at.save.width / 2, at.save.bottom + 7), ["Save"], "and below it");
+  // Between neighbours: no hit area covers the 8 px gap (the browser's own touch adjustment may still pick the nearer
+  // button for a tap there), and a tap just inside either button presses that button, not its neighbour.
+  assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button") ?? null, [at.cancel.right + 4, at.cancel.y + at.cancel.height / 2]), null);
+  assert.deepEqual(await tap(at.cancel.right - 2, at.cancel.y + at.cancel.height / 2), ["Cancel"], "a tap at a button's edge is that button's");
+  assert.deepEqual(await tap(at.save.x + 2, at.save.y + at.save.height / 2), ["Save"]);
+  assert.deepEqual(await tap(at.glyph.x + at.glyph.width / 2 + 11, at.glyph.y + at.glyph.height / 2), ["Remove row 1"], "the row glyph's hit area is 44 px wide");
+  assert.deepEqual(await tap(at.glyph.x + at.glyph.width / 2, at.row.bottom + 2), ["Remove row 2"], "and stays inside its row: a tap just below it is the next row's");
+  assert.equal(at.stepper.height, 28, "touch: a stepper paints at the field height");
+  await tap(at.increase.x + at.increase.width / 2, at.stepper.y - 7);
+  assert.equal(await page.evaluate(() => window.touchHost.querySelector(".ui-stepper input").value), "5", "its + is pressed 7 px above its box");
+  assert.deepEqual(await tap(at.worded.x + at.worded.width / 2, at.wordedRow.bottom - 1), ["Restore 1"], "a worded row action reaches its row's edge");
+  assert.deepEqual(await tap(at.worded.x + at.worded.width / 2, at.wordedRow.bottom + 2), ["Restore 2"], "and no further: below it is the next row's action");
+  assert.deepEqual(await tap(at.upper.x + 10, at.upper.bottom - 2), ["Upper"], "a compact chip a feature sizes keeps its own box: the chip under it takes nothing");
+  assert.equal(at.closeGlyph, "static", "the close's glyph stays a centred flex item on touch; its hit area is ::after");
+  await page.evaluate(() => window.touchHost.remove());
 }
 
 // The same pairings as the owner sees them: the rendered pixels. Each pairing is screenshot at device scale 2, and the
@@ -646,9 +698,10 @@ async function alignmentScales(browser, touch) {
       for (const frame of ["plain", "banded", "main", "popover", "tool", "side"])
         for (const [check, off] of await edges(page, frame))
           assert.ok(Math.abs(off) <= (check.startsWith("E5") ? limit(check) : .5), `${frame}: ${check} is ${off} px off ${where}`);
-      // As on the branch point, before the capitals rule.
+      // On main before the capitals rule (desktop), and the touch sizes (rows 36, buttons and tabs 28, captions and
+      // option rows 44).
       const expected = touch
-        ? {row:28, twoLine:35.031, tableHead:19.844, tableRow:25, checkbox:44, radio:44, switch:16.188, detail:44, prop:44, propSwitch:48, button:44, buttonSm:44, tab:44, status:20}
+        ? {row:36, twoLine:36, tableHead:19.844, tableRow:36, checkbox:44, radio:44, switch:16.188, detail:44, prop:44, propSwitch:48, button:28, buttonSm:28, tab:28, status:20}
         : {row:24, twoLine:35.031, tableHead:19.844, tableRow:25, checkbox:24, radio:24, switch:16.188, detail:39.031, prop:32, propSwitch:32, button:24, buttonSm:20, tab:24, status:20};
       for (const [part, height] of Object.entries(await heights(page)))
         assert.ok(Math.abs(height - expected[part]) <= 1 / 64 + .001, `${part} is ${height} px tall, not ${expected[part]} ${where}`);
@@ -858,7 +911,8 @@ async function libraryParts(browser, touch) {
       host.remove();
       return out;
     });
-    assert.deepEqual(heights, touch ? {sm:44, md:44, menu:44, plain:44} : {sm:20, md:24, menu:20, plain:20}, "L5: a button with an icon paints at its size");
+    assert.deepEqual(heights, touch ? {sm:28, md:28, menu:28, plain:28} : {sm:20, md:24, menu:20, plain:20}, "L5: a button with an icon paints at its size");
+    if (touch) await touchTargets(page);
     await sideList(page);
     await rowMenus(page);
     if (touch) { assert.deepEqual(errors, []); return; }

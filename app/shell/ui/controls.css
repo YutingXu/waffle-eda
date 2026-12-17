@@ -714,14 +714,36 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
     calc(-1 * var(--s-24)) var(--s-16) 0 var(--surface),var(--s-24) var(--s-16) 0 var(--surface);
 }
 @media (any-pointer:coarse) {
+  /* Touch (decided 2026-12-17): buttons, tabs, segments and stepper buttons paint at the field height, 28 px, and are
+     pressed through a hit area that is not painted: 44 px tall (--ui-hit-height), or the row's 36 px inside a list or
+     table row, so it never reaches into the next row. It grows above and below only, so neighbours in a line (8 px
+     apart) never take each other's press, and wrapping groups of buttons (a footer's end, a notice's actions) leave
+     16 px between lines for it. It is measured from the control's own box: one that already paints at 44 px
+     (Preferences' nav rows) gets none, and one a feature sizes below 28 px (a compact chip in a dense header) keeps
+     the hit area it had, its own box, because its neighbours sit closer than a hit area would need. A close keeps its
+     glyph in its own ::before and takes its hit area from ::after (components.css). The editor and dock tab strips
+     (their tabs and overflow buttons) are settled and keep 44 px. */
   :where(.ui-button,.ui-tab,.ui-segment)[data-size],
-  :where(.ui-button,.ui-tab,.ui-segment) {--ui-control-height:var(--ctl-h-touch)}
+  :where(.ui-button,.ui-tab,.ui-segment) {--ui-control-height:var(--field-height)}
+  :where(.ui-editor-tab-strip) :where(.ui-button,.ui-tab) {--ui-control-height:var(--ctl-h-touch)}
+  :where(.ui-button:not(.ui-close,.ui-editor-tab-strip *),.ui-tab:not(.ui-editor-tab-strip *),.ui-segment) {position:relative}
+  /* 100% is the control's padding box: 26 px for a 28 px control. Below 25 px the second term is large and positive,
+     so the hit area folds away; from 25 px up it is large and negative, and the first term sets the reach. */
+  :where(.ui-button:not(.ui-close,.ui-editor-tab-strip *),.ui-tab:not(.ui-editor-tab-strip *),.ui-segment)::before {
+    content:"";position:absolute;inset-inline:0;
+    inset-block:max(min(0px, calc((100% - var(--ui-hit-height,var(--ctl-h-touch))) / 2)), calc((var(--field-height) - 3px - 100%) * 100))}
+  :is(.ui-dialog-actions,.work-actions,.ui-split-foot,.ui-tool-foot) > .ui-split-foot-end,
+  :where(.ui-notice-actions) {row-gap:calc(var(--ctl-h-touch) - var(--field-height))}
   :where(.ui-stepper) {
-    grid-template-columns:minmax(0,1fr) var(--ctl-h-touch) var(--ctl-h-touch);
-    inline-size:var(--ui-stepper-width,calc(var(--field-stepper-width) + 2 * (var(--ctl-h-touch) - var(--ctl-h))));
+    grid-template-columns:minmax(0,1fr) var(--field-height) var(--field-height);
+    inline-size:var(--ui-stepper-width,calc(var(--field-stepper-width) + 2 * (var(--field-height) - var(--ctl-h))));
   }
-  .ui-button.ui-stepper-button {min-block-size:calc(var(--ctl-h-touch) - 2px)}
-  .ui-stepper > .ui-stepper-value > input {block-size:calc(var(--ctl-h-touch) - 2px)}
+  .ui-button.ui-stepper-button {min-block-size:calc(var(--field-height) - 2px)}
+  /* The stepper clips its buttons to its rounded corners; on touch their hit areas reach out of it, so the last button
+     rounds its own end corners instead (to the stepper's radius, which keeps its fill inside the border's curve). */
+  :where(.ui-stepper) {overflow:visible}
+  .ui-stepper > .ui-stepper-button:last-child {border-start-end-radius:var(--chrome-control-radius);border-end-end-radius:var(--chrome-control-radius)}
+  .ui-stepper > .ui-stepper-value > input {block-size:calc(var(--field-height) - 2px)}
   :where(label.ui-field-row,.ui-field-measure) {min-block-size:var(--ctl-h-touch);align-content:center}
   /* The 44 px measure keeps its field at the top, so the caption is centred on the field, not on the measure: it takes
      the field's 28 px slot and centres its text there (trimmed to its cap height, unpadded, so two lines still fit).
