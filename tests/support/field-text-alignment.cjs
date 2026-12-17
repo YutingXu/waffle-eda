@@ -578,4 +578,5 @@ async function assertStackedCaptionPerturbation(caption, measure) {
   }
 }
 
-module.exports = {measureFieldText, fieldTextResults, assertFieldTextPerturbations, assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL};
+module.exports = {measureFieldText, fieldTextResults, assertFieldTextPerturbations, assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
+  textMeasure};

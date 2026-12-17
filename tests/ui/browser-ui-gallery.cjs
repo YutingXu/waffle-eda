@@ -14,6 +14,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const efficiencyOff = require("../support/efficiency-off.cjs");
+const {textMeasure} = require("../support/field-text-alignment.cjs");
 
 const ROOT = path.resolve(__dirname, "../..");
 const argv = process.argv.slice(2);
@@ -362,6 +363,28 @@ async function checkTintedContrast(page, label, failures) {
   failures.push(...problems.map(m => label + ": " + m));
 }
 
+// A severity cell's letter sits on the cell's centre by its cap height (#528), within 0.25 CSS px: centring its
+// line box instead leaves the letter about 0.65 px high.
+async function checkSeverityCells(page) {
+  return page.evaluate(source => {
+    const measure = new Function("return " + source)(), mirror = document.createElement("div");
+    mirror.style.cssText = "all:initial;display:block;position:fixed;inset:0 auto auto -100000px;visibility:hidden;pointer-events:none";
+    mirror.cache = new Map(); mirror.attachShadow({mode:"open"});
+    document.body.append(mirror);
+    try {
+      const cells = [...document.querySelectorAll(".ui-gallery .ui-severity-cell")].filter(cell => cell.textContent.trim());
+      if (!cells.length) return ["no lettered severity cell in the gallery"];
+      return cells.flatMap(cell => {
+        const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode() && !walker.currentNode.data.trim());
+        const letter = measure(walker.currentNode, mirror), box = cell.getBoundingClientRect();
+        const offset = letter ? letter.baseline - letter.capHeight / 2 - (box.top + box.bottom) / 2 : NaN;
+        return Math.abs(offset) <= .25 ? [] : [`severity letter ${cell.textContent.trim()} is ${offset.toFixed(2)} px off its cell's centre`];
+      });
+    } finally { mirror.remove(); }
+  }, textMeasure.toString());
+}
+
 // The Dialog family shows the shared dialog's states: the busy specimen holds Rename (dimmed like a disabled button)
 // and keeps Cancel live, its status line is announced, and "Open one" opens the shared dialog itself, whose run is
 // held the same way and whose Escape closes it while the run is pending.
@@ -465,6 +488,7 @@ module.exports = async function gallery(browser) {
         return out;
       });
       failures.push(...stepperOff.map(m => profile.name + ": " + m));
+      failures.push(...(await checkSeverityCells(page)).map(m => profile.name + ": " + m));
       // The computed face of every specimen root.
       styles[profile.name] = await page.evaluate(FACE => {
         const out = {};

@@ -3,11 +3,12 @@
 const assert = require("node:assert/strict");
 const {measureFieldText, fieldTextResults, assertFieldTextPerturbations, assertStackedCaptionPerturbation,
   FIELD_TEXT_CONTROL} = require("./field-text-alignment.cjs");
+const {textMeasure} = require("./field-text-alignment.cjs");
 const FIELD = "input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),select:not([multiple]),[role=combobox]:not(:has(input,select))";
 const TOLERANCE = 0.5;
 
-function near(actual, expected) {
-  return Number.isFinite(actual) && Math.abs(actual - expected) <= TOLERANCE;
+function near(actual, expected, tolerance = TOLERANCE) {
+  return Number.isFinite(actual) && Math.abs(actual - expected) <= tolerance;
 }
 
 function closestText(node, matches) {
@@ -409,6 +410,73 @@ async function dialogSections(scope) {
   });
 }
 
+// Section heads (docs/ui-library.md#section, #528). A section title keeps the library's face in any host, so a
+// host rule such as `.work-dialog h3` cannot restyle it: the same font size and no margins as a title outside any
+// dialog. The title's optical centre, halfway between its cap line and its baseline, lies on the centre line of
+// every action on its head: the action's box, its icon and its own text. 0.25 CSS px, because a title centred
+// by its line box instead of its cap height is about 0.3 px off.
+const SECTION_HEAD_TOLERANCE = 0.25;
+
+function measureSectionHeads(root, {source, tolerance}) {
+  const measure = new Function("return " + source)(), doc = root.ownerDocument;
+  const visible = node => !!node?.getClientRects().length && getComputedStyle(node).visibility === "visible";
+  const centre = box => (box.top + box.bottom) / 2;
+  const mirror = doc.createElement("div"), library = doc.createElement("div");
+  mirror.style.cssText = "all:initial;display:block;position:fixed;inset:0 auto auto -100000px;visibility:hidden;pointer-events:none";
+  mirror.inert = true; mirror.cache = new Map(); mirror.attachShadow({mode:"open"});
+  library.className = "ui-section-head"; library.style.cssText = "position:fixed;inset:0 auto auto -100000px;visibility:hidden";
+  library.append(doc.createElement("h3"));
+  library.firstChild.className = "ui-section-title"; library.firstChild.textContent = "Section";
+  doc.body.append(mirror, library);
+  const face = node => {
+    const style = getComputedStyle(node);
+    return {fontSize:parseFloat(style.fontSize), marginTop:parseFloat(style.marginTop), marginBottom:parseFloat(style.marginBottom)};
+  };
+  // The first painted text run inside a node, or null; option labels and hidden text paint nothing here.
+  const text = node => {
+    const walker = doc.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const run = walker.currentNode, parent = run.parentElement;
+      if (!visible(parent) || parent.closest("svg,option,optgroup,[hidden],.sr-only,.visually-hidden")) continue;
+      const result = measure(run, mirror);
+      if (result) return result;
+    }
+    return null;
+  };
+  const capCentre = run => run.baseline - run.capHeight / 2;
+  try {
+    const expected = face(library.firstChild), result = [];
+    for (const head of root.querySelectorAll(".ui-section-head")) {
+      const title = head.querySelector(":scope > .ui-section-title");
+      if (!visible(head) || !visible(title)) continue;
+      const label = title.textContent.trim(), actual = face(title), titleText = text(title);
+      const metric = (kind, value, target, extra = {}) => ({kind:`section ${kind}`, label, actual:value, expected:target, ...extra});
+      result.push(metric("title font size", actual.fontSize, expected.fontSize),
+        metric("title margin top", actual.marginTop, expected.marginTop),
+        metric("title margin bottom", actual.marginBottom, expected.marginBottom));
+      if (!titleText) continue;
+      const titleCentre = capCentre(titleText);
+      const wrapper = head.querySelector(":scope > .ui-section-actions");
+      const actions = [...(wrapper ? wrapper.children : [...head.children].filter(node => node !== title))].filter(visible);
+      for (const action of actions) {
+        const name = action.getAttribute("aria-label") || action.title || action.textContent.trim() || action.className;
+        const icon = [...action.querySelectorAll("svg")].find(visible), own = text(action);
+        const centres = [["box", centre(action.getBoundingClientRect())],
+          ...icon ? [["icon", centre(icon.getBoundingClientRect())]] : [], ...own ? [["text", capCentre(own)]] : []];
+        for (const [part, value] of centres) result.push(metric(`title centred on action ${part}`, titleCentre - value, 0,
+          {action:name, tolerance}));
+      }
+    }
+    return result;
+  } finally {
+    mirror.remove(); library.remove();
+  }
+}
+
+async function sectionHeads(scope) {
+  return scope.evaluate(measureSectionHeads, {source:textMeasure.toString(), tolerance:SECTION_HEAD_TOLERANCE});
+}
+
 // The surface's own box lies inside the layout viewport, so a dialog or popover with no fields, sections or key
 // lists still fails when it opens partly or wholly off screen.
 async function viewportGeometry(scope) {
@@ -422,7 +490,7 @@ async function viewportGeometry(scope) {
 }
 
 function failures(metrics) {
-  return metrics.filter(({actual, expected, relation}) => relation === "greater" ? !(actual > expected + TOLERANCE) : !near(actual, expected));
+  return metrics.filter(({actual, expected, relation, tolerance}) => relation === "greater" ? !(actual > expected + TOLERANCE) : !near(actual, expected, tolerance));
 }
 
 async function assertPerturbation(locator, label, mutate, measure) {
@@ -456,4 +524,5 @@ async function shiftsByPixel(locator, axis, measure, label) {
 
 module.exports = {FIELD, near, fields, fieldResults, measureFieldText, fieldTextResults, assertFieldTextPerturbations,
   assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
-  preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, failures, changesByPixel, shiftsByPixel};
+  preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, failures, changesByPixel, shiftsByPixel,
+  sectionHeads};

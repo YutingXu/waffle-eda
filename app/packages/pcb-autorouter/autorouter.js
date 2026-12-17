@@ -2052,8 +2052,10 @@ globalThis.WaffleAutorouter = (() => {
     }
     addInner.hidden = layers.length > 2;
     addInner.title = "Add Mid-Layer 1 and 2 to the layers the router may use (the stackup itself is not changed).";
-    const layerHead = el("div", null, "ar-section-head");
-    layerHead.append(el("h3", "Layer directions"), addInner);
+    const layerHead = el("div", null, "ui-section-head"), layerActions = el("div", null, "ui-section-actions");
+    layerHead.dataset.quiet = "";
+    layerActions.append(addInner);
+    layerHead.append(el("h3", "Layer directions", "ui-section-title"), layerActions);
     body.append(layerHead, dirBox);
 
     // Strategies.

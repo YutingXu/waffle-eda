@@ -11,8 +11,6 @@
 .ar-warn {color:var(--accent-text);}
 p.ar-warn,.ar-rules p {margin:4px 0 8px;font-size:var(--fs-12);}
 .ar-note {font-size:var(--fs-12);}
-.ar-section-head {display:flex;align-items:center;justify-content:space-between;gap:8px;}
-.ar-section-head h3 {margin-bottom:6px;}
 .ar-layers {display:flex;flex-wrap:wrap;gap:8px 12px;}
 .ar-layers label {display:grid;gap:4px;font-size:var(--fs-11);color:var(--muted);min-width:128px;}
 .ar-dialog button.ar-small {font-size:var(--fs-11);min-height:var(--ctl-h);padding:2px 8px;}
