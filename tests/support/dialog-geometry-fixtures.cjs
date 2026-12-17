@@ -199,22 +199,30 @@ function cases(page) {
     {
       name:"IPC footprint wizard package family choices",
       async open() {
-        const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B Footprint Wizard");
+        const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B footprint wizard");
         const family = target.getByRole("combobox", {name:"Package family", exact:true});
         await family.press("ArrowDown");
         await target.getByRole("option").first().waitFor();
         await assertMeasures(target);
         await assertLauncher(target);
-        const widths = await target.locator(".fw-row input.ui-field-number:visible").evaluateAll(inputs => inputs.map(input => input.getBoundingClientRect().width));
-        assert.ok(widths.length > 3 && widths.every(width => width === 80), "the IPC dimension table keeps its 80px numeric fields");
+        // Min, nom and max share the value column in three equal fields that end where the other rows' fields end.
+        const rows = await target.locator(".ui-prop-row:has(> .fw-tol):visible").evaluateAll(rows => rows.map(row => {
+          const boxes = [...row.querySelectorAll(".ui-field-measure")].map(box => box.getBoundingClientRect());
+          return {widths:boxes.map(box => box.width), end:boxes.at(-1).right, field:row.closest(".ui-section").querySelector(".ui-prop-row > select").getBoundingClientRect().right};
+        }));
+        assert.ok(rows.length > 3, "the IPC dimensions have toleranced rows");
+        for (const row of rows) {
+          assert.ok(Math.max(...row.widths) - Math.min(...row.widths) < 1, "min, nom and max are one width");
+          assert.ok(Math.abs(row.end - row.field) < 0.5, "the max field ends on the value column's end");
+        }
       },
     },
     {
-      name:"Nested Batch Footprints",
+      name:"Nested Batch footprints",
       async open() {
-        const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B Footprint Wizard");
+        const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B footprint wizard");
         await button(target, "Batch…").click();
-        await dialog("Batch Footprints").getByRole("textbox", {name:"Footprint specs (CSV)"}).waitFor();
+        await dialog("Batch footprints").getByRole("textbox", {name:"Footprint specs (CSV)"}).waitFor();
       },
     },
     {

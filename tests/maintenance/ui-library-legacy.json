@@ -35,7 +35,6 @@
   "dialog | app/packages/history-diff-merge/revisions-ui.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/import-export-altium/altium-project-export.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/library/component-swap.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/library/footprint-wizard.js |  | Library ui.dialog": 2,
   "dialog | app/packages/library/generic-parts-ui.js |  | Library ui.dialog": 5,
   "dialog | app/packages/library/library-diff.js |  | Library ui.dialog": 1,
   "dialog | app/packages/library/library-editor.js |  | hand-built <dialog>": 1,

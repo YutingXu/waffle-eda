@@ -251,7 +251,7 @@ const CLIPPED_FIELDS = [
   ["Edit Connector J3", "Numbering"],
   ["Fabrication outputs", "Origin"],
   ["HDI Via Setup", "Build-up"],
-  ["IPC-7351B Footprint Wizard", "Package family"],
+  ["IPC-7351B footprint wizard", "Package family"],
   ["Layer Stack Manager", "Copper roughness model"],
   ["PDN Analyzer", "Upstream rail"],
   ["Panelize", "Check against"],
