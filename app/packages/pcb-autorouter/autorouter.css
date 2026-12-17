@@ -14,8 +14,9 @@ p.ar-warn,.ar-rules p {margin:4px 0 8px;font-size:var(--fs-12);}
 .ar-layers label {display:grid;gap:4px;font-size:var(--fs-11);color:var(--muted);min-width:128px;}
 .ar-dialog button.ar-small {font-size:var(--fs-11);min-height:var(--ctl-h);padding:2px 8px;}
 .ar-strategy-wrap {display:grid;grid-template-columns:minmax(0,1.6fr) minmax(150px,1fr);gap:8px;}
-/* Strategies: library .ui-row radios (aria-checked) in a scrolling list; descriptions wrap. */
-.ar-strategies {max-height:228px;overflow:auto;overscroll-behavior:contain}
+/* Strategies: library .ui-row radios (aria-checked) in a scrolling list; descriptions wrap. Each row takes its
+   content's height: an auto grid row under the list's max-height would share the height out and overlap the rows. */
+.ar-strategies {max-height:228px;overflow:auto;overscroll-behavior:contain;grid-auto-rows:max-content}
 .ar-strategy {padding-block:var(--s-4)}
 .ar-strategy .ui-row-title {font-weight:var(--fw-medium)}
 .ar-strategy .ui-row-detail {white-space:normal;line-height:1.35}

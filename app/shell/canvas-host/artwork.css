@@ -16,8 +16,7 @@
 .logo-stage {position:relative;height:min(58vh,540px);min-height:260px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--field);overflow:hidden}
 .logo-stage.logo-drop {outline:2px dashed var(--accent);outline-offset:-6px}
 .logo-preview {display:block;position:absolute;inset:0}
-.logo-empty {position:absolute;inset:0;display:grid;place-content:center;gap:4px;text-align:center;color:var(--muted);pointer-events:none}
-.logo-empty strong {color:var(--ink);font-weight:560}
+.logo-empty {position:absolute;inset:0;margin:0;pointer-events:none}
 .logo-controls {max-height:min(58vh,540px);overflow:auto;padding-right:6px}
 .logo-controls h3 {margin:12px 0 4px;color:var(--ink)}
 .logo-controls h3:first-child {margin-top:0}

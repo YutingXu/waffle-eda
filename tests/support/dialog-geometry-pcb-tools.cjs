@@ -12,6 +12,30 @@ function cases(page) {
     h.act("select");
     h.select([]);
   });
+  const open = async (action, name) => {
+    await onBoard();
+    await page.evaluate(async action => {
+      const scripts = WaffleLazy.forAction(action, "pcb");
+      if (scripts) await WaffleLazy.need(scripts);
+      WaffleNavHost.act(action);
+    }, action);
+    const target = dialog(name);
+    await target.waitFor();
+    return target;
+  };
+  // How far each label's text (its font's ascent to descent) reaches outside the box that clips it.
+  const clippedText = (target, selector) => target.locator(selector).evaluateAll(nodes => nodes.map(node => {
+    const box = node.getBoundingClientRect(), range = node.ownerDocument.createRange();
+    range.selectNodeContents(node);
+    const text = range.getBoundingClientRect();
+    return {label:node.textContent.trim(), cut:Math.max(0, text.bottom - box.bottom, box.top - text.top)};
+  }));
+  // How far a scroller's content runs past its inline end, and how far each node's end passes the scroller's.
+  const overrun = (target, scroller, selector) => target.locator(scroller).evaluate((box, selector) => {
+    const end = box.getBoundingClientRect().right;
+    return {scroll:box.scrollWidth - box.clientWidth,
+      nodes:[...box.querySelectorAll(selector)].map(node => Math.max(0, node.getBoundingClientRect().right - end))};
+  }, selector);
   return [
     {
       name:"Interactive Bus Routing picker with an authored net class",
@@ -93,6 +117,107 @@ function cases(page) {
         const target = dialog("Coordinate entry");
         await target.getByRole("textbox",{name:"Command",exact:true}).waitFor();
         assert.equal(await target.evaluate(node => node.matches(":modal")),false);
+      },
+    },
+    {
+      // Each strategy row takes its description's height: an auto grid row under the list's max-height
+      // shared the height out, so a three-line description drew over the next row's title.
+      name:"Autorouter strategies and the Net scope",
+      async open() {
+        const target = await open("autoroute-all", "Autorouter");
+        const rows = await target.locator(".ar-strategy").evaluateAll(rows => rows.map(row => {
+          const box = row.getBoundingClientRect();
+          return {label:row.querySelector(".ui-row-title").textContent, top:box.top, bottom:box.bottom, overflow:row.scrollHeight - row.clientHeight};
+        }));
+        assert.ok(rows.length > 2);
+        for (const [index, row] of rows.entries()) {
+          assert.ok(row.overflow <= 0.5, `${row.label}: its text runs ${row.overflow} px past its row`);
+          if (index) assert.ok(row.top >= rows[index - 1].bottom - 0.5, `${row.label} overlaps the row above it`);
+        }
+        await target.getByRole("tab", {name:"Net", exact:true}).click();
+        // The dialog scrolls under its sticky action row: at the end of the scroll the scope's list clears the row.
+        const gap = await target.evaluate(dialog => {
+          dialog.scrollTop = dialog.scrollHeight;
+          const actions = [...dialog.querySelectorAll(":scope > .ui-dialog-actions")].find(row => !row.hidden);
+          return actions.getBoundingClientRect().top - dialog.querySelector(".ar-scope-body").getBoundingClientRect().bottom;
+        });
+        assert.ok(gap >= -0.5, `The Net scope ends ${-gap} px under the action row`);
+      },
+    },
+    {
+      // A library button trims its label to cap height; a label cut with an ellipsis keeps its descenders in its box.
+      name:"Layer Sets names keep their descenders",
+      async open() {
+        const target = await open("layer-sets", "Layer Sets");
+        const labels = await clippedText(target, ".ls-pick");
+        assert.ok(labels.length);
+        for (const {label, cut} of labels) assert.ok(cut <= 0.5, `${label} is cut by ${cut} px`);
+      },
+    },
+    {
+      name:"Compare picker labels keep their descenders",
+      async open() {
+        const target = await open("diff-compare-with", "Compare Sensor board with…");
+        const labels = await clippedText(target, ".gp-slot-value,.gp-side-label");
+        assert.ok(labels.some(item => item.label === "Working design"));
+        for (const {label, cut} of labels) assert.ok(cut <= 0.5, `${label} is cut by ${cut} px`);
+      },
+    },
+    {
+      // The summary follows the tab: a matrix tab has no rows to count, and kept the last row tab's count.
+      name:"Constraint Manager summary on the DFA matrix",
+      async open() {
+        const target = await open("constraints", "Constraint Manager");
+        const summary = target.locator(".cm-summary");
+        await target.getByRole("tab", {name:"Creepage", exact:true}).click();
+        await page.waitForFunction(node => /· Creepage: /.test(node.textContent), await summary.elementHandle());
+        for (const tab of ["DFA", "Spacing"]) {
+          await target.getByRole("tab", {name:tab, exact:true}).click();
+          assert.match(await summary.textContent(), new RegExp(`^Sensor board · ${tab} · (?:default|project) rules$`));
+        }
+      },
+    },
+    {
+      name:"Annotate's sheet table fits its column",
+      async open() {
+        const target = await open("annotate", "Annotate schematics");
+        const {scroll, nodes} = await overrun(target, ".ann-sheet-wrap", "th, .ann-suffix");
+        assert.ok(scroll <= 0.5, `The sheets table runs ${scroll} px past its column`);
+        assert.ok(nodes.every(right => right <= 0.5), `A column runs past the table's edge: ${nodes}`);
+      },
+    },
+    {
+      name:"Fab Preset change and limit tables fit the detail",
+      async open() {
+        const target = await open("fab-preset", "Fab preset");
+        const {scroll, nodes} = await overrun(target, ".fps-body", ".fps-table");
+        assert.ok(scroll <= 0.5, `The detail scrolls ${scroll} px sideways`);
+        assert.ok(nodes.length && nodes.every(right => right <= 0.5), `A table runs past the dialog's padding: ${nodes}`);
+      },
+    },
+    {
+      // The empty stage shows its field, not the board colour, behind the empty state's ink.
+      name:"Logo Creator before an image is loaded",
+      async open() {
+        const target = await open("logo", "Logo Creator");
+        // The stage paints on the frame after the dialog opens.
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const lines = await target.evaluate(dialog => {
+          const rgb = colour => colour.match(/[\d.]+/g).slice(0, 3).map(Number);
+          const luminance = colour => colour.map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+            .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+          const canvas = dialog.querySelector(".logo-preview"), stage = dialog.querySelector(".logo-stage");
+          const area = canvas.getBoundingClientRect(), scale = canvas.width / area.width;
+          return [...dialog.querySelectorAll(".logo-empty > *")].map(line => {
+            const box = line.getBoundingClientRect();
+            const pixel = canvas.getContext("2d").getImageData(Math.round((box.left - area.left) * scale), Math.round((box.top + box.height / 2 - area.top) * scale), 1, 1).data;
+            const behind = pixel[3] ? [...pixel.slice(0, 3)] : rgb(getComputedStyle(stage).backgroundColor);
+            const [a, b] = [luminance(rgb(getComputedStyle(line).color)), luminance(behind)].sort((x, y) => y - x);
+            return {label:line.textContent, ratio:(a + .05) / (b + .05)};
+          });
+        });
+        assert.equal(lines.length, 2);
+        for (const {label, ratio} of lines) assert.ok(ratio >= 4.5, `${label} reads at ${ratio.toFixed(2)}:1`);
       },
     },
   ];

@@ -22,6 +22,8 @@
 .fps-table {width:100%;border-collapse:collapse;font-size:var(--fs-12)}
 .fps-table th {text-align:left;color:var(--muted);font-weight:var(--fw-semibold);padding:3px 6px}
 .fps-table td {padding:3px 6px;vertical-align:top;border-top:1px solid var(--line)}
+/* The change and source cells are sentences: they wrap, so the table fits the column (a library table cell keeps one line). */
+.fps-table td:not(:first-child) {white-space:normal}
 .fps-table td:first-child {white-space:nowrap}
 .fps-added td:nth-child(2), li.fps-added {color:var(--success)}
 .fps-changed td:nth-child(2), li.fps-changed {color:var(--warning)}

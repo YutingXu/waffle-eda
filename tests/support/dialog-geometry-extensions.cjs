@@ -140,6 +140,10 @@ function cases(page) {
       await preview.getByText(/^Conflict/).waitFor();
       await preview.getByText("Already set", {exact:true}).waitFor();
       assert.equal(await preview.locator(".ui-shortcut").count(), 3);
+      // The preview wraps its sentences and stays inside the dialog's body.
+      const overrun = await target.locator(".vsc-body").evaluate(body => ({scroll:body.scrollWidth - body.clientWidth,
+        table:body.querySelector("table").getBoundingClientRect().right - body.getBoundingClientRect().right}));
+      assert.ok(overrun.scroll <= 0.5 && overrun.table <= 0.5, `The preview runs past the dialog: ${JSON.stringify(overrun)}`);
       await target.getByRole("checkbox", {name:"Skip bindings that conflict with an existing Waffle key"}).waitFor();
     }},
     {name:"Imported Preferences holds developer mode and update checks for consent", async open() {

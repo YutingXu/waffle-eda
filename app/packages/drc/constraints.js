@@ -1229,14 +1229,17 @@ globalThis.WaffleConstraints = (() => {
         tr.append(td);
       });
     }
+    // The matrix tabs (Spacing, DFA) have no rows to count: their summary names the tab and where the rules come from.
+    const matrixTab = () => state.tab === "spacing" || state.tab === "dfa";
     function paintSummary() {
-      const Mo = getModel(), all = Mo.rows(state.tab), b = board();
+      const b = board(), name = TABS.find(([k]) => k === state.tab)[1];
+      const scopeName = b ? b.name : (project().name || "Project") + " (Schematic)", source = project().rules ? "project rules" : "default rules";
+      if (matrixTab()) { summary.textContent = scopeName + " · " + name + " · " + source; return; }
+      const Mo = getModel(), all = Mo.rows(state.tab);
       let fails = 0, known = 0;
       for (const r of all) { const m = Mo.cached(state.tab, r); if (m) { known++; if (m.status === "fail") fails++; } }
-      const name = TABS.find(([k]) => k === state.tab)[1];
-      const scopeName = b ? b.name : (project().name || "Project") + " (Schematic)";
       summary.textContent = scopeName + " · " + name + ": " + all.length + " row" + (all.length === 1 ? "" : "s") + (rows.length !== all.length ? " (" + rows.length + " shown)" : "") +
-        (b && known ? " · " + fails + " failing" + (known < all.length ? " of " + known + " checked" : "") : !b ? " · schematic constraints (no PCB yet)" : "") + " · " + (project().rules ? "project rules" : "default rules");
+        (b && known ? " · " + fails + " failing" + (known < all.length ? " of " + known + " checked" : "") : !b ? " · schematic constraints (no PCB yet)" : "") + " · " + source;
     }
     // Background: measure rows in chunks so the summary counts every failing row without blocking.
     let bgTimer = 0;
@@ -1255,7 +1258,7 @@ globalThis.WaffleConstraints = (() => {
     }
     function repaint() {
       runBtn.hidden = state.tab !== "spacing" || !board();
-      if (state.tab === "spacing" || state.tab === "dfa") { wrap.hidden = true; matrix.hidden = false; paintMatrix(); return; }
+      if (matrixTab()) { wrap.hidden = true; matrix.hidden = false; paintMatrix(); paintSummary(); return; }
       wrap.hidden = false; matrix.hidden = true;
       cols = visibleCols(); paintHead();
       try { rows = sortedRows(); } catch (e) { rows = []; say(e.message, true); }
@@ -1269,8 +1272,8 @@ globalThis.WaffleConstraints = (() => {
         b.setAttribute("aria-selected", String(selected));
         b.tabIndex = selected ? 0 : -1;
       }
-      failing.hidden = colsBtn.hidden = k === "spacing" || k === "dfa"; tplBtn.hidden = k !== "nets" && k !== "pairs" && k !== "classes";
-      if (!side.hidden && (side.dataset.kind === "columns" && (k === "spacing" || k === "dfa") || side.dataset.kind === "templates" && tplBtn.hidden)) side.hidden = true;
+      failing.hidden = colsBtn.hidden = matrixTab(); tplBtn.hidden = k !== "nets" && k !== "pairs" && k !== "classes";
+      if (!side.hidden && (side.dataset.kind === "columns" && matrixTab() || side.dataset.kind === "templates" && tplBtn.hidden)) side.hidden = true;
       if (!side.hidden) side.dataset.kind === "columns" ? paintColumns() : paintTemplates();
       wrap.scrollTop = 0; remember(); repaint();
     }

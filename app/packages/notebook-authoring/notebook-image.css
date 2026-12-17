@@ -3,7 +3,6 @@
 .notebook-image-grid label,.notebook-image-pages label{display:grid;gap:.2rem}
 .notebook-image-grid input{width:10rem;max-width:34vw}
 .notebook-image-grid input[type=text]{width:14rem;max-width:100%}
-.notebook-image-dialog button,.notebook-image-dialog input[type=range]{min-height:var(--ctl-h-touch);box-sizing:border-box}
 .notebook-image-actions{justify-content:flex-end;margin-top:.6rem}
 .notebook-image-preview{position:relative;max-height:45vh;max-width:100%;width:fit-content;margin:.75rem auto;background:var(--soft)}
 .notebook-image-preview canvas{display:block;max-height:45vh;max-width:100%;width:auto;height:auto}

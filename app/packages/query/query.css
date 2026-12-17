@@ -113,3 +113,6 @@
 /* The dialog's list rows are plain options, not bordered buttons (beats .work-dialog button). */
 .work-dialog.ls-dialog .ls-pick {min-height:0;height:auto;border:0;background:none;color:inherit;padding:0;box-shadow:none}
 .work-dialog.ls-dialog .ls-pick:hover {background:none;text-decoration:underline}
+/* The name is a row title (cut with an ellipsis) on a library button, which trims it to its cap height: symmetric
+   padding keeps its descenders inside the clip. */
+@supports (text-box: trim-both cap alphabetic) {.work-dialog.ls-dialog .ls-pick {padding-block:calc((1lh - 1cap) / 2)}}

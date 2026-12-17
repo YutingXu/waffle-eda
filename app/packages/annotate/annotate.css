@@ -25,6 +25,9 @@
 .ann-table th,.ann-table td {padding:var(--s-4) 6px;vertical-align:middle}
 .ann-sheets td small {display:inline;margin-left:6px;color:var(--faint)}
 .ann-sheets select {min-width:118px}
+/* The sheet name takes the room the controls leave and ends in an ellipsis (its full text is the tooltip), so the table
+   fits its column instead of pushing Suffix out of view. */
+.ann-sheets :is(th,td):nth-child(2) {width:100%;max-width:0}
 .ann-start-cell,.ann-ref {white-space:nowrap}
 .ann-start-cell input[type=checkbox] {margin-right:var(--s-4);vertical-align:middle}
 .annotate-dialog input.ann-index {inline-size:var(--field-number-width)}
