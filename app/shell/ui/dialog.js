@@ -81,7 +81,8 @@ globalThis.WaffleUI = (() => {
 
   const footerOf = d => [...d.querySelectorAll(".ui-dialog-actions,.work-actions")].filter(n => n.closest("dialog") === d).at(-1);
   // A row's actions are its buttons; the builder's row keeps them in its end group (its start group holds utilities).
-  const buttonsOf = footer => footer ? [...footer.querySelectorAll(":scope > button, :scope > .ui-split-foot-end > button")] : [];
+  const buttonsOf = footer => [...(footer?.children || [])].flatMap(n => n.classList?.contains("ui-split-foot-end") ? [...n.children] : [n])
+    .filter(n => n.tagName === "BUTTON");
   const preferred = b => b.dataset.variant ? b.dataset.variant === "primary" : b.matches(".is-primary,.lib-primary");
   const defaultButton = buttons => buttons.find(b => b.matches("[data-ui-default]:not([data-ui-default=false])"))
     || buttons.find(b => preferred(b) && b.dataset.uiDefault !== "false");
