@@ -36,11 +36,14 @@ const sections = {
   // Layer sets: save the layers shown, rename the set, delete it.
   async layerSets(page) {
     await act(page, "layer-sets");
-    const sets = page.locator("dialog.ls-dialog[open]");
-    await step(page, "save a layer set", async () => { await sets.getByLabel("New layer set name").fill("Mine"); await sets.getByRole("button", {name: "Save current"}).click(); });
-    await step(page, "rename a layer set", async () => { await page.evaluate(() => { globalThis.prompt = () => "Yours"; }); await sets.getByRole("button", {name: "Rename"}).click(); });
-    await step(page, "delete a layer set", () => sets.getByRole("button", {name: "Delete"}).click());
-    await sets.getByRole("button", {name: "Done"}).click();
+    const sets = page.getByRole("dialog", {name: "Layer sets"});
+    // A set is named in place on its row: the + adds one, the row's menu renames or deletes it.
+    const name = async (label, text) => { const field = sets.getByLabel(label); await field.fill(text); await field.press("Enter"); };
+    const menu = async (set, command) => { await sets.getByRole("option", {name: set}).click({button: "right"}); await page.getByRole("menuitem", {name: command}).click(); };
+    await step(page, "save a layer set", async () => { await sets.getByRole("button", {name: "Save the layers shown now"}).click(); await name("Name for the layers shown now", "Mine"); });
+    await step(page, "rename a layer set", async () => { await menu(/^Mine/, "Rename…"); await name("Layer set name", "Yours"); });
+    await step(page, "delete a layer set", () => menu(/^Yours/, "Delete"));
+    await sets.getByRole("button", {name: "Close"}).click();
   },
 
   // Rooms: the placement tool, then fit, lock, move (with the part and the pour inside) and delete.

@@ -55,7 +55,6 @@
   "dialog | app/packages/pcb-autorouter/autorouter.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-autorouter/fanout.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-editing/board-shape-ui.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/pcb-editing/layer-sets.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-editing/pcb-draw.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-editing/pcb-selection-inspector.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-editing/pin-swap.js |  | hand-built <dialog>": 1,

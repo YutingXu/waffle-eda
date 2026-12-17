@@ -146,10 +146,10 @@ function cases(page) {
     },
     {
       // A library button trims its label to cap height; a label cut with an ellipsis keeps its descenders in its box.
-      name:"Layer Sets names keep their descenders",
+      name:"Layer sets names keep their descenders",
       async open() {
-        const target = await open("layer-sets", "Layer Sets");
-        const labels = await clippedText(target, ".ls-pick");
+        const target = await open("layer-sets", "Layer sets");
+        const labels = await clippedText(target, ".ui-row-title");
         assert.ok(labels.length);
         for (const {label, cut} of labels) assert.ok(cut <= 0.5, `${label} is cut by ${cut} px`);
       },
