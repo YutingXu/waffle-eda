@@ -52,8 +52,8 @@
   function single(id){assignSelection(id?[id]:[],id);}
   let documentViews=new Map();
   let homeFit=null,openFit=null;
-  // An open asked for at launch holds back the Home start-up below until it ends (finishedOpening). A detached
-  // window's launch ends with its arrival instead (bridge.js).
+  // An open asked for at launch holds back the Home start-up below until a project opens or an open ends with
+  // Home still showing (finishedOpening). A detached window's launch ends with its arrival instead (bridge.js).
   let launchHeld=globalThis.__waffleOpeningProject===true&&!globalThis.__waffleWorkspaceLaunch;
   const docById=id=>folder()?.loadedDocument(id)||project.documents.find(d=>d.id===id);
   const shortcutBinding=(action,kind=doc()?.kind)=>globalThis.WaffleKeymap?.hintKey(action,kind);
@@ -1821,16 +1821,19 @@
       Object.defineProperty(await handle.getFile(),"fileHandle",{value:handle})));
     return importFiles(files);
   }
-  let hostOpens=0;
+  let hostOpens=0,heldOpen=0;
   function openFilePicker(extensions){
     if(openBusy||webPicker)return;
     const source=$("file-input"), input=extensions?document.createElement("input"):source;
     if(extensions){input.type="file";input.multiple=true;input.accept=extensions.join(",");input.onchange=()=>importFiles(input.files);}
     if(globalThis.WaffleHost){
-      // A refused or empty selection never reaches importFiles. The host has already settled it; a
-      // later Open (the host's next queued file) owns the opening state instead.
-      const attempt=++hostOpens, none=error=>{if(error)info(error.message);if(attempt===hostOpens)finishedOpening(false,{selected:false,error});};
-      WaffleHost.open(extensions).then(files=>files?.length?importFiles(files):none(),none).catch(error=>info(error.message));
+      // The first Open while the page is held is the host's own (Finder, Open Recent): only its refused or empty
+      // answer ends the opening state, which the host has already settled. A later attempt's answer reports.
+      const attempt=++hostOpens, owns=globalThis.__waffleOpeningProject===true&&!heldOpen;
+      if(owns)heldOpen=attempt;
+      const answered=()=>{if(heldOpen===attempt)heldOpen=0;};
+      const none=error=>{answered();if(error&&attempt===hostOpens)info(error.message);if(owns)finishedOpening(false,{selected:false,error});};
+      WaffleHost.open(extensions).then(files=>{if(!files?.length)return none();answered();return importFiles(files);},none).catch(error=>info(error.message));
     }
     // The browser API rejects KiCad's underscore suffixes in a type filter. The
     // normal intake still validates selected formats after this multi-file chooser.
@@ -1842,7 +1845,8 @@
     if(openBusy||!files?.length&&!o.directories?.length)return false;
     const selection=Array.from(files || []);
     openBusy=true;
-    let opened=false;
+    // selected: the file reader ran, so the host hears how it ended, except for a selection without files.
+    let opened=false,selected=false;
     // Something is opening: the start page waiting on a chooser closes now (start-page.js).
     try{globalThis.dispatchEvent?.(new CustomEvent("atrium-opening",{detail:{into:!!o.into}}));}catch{}
     try{
@@ -1859,9 +1863,13 @@
         await (isStackup?wf.importStackup(workflowContext(action),file):wf.importRules(workflowContext(action),file));
         return opened=true;
       }
-      return opened=await (await fileUI()).open(selection,o,{host:navHost,info,folderUI,folderContext,context:workflowContext,leave,adopt,fitOpened});
+      const ui=await fileUI();
+      selected=true;
+      opened=await ui.open(selection,o,{host:navHost,info,folderUI,folderContext,context:workflowContext,leave,adopt,fitOpened});
+      selected=selection.length>0;
+      return opened;
     }
-    finally{openBusy=false;finishedOpening(opened);}
+    finally{openBusy=false;finishedOpening(opened,{selected});}
     function adopt({after,newDoc,openLib,libraryTarget:target},imported){
       if(drag)endDrag(true);
       const session=folder();
@@ -3204,16 +3212,16 @@
   }
   // window.__waffleOpeningProject: the native host (Finder, Open Recent, a new window) or a project window asked
   // this page to open a project. Every open ends here once; `selected` when the host handed over files and waits
-  // for the outcome. One of those opens that the host refused shows why in a dialog (Home covers the status bar),
-  // and one at launch that opened nothing then starts Home as a launch with no file does.
+  // for the outcome. One of those opens that the host refused shows why in a dialog (Home covers the status bar).
+  // While Home still shows, the launch start-up then runs as for a launch with no file (each step runs once).
   function finishedOpening(opened,{selected=true,error=null}={}){
     const held=globalThis.__waffleOpeningProject===true;
     if(selected)globalThis.WaffleHost?.finishedOpening?.(opened);
     globalThis.__waffleOpeningProject=false;
     if(!held)return;
-    const resume=launchHeld&&opened!==true;
-    launchHeld=false;
-    const start=()=>{if(resume){startWorkbench();globalThis.WaffleAutosave?.resumeLaunch?.();}};
+    if(opened===true||!starter)launchHeld=false;
+    const resume=launchHeld;
+    const start=()=>{if(resume&&starter){startWorkbench();globalThis.WaffleAutosave?.resumeLaunch?.();}};
     if(error)fileUI().then(ui=>ui.report([error.message],"Couldn’t open this file")).catch(e=>info(e.message)).finally(start);
     else start();
   }

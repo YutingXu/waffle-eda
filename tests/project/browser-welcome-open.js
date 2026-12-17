@@ -283,59 +283,103 @@ module.exports=async function welcomeOpen(browser){
 
 // A project the host opens at launch (Finder, Open Recent, a new window) holds back Home, recovery and the
 // workbench until that open ends. Refused by the host, failed after selection, or with nothing selected, it
-// ends once: the reason stays readable, Home follows as for a launch with no file, and Open works again.
+// ends once: the editor clears the flag, the reason stays readable, Home follows as for a launch with no file,
+// and Open works again. A later Open while the launch open is still being read does not end it; a superseded
+// refusal does not report; an open that adopted its project and then failed leaves that project showing.
 async function launchOpenEnds(browser,errors){
   const refused="Opening the selected project folder failed: Operation not permitted.";
   const board={name:"Launch board.kicad_pcb",bytes:[...fs.readFileSync(path.join(__dirname,"../fixtures/import/demo.kicad_pcb"))]};
   const served=await require("../support/browser-app-server.cjs")();
+  const reason=page=>page.getByRole("dialog",{name:"Couldn’t open this file",exact:true});
+  const state=page=>page.evaluate(()=>({held:window.__waffleOpeningProject,acks:__acks,status:document.getElementById("status").textContent,
+    home:!!document.querySelector("dialog.sp-dialog[open]"),reason:[...document.querySelectorAll("dialog[open]")].some(d=>d.textContent.includes("Couldn’t open this file")),
+    starter:WaffleNavHost.isStarter()}));
+  const opened=async page=>{
+    await page.waitForFunction(()=>!WaffleNavHost.isStarter()&&!document.querySelector(".status-progress"),null,{timeout:30000});
+  };
   try{
-    for(const first of ["refuse","fail","cancel"]){
+    for(const first of ["refuse","fail","cancel","pending","stale","adopted"]){
       const page=await browser.newPage({viewport:{width:1280,height:800}});
       page.on("pageerror",e=>errors.push(first+": "+e.message));
       try{
-        // The host's launch flag and a host whose first Open answers as `first`; later answers are set by the test.
-        await page.addInitScript(({first,refused})=>{
+        // The host's launch flag and a host whose Opens answer from a queue: "refuse", "fail", "pending" (settled by
+        // the test with __settle), a file list, or nothing. It never clears the flag: the editor owns it.
+        await page.addInitScript(({refused,board})=>{
           window.__waffleOpeningProject=true;
-          globalThis.__acks=[];globalThis.__opens=0;globalThis.__next=first;
+          Object.assign(globalThis,{__acks:[],__opens:0,__answers:[],__pending:[],__board:board});
           globalThis.WaffleHost={
-            async open(){
+            open(){
               globalThis.__opens++;
-              const next=globalThis.__next;globalThis.__next=null;
-              if(next==="refuse")throw Error(refused);
-              if(next==="fail")return [new File(["{}"],"a.wsch"),new File(["{}"],"b.wsch")];
-              return Array.isArray(next)?next.map(f=>new File([new Uint8Array(f.bytes)],f.name)):[];
+              const next=globalThis.__answers.shift();
+              if(next==="refuse")return Promise.reject(Error(refused));
+              if(next==="fail")return Promise.resolve([new File(["{}"],"a.wsch"),new File(["{}"],"b.wsch")]);
+              if(next==="pending")return new Promise((resolve,reject)=>globalThis.__pending.push({resolve,reject}));
+              return Promise.resolve(next==="board"?[new File([new Uint8Array(board.bytes)],board.name)]:[]);
             },
-            // Earlier bridges also cleared the page's flag here; the editor must not depend on either.
-            finishedOpening(ok){window.__waffleOpeningProject=false;globalThis.__acks.push(ok);},
+            finishedOpening(ok){globalThis.__acks.push(ok);},
+            acceptHistorySource(){if(globalThis.__failAfterAdopt)throw Error("Adopted, then failed.");},
             refreshRecentFiles:async()=>[],recentFiles:()=>[]
           };
-        },{first,refused});
+        },{refused,board});
         await page.goto(served.url);
         await page.waitForFunction(()=>globalThis.WaffleNavHost&&globalThis.WafflePrefs&&document.readyState==="complete");
         await page.waitForTimeout(300);
         assert.deepEqual(await page.evaluate(()=>({held:window.__waffleOpeningProject,home:!!document.querySelector("dialog.sp-dialog[open]")})),
           {held:true,home:false},first+": the launch open holds Home back");
         // The host's own Open command, as main.swift issue("open") sends it.
-        await page.evaluate(()=>WaffleNavHost.act("open"));
-        const home=page.locator("dialog.sp-dialog[open]");
-        if(first!=="cancel"){
-          const report=page.getByRole("dialog",{name:"Couldn’t open this file",exact:true});
-          await report.waitFor({timeout:10000});
-          const message=first==="refuse"?refused:"Open or add one Waffle document or component file at a time.";
-          assert.ok((await report.textContent()).includes(message),first+": the dialog says why");
-          assert.deepEqual(await page.evaluate(()=>({held:window.__waffleOpeningProject,acks:__acks,status:document.getElementById("status").textContent,
-            home:!!document.querySelector("dialog.sp-dialog[open]")})),
-            {held:false,acks:first==="refuse"?[]:[false],status:message,home:false},
-            first+": the open ended once, the host heard only of a selection it handed over, and Home waits for the reason to be read");
-          await report.getByRole("button",{name:"Done",exact:true}).click();
+        const open=answer=>page.evaluate(answer=>{__answers.push(answer);WaffleNavHost.act("open");},answer);
+        const settle=(index,how)=>page.evaluate(([index,how,refused])=>{const p=__pending[index];
+          how==="board"?p.resolve([new File([new Uint8Array(__board.bytes)],__board.name)]):p.reject(Error(how));},[index,how,refused]);
+        if(first==="pending"){
+          await open("pending");
+          await open("cancel");
+          await open("refuse");
+          await page.waitForFunction(refused=>document.getElementById("status").textContent===refused,refused);
+          await page.waitForTimeout(300);
+          assert.deepEqual(await state(page),{held:true,acks:[],status:refused,home:false,reason:false,starter:true},
+            "a later Open while the launch open is read reports its own answer and leaves the launch open held");
+          await settle(0,"board");
+          await opened(page);
+          assert.deepEqual(await page.evaluate(()=>({held:window.__waffleOpeningProject,acks:__acks,opens:__opens})),{held:false,acks:[true],opens:3},
+            "the launch open then opens normally and ends once");
+          continue;
         }
+        if(first==="stale"){
+          await open("pending");
+          await open("pending");
+          await settle(1,"board");
+          await opened(page);
+          const imported=await page.evaluate(()=>document.getElementById("status").textContent);
+          await settle(0,"Superseded refusal.");
+          await page.waitForTimeout(300);
+          assert.deepEqual(await state(page),{held:false,acks:[true],status:imported,home:false,reason:false,starter:false},
+            "a refusal of a superseded Open neither reports nor ends anything");
+          continue;
+        }
+        if(first==="adopted")await page.evaluate(()=>{WafflePrefs.set("general.startPage","always");globalThis.__failAfterAdopt=true;});
+        await open({refuse:"refuse",fail:"fail",cancel:"cancel",adopted:"board"}[first]);
+        if(first!=="cancel"){
+          await reason(page).waitFor({timeout:30000});
+          const message={refuse:refused,fail:"Open or add one Waffle document or component file at a time.",adopted:"Adopted, then failed."}[first];
+          assert.ok((await reason(page).textContent()).includes(message),first+": the dialog says why");
+          assert.deepEqual(await state(page),{held:false,acks:first==="refuse"?[]:[false],status:message,home:false,reason:true,starter:first!=="adopted"},
+            first+": the editor ended the open once, the host heard only of a selection it handed over, and Home waits for the reason");
+          await reason(page).getByRole("button",{name:"Done",exact:true}).click();
+        }
+        if(first==="adopted"){
+          await page.waitForTimeout(500);
+          assert.deepEqual(await state(page),{held:false,acks:[false],status:"Adopted, then failed.",home:false,reason:false,starter:false},
+            "an open that adopted its project before failing leaves it showing: no Home over it, even when Home always shows");
+          continue;
+        }
+        const home=page.locator("dialog.sp-dialog[open]");
         await home.waitFor({timeout:10000});
         await page.waitForFunction(()=>WaffleLazy.has(["WafflePCBEdit","WaffleDock","WaffleTabDrop"]),null,{timeout:10000});
         assert.deepEqual(await page.evaluate(()=>({held:window.__waffleOpeningProject,acks:__acks,opens:__opens,starter:WaffleNavHost.isStarter()})),
           {held:false,acks:first==="fail"?[false]:[],opens:1,starter:true},first+": Home and the workbench start as for a launch with no file");
-        await page.evaluate(board=>{globalThis.__next=[board];},board);
+        await page.evaluate(()=>__answers.push("board"));
         await home.locator('[data-start-action="open"]').click();
-        await page.waitForFunction(()=>!WaffleNavHost.isStarter(),null,{timeout:30000});
+        await opened(page);
         await page.waitForFunction(()=>!document.querySelector("dialog.sp-dialog[open]"));
         assert.deepEqual(await page.evaluate(()=>({acks:__acks,opens:__opens})),
           {acks:first==="fail"?[false,true]:[true],opens:2},first+": Open works again and is acknowledged once");
