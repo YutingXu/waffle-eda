@@ -181,8 +181,8 @@ function cases(page) {
       name:"Annotate's sheet table fits its column",
       async open() {
         const target = await open("annotate", "Annotate schematics");
-        const {scroll, nodes} = await overrun(target, ".ann-sheet-wrap", "th, .ann-suffix");
-        assert.ok(scroll <= 0.5, `The sheets table runs ${scroll} px past its column`);
+        const {scroll, nodes} = await overrun(target, ".ui-workspace-controls", ".ann-sheets th, .ann-suffix");
+        assert.ok(scroll <= 0.5, `The sheets table runs ${scroll} px past the rail`);
         assert.ok(nodes.every(right => right <= 0.5), `A column runs past the table's edge: ${nodes}`);
       },
     },

@@ -4,7 +4,6 @@
  "sites": {
   "dialog | app/index.html |  | hand-built <dialog>": 2,
   "dialog | app/packages/ai-assistant/ai.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/annotate/annotate.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/annotate/pcb-annotate.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/bom/bom.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/calculations/calculation-sheet.js |  | hand-built <dialog>": 1,
@@ -16,7 +15,6 @@
   "dialog | app/packages/drc/rules.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/drc/testpoint-manager.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/eco-netlist/eco.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/editor-tools/clip-history.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/editor-tools/command-bar.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/editor-tools/find-replace.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/editor-tools/find-similar-dialog.js |  | hand-built <dialog>": 1,

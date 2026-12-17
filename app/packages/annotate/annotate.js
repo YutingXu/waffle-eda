@@ -6,17 +6,17 @@
 globalThis.WaffleAnnotate=(()=>{
   const A=Waffle;
   const ORDERS=[
-    {key:"up-across",label:"Up Then Across",help:"Columns from left to right; each column from bottom to top."},
-    {key:"down-across",label:"Down Then Across",help:"Columns from left to right; each column from top to bottom."},
-    {key:"across-up",label:"Across Then Up",help:"Rows from bottom to top; each row from left to right."},
-    {key:"across-down",label:"Across Then Down",help:"Rows from top to bottom; each row from left to right."}
+    {key:"up-across",label:"Up then across",help:"Columns from left to right; each column from bottom to top."},
+    {key:"down-across",label:"Down then across",help:"Columns from left to right; each column from top to bottom."},
+    {key:"across-up",label:"Across then up",help:"Rows from bottom to top; each row from left to right."},
+    {key:"across-down",label:"Across then down",help:"Rows from top to bottom; each row from left to right."}
   ];
   const MATCHING=[
     {key:"none",label:"None"},
-    {key:"sheet",label:"Complete Existing Packages · Per Sheet"},
-    {key:"project",label:"Complete Existing Packages · Whole Project"}
+    {key:"sheet",label:"Complete existing packages · per sheet"},
+    {key:"project",label:"Complete existing packages · whole project"}
   ];
-  const SCOPES=[{key:"all",label:"All"},{key:"ignore-selected",label:"Ignore Selected Parts"},{key:"only-selected",label:"Only Selected Parts"}];
+  const SCOPES=[{key:"all",label:"All"},{key:"ignore-selected",label:"Ignore selected parts"},{key:"only-selected",label:"Only selected parts"}];
   const natural=new Intl.Collator("en",{numeric:true,sensitivity:"base"});
   const upper=s=>String(s??"").trim().toUpperCase();
   const pending=ref=>!String(ref??"").trim()||String(ref).includes("?");
@@ -341,190 +341,168 @@ globalThis.WaffleAnnotate=(()=>{
   const remember={get(){try{return JSON.parse(localStorage.getItem("atrium-annotate-v1")||"{}")||{};}catch{return {};}},
     set(v){try{localStorage.setItem("atrium-annotate-v1",JSON.stringify(v));}catch{}}};
 
-  function open(ctx){
+  // The Order row: its select, and under it in the value column the order's help line with its diagram beside it.
+  // extra is a sentence after the help (how positions are taken). Shared with Positional re-annotate PCB.
+  function orderRow(K,orders,value,extra,onChange){
+    const row=K.propRow("Order",K.select(orders.map(o=>[o.key,o.label]),{value}),{help:" "}),help=row.querySelector(".ui-prop-help"),select=row.querySelector("select");
+    const draw=()=>help.replaceChildren(WaffleNavCommon.el("span",orders.find(o=>o.key===select.value).help+extra),diagram(select.value));
+    help.classList.add("ann-help");
+    select.addEventListener("change",()=>{draw();onChange(select.value);});
+    draw();
+    return row;
+  }
+
+  async function open(ctx){
     const project=ctx.project,sheets=project.documents.filter(d=>d.kind==="schematic"),boards=project.documents.filter(d=>d.kind==="pcb");
     if(!sheets.some(s=>s.items.some(i=>i.kind==="part"))){ctx.info("There are no schematic components to annotate.");return;}
+    const K=await WaffleLazy.need("WaffleUIKit");
     const node=(tag,text,cls)=>WaffleNavCommon.el(tag, text, cls);
-    const button=(label,act,title)=>{const b=node("button",label);b.type="button";b.onclick=act;if(title)b.title=title;return b;};
+    const quiet=(label,run,title)=>{const b=K.button(label,{variant:"quiet",size:"sm",run});if(title)b.title=title;return b;};
     const saved=remember.get();
     const selection=typeof ctx.selection==="function"?ctx.selection():ctx.selectedIds;
     const selected=[...(selection||[])];
     const state={order:ORDERS.some(o=>o.key===saved.order)?saved.order:"up-across",matching:MATCHING.some(m=>m.key===saved.matching)?saved.matching:"none",
       sheets:Object.fromEntries(sheets.map(s=>[s.id,{enabled:true,scope:"all",startIndex:null,suffix:""}])),
       proposed:{},locks:{},boardsOn:boards.length>0,board:"*"};
-    const dialog=node("dialog",null,"work-dialog annotate-dialog");dialog.setAttribute("aria-label","Annotate schematics");
-    const head=node("div",null,"ann-head-row");head.append(node("h2","Annotate"),node("span","Schematic annotation configuration","ann-sub"));
-    const split=node("div",null,"ann-split"),config=node("section",null,"ann-config"),changes=node("section",null,"ann-changes");
+    let message="";
 
     // Order of processing.
-    const orderBox=node("div",null,"ann-group");orderBox.append(node("h3","Order of Processing"));
-    const orderRow=node("div",null,"ann-order"),orderSelect=node("select"),orderPic=node("div",null,"ann-figure"),orderHelp=node("small");
-    orderSelect.setAttribute("aria-label","Order of processing");
-    for(const o of ORDERS)orderSelect.add(new Option(o.label,o.key));
-    orderSelect.value=state.order;
-    const drawOrder=()=>{orderPic.replaceChildren(diagram(state.order));orderHelp.textContent=ORDERS.find(o=>o.key===state.order).help+" Positions use the designator location, bucketed by sheet zone.";};
-    orderSelect.onchange=()=>{state.order=orderSelect.value;drawOrder();remember.set({...remember.get(),order:state.order});refresh("none","Order changed. Update the change list to renumber.");};
-    const orderPick=node("div",null,"ann-order-pick");orderPick.append(orderSelect,orderHelp);
-    orderRow.append(orderPick,orderPic);orderBox.append(orderRow);
+    const order=orderRow(K,ORDERS,state.order," Positions use the designator location, bucketed by sheet zone.",v=>{
+      state.order=v;remember.set({...remember.get(),order:v});refresh("none","Order changed. Update the change list to renumber.");});
 
     // Matching options.
     const defs=new Map(project.library.map(d=>[d.id,d]));
     const multi=sheets.some(s=>s.items.some(i=>i.kind==="part"&&(unitOf(i)||(unitCountOf(defs.get(i.def))||1)>1)));
-    const matchBox=node("div",null,"ann-group");matchBox.append(node("h3","Matching Options"));
-    const matchSelect=node("select");matchSelect.setAttribute("aria-label","Matching options");
-    for(const m of MATCHING)matchSelect.add(new Option(m.label,m.key));
-    matchSelect.value=multi?state.matching:"none";matchSelect.disabled=!multi;
     if(!multi)state.matching="none";
-    matchSelect.onchange=()=>{state.matching=matchSelect.value;remember.set({...remember.get(),matching:state.matching});refresh("none","Matching changed. Update the change list to apply it.");};
-    matchBox.append(matchSelect,node("small",multi?"Places unnumbered units into existing packages that still have free units.":"No multi-part components in this project. Each part gets its own designator."));
+    const matchSelect=K.select(MATCHING.map(m=>[m.key,m.label]),{value:state.matching,disabled:!multi,
+      onChange:v=>{state.matching=v;remember.set({...remember.get(),matching:state.matching});refresh("none","Matching changed. Update the change list to apply it.");}});
 
     // Sheets to annotate.
-    const sheetBox=node("div",null,"ann-group");sheetBox.append(node("h3","Schematic Sheets To Annotate"));
-    const sheetWrap=node("div",null,"ann-table-wrap ann-sheet-wrap"),sheetTable=node("table",null,"ui-table ann-table ann-sheets");
-    const sh=node("thead"),shr=node("tr");
-    for(const [t,title] of [["",""],["Schematic Sheet",""],["Annotation Scope",""],["Start Index","Number this sheet from a fixed index"],["Suffix","Text appended to each new designator"]]){const th=node("th",t);if(title)th.title=title;shr.append(th);}
-    sh.append(shr);const sb=node("tbody");sheetTable.append(sh,sb);sheetWrap.append(sheetTable);
+    const sheetTable=node("table",null,"ui-table ann-sheets"),shr=node("tr"),sb=node("tbody");
+    for(const [t,title] of [["",""],["Sheet",""],["Scope",""],["Start index","Number this sheet from a fixed index"],["Suffix","Text appended to each new designator"]]){const th=node("th",t);if(title)th.title=title;shr.append(th);}
+    const sh=node("thead");sh.append(shr);sheetTable.append(sh,sb);
+    const box=(label,checked,onChange)=>{const b=node("input",null,"ui-checkbox");b.type="checkbox";b.checked=checked;b.setAttribute("aria-label",label);b.onchange=onChange;return b;};
     for(const s of sheets){
       const cfg=state.sheets[s.id],tr=node("tr");
-      const on=node("input");on.type="checkbox";on.checked=true;on.setAttribute("aria-label","Annotate "+s.name);
-      on.onchange=()=>{cfg.enabled=on.checked;refresh("none");};
-      const scope=node("select");scope.setAttribute("aria-label","Annotation scope for "+s.name);
-      for(const o of SCOPES)if(o.key==="all"||selected.length)scope.add(new Option(o.label,o.key));
-      scope.disabled=!selected.length;scope.title=selected.length?"":"Select parts in the editor to annotate or skip them.";
-      scope.onchange=()=>{cfg.scope=scope.value;refresh("none");};
-      const startOn=node("input");startOn.type="checkbox";startOn.setAttribute("aria-label","Use start index for "+s.name);
-      const start=node("input");start.type="number";start.min="1";start.step="1";start.value="1";start.disabled=true;start.className="ann-index";start.setAttribute("aria-label","Start index for "+s.name);
+      const on=box("Annotate "+s.name,true,()=>{cfg.enabled=on.checked;refresh("none");});
+      const scope=K.select(SCOPES.filter(o=>o.key==="all"||selected.length).map(o=>[o.key,o.label]),{label:"Annotation scope for "+s.name,disabled:!selected.length,
+        onChange:v=>{cfg.scope=v;refresh("none");}});
+      if(!selected.length)scope.title="Select parts in the editor to annotate or skip them.";
+      const start=K.field({type:"number",value:"1",label:"Start index for "+s.name,disabled:true});start.min="1";start.step="1";start.classList.add("ann-index");
       const syncStart=()=>{const n=Math.floor(Number(start.value));cfg.startIndex=startOn.checked&&n>0?n:null;start.disabled=!startOn.checked;};
-      startOn.onchange=()=>{syncStart();refresh("none","Start index changed. Update the change list to renumber.");};
+      const startOn=box("Use start index for "+s.name,false,()=>{syncStart();refresh("none","Start index changed. Update the change list to renumber.");});
       start.onchange=()=>{if(!(Number(start.value)>=1))start.value="1";syncStart();refresh("none","Start index changed. Update the change list to renumber.");};
-      const suffix=node("input");suffix.type="text";suffix.className="ann-suffix";suffix.maxLength=12;suffix.spellcheck=false;suffix.setAttribute("aria-label","Designator suffix for "+s.name);
+      const suffix=K.field({label:"Designator suffix for "+s.name});suffix.classList.add("ann-suffix");suffix.maxLength=12;suffix.spellcheck=false;
       suffix.onchange=()=>{suffix.value=suffix.value.replace(/[\s?]/g,"");cfg.suffix=suffix.value;refresh("none","Suffix changed. Update the change list to renumber.");};
       const count=s.items.filter(i=>i.kind==="part").length;
-      const name=node("td");name.append(node("span",s.name),node("small",count+" part"+(count===1?"":"s")));
-      const startCell=node("td",null,"ann-start-cell");startCell.append(startOn,start);
-      const cells=[node("td"),name,node("td"),startCell,node("td")];
-      cells[0].append(on);cells[2].append(scope);cells[4].append(suffix);tr.append(...cells);sb.append(tr);
+      const cells=[node("td"),node("td",s.name+" · "+count+" part"+(count===1?"":"s")),node("td"),node("td"),node("td")],startCell=node("span",null,"ann-index-cell");
+      cells[0].append(on);cells[2].append(scope);startCell.append(startOn,start);cells[3].append(startCell);cells[4].append(suffix);tr.append(...cells);sb.append(tr);
     }
-    const sheetActions=node("div",null,"ann-inline");
-    const setAll=v=>()=>{for(const box of sb.querySelectorAll("tr td:first-child input")){box.checked=v;}for(const s of sheets)state.sheets[s.id].enabled=v;refresh("none");};
-    sheetActions.append(button("All On",setAll(true)),button("All Off",setAll(false)));
-    sheetBox.append(sheetWrap,sheetActions);
-    config.append(orderBox,matchBox,sheetBox);
+    const setAll=v=>()=>{for(const b of sb.querySelectorAll("tr td:first-child input")){b.checked=v;}for(const s of sheets)state.sheets[s.id].enabled=v;refresh("none");};
 
-    // Proposed change list.
-    changes.append(node("h3","Proposed Change List"));
-    const listWrap=node("div",null,"ann-table-wrap ann-list"),table=node("table",null,"ui-table ann-table ann-changes-table");
-    const th=node("thead"),thr=node("tr");
-    for(const [t,cls,title] of [["Lock","ann-lock","Locked designators are never changed"],["Current",""],["","ann-arrow"],["Proposed",""],["Location of Part",""]]){const c=node("th",t,cls);if(title)c.title=title;thr.append(c);}
-    th.append(thr);const body=node("tbody");table.append(th,body);listWrap.append(table);
-    const listActions=node("div",null,"ann-inline");
-    const update=button("Update Changes List",()=>refresh("update"),"Number every designator that still contains ?, keeping the others.");
-    const resetAll=button("Reset All",()=>refresh("reset-all"),"Propose ? for every unlocked designator in scope.");
-    const resetDup=button("Reset Duplicates",()=>refresh("reset-duplicates"),"Propose ? for designators that duplicate another part.");
-    listActions.append(update,resetAll,resetDup);
-    const summary=node("div",null,"ann-summary");summary.setAttribute("role","status");
-    const issueBox=node("details",null,"ann-issues");
+    // Back annotation.
+    const backRow=K.checkbox("Update designators of linked board footprints",{checked:state.boardsOn,disabled:!boards.length,
+      onChange:v=>{state.boardsOn=v;boardSelect.disabled=!v;render();}});
+    const boardSelect=K.select([...(boards.length>1?[["*","All boards"]]:[]),...boards.map(b=>[b.id,b.name])],{value:boards.length>1?"*":boards[0]?.id||"",
+      disabled:!boards.length,onChange:v=>{state.board=v;render();}});
+    state.board=boardSelect.value||"*";
+    const boardRow=K.propRow("Board",boardSelect,{help:" "}),backNote=boardRow.querySelector(".ui-prop-help");
 
-    // Back-annotation.
-    const back=node("fieldset",null,"ann-back");back.append(node("legend","Back Annotation"));
-    const backOn=node("input");backOn.type="checkbox";backOn.checked=state.boardsOn;backOn.disabled=!boards.length;
-    const backLabel=node("label",null,"ann-check");backLabel.append(backOn,node("span","Update designators of linked board footprints"));
-    const boardSelect=node("select");boardSelect.setAttribute("aria-label","Board to back-annotate");
-    if(boards.length>1)boardSelect.add(new Option("All boards","*"));
-    for(const b of boards)boardSelect.add(new Option(b.name,b.id));
-    boardSelect.value=boards.length>1?"*":boards[0]?.id||"";boardSelect.disabled=!boards.length;state.board=boardSelect.value||"*";
-    const backNote=node("small");
-    backOn.onchange=()=>{state.boardsOn=backOn.checked;boardSelect.disabled=!backOn.checked;render();};
-    boardSelect.onchange=()=>{state.board=boardSelect.value;render();};
-    const backRow=node("div",null,"ann-inline");backRow.append(backLabel,boardSelect);
-    back.append(backRow,backNote);
-    changes.append(listWrap,listActions,summary,issueBox,back);
-    split.append(config,changes);
+    const rail=node("div",null,"ui-workspace-controls");
+    rail.append(
+      K.section("Order of processing",{},order),
+      K.section("Matching options",{},K.propRow("Packages",matchSelect,{help:multi?"Places unnumbered units into existing packages that still have free units.":"No multi-part components in this project. Each part gets its own designator."})),
+      K.section("Sheets to annotate",{actions:[quiet("All on",setAll(true)),quiet("All off",setAll(false))]},sheetTable),
+      K.section("Back annotation",{},K.propRow("",backRow),boardRow));
 
-    const status=node("div",null,"ann-status ui-dialog-status");status.setAttribute("role","status");
-    const actions=node("div",null,"work-actions");
-    const eco=button("Review Board ECO…",()=>{
-      const target=boards.find(b=>b.id===state.board)||boards[0];dialog.close();
-      WaffleECO.open({...ctx,doc:target});
-    },"Engineering Change Order (ECO): the list of changes to apply to the board. Compares linked schematic parts with the board and applies the differences.");
-    eco.hidden=!globalThis.WaffleECO||!boards.length;
-    const accept=button("Accept Changes (Create ECO)",acceptChanges,"Renumber the designators. ECO = Engineering Change Order: the same renaming is recorded as a list of changes for the board, so the board can follow.");
-    accept.classList.add("is-primary");accept.dataset.uiDefault="false";
-    // The status shares the action row so it can never be squeezed out of a short dialog.
-    actions.append(status,button("Close",()=>dialog.close()),eco,accept);
-    dialog.append(head,split,actions);
+    // Proposed changes.
+    const table=node("table",null,"ui-table ann-changes-table"),thr=node("tr"),body=node("tbody");
+    for(const [t,title] of [["Lock","Locked designators are never changed"],["Current"],["Proposed"],["Location of part"]]){const c=node("th",t);if(title)c.title=title;thr.append(c);}
+    const th=node("thead");th.append(thr);table.append(th,body);
+    const issueBox=node("div");
+    const stage=node("div",null,"ui-workspace-stage");
+    stage.append(K.section("Proposed changes",{actions:[
+      quiet("Update change list",()=>refresh("update"),"Number every designator that still contains ?, keeping the others."),
+      quiet("Reset all",()=>refresh("reset-all"),"Propose ? for every unlocked designator in scope."),
+      quiet("Reset duplicates",()=>refresh("reset-duplicates"),"Propose ? for designators that duplicate another part.")]},table,issueBox));
+    const split=node("div",null,"ui-split-workspace");split.append(rail,stage);
 
-    let result=null,job=null,known=ctx.revision?.();
+    const accept={label:"Annotate",role:"primary",default:false,run:()=>{acceptChanges();return false;}};
+    const actions=[{label:"Close",role:"dismiss"},accept];
+    if(globalThis.WaffleECO&&boards.length)actions.unshift({label:"Review board ECO…",role:"utility",
+      title:"Engineering Change Order (ECO): the list of changes to apply to the board. Compares linked schematic parts with the board and applies the differences.",
+      run:()=>{const target=boards.find(b=>b.id===state.board)||boards[0];queueMicrotask(()=>WaffleECO.open({...ctx,doc:target}));}});
+    const dialog=WaffleShell.dialog({title:"Annotate schematics",size:"large",labelWidth:120,body:[split],actions,initialFocus:order.querySelector("select")});
+    const say=text=>dialog.update({status:text});
+
+    let result=null,job=null,known=ctx.revision?.(),counts="";
     // Undo or edits elsewhere replace or change the project behind the dialog.
     const stale=()=>ctx.revision&&ctx.revision()!==known;
     function options(action){
       return {order:state.order,matching:state.matching,action,sheets:state.sheets,proposed:state.proposed,locks:state.locks,selected};
     }
-    function refresh(action,message=""){
+    // The footer status shows the counts; a message about the last step takes its place until the next refresh.
+    function refresh(action,text=""){
+      message=text;
       try{
         result=plan(project,options(action));
         state.proposed=result.proposed;
-        status.textContent=message;
-      }catch(e){status.textContent=e.message;}
+      }catch(e){message=e.message;}
       render();
     }
     function render(){
       if(!result)return;
-      body.replaceChildren();
       const frag=document.createDocumentFragment();
       for(const r of result.rows){
         const tr=node("tr");
-        if(r.changed)tr.classList.add("is-changed");if(r.locked)tr.classList.add("is-locked");if(r.duplicate)tr.classList.add("is-duplicate");
-        const lock=node("input");lock.type="checkbox";lock.checked=r.locked;lock.setAttribute("aria-label","Lock "+r.current);
-        lock.onchange=()=>{state.locks[r.id]=lock.checked;if(lock.checked)delete state.proposed[r.id];refresh("none",lock.checked?r.current+" locked.":r.current+" unlocked.");};
-        const u=unitLetter(r.unit);
-        const cells=[node("td",null,"ann-lock"),node("td",r.current+(u?" "+u:""),"ann-ref"),node("td","→","ann-arrow"),
-          node("td",r.proposed+(u?" "+u:""),"ann-ref ann-proposed"),node("td",r.sheetName,"ann-where")];
+        const lock=box("Lock "+r.current,r.locked,()=>{state.locks[r.id]=lock.checked;if(lock.checked)delete state.proposed[r.id];refresh("none",lock.checked?r.current+" locked.":r.current+" unlocked.");});
+        const u=unitLetter(r.unit),current=r.current+(u?" "+u:""),proposed=r.proposed+(u?" "+u:"");
+        const cells=[node("td",null,"ann-lock"),node("td",current),node("td",r.changed?null:proposed),node("td",r.sheetName)];
         cells[0].append(lock);
-        if(r.duplicate)cells[3].title="Duplicate designator";
+        if(r.changed)cells[2].append(K.diff(current,proposed));
+        if(r.duplicate){cells[2].dataset.state="error";cells[2].title="Duplicate designator";}
         tr.append(...cells);frag.append(tr);
       }
-      body.append(frag);
-      if(!result.rows.length){const tr=node("tr"),td=node("td"),box=node("div","No parts in the selected sheets and scope.","ui-empty ann-empty");box.dataset.centred="";td.colSpan=5;td.append(box);tr.append(td);body.append(tr);}
+      body.replaceChildren(frag);
+      if(!result.rows.length){const tr=node("tr"),td=node("td");td.colSpan=4;td.append(K.empty({text:"No parts in the selected sheets and scope."}));tr.append(td);body.append(tr);}
       const pendingCount=result.rows.filter(r=>!r.locked&&pending(r.proposed)).length;
       const lockCount=result.rows.filter(r=>r.locked).length;
-      summary.textContent=result.rows.length+" parts · "+result.changes.length+" to change"+(lockCount?" · "+lockCount+" locked":"")+
+      counts=result.rows.length+" parts · "+result.changes.length+" to change"+(lockCount?" · "+lockCount+" locked":"")+
         (pendingCount?" · "+pendingCount+" unannotated":"")+(result.duplicates.length?" · "+result.duplicates.length+" duplicated":"");
       job=null;let boardIssues=[];
       try{
         job=prepare(project,result,{locks:state.locks,boards:state.boardsOn&&boards.length?state.board:null});
         boardIssues=job.issues;
-      }catch(e){status.textContent=e.message;}
+      }catch(e){message=e.message;}
       if(!boards.length)backNote.textContent="This project has no board layout.";
-      else if(!state.boardsOn)backNote.textContent="Board footprints keep their designators. Use Review Board ECO… later to compare.";
+      else if(!state.boardsOn)backNote.textContent="Board footprints keep their designators. Use Review board ECO… later to compare.";
       else backNote.textContent=job?(job.board.length?job.board.length+" linked footprint"+(job.board.length===1?"":"s")+" will be renamed in the same undo step.":"No linked footprints need renaming."):"";
       const issues=[...result.issues,...boardIssues];
-      issueBox.replaceChildren();issueBox.hidden=!issues.length;
-      if(issues.length){issueBox.append(node("summary",issues.length+" note"+(issues.length===1?"":"s")));const ul=node("ul");for(const m of issues)ul.append(node("li",m));issueBox.append(ul);}
+      issueBox.replaceChildren();
+      if(issues.length){const ul=node("ul",null,"ann-issues");for(const m of issues)ul.append(node("li",m));issueBox.append(K.section(issues.length+" note"+(issues.length===1?"":"s"),{collapsible:true,open:false},ul));}
       const work=job?job.schematic.length+job.locks:0;
-      if(stale())status.textContent="The project changed outside this dialog. Close and reopen Annotate.";
-      accept.disabled=!job||!work||stale();
-      accept.title=job&&work?job.schematic.length+" schematic"+(job.board.length?" and "+job.board.length+" board":"")+" designator changes":"No changes to accept";
+      if(stale())message="The project changed outside this dialog. Close and reopen Annotate schematics.";
+      say(message||counts);
+      accept.button.disabled=!job||!work||stale();
+      accept.button.title=job&&work?job.schematic.length+" schematic"+(job.board.length?" and "+job.board.length+" board":"")+" designator changes. ECO = Engineering Change Order: the same renaming is recorded as a list of changes for the board, so the board can follow.":"No changes to accept";
     }
     function acceptChanges(){
       if(!job)return;
-      if(stale()){status.textContent="The project changed outside this dialog. Close and reopen Annotate.";accept.disabled=true;return;}
+      if(stale()){say("The project changed outside this dialog. Close and reopen Annotate schematics.");accept.button.disabled=true;return;}
       try{
         const fresh=prepare(project,result,{locks:state.locks,boards:state.boardsOn&&boards.length?state.board:null});
-        let counts=null;const touched=[];ctx.edit(()=>{counts=fresh.execute(touched);},undefined,()=>touched);known=ctx.revision?.();
-        const parts=[counts.schematic+" schematic designator"+(counts.schematic===1?"":"s")];
-        if(counts.board)parts.push(counts.board+" board designator"+(counts.board===1?"":"s"));
-        if(counts.locks)parts.push(counts.locks+" lock"+(counts.locks===1?"":"s"));
-        const message="Updated "+parts.join(", ")+". Undo reverts the whole annotation.";
-        ctx.info(message);
+        let done=null;const touched=[];ctx.edit(()=>{done=fresh.execute(touched);},undefined,()=>touched);known=ctx.revision?.();
+        const parts=[done.schematic+" schematic designator"+(done.schematic===1?"":"s")];
+        if(done.board)parts.push(done.board+" board designator"+(done.board===1?"":"s"));
+        if(done.locks)parts.push(done.locks+" lock"+(done.locks===1?"":"s"));
+        const text="Updated "+parts.join(", ")+". Undo reverts the whole annotation.";
+        ctx.info(text);
         state.proposed={};state.locks={};
-        refresh("none",message);
-      }catch(e){status.textContent=e.message;}
+        refresh("none",text);
+      }catch(e){say(e.message);}
     }
-    drawOrder();
-    document.body.append(dialog);dialog.onclose=()=>dialog.remove();
-    globalThis.WaffleShell?.adoptDialog?.(dialog, {title:head.querySelector("h2"), body:split, actions});
-    refresh("none");dialog.showModal();
+    refresh("none");
+    return dialog;
   }
   function run(ctx,mode){
     const spec={
@@ -679,5 +657,5 @@ globalThis.WaffleAnnotate=(()=>{
     "annotate-force":{open:c=>run(c,"force")},
     "annotate-reset":{open:c=>run(c,"reset")}
   };
-  return {ORDERS,MATCHING,SCOPES,plan,prepare,apply,backAnnotation,prefixOf,location,regions,diagram,captureRefDocs,rewriteMentions:rewriteProjectMentions,open,run,workflows};
+  return {ORDERS,MATCHING,SCOPES,plan,prepare,apply,backAnnotation,prefixOf,location,regions,orderRow,captureRefDocs,rewriteMentions:rewriteProjectMentions,open,run,workflows};
 })();
