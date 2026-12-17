@@ -725,7 +725,7 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
      (their tabs and overflow buttons) are settled and keep 44 px. */
   :where(.ui-button,.ui-tab,.ui-segment)[data-size],
   :where(.ui-button,.ui-tab,.ui-segment) {--ui-control-height:var(--field-height)}
-  :where(.ui-editor-tab-strip) :where(.ui-button,.ui-tab) {--ui-control-height:var(--ctl-h-touch)}
+  :where(.ui-editor-tab-strip) :is(.ui-button,.ui-tab) {--ui-control-height:var(--ctl-h-touch)}
   :where(.ui-button:not(.ui-close,.ui-editor-tab-strip *),.ui-tab:not(.ui-editor-tab-strip *),.ui-segment) {position:relative}
   /* 100% is the control's padding box: 26 px for a 28 px control. Below 25 px the second term is large and positive,
      so the hit area folds away; from 25 px up it is large and negative, and the first term sets the reach. */

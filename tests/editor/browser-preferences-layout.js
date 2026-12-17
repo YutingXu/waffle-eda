@@ -76,7 +76,8 @@ function checkUnits(rows, profile) {
       closeEnough(row.numberToUnit,6,row.id + " number to unit");
       closeEnough(row.unitToDecrement,8,row.id + " unit to decrement");
     }
-    for (const width of row.buttons) closeEnough(width,coarse ? 44 : 24,row.id + " step target");
+    // On touch a step button paints at the field height and is pressed through a 44 px hit area (2026-12-17).
+    for (const width of row.buttons) closeEnough(width,coarse ? 28 : 24,row.id + " step target");
   }
 }
 
@@ -92,7 +93,8 @@ async function checkGeneralRows(page, pane) {
     const rows = cards.flatMap(card => [...card.querySelectorAll(".prf-row")]).filter(row => row.querySelector(".prf-label,[role=switch]"));
     return {padding, rows:rows.map(row => {
       const toggle = row.querySelector("[role=switch]"), field = row.querySelector(".prf-control");
-      const caption = row.querySelector(".prf-label") || toggle.closest("label").querySelector("span");
+      // A switch's caption is its row label's box: the label trims its text to its capitals inside the same box.
+      const caption = row.querySelector(".prf-label") || toggle.closest("label");
       const control = toggle || field.firstElementChild, help = row.querySelector(".prf-help"), bounds = rect(row), copy = rect(caption);
       const knob = toggle && getComputedStyle(toggle.closest("label"),"::after");
       const position = rect(control), painted = [bounds,position,...[...control.querySelectorAll(".prf-step-button")].map(rect)];
@@ -110,9 +112,12 @@ async function checkGeneralRows(page, pane) {
     assert.ok(integral,id + " visible row, field and button edges are whole pixels");
     assert.equal(height,helpGap === null ? 44 : 56,id + " row height");
     if (helpGap !== null) {
-      assert.equal(before,10,id + " top padding");
-      assert.equal(after,10,id + " bottom padding");
-      assert.equal(helpGap,4,id + " caption to help");
+      // Within one 1/64 px layout unit: a switch's 13 px caption is trimmed to its capitals in a label whose height
+      // floor this page zeroes, and the engine rounds the trimmed line to its unit.
+      const unit = (actual, expected, what) => assert.ok(Math.abs(actual - expected) <= 1 / 64, `${id} ${what} ${actual}`);
+      unit(before, 10, "top padding");
+      unit(after, 10, "bottom padding");
+      unit(helpGap, 4, "caption to help");
     }
     assert.ok(Math.abs(center) <= .5,id + " whole-row control center " + center);
     if (toggle) {

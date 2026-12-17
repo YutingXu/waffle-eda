@@ -58,7 +58,7 @@
 /* Touch: the close reaches 44 px through ::after; its ::before is the glyph, which stays centred. */
 @media (any-pointer:coarse) {
   :where(.ui-close:is(button,a)) {position:relative}
-  .ui-close:is(button,a)::after {content:"";position:absolute;inset:calc((var(--ctl-h) - var(--ctl-h-touch)) / 2)}
+  .ui-close:is(button,a)::after {content:"";position:absolute;inset:min(0px, calc((100% - var(--ctl-h-touch)) / 2))}
 }
 :is(.ui-close:is(button,a),.ui-dismiss-glyph)::before {
   content:"";width:var(--ui-dismiss-size,16px);height:var(--ui-dismiss-size,16px);background:currentColor;
@@ -240,12 +240,13 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
      and padded back by the same amount on both sides, so it keeps its height and its capitals are centred in it.
      Untrimmed, the font's ascent and descent and the engine's whole-pixel half-leading put the capitals of 12 px text
      0.3 to 0.4 px above the middle of their line, so a glyph, box or knob centred beside them read low. The padding
-     rounds down to the engine's 1/64 px layout unit and the line's own height is the floor, so the box is exactly as
-     tall as the untrimmed one, which the engine snaps to the same unit. A switch row is trimmed itself: its knob and
-     track centre on the row's box. A meta that holds badges or other boxes is not text and keeps its line. A field's
+     rounds to the engine's 1/64 px layout unit, up above and down below: for 12 px text (on a 1.35 line or an 18 px
+     one) the box is then exactly as tall as the untrimmed one, and for 11 and 13 px text at most one unit short,
+     which the line's own height as the floor restores (a feature that zeroes that floor keeps 12 px text exact). A
+     switch row is trimmed itself: its knob and track centre on the row's box. A meta that holds badges or other boxes is not text and keeps its line. A field's
      own text cannot be trimmed: a search glyph or a select's chevron stays 0.2 to 0.3 px off its capitals. */
   :is(.ui-row-title,.ui-row-detail,.ui-row-meta:not(:has(> :is(.ui-badge,.ui-dot,.ui-count,.ui-chip,.icon,img))),.ui-status-text,.ui-prop-value,
-    :is(.ui-checkbox-row,.ui-radio-row) > span:not(.ui-option-text),.ui-option-text > span,.ui-switch-row:has(> span)) {text-box:trim-both cap alphabetic;padding-block:round(down,calc((1lh - 1cap) / 2),1px / 64);min-block-size:1lh}
+    :is(.ui-checkbox-row,.ui-radio-row) > span:not(.ui-option-text),.ui-option-text > span,.ui-switch-row:has(> span)) {text-box:trim-both cap alphabetic;padding-block:round(up,calc((1lh - 1cap) / 2),1px / 64) round(down,calc((1lh - 1cap) / 2),1px / 64);min-block-size:1lh}
   /* In a table, the text cells of a row that holds row actions (a cell with a field or button keeps its own line). */
   :is(.ui-table) tr:has(> td > .ui-row-actions) > td:not(:has(input,select,textarea,button)) {text-box:trim-both cap alphabetic;padding-block:calc(var(--s-2) + round(up,calc((1lh - 1cap) / 2),1px / 64)) calc(var(--s-2) + round(down,calc((1lh - 1cap) / 2),1px / 64))}
 }
