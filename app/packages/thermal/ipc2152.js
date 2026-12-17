@@ -2,7 +2,7 @@
 if (!globalThis.WaffleCopperSolver && typeof require === "function") require("../../shared/geometry-graphics/copper-solver.js");
 // IPC-2152 conductor current capacity: the chart curve fits, the Brooks & Adam closed forms, IPC-2221
 // for comparison, plated-via capacity, and the "Current Capacity" design rule and check
-// (Tools › Thermal › Current Capacity Check, Design › Rules › Current Capacity, MCP current_capacity_check).
+// (Tools › Thermal › Current capacity check, Design › Rules › Current Capacity, MCP current_capacity_check).
 //
 // Models and sources (read the limits before trusting a number)
 //  * IPC-2152 (2009) "Standard for Determining Current Carrying Capacity in Printed Board Design".
@@ -243,7 +243,7 @@ globalThis.WaffleIPC2152 = (() => {
     const fp = stamp ? null : fingerprint([saved, jobs]);
     if (fp && hit?.fp === fp) return hit.out;
     const entry = {stamp, items: doc.items, defs, fp, out};
-    if (!setup.length) { out.notes.push("No PDN Analyzer setup is saved with this board (Tools › PDN Analyzer…), so there are no analysed currents."); pdnCache.set(doc, entry); return out; }
+    if (!setup.length) { out.notes.push("No PDN Analyzer setup is saved with this board (Tools › PDN analyser…), so there are no analysed currents."); pdnCache.set(doc, entry); return out; }
     const put = (map, id, v) => { const p = map.get(id); if (!p || v.current > p.current) map.set(id, v); };
     const tMap = new Map(P.copperStack(doc, defs).map(l => [l.key, l.t]));
     // The jobs built for the key are the ones solved (as WafflePDN.analyze does): a supply job that

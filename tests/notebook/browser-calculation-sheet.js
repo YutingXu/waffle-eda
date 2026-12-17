@@ -106,10 +106,10 @@ async function run() {
       const panel = page.locator("dialog[open]").first();
       await panel.getByRole("button",{name:"Actions",exact:true}).click();
       const menu = panel.getByRole("menu",{name:"Actions",exact:true});
-      const insertion = menu.getByRole("menuitem",{name:"Insert Calculation",exact:true});
+      const insertion = menu.getByRole("menuitem",{name:"Insert calculation",exact:true});
       await insertion.waitFor(); await shot("actions");
-      assert.ok(await menu.getByRole("menuitem",{name:"Copy Result",exact:true}).isVisible());
-      assert.ok(await menu.getByRole("menuitem",{name:"Set Selected Part Value…",exact:true}).isVisible());
+      assert.ok(await menu.getByRole("menuitem",{name:"Copy result",exact:true}).isVisible());
+      assert.ok(await menu.getByRole("menuitem",{name:"Set selected part value…",exact:true}).isVisible());
       const position = await insertion.boundingBox(), cdp = await context.newCDPSession(page);
       const pen = {x:position.x+position.width/2,y:position.y+position.height/2,pointerType:"pen",button:"left",clickCount:1};
       await cdp.send("Input.dispatchMouseEvent",{type:"mousePressed",...pen,buttons:1});

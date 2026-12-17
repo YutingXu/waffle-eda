@@ -489,9 +489,9 @@ globalThis.WaffleSyncStatus = (() => {
     head.append(x);
     const text = el("p", null, "sync-hint-text");
     text.append("Parts are grouped by their schematic sheet, beside the board. Drag a group by its label to place it, or use ");
-    const link = el("button", "Tools › Component Placement › Arrange Within Board", "sync-hint-link"); link.type = "button";
+    const link = el("button", "Tools › Component placement › Arrange within board", "sync-hint-link"); link.type = "button";
     link.onclick = () => { closeHint(); H.act("arrange-board"); };
-    text.append(link, ". Then Place Support Components puts decoupling capacitors, crystals and terminations next to their pins.");
+    text.append(link, ". Then Place support components puts decoupling capacitors, crystals and terminations next to their pins.");
     const foot = el("div", null, "sync-hint-actions"), never = el("label", null, "sync-hint-never"), box = el("input", null, "ui-checkbox");
     box.type = "checkbox"; never.append(box, el("span", "Don't show again"));
     const ok = el("button", "Got It", "sync-hint-ok ui-button"); ok.type = "button"; ok.dataset.variant = "primary";

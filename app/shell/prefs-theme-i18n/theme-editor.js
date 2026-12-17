@@ -1,5 +1,5 @@
 "use strict";
-// WaffleThemeEditor: View › Theme › Customize Theme… (docs/themes.md). Every UI token, PCB system
+// WaffleThemeEditor: View › Theme › Customise theme… (docs/themes.md). Every UI token, PCB system
 // and layer colour, schematic colour and syntax colour can be changed on top of a base theme, with
 // a live preview, a contrast check per text pair, Export theme… (a self-contained atrium-theme
 // JSON file) and Import theme… (Waffle or VS Code theme JSON). Saved edits are one of "your themes".

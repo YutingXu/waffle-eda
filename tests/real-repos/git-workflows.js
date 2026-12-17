@@ -81,7 +81,7 @@ globalThis.__uiProbes = {async run() {
       await until(() => historyState()?.commits === expected.subjects.length && !historyState().more, "Read file history");
       results.fileHistoryMs = Math.round(performance.now() - at);
       const subjects = subjectsOf();
-      await check(JSON.stringify(subjects) === JSON.stringify(expected.subjects), "File History exactly matches git log for the saved file", subjects);
+      await check(JSON.stringify(subjects) === JSON.stringify(expected.subjects), "File history exactly matches git log for the saved file", subjects);
       await screenshot("file-history");
       historyCommits().at(-1).click(); await compareHistory();
       await until(() => globalThis.WaffleDiffView?.session()?.metrics.diffDone, "Compare the first native import with its parent");
@@ -113,7 +113,7 @@ globalThis.__uiProbes = {async run() {
       const tab = query('#document-tabs [data-tab="' + sheet.id + '"]');
       const box = tab.getBoundingClientRect();
       tab.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, button:2, clientX:box.x + 10, clientY:box.y + 8}));
-      const withHead = await until(() => nodes('.nav-menu button, .dv-menu button').find(b => /Compare With HEAD/i.test(b.textContent)), "Find Compare With HEAD");
+      const withHead = await until(() => nodes('.nav-menu button, .dv-menu button').find(b => /Compare with HEAD/i.test(b.textContent)), "Find Compare with HEAD");
       at = performance.now(); withHead.click();
       await until(() => globalThis.WaffleDiffView?.session()?.metrics.diffDone, "Compare the working design");
       results.compareMs = Math.round(performance.now() - at);
@@ -126,7 +126,7 @@ globalThis.__uiProbes = {async run() {
       }
       await check(rows.length === 2 && changes.some(([s, b, a]) => s.includes("C1") && b === "10p" && a === "15p")
         && changes.some(([s, b, a]) => s.includes("C2") && b === "10p" && a === "22p"),
-        "Compare With HEAD shows both the uncommitted file edit and the separate unsaved inspector edit", changes);
+        "Compare with HEAD shows both the uncommitted file edit and the separate unsaved inspector edit", changes);
       await screenshot("compare-working");
       action("undo");
       const refresh = await until(() => button(".dv-outdated button", "Refresh comparison"), "Invalidate the edited working side on Undo");
@@ -159,7 +159,7 @@ globalThis.__uiProbes = {async run() {
         "Find the missing-library source commit");
       row.click(); await compareHistory();
       const notice = await until(() => query(".dv-source-notice"), "Show the missing historical library notice in Compare");
-      await check(notice.textContent === "1 referenced library unavailable", "File History Compare preserves the historical source library warning");
+      await check(notice.textContent === "1 referenced library unavailable", "File history Compare preserves the historical source library warning");
     } else if (expected.phase === "kicad") {
       const pcb = h.project().documents.find(d => d.kind === "pcb");
       h.selectDocument(pcb.id);
@@ -203,7 +203,7 @@ globalThis.__uiProbes = {async run() {
       await until(() => query(".hv-foot")?.textContent.includes(expected.commitCount + " first-parent commits checked"), "Filter all original source commits");
       results.fileHistoryMs = Math.round(performance.now() - at);
       const subjects = subjectsOf();
-      await check(JSON.stringify(subjects) === JSON.stringify(expected.subjects), "Source File History matches the five original commits touching the Altium directory", subjects.length);
+      await check(JSON.stringify(subjects) === JSON.stringify(expected.subjects), "Source File history matches the five original commits touching the Altium directory", subjects.length);
       // The fixture's public author names are kept out of the shared screenshots.
       hideNames();
       await screenshot("upstream-file-history");

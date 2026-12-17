@@ -1,5 +1,5 @@
 "use strict";
-// Help › Your First Board: an interactive tutorial that teaches by doing (about 10 minutes).
+// Help › Your first board: an interactive tutorial that teaches by doing (about 10 minutes).
 // Lazy (lazy.js registers it for the "tutorial" action); the start page and the palette run the
 // same action. It works in a practice project built for it, never in the user's own project: the practice
 // project opens beside it in the workspace, which parks the user's project as it is (its folder, unsaved
@@ -40,7 +40,7 @@ globalThis.WaffleTutorial = (() => {
     "track.altium.lead": "Waffle's default keys follow Altium, and most commands keep their Altium names. The notes point out where Waffle differs.",
     "track.kicad.lead": "The notes give the KiCad name for each step. You can switch to the KiCad-like key map now; the keys in each step follow it.",
     "track.kicad.keys": "Use KiCad-like keys",
-    "track.kicad.keysOn": "KiCad-like keys are on. Tools › Customize Keyboard Shortcuts… switches back.",
+    "track.kicad.keysOn": "KiCad-like keys are on. Tools › Customise keyboard shortcuts… switches back.",
     "track.altium.keys": "Use Altium keys",
     "card.step": "Step {n} of {total}",
     "card.progress": "Tutorial progress",
@@ -67,7 +67,7 @@ globalThis.WaffleTutorial = (() => {
     "finish.next": "Next: open the Getting Started guide, or start your own board from the start page.",
     "finish.back": "Back to {name}",
     "finish.close": "Close",
-    "exit.confirm": "Tutorial closed. Help › Your First Board Tutorial picks up where you left off.",
+    "exit.confirm": "Tutorial closed. Help › Your first board tutorial picks up where you left off.",
     "status.started": "Tutorial started in a practice project",
     "status.kept": "Kept the current project; the tutorial didn't start.",
     "status.returned": "Back to {name}",
@@ -103,10 +103,10 @@ globalThis.WaffleTutorial = (() => {
     "step.annotate.altium": "Waffle numbers parts as you place them; Annotate re-orders them by position, like Altium's.",
     "step.annotate.kicad": "KiCad's Annotate Schematic.",
     "step.erc.title": "Run the electrical rules check",
-    "step.erc.body": "Validate Project runs the ERC. The results go to the Messages panel; click a row to find the object.",
+    "step.erc.body": "Validate project runs the ERC. The results go to the Messages panel; click a row to find the object.",
     "step.erc.wait": "Waiting for an ERC run with no errors.",
     "step.erc.errors": "The last ERC run found {count} error(s). Click each in Messages to find it, fix it, and run the check again.",
-    "step.erc.altium": "Altium calls this Compile PCB Project. Project › Project Options – Error Reporting sets the severities.",
+    "step.erc.altium": "Altium calls this Compile PCB Project. Project › Project options – Error reporting sets the severities.",
     "step.erc.kicad": "KiCad's Electrical Rules Checker. Results appear in the docked Messages panel instead of a dialog.",
     "step.eco.title": "Update the PCB",
     "step.eco.body": "Update PCB Document sends the parts and nets to the board. Review the list of changes and choose Execute Changes; Waffle then shows the board.",
@@ -119,27 +119,27 @@ globalThis.WaffleTutorial = (() => {
     "step.shape.altium": "Board Shape works as in Altium: draw lines and use Define from Selected Objects, or let the wizard draw it.",
     "step.shape.kicad": "KiCad draws the outline on Edge.Cuts. Here the board shape is its own object, and the wizard draws it for you.",
     "step.place.title": "Place the parts on the board",
-    "step.place.body": "Drag each part inside the outline ({rotate} rotates). Arrange Within Board puts them all inside in one go.",
+    "step.place.body": "Drag each part inside the outline ({rotate} rotates). Arrange within board puts them all inside in one go.",
     "step.place.wait": "Waiting for every part to be inside the board outline.",
     "step.place.altium": "Smart guides snap to neighbours' edges and pad rows; L flips a part to the bottom while you move it.",
     "step.place.kicad": "Like KiCad's Move (M); thin lines (airwires) show the connections still to route.",
     "step.route.title": "Route one net",
-    "step.route.body": "Start Interactive Routing, click a pad, then click the pad its airwire leads to. {escape} ends the track.",
+    "step.route.body": "Start interactive routing, click a pad, then click the pad its airwire leads to. {escape} ends the track.",
     "step.route.wait": "Waiting for a routed track.",
     "step.route.altium": "{routingMode} cycles walkaround, push and hug. {layer} changes layer. Ctrl+click completes the connection.",
     "step.route.kicad": "KiCad's Route Single Track ({kicadRoute}). {routingMode} cycles the router modes, like KiCad's walkaround and shove.",
     "step.autoroute.title": "Auto-route the rest",
-    "step.autoroute.body": "Auto Route › All routes the remaining connections. Choose Route in the dialog.",
+    "step.autoroute.body": "Auto route › All routes the remaining connections. Choose Route in the dialog.",
     "step.autoroute.wait": "Waiting for every connection to be routed ({count} left).",
-    "step.autoroute.altium": "Like Altium's Situs: Route › Auto Route › All, with strategies in the dialog.",
+    "step.autoroute.altium": "Like Altium's Situs: Route › Auto route › All, with strategies in the dialog.",
     "step.autoroute.kicad": "KiCad has no built-in autorouter; here it is one menu item and leaves your manual tracks alone.",
     "step.pour.title": "Add a GND pour",
-    "step.pour.body": "For Polygon Pour, click the corners of the board, press {enter}, check that the net is GND and choose OK.",
+    "step.pour.body": "For a polygon pour, click the corners of the board, press {enter}, check that the net is GND and choose OK.",
     "step.pour.wait": "Waiting for a polygon pour on the GND net.",
-    "step.pour.altium": "Same as Altium's Polygon Pour; Tools › Polygon Pours › Repour All refills it.",
+    "step.pour.altium": "Same as Altium's Polygon Pour; Tools › Polygon pours › Repour all refills it.",
     "step.pour.kicad": "A polygon pour is KiCad's filled zone (Add Filled Zone). A new pour connects to GND.",
     "step.drc.title": "Check the board",
-    "step.drc.body": "Run Design Rule Check and aim for zero errors. Click a row in Messages to see a violation on the board.",
+    "step.drc.body": "Run design rule check and aim for zero errors. Click a row in Messages to see a violation on the board.",
     "step.drc.wait": "Waiting for a design rule check with no violations.",
     "step.drc.errors": "The last check found {count} violation(s). Click each in Messages, fix it, and run the check again.",
     "step.drc.altium": "Online DRC also marks violations while you edit; passed rules collapse into one row.",
@@ -151,11 +151,11 @@ globalThis.WaffleTutorial = (() => {
     "step.fab.kicad": "KiCad's Plot and Generate Drill Files in one step: Gerber X2, Excellon and pick-and-place in one ZIP.",
 
     // Menu paths used when there are no menus (headless) or a menu item is hidden.
-    "menu.library": "Place › Component", "menu.route.schematic": "Place › Wire", "menu.sch-power": "Place › Power Port › GND / VCC",
-    "menu.annotate": "Tools › Annotation › Annotate Schematics…", "menu.compile": "Project › Validate Project (ERC)", "menu.eco": "Design › Update PCB Document…",
-    "menu.board-wizard": "Design › Board Shape › Board Wizard…", "menu.arrange-board": "Tools › Component Placement › Arrange Within Board",
-    "menu.route.pcb": "Route › Interactive Routing", "menu.autoroute-all": "Route › Auto Route › All…", "menu.polygon-pour": "Place › Polygon Pour",
-    "menu.drc": "Tools › Run Design Rule Check", "menu.fab": "File › Fabrication Outputs…"
+    "menu.library": "Place › Component", "menu.route.schematic": "Place › Wire", "menu.sch-power": "Place › Power port › GND / VCC",
+    "menu.annotate": "Tools › Annotation › Annotate schematics…", "menu.compile": "Project › Validate project (ERC)", "menu.eco": "Design › Update PCB document…",
+    "menu.board-wizard": "Design › Board shape › Board wizard…", "menu.arrange-board": "Tools › Component placement › Arrange within board",
+    "menu.route.pcb": "Route › Interactive routing", "menu.autoroute-all": "Route › Auto route › All…", "menu.polygon-pour": "Place › Polygon pour",
+    "menu.drc": "Tools › Run design rule check", "menu.fab": "File › Fabrication outputs…"
   };
   function t(key, vars) {
     const I = globalThis.WaffleI18n;
@@ -492,7 +492,7 @@ globalThis.WaffleTutorial = (() => {
     const all = [...(d?.querySelectorAll?.(".menubar .menu-items " + sel.split(",").join(", .menubar .menu-items ")) || [])];
     return all.find(n => !n.dataset.scope || n.dataset.scope === kind) || all[0] || null;
   }
-  // "Place › Power Port › GND", from the live menus.
+  // "Place › Power port › GND", from the live menus.
   function menuPath(step, kind) {
     const n = menuItem(step, kind);
     if (!n) return t(STRINGS["menu." + step.action + "." + step.kind] ? "menu." + step.action + "." + step.kind : "menu." + step.action);

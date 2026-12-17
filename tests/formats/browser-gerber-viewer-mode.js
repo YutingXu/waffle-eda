@@ -1,12 +1,12 @@
 "use strict";
 
 // Real Chrome verification of standalone Gerber Viewer Mode (no open project):
-//  - Start Page entry point ("Gerber Viewer") opens full-viewport standalone viewer without creating a project
-//  - Drag-and-drop of individual Gerber + Excellon .txt files onto Start Page opens directly in Gerber Viewer Mode
+//  - Start page entry point ("Gerber Viewer") opens full-viewport standalone viewer without creating a project
+//  - Drag-and-drop of individual Gerber + Excellon .txt files onto Start page opens directly in Gerber Viewer Mode
 //  - Drag-and-drop / File Open of a fabrication .zip archive opens directly in Gerber Viewer Mode (ignores README.txt)
 //  - Layer auto-classification, visibility, color, mirror/flip (Top/Bottom), negative polarity (GPU + 2D),
 //    mm/mil unit toggle, hover & click aperture/X2 inspector, point-to-point measurement, zoom-to-fit,
-//    standalone Gerber-vs-Gerber diff (without a project), light/dark theme, and clean return to Start Page.
+//    standalone Gerber-vs-Gerber diff (without a project), light/dark theme, and clean return to Start page.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
@@ -103,16 +103,16 @@ module.exports = async function gerberViewerMode(browser) {
     await page.goto(APP_URL);
     await page.locator("dialog.sp-dialog[open]").waitFor();
 
-    // 1. Verify lazy startup: no Gerber modules loaded on Start Page
+    // 1. Verify lazy startup: no Gerber modules loaded on Start page
     const startup = await page.evaluate(() => ({
       isStarter: WaffleNavHost.isStarter(),
       parser: !!globalThis.WaffleGerberParser,
       viewer: !!globalThis.WaffleGerberViewer,
       diff: !!globalThis.WaffleGerberDiff
     }));
-    assert.deepEqual(startup, {isStarter: true, parser: false, viewer: false, diff: false}, "Gerber modules stay lazy on Start Page");
+    assert.deepEqual(startup, {isStarter: true, parser: false, viewer: false, diff: false}, "Gerber modules stay lazy on Start page");
 
-    // 2. Entry point 1: Start Page "Gerber Viewer" button opens standalone mode without a project
+    // 2. Entry point 1: Start page "Gerber Viewer" button opens standalone mode without a project
     await page.locator('dialog.sp-dialog[open] [data-start-action="gerber-viewer"]').click();
     await page.locator(".gv-root").waitFor();
     await page.waitForFunction(() => !document.querySelector("dialog.sp-dialog[open]"));
@@ -152,12 +152,12 @@ module.exports = async function gerberViewerMode(browser) {
     await page.evaluate(() => WaffleDocViews.show("gerber-viewer"));
     assert.equal(await page.evaluate(() => document.body.classList.contains("gerber-viewer-mode")), true, "re-showing standalone viewer restores gerber-viewer-mode");
 
-    // Closing standalone viewer returns cleanly to Start Page
+    // Closing standalone viewer returns cleanly to Start page
     await page.locator(".gv-head").getByRole("button", {name: "Close Viewer"}).click();
     await page.locator("dialog.sp-dialog[open]").waitFor();
     assert.equal(await page.evaluate(() => document.body.classList.contains("gerber-viewer-mode")), false, "closing viewer removes gerber-viewer-mode");
 
-    // 3. Entry point 2: Drag-and-drop individual Gerber + Excellon .txt files directly onto Start Page
+    // 3. Entry point 2: Drag-and-drop individual Gerber + Excellon .txt files directly onto Start page
     await page.evaluate(([topCu, topMask, botCu, innerCu, outline, drillTxt]) => {
       const dt = new DataTransfer();
       dt.items.add(new File([topCu], "Board.GTL"));
@@ -183,7 +183,7 @@ module.exports = async function gerberViewerMode(browser) {
         negative: l.negative
       }))
     }));
-    assert.equal(loadedSummary.isStarter, true, "dropping Gerbers on Start Page does not create a project");
+    assert.equal(loadedSummary.isStarter, true, "dropping Gerbers on Start page does not create a project");
     assert.equal(loadedSummary.bodyMode, true, "dropping Gerbers enters gerber-viewer-mode");
     const byName = new Map(loadedSummary.layers.map(l => [l.name, l]));
     assert.equal(byName.get("Board.GTL").role, "Top Copper");
@@ -483,7 +483,7 @@ module.exports = async function gerberViewerMode(browser) {
     await page.waitForFunction(() => WaffleDocViews.isShown("gerber-diff"));
     assert.equal(await page.evaluate(() => document.body.classList.contains("gerber-viewer-mode")), true, "closing viewer while standalone diff is open shows diff and preserves gerber-viewer-mode");
 
-    // Close Diff -> returns cleanly to Start Page
+    // Close Diff -> returns cleanly to Start page
     await page.locator(".gd-root .dv-actions").getByRole("button", {name: "Close", exact: true}).click();
     await page.locator("dialog.sp-dialog[open]").waitFor();
 
@@ -518,7 +518,7 @@ module.exports = async function gerberViewerMode(browser) {
     await page.locator("dialog.sp-dialog[open]").waitFor();
 
     assert.deepEqual(errors, [], "zero pageerrors across standalone Gerber Viewer Mode");
-    console.log("PASS browser-gerber-viewer-mode: Start Page entry, Gerber+Excellon & ZIP drops without project, classification, negative polarity, mirror/flip, mm/mil, hover+click inspect, measure, standalone Gerber-vs-Gerber diff, clean return");
+    console.log("PASS browser-gerber-viewer-mode: Start page entry, Gerber+Excellon & ZIP drops without project, classification, negative polarity, mirror/flip, mm/mil, hover+click inspect, measure, standalone Gerber-vs-Gerber diff, clean return");
   } finally {
     await page.close();
   }

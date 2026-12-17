@@ -1,4 +1,4 @@
-/* Help › Check for Updates… (update-check.js). */
+/* Help › Check for updates… (update-check.js). */
 .update-dialog {width:min(560px,calc(100vw - 32px))}
 .update-dialog .ui-checkbox-row {display:inline-flex;margin-inline-end:var(--s-8)}
 .update-here p {margin:4px 0}

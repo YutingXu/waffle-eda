@@ -1,5 +1,5 @@
 "use strict";
-// Two-way Sheet Entry & Port Synchronization (Design » Synchronize Sheet Entries and Ports…).
+// Two-way Sheet Entry & Port Synchronization (Design » Synchronise sheet entries and ports…).
 globalThis.WaffleSheetSync = (() => {
   const A = () => globalThis.Waffle;
   const SO = () => globalThis.WaffleSchObjects;

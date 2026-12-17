@@ -561,7 +561,7 @@ globalThis.WaffleInspectorHost = (() => {
         row(s, pcb ? "Tracks" : "Wires", String(lines));
         {
           const sch = pcb && !parts && project.documents.some(x => x.kind === "schematic" && x.items.some(i => i.kind === "part"));
-          const next = pcb ? (!parts && sch ? ["This board has no components yet. Pull them in from the schematic.", "Update PCB Document (Design › Update PCB Document…)", "eco"]
+          const next = pcb ? (!parts && sch ? ["This board has no components yet. Pull them in from the schematic.", "Update PCB Document (Design › Update PCB document…)", "eco"]
             : !parts ? ["Empty board. Place a component, or draw on a schematic first.", "Place Component (P, C)", "library"]
             : !d.outline.length ? ["Set the board shape before routing.", "Define Board Shape…", "board-wizard"] : null)
             : !d.items.length ? ["Empty sheet. Place a component to start, then wire it up.", "Place Component (P, P)", "library"] : null;

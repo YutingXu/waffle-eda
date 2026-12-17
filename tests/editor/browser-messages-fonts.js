@@ -32,7 +32,7 @@ module.exports = async function messagesFonts(browser) {
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
     await page.waitForFunction(() => !!globalThis.WaffleNavHost);
     await page.evaluate(() => WaffleLazy.need(["WaffleMessages", "WaffleChecks", "WaffleInsightsUI"]));
-    // The demo board's Problems rows are its Insights hints. Check Design does not run Insights: an idle
+    // The demo board's Problems rows are its Insights hints. Check design does not run Insights: an idle
     // pass publishes them after the board opens, so wait for that pass before reading Problems.
     await page.waitForFunction(() => {
       const d = WaffleNavHost.doc(), insights = WaffleInsightsUI;
@@ -50,13 +50,13 @@ module.exports = async function messagesFonts(browser) {
       for (const [group, source, title] of logs) WaffleMessages.show(ctx, {title, group, messages:rows(source, title)});
     }, logs);
     await page.evaluate(() => WaffleNavHost.act("check-design"));
-    await page.waitForFunction(() => document.getElementById("status")?.textContent.startsWith("Check Design:"));
+    await page.waitForFunction(() => document.getElementById("status")?.textContent.startsWith("Check design:"));
     const messages = page.getByRole("region", {name:"Messages", exact:true});
     await messages.getByRole("tab", {name:"Problems", selected:true}).waitFor();
     const close = page.getByRole("button", {name:"Close Messages",exact:true});
     assert.equal(await close.count(), 1, "docked Messages has one Close control");
     assert.equal(await close.getAttribute("data-dock-close"), "messages");
-    assert.equal(await page.evaluate(() => WaffleMessages.detail()), null, "Check Design opens the shared Problems list");
+    assert.equal(await page.evaluate(() => WaffleMessages.detail()), null, "Check design opens the shared Problems list");
 
     const fontOf = n => { const s = getComputedStyle(n); return [s.fontFamily, s.fontSize, s.fontWeight, s.fontStyle].join(" / "); };
     const sample = () => page.evaluate(fontOf => {

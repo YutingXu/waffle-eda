@@ -1,6 +1,6 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
-// Arrange Within Board / Room / Rectangle (Tools › Component Placement), as in Altium.
+// Arrange Within Board / Room / Rectangle (Tools › Component placement), as in Altium.
 // A simple, fast packer: it puts the chosen footprints inside the board outline (or a room's
 // polygon, or a picked rectangle) without overlapping each other or the footprints already there.
 // It is not the placement optimiser (autoplace.js); with {optimise:true} and WaffleAutoplace
@@ -99,7 +99,7 @@ globalThis.WaffleArrange = (() => {
     // o.polygon (a room) is a further limit: inside it and inside the board, clear of the board's cutouts.
     const poly = Array.isArray(o.polygon) && o.polygon.length >= 3 ? o.polygon.map(p => [+p[0], +p[1]]) : null;
     const outline = outlineOf(doc), rect = !poly && Array.isArray(o.region) ? [Math.min(o.region[0], o.region[2]), Math.min(o.region[1], o.region[3]), Math.max(o.region[0], o.region[2]), Math.max(o.region[1], o.region[3])] : null;
-    if (!rect && !poly && !outline) throw Error("Set the board shape first (Design › Board Shape), or use Arrange Within Rectangle.");
+    if (!rect && !poly && !outline) throw Error("Set the board shape first (Design › Board shape), or use Arrange within rectangle.");
     if (rect && (rect[2] - rect[0] < 0.5 || rect[3] - rect[1] < 0.5)) throw Error("The rectangle is too small.");
     // margin: from the room's edge (default 0) or the board's (default 0.5, also the board edge's margin in a room).
     const margin = Number.isFinite(o.margin) ? Math.max(0, o.margin) : rect || poly ? 0 : 0.5;
@@ -297,7 +297,7 @@ globalThis.WaffleArrange = (() => {
       return r;
     };
     if (action === "arrange-board") {
-      if (!outlineOf(doc)) { ctx.info("Set the board shape first (Design › Board Shape), or use Arrange Within Rectangle."); return null; }
+      if (!outlineOf(doc)) { ctx.info("Set the board shape first (Design › Board shape), or use Arrange within rectangle."); return null; }
       if (!ids.length) { ctx.info("Nothing to arrange: every component is already inside the board. Select components to rearrange them."); return null; }
       return run({region: "board"}, "inside the board");
     }
@@ -305,11 +305,11 @@ globalThis.WaffleArrange = (() => {
     // are packed inside its polygon and the board.
     if (action === "arrange-room") {
       const R = globalThis.WaffleRooms;
-      if (!R?.list(doc).length) { ctx.info("This board has no rooms. Place one with Design › Rooms › Place Rectangular Room."); return null; }
+      if (!R?.list(doc).length) { ctx.info("This board has no rooms. Place one with Design › Rooms › Place rectangular room."); return null; }
       let room = R.roomFor(doc, {selection: chosen});
       if (!room) {
-        if (!ctx.pickPoint) { ctx.info("Arrange Within Room needs the board canvas."); return null; }
-        const p = await ctx.pickPoint("Arrange Within Room: click inside a room. Escape cancels.");
+        if (!ctx.pickPoint) { ctx.info("Arrange within room needs the board canvas."); return null; }
+        const p = await ctx.pickPoint("Arrange within room: click inside a room. Escape cancels.");
         if (!p) return null;
         room = R.roomFor(doc, {point: p});
       }
@@ -320,8 +320,8 @@ globalThis.WaffleArrange = (() => {
     }
     if (action === "arrange-rect") {
       if (!ids.length) { ctx.info("Select the components to arrange."); return null; }
-      if (!ctx.pickPoint) { ctx.info("Arrange Within Rectangle needs the board canvas."); return null; }
-      const a = await ctx.pickPoint("Arrange Within Rectangle: click the first corner (" + plural(ids.length, "component") + ").");
+      if (!ctx.pickPoint) { ctx.info("Arrange within rectangle needs the board canvas."); return null; }
+      const a = await ctx.pickPoint("Arrange within rectangle: click the first corner (" + plural(ids.length, "component") + ").");
       if (!a) return null;
       const b = await ctx.pickPoint("Click the opposite corner.");
       if (!b) return null;

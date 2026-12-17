@@ -468,7 +468,7 @@ globalThis.WaffleThemes = (() => {
           Silk: "#ffffff", "Bottom silk": "#9a9a9a", Multi: "#c8c8c8"}},
         sch: {workspace: "#5c6068", paper: "#fffcf8", grid: "#e6e3dc"}},
       syntax: {keyword: "#e69f00", string: "#56b4e9", number: "#f0e442", comment: "#9a9ea6", function: "#cc79a7", type: "#5fc4a8", variable: "#e4e6ea", constant: "#ffb070"}},
-    {id: "hc-light", name: "High Contrast Light", type: "hc-light", description: "Black on white with strong outlines and a red focus ring.",
+    {id: "hc-light", name: "High contrast light", type: "hc-light", description: "Black on white with strong outlines and a red focus ring.",
       palette: {background: "#ffffff", surface: "#ffffff", foreground: "#000000", accent: "#8a3b00", primary: "#0f4a85", selection: "#cfe0f5", focus: "#b5200d", border: "#0f4a85",
         error: "#a1160d", warning: "#5c3d00", success: "#0b5a1e", info: "#0b4a8a"},
       colors: {"panel-head": "#f0f0f0", hover: "#e8eef6", raised: "#dfe7f1", pressed: "#d0dbe9", "tab-bg": "#ffffff", "tab-hover": "#e8eef6", "selection-ink": "#000000",

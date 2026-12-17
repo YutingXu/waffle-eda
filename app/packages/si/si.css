@@ -1,4 +1,4 @@
-/* Tools › Signal Integrity… (si.js). Hosted on WaffleToolSurface (float / docked / torn-off window). */
+/* Tools › Signal integrity… (si.js). Hosted on WaffleToolSurface (float / docked / torn-off window). */
 .si-summary {margin:0;font-size:var(--fs-11);color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-inline-size:0}
 
 /* Top physics, deduplicated impedance targets & overlay chips strip */

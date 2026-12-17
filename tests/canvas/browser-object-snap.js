@@ -16,7 +16,7 @@ async function openBoard(page) {
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
   await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.kind === "pcb");
   await page.evaluate(async ({via, pad}) => {
-    const host = WaffleNavHost, project = Waffle.project("Object Snap test"), board = project.documents.find(d => d.kind === "pcb");
+    const host = WaffleNavHost, project = Waffle.project("Object snap test"), board = project.documents.find(d => d.kind === "pcb");
     board.outline = [[0, 0], [25, 0], [25, 25], [0, 25]];
     board.items = [
       {id:Waffle.id(), kind:"via", x:via[0], y:via[1], diameter:.6, drill:.3, layer:"Multi"},
@@ -110,8 +110,8 @@ async function run(browser, {probe = false} = {}) {
     await control(page, "view", "search");
     const palette = page.locator("dialog.nav-palette[open]");
     const search = palette.getByRole("combobox");
-    await search.fill("> Object Snap");
-    const entry = palette.getByRole("option").filter({hasText:/^Object Snap/}).first();
+    await search.fill("> Object snap");
+    const entry = palette.getByRole("option").filter({hasText:/^Object snap/}).first();
     await entry.waitFor();
     assert.equal(await entry.getAttribute("aria-checked"), null);
     await entry.click();
@@ -131,7 +131,7 @@ async function run(browser, {probe = false} = {}) {
       ["palette on", true, "true", "true", true]
     ]);
     const [preferencesOff, initial, menuOff, , popoverOn, reloaded, shortcutOff, paletteOn] = rows;
-    assert.notEqual(initial.dot, menuOff.dot, "the status dot responds to Object Snap");
+    assert.notEqual(initial.dot, menuOff.dot, "the status dot responds to Object snap");
     for (const row of rows) {
       assert.equal(row.checkmark, row.objects, row.label + " paints the View checkmark");
       assert.equal(row.dot, row.objects ? initial.dot : menuOff.dot, row.label + " paints the status dot");

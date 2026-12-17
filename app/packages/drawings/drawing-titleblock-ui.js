@@ -86,7 +86,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
     if (!K || !DT || !DV || !D) return null;
     const doc = host?.doc?.();
     if (!doc || doc.kind !== "drawing") {
-      host?.info?.("Open a drawing first: Project › Add New Drawing…");
+      host?.info?.("Open a drawing first: Project › Add drawing…");
       return null;
     }
     const project = host.project();

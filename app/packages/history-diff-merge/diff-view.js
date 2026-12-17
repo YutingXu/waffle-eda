@@ -1767,7 +1767,7 @@ globalThis.WaffleDiffView = (() => {
       return await start(B, Aa, {doc});
     } catch (e) { say(e.message); return null; }
   }
-  // Project › Changes Since Last Save: the working design against its baseline, without a picker. The
+  // Project › Changes since last save: the working design against its baseline, without a picker. The
   // baseline is Git HEAD in the desktop app for a project in a repository, else the last explicit save
   // in the local history (autosave.js), else the copy as it was opened. With none, say why.
   async function sinceSave(current = () => true) {
@@ -1788,7 +1788,7 @@ globalThis.WaffleDiffView = (() => {
     }
     const working = {project: host.project(), label: "Working design", working: true, spec: {type: "working"}};
     const A = G.WaffleAutosave;
-    host.info?.("Changes Since Last Save: looking for the last saved copy…");
+    host.info?.("Changes since last save: looking for the last saved copy…");
     let metas = [];
     // The local history lives in IndexedDB; never wait on it for more than 2 s.
     const within = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r(null), ms))]);
@@ -1797,7 +1797,7 @@ globalThis.WaffleDiffView = (() => {
     const pick = reason => metas.filter(m => m.reason === reason).sort((x, y) => (y.ts || 0) - (x.ts || 0))[0];
     const base = pick("saved") || pick("open");
     if (!base || typeof A?.read !== "function") {
-      say("Save the project or open a saved file, then use Changes Since Last Save. Compare… compares any two files.");
+      say("Save the project or open a saved file, then use Changes since last save. Compare… compares any two files.");
       return null;
     }
     try {

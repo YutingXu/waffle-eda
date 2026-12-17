@@ -117,7 +117,7 @@ module.exports = async function shortcutLabels(browser) {
       if (await menu("window").evaluate(node => node.open)) await summary("window").click();
 
       await summary("file").press("ArrowDown");
-      const menuSave = menu("file").getByRole("menuitem", {name: "Save Project", exact: true});
+      const menuSave = menu("file").getByRole("menuitem", {name: "Save project", exact: true});
       assert.equal(await menuSave.getAttribute("data-hint"), visual);
       assert.equal(await menuSave.getAttribute("aria-description"), spoken);
       const savedShortcut = menuSave.locator('.ui-shortcut[data-variant="inline"]');
@@ -172,7 +172,7 @@ module.exports = async function shortcutLabels(browser) {
       });
       await page.keyboard.press("Escape");
       await summary("route").press("ArrowDown");
-      const route = menu("route").getByRole("menuitem", {name: "Interactive Routing", exact: true});
+      const route = menu("route").getByRole("menuitem", {name: "Interactive routing", exact: true});
       assert.equal(await route.getAttribute("data-hint"), await hintFor("route"));
       await page.keyboard.press("Escape");
       await summary("window").press("ArrowDown");
@@ -181,7 +181,7 @@ module.exports = async function shortcutLabels(browser) {
       assert.equal(await action("window", "split-right").getAttribute("data-hint"), await hintFor("split-right"));
       await page.keyboard.press("Escape");
 
-      // View › Quick Search… shows the live key before the palette loads (the app bar has no Search field).
+      // View › Quick search… shows the live key before the palette loads (the app bar has no Search field).
       const paletteItem = action("view", "search");
       await summary("view").click();
       await paletteItem.waitFor();
@@ -209,7 +209,7 @@ module.exports = async function shortcutLabels(browser) {
       for (const [count, lefts] of Object.entries(columns)) assert.equal(lefts.length, 1, `${query}: ${count}-cap shortcuts line up whatever their glyphs: ${lefts.join(" | ")}`);
       }
       await input.fill(">save");
-      const saveRow = palette.locator('.nav-palette-item').filter({has: page.locator('.nav-palette-label', {hasText: /^Save Project$/})});
+      const saveRow = palette.locator('.nav-palette-item').filter({has: page.locator('.nav-palette-label', {hasText: /^Save project$/})});
       await assertCaps(saveRow.locator(".ui-shortcut"), "Mod+Alt+F7");
       const run = palette.locator('button[aria-keyshortcuts="Enter"]');
       const actions = palette.locator('button[aria-haspopup="menu"]');

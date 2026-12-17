@@ -1616,7 +1616,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     });
   }
 
-  // Dialog: File → Export 3D STEP…
+  // Dialog: File → Export → 3D model…
   const remembered = {};
   function open(ctx) {
     const project = ctx.project, boards = project.documents.filter(d => d.kind === "pcb");

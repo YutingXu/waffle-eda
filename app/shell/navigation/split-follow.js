@@ -2,7 +2,7 @@
 // Schematic | Board split with Follow (lazy: editor.js loads it when a split opens; the
 // split-counterpart and split-follow actions load it too).
 //
-//   Window › Split with Board / Split with Schematic (Ctrl/⌘+Alt+\, split-counterpart): opens the paired
+//   Window › Split with board / Split with schematic (Ctrl/⌘+Alt+\, split-counterpart): opens the paired
 //   document in the other pane and turns Follow on. With the split already open it swaps the other
 //   pane to the counterpart. The pair: a schematic's board (the board whose stored scope holds it, else the
 //   board with the most of its parts), a board's sheet that holds the selected part or net, else the first
@@ -433,7 +433,7 @@ globalThis.WaffleSplitFollow = (() => {
     host.registerAction("split-follow", () => {
       if (!pair()) {
         const key = globalThis.WaffleKeymap?.hintFor?.("split-counterpart", host.doc().kind);
-        host.info(follow ? "Follow works in a schematic and board split. " + (key ? key + " opens it." : "Use Window › Split with Schematic or Board.") : "Follow will show clicks in the other pane once a schematic | board split is open.");
+        host.info(follow ? "Follow works in a schematic and board split. " + (key ? key + " opens it." : "Use Window › Split with schematic or board.") : "Follow will show clicks in the other pane once a schematic | board split is open.");
         setFollow(!follow, true); return;
       }
       setFollow(!follow);

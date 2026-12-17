@@ -274,7 +274,7 @@ globalThis.WafflePaneHost = (() => {
         C?.shortcutTitle(toggle, label, hooks.shortcutBinding("split-toggle", kind));
         toggle.setAttribute("aria-label", label);
       }
-      const counterpartLabel = hooks.isPcb() ? "Split with Schematic" : "Split with Board";
+      const counterpartLabel = hooks.isPcb() ? "Split with schematic" : "Split with board";
       const label = G.WaffleI18n?.text?.(counterpartLabel, "menu") ?? counterpartLabel;
       for (const n of document.querySelectorAll('[data-action="split-counterpart"]')) {
         if (n.getAttribute("role") === "menuitem") {

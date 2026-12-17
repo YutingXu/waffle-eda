@@ -1625,8 +1625,8 @@ globalThis.WaffleECO = (() => {
     const inline=sheets.some(s=>s.channelGroups?.length),hasChannels=inline||globalThis.WaffleMultichannel?.channels?.(project)?.length>0;
     const [roomsLabel,roomsBox]=check(hasChannels?"Create a room per channel / sheet":"Create a room per sheet",roomsAvailable&&pref("rooms",inline),!roomsAvailable?"Rooms need the multichannel module.":hasChannels?"Adds a room (placement area) around each channel or sheet's footprints, enabling Copy Room Formats.":"Adds a room (placement area) around each sheet's new footprints, as Altium does.");
     roomsBox.disabled=!roomsAvailable;
-    // After Execute, pack the added footprints inside the outline (arrange.js, Tools › Component Placement).
-    const [arrangeLabel,arrangeBox]=check("Arrange new parts inside the board",pref("arrange",false),"After Execute, packs the added footprints inside the board outline (Tools › Component Placement › Arrange Within Board), in the same undo step. Off: they wait beside the board, grouped by sheet.");
+    // After Execute, pack the added footprints inside the outline (arrange.js, Tools › Component placement).
+    const [arrangeLabel,arrangeBox]=check("Arrange new parts inside the board",pref("arrange",false),"After Execute, packs the added footprints inside the board outline (Tools › Component placement › Arrange within board), in the same undo step. Off: they wait beside the board, grouped by sheet.");
     if(!globalThis.WaffleArrange&&globalThis.WaffleLazy?.need)WaffleLazy.need("WaffleArrange").catch(()=>{});
     const bar=node("div",null,"eco-bar");
     const route=node("span",null,"eco-route");route.append(source,node("span","→","eco-arrow"),target);
@@ -2241,7 +2241,7 @@ globalThis.WaffleECO = (() => {
     return dialog;
   }
   const workflows={"eco-reverse":{open:c=>open(c,{reverse:true})}};
-  // Design › Sync Settings… (the dialog's settings page).
+  // Design › Sync settings… (the dialog's settings page).
   if(typeof document!=="undefined"&&globalThis.WaffleNavCommon?.ready)WaffleNavCommon.ready(h=>h.registerAction("sync-settings",()=>open(hostCtx(h),{settings:true})));
   return {extendSch,open,serialize,preview,apply,resolve,plan,planAsync,comparisonSummary,decide,cachedLocal,validate:validateChanges,execute,update,reopen,describe,report:reportText,workflows,GROUPS,ACTIONS:ACTION_LABEL,
     warnings,neverSync,syncAgain,forgetBase,ignores:ignoresOf,ruleOf,rebase,KINDS,kindOf};

@@ -279,7 +279,7 @@ globalThis.WaffleBlame = (() => {
     const doc = host.doc();
     return {key: itemKey(doc.id, item.id), docId: doc.id, item, label: (item.ref || item.name || item.text || item.kind) + "", net: null};
   }
-  const unsure = "Object history is ambiguous. This KiCad import has no unique source identifier for the selected object. Use File History to compare the revisions.";
+  const unsure = "Object history is ambiguous. This KiCad import has no unique source identifier for the selected object. Use File history to compare the revisions.";
   function kicadItem(project, item, source) {
     const value = {...item};
     delete value.id; delete value.kicadSourceId;

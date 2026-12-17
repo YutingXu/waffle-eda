@@ -1,5 +1,5 @@
 "use strict";
-// Design review comments (Panels › Comments, Project › Add Comment): threads pinned to a part,
+// Design review comments (Panels › Comments, Project › Add comment): threads pinned to a part,
 // net, track, area or point of a schematic or board, with replies, resolve/reopen, plain-text
 // @mentions and a status filter. Offline and local-first: an answer to cloud commenting that
 // travels with the design through Git.

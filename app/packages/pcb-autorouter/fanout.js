@@ -1,6 +1,6 @@
 "use strict";
 // Fanout: escape tracks from surface-mount pads to vias, as Altium's
-// Auto Route » Fanout and its Fanout Control rule. BGA parts get dog-bone
+// Auto route » Fanout and its Fanout Control rule. BGA parts get dog-bone
 // fanout with an escape analysis that leaves the outer rings that can escape on
 // the top layer without vias and assigns the inner rings to escape layers.
 // The result is an edit plan {add, remove, report} for one ctx.edit.

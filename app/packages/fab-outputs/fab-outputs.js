@@ -712,7 +712,7 @@ globalThis.WaffleFabOutputs = (() => {
         if (trace) { owner = r; member = null; }
         // arcs: polygon-pour.js true-arc runs [ring, first vertex, last vertex, cx, cy, ...].
         try { add(r.layer, {t: "pour", rings: WafflePCBPours.contours(r), arcs: Array.isArray(r.arcs) && r.arcs.length ? r.arcs : null, fn: "Conductor", net: r.net || ""}); pourRegions++; }
-        catch { throw Error("A copper pour region could not be decoded, so no outputs were made. Repour All and try again."); }
+        catch { throw Error("A copper pour region could not be decoded, so no outputs were made. Repour all and try again."); }
       }
     }
 
@@ -724,8 +724,8 @@ globalThis.WaffleFabOutputs = (() => {
     if (cu.state === "pending") note("Copper pours are being filled. Outputs are made once the exact fill is ready.");
     if (cu.state === "filled") {
       const never = new Set(cu.unpoured || []), names = ids => ids.map(id => pourName(doc, id)).join(", "), old = cu.filled.filter(id => !never.has(id));
-      if (old.length) note("Copper pours out of date in the design were filled again for these outputs: " + names(old) + ". The design file still holds the older copper; Repour All and save to update it.");
-      if (never.size) note("Copper pours never poured in the design were filled for these outputs: " + names([...never]) + ". Repour All and save to store their copper in the design.");
+      if (old.length) note("Copper pours out of date in the design were filled again for these outputs: " + names(old) + ". The design file still holds the older copper; Repour all and save to update it.");
+      if (never.size) note("Copper pours never poured in the design were filled for these outputs: " + names([...never]) + ". Repour all and save to store their copper in the design.");
     }
     if (cu.imported && !cu.imported.fresh) note(cu.imported.count + " imported copper region" + (cu.imported.count === 1 ? "" : "s") + " without an editable pour " + (cu.imported.count === 1 ? "is" : "are") +
       " plotted as stored in the imported design, but the board has changed since import. Check their clearances with DRC, or replace them with polygon pours.");

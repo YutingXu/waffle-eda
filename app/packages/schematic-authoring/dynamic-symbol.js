@@ -283,7 +283,7 @@ globalThis.WaffleDynamicSymbol = (() => {
     let made = null;
     host.edit(() => { made = place(host.project(), doc, at); }, undefined, () => [{doc, items: [made.part]}, {library: [made.def]}]);
     host.select([made.part.id], made.part.id);
-    host.info("Placed " + made.part.ref + ". Draw wires to its edge to add pins; Design → Dynamic Connector Pins… renames, reorders and freezes them.");
+    host.info("Placed " + made.part.ref + ". Draw wires to its edge to add pins; Design → Dynamic connector pins… renames, reorders and freezes them.");
   }
   function pinsDialog(host) {
     const part = selectedDynamic(host);
@@ -346,8 +346,8 @@ globalThis.WaffleDynamicSymbol = (() => {
     if (installed) return;
     installed = true;
     const NC = globalThis.WaffleNavCommon;
-    NC?.menuItem?.("place", "dynamic-connector", "Dynamic Connector", {after: "sch-power", scope: "schematic"});
-    NC?.menuItem?.("design", "dynamic-connector-pins", "Dynamic Connector Pins…", {after: "symbol-editor", scope: "schematic"});
+    NC?.menuItem?.("place", "dynamic-connector", "Dynamic connector", {after: "sch-power", scope: "schematic"});
+    NC?.menuItem?.("design", "dynamic-connector-pins", "Dynamic connector pins…", {after: "symbol-editor", scope: "schematic"});
   }
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});

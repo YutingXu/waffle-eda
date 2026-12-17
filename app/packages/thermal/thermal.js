@@ -2,7 +2,7 @@
 if (!globalThis.WaffleCopperSolver && typeof require === "function") require("../../shared/geometry-graphics/copper-solver.js");
 // Pad and via lands, and the PDN's own losses, still come from the PDN module.
 if (!globalThis.WafflePDN && typeof require === "function") require("../pdn/pdn.js");
-// Temperature Rise Map (Tools › Thermal › Temperature Rise Map…): a steady-state estimate of the
+// Temperature Rise Map (Tools › Thermal › Temperature rise map…): a steady-state estimate of the
 // board's temperature rise above ambient, per copper layer, from component power and the PDN
 // Analyzer's I²R losses. It is a SIMPLE MODEL: read "Model" and "Not modelled" before using a number.
 //

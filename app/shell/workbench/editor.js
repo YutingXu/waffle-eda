@@ -837,7 +837,7 @@
       pickResolve=finish;signal?.addEventListener("abort",abort,{once:true});
     });
   }
-  function setTool(t){if(doc().kind==="drawing"&&t!=="select"&&t!=="pan"){info("A drawing shows views of the board. Use Place › Drawing View… and the dimension tools, or the Properties panel.");return;}if(doc().kind==="panel"&&t!=="select"&&t!=="pan"){info("A panel shows its boards. Edit them in their own layout, or change the panel with Tools › Panelize….");return;}const at=pointer;resetTools();pointer=at;useTool(t);globalThis.WaffleAdaptiveSensors?.noteTool?.(t,doc().kind);if(t!=="select"&&t!=="pick-point")single(null);info(t==="route"?(pcb()?"Click to start routing. Space changes the corner direction.":"Click a pin to start a wire. Space changes the corner direction."):t==="move-object"?"Click the object to move.":t==="measure"?"Click the first measurement point.":t==="select"?"Ready":"Escape returns to Select.");syncTools();inspect();draw();}
+  function setTool(t){if(doc().kind==="drawing"&&t!=="select"&&t!=="pan"){info("A drawing shows views of the board. Use Place › Drawing view… and the dimension tools, or the Properties panel.");return;}if(doc().kind==="panel"&&t!=="select"&&t!=="pan"){info("A panel shows its boards. Edit them in their own layout, or change the panel with Tools › Panelize….");return;}const at=pointer;resetTools();pointer=at;useTool(t);globalThis.WaffleAdaptiveSensors?.noteTool?.(t,doc().kind);if(t!=="select"&&t!=="pick-point")single(null);info(t==="route"?(pcb()?"Click to start routing. Space changes the corner direction.":"Click a pin to start a wire. Space changes the corner direction."):t==="move-object"?"Click the object to move.":t==="measure"?"Click the first measurement point.":t==="select"?"Ready":"Escape returns to Select.");syncTools();inspect();draw();}
   let lastToolTitleKind,lastToolTitle;
   function syncToolTitles(force=false){
     const kind=doc().kind,C=globalThis.WaffleNavCommon;
@@ -2901,7 +2901,7 @@
     const L=globalThis.WaffleLazy;
     if(L?.has("Waffle3D")){then();return;}
     if(load3DBusy)return;
-    const fail=()=>{load3DBusy=false;info("The 3D view could not be loaded. Use File → Export 3D STEP… instead.");};
+    const fail=()=>{load3DBusy=false;info("The 3D view could not be loaded. Use File → Export → 3D model… instead.");};
     if(!L){fail();return;}
     load3DBusy=true;info("Loading 3D view…");
     L.need("Waffle3D").then(()=>{load3DBusy=false;then();},fail);
@@ -3469,8 +3469,8 @@
   }
   addEventListener("atrium-host-project",detectGitProject);
   addEventListener("atrium-git-binding",detectGitProject);
-  // Layer Controls lost Ctrl+D to Duplicate (Altium): View › Layer Controls keeps it reachable.
-  globalThis.WaffleNavCommon?.menuItem("view","layer-controls","Layer Controls",{after:"view-config",scope:"pcb"});
+  // Layer Controls lost Ctrl+D to Duplicate (Altium): View › Layer controls keeps it reachable.
+  globalThis.WaffleNavCommon?.menuItem("view","layer-controls","Layer controls",{after:"view-config",scope:"pcb"});
   globalThis.WaffleNavCommon?.hostReady(navHost);
   // The empty Home canvas can take its first fit from layout, before its first painted frame.
   if(starter&&!globalThis.__waffleOpeningProject&&globalThis.WafflePref?.get("general.startPage","auto")!=="never")homeFit=doc();

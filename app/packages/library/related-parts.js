@@ -1,7 +1,7 @@
 "use strict";
 // Related components (Altium "Related Components"): a library part names its alternates (parts
 // that can replace it) and its associated hardware (heatsinks, sockets, screws, mating
-// connectors: parts fitted with it). Design › Library › Related Components…, MCP
+// connectors: parts fitted with it). Design › Library › Related components…, MCP
 // related_components. Stored on the library part (format 1.3), optional:
 //   def.related = [{kind:"alternate"|"associated", def?, mpn?, manufacturer?, qty?, note?}]
 // An entry names a library part (def, by id) or an orderable part (mpn). qty is per placed part

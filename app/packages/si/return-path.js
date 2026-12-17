@@ -845,7 +845,7 @@ globalThis.WaffleReturnPath = (() => {
     });
     const C = globalThis.WaffleNavCommon, on = isLiveOn();
     if (typeof document !== "undefined") {
-      C?.menuItem?.("view", "return-path-live", "Return Path While Routing", {after: "timing-vision-live", scope: "pcb", checkable: true, checked: on});
+      C?.menuItem?.("view", "return-path-live", "Return path while routing", {after: "timing-vision-live", scope: "pcb", checkable: true, checked: on});
       C?.setChecked?.("return-path-live", on);
     }
   }

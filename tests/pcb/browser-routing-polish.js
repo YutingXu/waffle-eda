@@ -198,7 +198,7 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
       const routeMenu = page.locator('details[data-menu="route"]');
       await routeMenu.locator(":scope > summary").click();
       await routeMenu.locator("#sub-route-pairs > .submenu-trigger").click();
-      await routeMenu.getByRole("menuitem", {name: "Retrace Differential Pair…", exact: true}).click();
+      await routeMenu.getByRole("menuitem", {name: "Retrace differential pair…", exact: true}).click();
       await page.getByRole("dialog", {name: /^Retrace gap/}).getByRole("textbox").fill("invalid gap");
       await page.keyboard.press("Enter");
       await page.waitForFunction(() => document.querySelector("#status").textContent.startsWith("Enter min"));

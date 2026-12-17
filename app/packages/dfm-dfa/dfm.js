@@ -5,7 +5,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../../kernel/geometry/mask-openings.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-editing/pcb-text.js");
-// DFM Check (Tools › DFM Check, and the DFM gate of File › Release…), driven by a fab preset's limits
+// DFM Check (Tools › DFM check, and the DFM gate of File › Release…), driven by a fab preset's limits
 // (fab-presets.js). Results go to the Messages panel with zoom-to and a suggested fix.
 //
 //   WaffleDFM.run(doc, defs, limits, {project, checks, cache}) -> {issues, counts, byCheck, ms, notes}
@@ -650,7 +650,7 @@ globalThis.WaffleDFM = (() => {
       let L = limitsFor(project, doc, null);
       if (!L && FP) {
         const p = FP.list().filter(x => !x.variant).sort((a, b) => Math.abs(a.layers - (host.copperLayers?.()?.length || 2)) - Math.abs(b.layers - (host.copperLayers?.()?.length || 2)))[0];
-        if (p) { L = FP.limits(p.id); host.info("No fab preset on this board: checking against " + p.name + " (Design › Fab Preset… sets one)."); }
+        if (p) { L = FP.limits(p.id); host.info("No fab preset on this board: checking against " + p.name + " (Design › Apply fab profile… sets one)."); }
       }
       if (!L) { host.info("No fab preset is available to check against."); return; }
       const result = run(doc, host.defs(), L, {project, cache: cacheFor(doc)});

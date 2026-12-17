@@ -11,28 +11,28 @@
 globalThis.WaffleStatusBar = (() => {
   const G = globalThis, D = G.document, PREF = "workbench.statusBar", VERSION = 1;
   const t = G.WaffleI18n?.define?.({
-    "statusbar.menu_title": "Status Bar",
-    "statusbar.customise": "Customise Status Bar…",
-    "statusbar.reset": "Reset Status Bar",
+    "statusbar.menu_title": "Status bar",
+    "statusbar.customise": "Customise status bar…",
+    "statusbar.reset": "Reset status bar",
     "statusbar.item_coords": "Coordinates",
     "statusbar.item_coords_detail": "Pointer X and Y position",
-    "statusbar.item_grid": "Grid & Units",
+    "statusbar.item_grid": "Grid and units",
     "statusbar.item_grid_detail": "Grid spacing, visibility and units",
     "statusbar.item_snap": "Snap",
     "statusbar.item_snap_detail": "Object and grid snap",
-    "statusbar.item_tool": "Active Tool",
+    "statusbar.item_tool": "Active tool",
     "statusbar.item_tool_detail": "Current editing tool",
-    "statusbar.item_status": "Status Message",
+    "statusbar.item_status": "Status message",
     "statusbar.item_status_detail": "Hints and action feedback",
     "statusbar.item_problems": "Problems",
     "statusbar.item_problems_detail": "ERC, DRC and DFM issue count",
-    "statusbar.item_history": "Git Branch",
+    "statusbar.item_history": "Git branch",
     "statusbar.item_history_detail": "Shown in Git repositories",
-    "statusbar.item_variant": "Assembly Variant",
+    "statusbar.item_variant": "Assembly variant",
     "statusbar.item_variant_detail": "Shown when variants exist",
-    "statusbar.item_revision": "Board Revision",
+    "statusbar.item_revision": "Board revision",
     "statusbar.item_revision_detail": "Shown when revisions are tracked",
-    "statusbar.item_zoom": "Zoom & Fit",
+    "statusbar.item_zoom": "Zoom and fit",
     "statusbar.item_zoom_detail": "Zoom controls and presets"
   }) || (k => k);
 
@@ -229,7 +229,7 @@ globalThis.WaffleStatusBar = (() => {
       enabled: true,
       run: () => setVisible(id, eff.hidden.has(id))
     });
-    // Git Branch, Variant and Revision exist only in some projects: the quick menu lists what this project shows,
+    // Git branch, variant and revision exist only in some projects: the quick menu lists what this project shows,
     // and Preferences lists every item.
     // An item hidden by the layout (Coordinates on a narrow window) is left out too; one the user hid stays listed.
     const present = id => [...bar.querySelectorAll('[data-sb-item="' + id + '"]')]

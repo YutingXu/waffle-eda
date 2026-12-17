@@ -72,7 +72,7 @@ async function runCheckDesign(page) {
   const previous = await page.evaluate(() =>
     WaffleChecks.sources().find(s => s.scope === WaffleNavHost.currentId() && s.source === "dfm")?.at ?? null);
   await page.locator('.work-menu[data-menu="tools"] > summary').click();
-  await page.getByRole("menuitem", {name:"Check Design", exact:true}).click();
+  await page.getByRole("menuitem", {name:"Check design", exact:true}).click();
   await page.waitForFunction(previous => {
     const dfm = WaffleChecks.sources().find(s => s.scope === WaffleNavHost.currentId() && s.source === "dfm");
     return dfm?.at > (previous ?? 0) && globalThis.WaffleMessages?.view() === "problems" && WaffleMessages.isOpen();

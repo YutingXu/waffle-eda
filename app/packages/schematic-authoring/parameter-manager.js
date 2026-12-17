@@ -1,5 +1,5 @@
 "use strict";
-// Project-wide Parameter Manager (Tools › Parameter Manager…): edit component, sheet and
+// Project-wide Parameter Manager (Tools › Parameter manager…): edit component, sheet and
 // project parameters in a staged spreadsheet with Change Preview and single-undo commit.
 globalThis.WaffleParameterManager = (() => {
   const COMMENT = "Comment", BUILTIN_RE = /^(DESIGNATOR|COMMENT)$/i;

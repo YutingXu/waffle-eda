@@ -1,6 +1,6 @@
 # Autorouter and fanout
 
-**Route › Auto Route** routes unrouted connections. **Auto Route › Fanout…** escapes BGA and fine-pitch pads to vias.
+**Route › Auto route** routes unrouted connections. **Auto route › Fanout…** escapes BGA and fine-pitch pads to vias.
 Both dialogs offer two engines. The choice is remembered.
 
 - **Engine v1 (classic, the default).** This engine applies its result directly as one undo step.
@@ -23,7 +23,7 @@ v1 stays the default until v2 wins every benchmark (`tests/pcb/autorouter-bench.
    - **Dog-bones by quadrant.** Each dog-bone points outward from the ball.
    - **Pairs.** Balls of a differential pair get mirrored dog-bones.
    - **Power and ground.** These balls get plane vias. A power-net exposed pad of a QFN or QFP gets a thermal via array.
-   - **HDI boards** (Design › HDI Via Setup…, stored as `doc.hdi`):
+   - **HDI boards** (Design › HDI via setup…, stored as `doc.hdi`):
      - Via-in-pad, as filled laser microvias.
      - Rings assigned to inner build-up layers get chains of microvias. They are stacked while the HDI Vias rule's *Max stacked microvias* allows, and staggered by *Min staggered microvia pitch* beyond it (or always, when the build-up is set to staggered).
 

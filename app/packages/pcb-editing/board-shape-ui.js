@@ -1,5 +1,5 @@
 "use strict";
-// Board shape user interface: the Design › Board Shape dialog (define, dimensions, wizard, DXF
+// Board shape user interface: the Design › Board shape dialog (define, dimensions, wizard, DXF
 // import and export tabs) and the board inspector section. The geometry is WaffleBoardShape,
 // whose open() and properties() load this file and its editing dependencies on first use through
 // lazy.js when a board-shape control is opened.

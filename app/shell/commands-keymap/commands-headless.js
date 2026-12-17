@@ -381,7 +381,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       return {document_id: doc.id, added: [...added, ...manual].filter(item => live.has(item)).map(item => item.id)};
     }},
     sheet_cross_refs: {run(p, a) {
-      // Tools › Cross References: the generated [sheet zone] text beside ports and off-sheet connectors.
+      // Tools › Cross references: the generated [sheet zone] text beside ports and off-sheet connectors.
       const CT = need("WaffleChannelTabs", "packages/schematic-authoring/channel-tabs.js");
       if (a.action === "clear") return {cleared: CT.clearCrossReferences(p)};
       need("WaffleSheetConnections", "packages/schematic-authoring/sheet-connections.js");

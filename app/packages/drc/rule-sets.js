@@ -1,5 +1,5 @@
 "use strict";
-// Design rule sets (Design › Rule Sets…): named, reusable sets of design rules.
+// Design rule sets (Design › Rule sets…): named, reusable sets of design rules.
 // A rule set is a complete version 2 rule set (rules.js) with a name. Sets are
 // kept in the project (project.ruleSets) and move between projects as JSON
 // files; the active set of a board is copied into board.rules, so the rule

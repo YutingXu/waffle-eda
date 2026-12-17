@@ -1,6 +1,6 @@
 "use strict";
 // xSignals: signal paths through series parts, and the wizard that builds them (Design ›
-// xSignals Wizard…), after Altium's xSignals and Allegro's extended nets (XNets).
+// xSignals…), after Altium's xSignals and Allegro's extended nets (XNets).
 //
 // An xSignal is a source pin → load pin path that may pass through series resistors, ferrites,
 // AC-coupling capacitors or resistor-network elements, so one constraint covers the whole path:

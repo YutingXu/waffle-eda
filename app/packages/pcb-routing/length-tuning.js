@@ -59,7 +59,7 @@ globalThis.WaffleLength = (() => {
       lands.push({land, at, angle, mirror, radius: L.radius(land), lo: key == null ? span[0] : l, hi: key == null ? span[1] : l});
     }
     const num = String(p.number ?? "");
-    // Package pin length (mm) and/or delay (ps), e.g. from Design › xSignals Wizard › Import pin delays.
+    // Package pin length (mm) and/or delay (ps), e.g. from Design › xSignals… › Import pin delays.
     const pd = +(part?.pinDelays?.[num] ?? p.pinDelay ?? NaN), dieDelay = Number.isFinite(pd) ? pd : null;
     const die = +(part?.pinLengths?.[num] ?? part?.packageLengths?.[num] ?? p.packageLength ?? p.dieLength ?? (dieDelay != null ? dieDelay / (Math.sqrt(DEFAULT_DK) / C0) : 0)) || 0;
     return {id: part ? part.id : p.id, ref: part ? part.ref : "", number: num, net, x: at[0], y: at[1], lands,

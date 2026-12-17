@@ -5,7 +5,7 @@
 //   Mod+Shift+1…9  add the selection to memory N
 //   Alt+1…9        recall memory N (select its objects); recall it again within 400 ms to fly the
 //                  camera to the group, as a double-tapped control group does in a strategy game
-//   Window › Panels › Selection Memory lists the groups with Select, Fly, Store, Add and Clear.
+//   Window › Panels › Selection memory lists the groups with Select, Fly, Store, Add and Clear.
 //
 // Plain 1…9 stay free: 1, 2 and 3 are Altium's board planning, 2D and 3D view keys, and 2, 3 and 4
 // are routing keys. Memories hold object IDs per document and persist in this browser (bounded).

@@ -213,7 +213,7 @@ globalThis.WaffleWaivers = (() => {
       return {id: I.dismiss(project, v.raw, {note, date: date.slice(0, 10)}), store: "insights"};
     }
     const ids = idsOf(v);
-    if (!ids.length) throw Error("This violation names no object, so it cannot be waived. Ignore Until Next Check hides it for this session.");
+    if (!ids.length) throw Error("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session.");
     const measure = v.measure && Number.isFinite(v.measure.actual) ? {actual: v.measure.actual, required: v.measure.required ?? null, limit: v.measure.limit || "min", unit: v.measure.unit || "mm"} : null;
     if (v.domain === "layout" && v.objects.every(ob => ob.doc === v.doc)) {
       const d = docOf(project, v.doc) || (o.doc?.id === v.doc ? o.doc : null);

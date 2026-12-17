@@ -1984,7 +1984,7 @@ globalThis.WaffleAutorouter = (() => {
     return {rows, warn, rules};
   }
 
-  // Engine choice (Route › Auto Route dialog, MCP "engine"). v1 stays the default until v2 wins
+  // Engine choice (Route › Auto route dialog, MCP "engine"). v1 stays the default until v2 wins
   // every benchmark (tests/autorouter-bench.cjs).
   const ENGINE_KEY = "atrium.autorouter.engine", DEFAULT_ENGINE = "v1";
   function engineDefault() { try { const v = localStorage.getItem(ENGINE_KEY); if (v === "v1" || v === "v2") return v; } catch { /* storage optional */ } return DEFAULT_ENGINE; }
@@ -2351,7 +2351,7 @@ globalThis.WaffleAutorouter = (() => {
     return dlg;
   }
 
-  // Editor workflow entries, one per Route » Auto Route command (see the integration notes).
+  // Editor workflow entries, one per Route » Auto route command (see the integration notes).
   const scoped = scope => ({open: ctx => open({...ctx, scope})});
   const workflows = {autoroute: {open}, "autoroute-all": scoped("all"), "autoroute-net": scoped("net"), "autoroute-connection": scoped("connection"),
     "autoroute-component": scoped("component"), "autoroute-area": scoped("area"), fanout: {open: ctx => globalThis.WaffleFanout?.open(ctx)}};

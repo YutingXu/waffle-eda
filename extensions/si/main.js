@@ -91,7 +91,7 @@ exports.activate = function (api, context) {
   async function assignModel(partId, preset) {
     lib();
     const sim = await models();
-    if (!sim.models.length) { await api.ui.showMessage("Import an IBIS file first (Signal Integrity › Import IBIS Model…).", {level: "warn"}); return null; }
+    if (!sim.models.length) { await api.ui.showMessage("Import an IBIS file first (Signal Integrity › Import IBIS model…).", {level: "warn"}); return null; }
     if (!partId) {
       const sel = (await api.selection.items({fields: ["id", "kind", "ref"]})).filter(i => i.kind === "part");
       if (sel.length !== 1) { await api.ui.showMessage("Select one component to assign an IBIS model to.", {level: "warn"}); return null; }

@@ -187,7 +187,7 @@ test("refusals: arc tracks, differential pairs, meanders, locked tracks", () => 
   assert.match(R.slideSession(arcBoard, defs, {id:"t", seg:3}).refused, /Arc tracks/);
   const pair = boardWith(track("p", bump(), "USB_P"), track("q", bump().map(p => [p[0], p[1] - .6]), "USB_N"));
   const pr = R.slideSession(pair, defs, {id:"p", seg:2});
-  assert.match(pr.refused, /Differential pair tracks.*Interactive Differential Pair Routing/);
+  assert.match(pr.refused, /Differential pair tracks.*Interactive differential pair routing/);
   assert.equal(pr.move([0, 1]).status, "refused");
   assert.deepEqual(pr.commit().modify, []);
   assert.match(R.slideSession(boardWith(track("t", bump(), "A", {groupId:"meander:1"})), defs, {id:"t", seg:2}).refused, /meanders/);

@@ -1,11 +1,11 @@
 "use strict";
 // Polygon pour cutout browser integration test:
-//   - PCB Active Bar Polygon flyout (Polygon Pour + Polygon Pour Cutout + Solid Region + Fill + Keepout Region + Keepout Track)
-//   - Place › Polygon Pour Cutout and P Y shortcut placement over Top and Bottom copper pours
+//   - PCB Active Bar Polygon flyout (Polygon Pour + Polygon pour cutout + Solid region + Fill + Keepout region + Keepout track)
+//   - Place › Polygon pour cutout and P Y shortcut placement over Top and Bottom copper pours
 //   - Immediate copper void creation and single-step Undo
 //   - Inspector Name & Layer (Top <-> Multi) with atomic repour of affected layers
 //   - Double-click guard (does not open copper Pour Properties dialog)
-//   - Context menu guard (hides Repour This Pour, Pour Properties…, and Net items)
+//   - Context menu guard (hides Repour this pour, Pour properties…, and Net items)
 //   - Pour Manager panel (offers Multi / All copper layers, omits Properties…)
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -89,20 +89,20 @@ module.exports = async function run(browser) {
     const baseBotArea = await pourArea("pour-bot");
     assert.ok(baseTopArea > 1500 && baseBotArea > 1500, `expected poured Top (${baseTopArea}) and Bottom (${baseBotArea})`);
 
-    // 1. PCB Active Bar Polygon sticky-flyout dropdown contains Polygon Pour & Polygon Pour Cutout.
+    // 1. PCB Active Bar Polygon sticky-flyout dropdown contains Polygon Pour & Polygon pour cutout.
     const polyBtn = page.locator('#tools button.tool[data-tool-group="polygon"]');
     await polyBtn.waitFor({state: "visible"});
     await polyBtn.click({button: "right"});
     const flyout = page.locator("#active-bar-flyout");
     await flyout.waitFor({state: "visible"});
     const flyoutLabels = await flyout.locator('[role="menuitem"] > span:first-child').allTextContents();
-    assert.deepEqual(flyoutLabels, ["Polygon Pour", "Polygon Pour Cutout", "Solid Region", "Fill", "Keepout Region", "Keepout Track", "Board Cutout (Polygon)", "Board Cutout (Rectangle)"]);
-    await flyout.getByRole("menuitem", {name: "Polygon Pour Cutout"}).click();
+    assert.deepEqual(flyoutLabels, ["Polygon pour", "Polygon pour cutout", "Solid region", "Fill", "Keepout region", "Keepout track", "Board cutout (polygon)", "Board cutout (rectangle)"]);
+    await flyout.getByRole("menuitem", {name: "Polygon pour cutout"}).click();
     await page.waitForFunction(() => globalThis.WafflePCBDraw?.session?.id === "pcb-pour-cutout");
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => !globalThis.WafflePCBDraw?.session);
 
-    // 2. Place menu contains Polygon Pour Cutout right after Polygon Pour.
+    // 2. Place menu contains Polygon pour cutout right after Polygon Pour.
     const placeLabels = await page.evaluate(() =>
       [...document.querySelectorAll('.work-menu[data-menu="place"] [data-scope="pcb"][role="menuitem"]')].map(b => b.dataset.action)
     );
@@ -179,15 +179,15 @@ module.exports = async function run(browser) {
     const pourDialogOpen = await page.evaluate(() => !!document.querySelector("dialog[open]"));
     assert.equal(pourDialogOpen, false, "double-clicking a cutout must not open Pour Properties");
 
-    // 6. Context menu guard: right-clicking the cutout edge hides Repour This Pour, Pour Properties…, and Net items.
+    // 6. Context menu guard: right-clicking the cutout edge hides Repour this pour, Pour properties…, and Net items.
     await rightClickWorld(page, [20, 20]);
     const ctxMenu = page.locator(".nav-menu[role=menu]");
     await ctxMenu.waitFor({state: "visible"});
     const ctxLabels = await ctxMenu.locator('[role="menuitem"]').allTextContents();
-    assert.ok(ctxLabels.some(t => /Edit Outline/.test(t)), "Edit Outline kept on cutout");
+    assert.ok(ctxLabels.some(t => /Edit outline/.test(t)), "Edit outline kept on cutout");
     assert.ok(!ctxLabels.some(t => /Pour Properties/.test(t)), "Pour Properties hidden on cutout");
-    assert.ok(!ctxLabels.some(t => /Repour This Pour|Repour GND/.test(t)), "Repour This Pour hidden on cutout");
-    assert.ok(!ctxLabels.some(t => /Select Net|Highlight Net|Net Properties/.test(t)), "Net items hidden on cutout");
+    assert.ok(!ctxLabels.some(t => /Repour this pour|Repour GND/.test(t)), "Repour this pour hidden on cutout");
+    assert.ok(!ctxLabels.some(t => /Select net|Highlight net|Net properties/.test(t)), "Net items hidden on cutout");
     await page.keyboard.press("Escape");
 
     // 7. Pour Manager panel: offers Multi in layer select and omits Properties… button on cutouts.

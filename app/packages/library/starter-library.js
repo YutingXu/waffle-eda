@@ -16,7 +16,7 @@
 // part you buy before ordering.
 //
 // Sourcing: these parts are generic and need sourcing. Waffle never invents part numbers. Fill
-// "LCSC #" by hand, or let the BOM optimiser's opt-in supplier lookup (Reports › Bill of Materials
+// "LCSC #" by hand, or let the BOM optimiser's opt-in supplier lookup (Reports › Bill of materials
 // › Optimise › Suppliers: an imported JLC parts CSV, or a network supplier you enable) assign the
 // part it found ("Assign part numbers"). The JLC BOM output job warns about every line without one.
 globalThis.WaffleStarterLibrary = (() => {

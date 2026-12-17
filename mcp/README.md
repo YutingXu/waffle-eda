@@ -87,7 +87,7 @@ Outputs are written to `<project>-outputs/<kind>/` beside the project, or to `<p
 
 | Tool | Arguments | Results |
 | --- | --- | --- |
-| `generate_fabrication` | `document_id`, `output_dir`, `zip`, `include` (`gerber`, `drill`, `pnp`, `assembly`, `readme`), `units` (`mm`, `in`), `format` (`4:3`, `4:4`, `2:4`, `2:5`), `origin` (`outline`, `absolute`), `layers` (`{"GKO": true}`), `mask_expansion`, `paste_expansion`, `tent_vias`, `drill_units`, `drill_format`, `pnp`, `pnp_units`, `assembly_top`, `assembly_bottom`, `readme`, `date`, `file_stem` | Gerber RS-274X with X2 attributes, Excellon drill files, pick and place CSV, assembly drawings and a readme, named like File › Fabrication Outputs: the project name slugified (`My-sensor.GTL`), plus the board name when the project has several boards; `file_stem` overrides it. With `zip`, all files are streamed into one ZIP (`<stem>-Fabrication.zip`). Returns the files, warnings and the settled options. |
+| `generate_fabrication` | `document_id`, `output_dir`, `zip`, `include` (`gerber`, `drill`, `pnp`, `assembly`, `readme`), `units` (`mm`, `in`), `format` (`4:3`, `4:4`, `2:4`, `2:5`), `origin` (`outline`, `absolute`), `layers` (`{"GKO": true}`), `mask_expansion`, `paste_expansion`, `tent_vias`, `drill_units`, `drill_format`, `pnp`, `pnp_units`, `assembly_top`, `assembly_bottom`, `readme`, `date`, `file_stem` | Gerber RS-274X with X2 attributes, Excellon drill files, pick and place CSV, assembly drawings and a readme, named like File › Fabrication outputs: the project name slugified (`My-sensor.GTL`), plus the board name when the project has several boards; `file_stem` overrides it. With `zip`, all files are streamed into one ZIP (`<stem>-Fabrication.zip`). Returns the files, warnings and the settled options. |
 | `generate_bom` | `formats` (`csv`, `xlsx`, `html`), `source` (`schematic`, `pcb`), `board`, `columns`, `group_by`, `sort` (`{"key", "descending"}`), `title_block`, `min_run`, `preview`, `output_dir`, `date` | One file per format, with line and part counts, the chosen and available columns, and optionally the first rows. |
 | `export_kicad` | `document_id`, `output_dir` | `.kicad_pcb` for layouts and `.kicad_sch` for sheets (all documents by default), with the exporter's diagnostics. |
 | `render` | `document_id`, `region` (`[x0, y0, x1, y1]` mm), `width` (px), `format` (`svg`, `png`), `inline` (boolean), `hidden_layers`, `highlight` (IDs), `airwires`, `style` (`view`, `assembly`), `side` | Renders a board or sheet (or a zoomed region) with the editor's own renderer to vector SVG or raster PNG. Pass `format: "png"` and `inline: true` to receive an MCP `image/png` content block directly (allowed in `--read-only` and foreign-source sessions with zero disk writes). `style: "assembly"` draws the fabrication assembly view in SVG. |
@@ -280,11 +280,11 @@ Why a sheet and not only the board: Waffle keeps every board footprint linked to
   "to": [42, 18], "layer": "Top", "mode": "write"}}
 ```
 
-`multi_route` itself does not push other nets, drop vias or follow a live cursor. In the editor, Route › Interactive Bus Routing (`route-multi` opens it too) does all of that live; `route_bus` is its headless form.
+`multi_route` itself does not push other nets, drop vias or follow a live cursor. In the editor, Route › Interactive bus routing (`route-multi` opens it too) does all of that live; `route_bus` is its headless form.
 
 ### Bus routing
 
-`route_bus` is the headless form of **Route › Interactive Bus Routing** (P M; `docs/bus-routing.md`), with the same engine (`app/packages/pcb-routing/bus-route.js`).
+`route_bus` is the headless form of **Route › Interactive bus routing** (P M; `docs/bus-routing.md`), with the same engine (`app/packages/pcb-routing/bus-route.js`).
 
 - The bus comes from `nets`, a `net_class` (net classes, matched-length groups and xSignal classes) or a `query` such as `InNetClass('DDR_BYTE0')`. Every member starts at its copper end nearest `from`; members are ordered across the direction of travel so nothing crosses (`order` overrides).
 - `waypoints` are the clicks of the ribbon's centreline. Members run parallel at width + clearance (diff pairs at their pair gap), walk round obstacles as a group, or with `conflict: "push"` shove other nets' tracks and vias as a group.
@@ -337,7 +337,7 @@ The comparison resolves HEAD for each request. If either `commit` or `file_revis
 
 ## Review comments
 
-Design review comments (Waffle: Panels › Comments, Project › Add Comment) are threads pinned to a component, an object, a net, an area or a point, saved in the project file under `review`. `add_comment` and `resolve_comment` are editing tools: a proposal by default, a write only with `--allow-write` and `"mode": "write"`.
+Design review comments (Waffle: Panels › Comments, Project › Add comment) are threads pinned to a component, an object, a net, an area or a point, saved in the project file under `review`. `add_comment` and `resolve_comment` are editing tools: a proposal by default, a write only with `--allow-write` and `"mode": "write"`.
 
 | Tool | Arguments | Results |
 | --- | --- | --- |

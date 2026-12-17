@@ -2107,9 +2107,9 @@ globalThis.WaffleCollabPresence = (() => {
   // ------------------------------------------------------------------ wiring
   const ACTIONS = [
     ["collab-status", "Collaboration…", () => statusDialog()],
-    ["collab-live", "Live Session…", () => Live.dialog()],
-    ["collab-ask", "Ask to Edit Document", () => { const id = host.currentId(); const M = L()?.manager(); if (!M?.owner(id)) { say("No one else is editing this document."); return; } L().ask(id).then(() => say("Asked " + M.owner(id).name)); }],
-    ["collab-release", "Release Document Lock", () => { const id = host.currentId(); L()?.release(id)?.then(r => say(r ? "Released the lock" : "You don't hold this document's lock")) ?? say("Document locking is off."); }]
+    ["collab-live", "Live session…", () => Live.dialog()],
+    ["collab-ask", "Ask to edit document", () => { const id = host.currentId(); const M = L()?.manager(); if (!M?.owner(id)) { say("No one else is editing this document."); return; } L().ask(id).then(() => say("Asked " + M.owner(id).name)); }],
+    ["collab-release", "Release document lock", () => { const id = host.currentId(); L()?.release(id)?.then(r => say(r ? "Released the lock" : "You don't hold this document's lock")) ?? say("Document locking is off."); }]
   ];
   function attach(h) {
     if (host) return;

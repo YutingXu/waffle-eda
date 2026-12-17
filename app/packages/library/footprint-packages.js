@@ -955,7 +955,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
     return out;
   }
 
-  // Families built by connector-gen.js (generic parts). It loads with Place › Generic Part (the
+  // Families built by connector-gen.js (generic parts). It loads with Place › Generic part (the
   // dialog loads it on demand); headless callers load generic-parts.js and connector-gen.js.
   function connectorFamily(id, title, group, presets, types, keywords) {
     const keys = ["type", "pitch", "rows", "cols", "numbering", "gender", "orientation", "mount", "shrouded", "key", "pegs"];

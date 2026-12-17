@@ -90,7 +90,7 @@ async function contextMenu(page) {
   await step(page, "declare a signal from a net", async () => {
     await page.evaluate(async () => {
       const C = WaffleContextMenu, ctx = C.context(WaffleNavHost);
-      const find = list => { for (const e of list) { const hit = Array.isArray(e) ? e[0] === "Declare Signal from Net" && e : e?.items && find(e.items); if (hit) return hit; } };
+      const find = list => { for (const e of list) { const hit = Array.isArray(e) ? e[0] === "Declare signal from net" && e : e?.items && find(e.items); if (hit) return hit; } };
       await find(C.TYPES[ctx.type])[2].run(ctx);
     });
     await page.waitForFunction(() => WaffleNavHost.project().signals?.signals?.length);

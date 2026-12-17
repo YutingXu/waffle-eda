@@ -1,4 +1,4 @@
-/* Tools › Component Stress… (stress.js). Builds on .work-dialog. */
+/* Tools › Component stress… (stress.js). Builds on .work-dialog. */
 .stress-dialog {width:min(1180px,calc(100vw - 32px));max-height:min(88vh,860px);display:flex;flex-direction:column}
 .stress-dialog:not([open]) {display:none}
 .stress-head h2 {margin:0}

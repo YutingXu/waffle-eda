@@ -94,7 +94,7 @@ globalThis.WaffleMCADPanel = (() => {
     if (!await host.exportFile(r.name, r.text)) return;
     if (host.project() === p && p.documents.includes(d) && MC().peek(d)?.baseline === previous)
       host.edit(() => { MC().store(d).baseline = r.baseline; }, "Export IDX baseline", record(d));
-    say("Exported " + r.name + " · " + plural(r.stats.parts, "component") + ", " + plural(r.stats.holes, "hole") + ", " + plural(r.stats.keepouts, "keep-out") + ". Later changes go out with File › Export › IDX Changes….");
+    say("Exported " + r.name + " · " + plural(r.stats.parts, "component") + ", " + plural(r.stats.holes, "hole") + ", " + plural(r.stats.keepouts, "keep-out") + ". Later changes go out with File › Export › IDX changes….");
     schedule();
   }
   async function exportChanges() {
@@ -228,7 +228,7 @@ globalThis.WaffleMCADPanel = (() => {
     const errors = [], results = [];
     host.edit(() => { for (const x of list) { try { if (ok) results.push(MC().accept(p, d, x.id)); else MC().reject(p, d, x.id); } catch (e) { errors.push(x.label + ": " + e.message); } } },
       (ok ? "Accept " : "Reject ") + plural(list.length, "MCAD change"), () => ok ? accepted(d, results) : record(d));
-    say((ok ? "Accepted " : "Rejected ") + plural(list.length - errors.length, "MCAD change") + (errors.length ? " · " + errors[0] : "") + ". File › Export › IDX Response… sends the answer.");
+    say((ok ? "Accepted " : "Rejected ") + plural(list.length - errors.length, "MCAD change") + (errors.length ? " · " + errors[0] : "") + ". File › Export › IDX response… sends the answer.");
     if (clear) runClearance();
     schedule();
   }

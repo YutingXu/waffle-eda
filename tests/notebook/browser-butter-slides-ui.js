@@ -28,8 +28,8 @@ module.exports = async function slidesUI(browser) {
       const specs = WaffleButterCatalog.slides.commands, needsArgs = spec => !!WaffleButter.argumentSchema(spec).required?.length;
       return {zeroArg: specs.filter(spec => !needsArgs(spec)).map(spec => spec.title), withArgs: specs.filter(needsArgs).map(spec => spec.title)};
     });
-    assert.ok(slideTitles.zeroArg.includes("List Slides") && slideTitles.zeroArg.includes("Start Slide Presentation"));
-    assert.ok(slideTitles.withArgs.includes("Add Slide") && slideTitles.withArgs.includes("Go to Slide"));
+    assert.ok(slideTitles.zeroArg.includes("List slides") && slideTitles.zeroArg.includes("Start slide presentation"));
+    assert.ok(slideTitles.withArgs.includes("Add slide") && slideTitles.withArgs.includes("Go to slide"));
     await paletteInput.fill(">butter.slides.");
     // Wait for the filtered results, not just the list: every zero-argument command is offered.
     await page.waitForFunction(titles => {
@@ -197,7 +197,7 @@ module.exports = async function slidesUI(browser) {
     // The bundled PowerPoint Export is on by default, so its entry is enabled and no Enable entry shows.
     assert.equal(await page.evaluate(() => WaffleExtensions.list().find(e => e.id === "waffle.pptx")?.enabled), true);
     assert.equal(await pptxItem.isEnabled(), true);
-    assert.equal(await exportDropdown.getByRole("menuitem", {name:"Enable PowerPoint Export…"}).count(), 0);
+    assert.equal(await exportDropdown.getByRole("menuitem", {name:"Enable PowerPoint export…"}).count(), 0);
     await exportBtn.click();
     await exportDropdown.waitFor({state:"hidden"});
     assert.equal(await exportBtn.getAttribute("aria-expanded"), "false");
@@ -206,7 +206,7 @@ module.exports = async function slidesUI(browser) {
     await exportBtn.click();
     await exportDropdown.waitFor();
     assert.equal(await exportDropdown.getByRole("menuitem", {name:"Export PowerPoint (.pptx)…", exact:true}).isDisabled(), true);
-    await exportDropdown.getByRole("menuitem", {name:"Enable PowerPoint Export…", exact:true}).waitFor();
+    await exportDropdown.getByRole("menuitem", {name:"Enable PowerPoint export…", exact:true}).waitFor();
     await page.keyboard.press("Escape");
     await exportDropdown.waitFor({state:"hidden"});
     assert.equal(await exportBtn.getAttribute("aria-expanded"), "false");

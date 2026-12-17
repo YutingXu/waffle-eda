@@ -1,6 +1,6 @@
 "use strict";
 
-// Interactive placement of the schematic objects in sch-objects.js (Place › Power Port, Port, Off
+// Interactive placement of the schematic objects in sch-objects.js (Place › Power port, Port, Off
 // Sheet Connector, Sheet Symbol / Entry, Bus, Bus Entry, No ERC, Text, Text Frame, Note, Line,
 // Rectangle, Arc, Polygon, Image) and the hierarchy commands. Lazy: sch-objects.js forwards
 // command(), click(), preview(), finish(), rotate() and cancel() here once it has loaded.

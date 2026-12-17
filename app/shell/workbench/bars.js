@@ -5,7 +5,7 @@
 //
 //   "workbench.bars" (WafflePrefs)  {version:1, active:{<kind>:[item…]}}, only the kinds the user
 //       changed. An item is a command id, a "power:<net>" key (the palette's and key map's own key for
-//       Place › Power Port › <net>), "|" (a separator) or {face, more:[id…]} (a button and its flyout).
+//       Place › Power port › <net>), "|" (a separator) or {face, more:[id…]} (a button and its flyout).
 //       At most 24 items per bar and 16 per flyout. Unknown ids are kept and not drawn; a malformed
 //       value draws the default. Settings export, import and Restore Defaults carry it as any preference.
 //       "seen":{<kind>:[id…]} lists the extension buttons a customised bar has already met: a new one is
@@ -24,7 +24,7 @@ globalThis.WaffleBars = (() => {
   const LIMITS = Object.freeze({bar:24, flyout:16}), KINDS = Object.freeze(["schematic", "pcb", "drawing"]);
   const t = G.WaffleI18n?.define?.({
     "bars.more_tools": "More tools",
-    "bars.customise": "Customise Active Bar…",
+    "bars.customise": "Customise active bar…",
     "bars.power_port": "{net} power port",
     "bars.unavailable": "{name} is not available here."
   }) || ((k, p) => k);
@@ -166,7 +166,7 @@ globalThis.WaffleBars = (() => {
     availableIds ??= new Set(K().commands().map(x => x.id));
     return availableIds.has(id) ? c : null;
   }
-  // Whether an id draws on a kind's bar: the markup's scope, Place › Power Port on sheets, an
+  // Whether an id draws on a kind's bar: the markup's scope, Place › Power port on sheets, an
   // extension button, or a command whose context allows the kind.
   function drawable(id, k) {
     if (!isId(id)) return false;
@@ -529,7 +529,7 @@ globalThis.WaffleBars = (() => {
     // workbench.bars and workbench.barFaces.
     const prefs = P => P?.on?.("workbench.bar", () => later());
     if (G.WafflePrefs) prefs(G.WafflePrefs); else G.WaffleLazy?.need?.("WafflePrefs").then(prefs, () => {});
-    // View › Customise Active Bar… (a built-in command; lazy.js loads this module for it).
+    // View › Customise active bar… (a built-in command; lazy.js loads this module for it).
     G.WaffleNavCommon?.ready?.(h => h.registerAction?.("customise-active-bar", customise));
     pairIcons();
     queueMicrotask(fit);

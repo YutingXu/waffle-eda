@@ -138,21 +138,21 @@ async function toolbarsPage(browser) {
       [...document.querySelectorAll(".nav-menu [role=menuitem]")].find(b => b.textContent.startsWith(label)).click();
       await new Promise(r => setTimeout(r, 100));
     }, {title, label});
-    await menuMove("Pan", "Move Down");
+    await menuMove("Pan", "Move down");
     assert.deepEqual((await stored()).slice(0, 2), ["select", "pan"]);
-    await menuMove("Pan", "Move Up");
+    await menuMove("Pan", "Move up");
     assert.deepEqual((await stored()).slice(0, 2), ["pan", "select"]);
     // Search adds a command; a separator joins the end.
     await page.evaluate(() => { const s = document.querySelector(".prf-page input[type=search]"); s.value = "zoom in"; s.dispatchEvent(new Event("input", {bubbles:true})); });
     await page.waitForFunction(() => [...document.querySelectorAll(".prf-page .ui-list:not([role=tree]) .ui-row")].length);
-    await page.evaluate(() => [...document.querySelectorAll(".prf-page .ui-list:not([role=tree]) .ui-row")].find(r => /Zoom In/i.test(r.textContent)).click());
+    await page.evaluate(() => [...document.querySelectorAll(".prf-page .ui-list:not([role=tree]) .ui-row")].find(r => /Zoom in/i.test(r.textContent)).click());
     await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Add Separator").click());
     await settle(page);
     assert.deepEqual((await stored()).slice(-2), ["zoom-in", "|"]);
-    // Mouse: drag Zoom In by its handle above Pan.
+    // Mouse: drag Zoom in by its handle above Pan.
     const box = await page.evaluate(() => {
       const row = t => [...document.querySelectorAll(".prf-page [role=tree] > .ui-row")].find(x => x.querySelector(".ui-row-title").textContent === t);
-      const h = row("Zoom In").querySelector(".ui-drag-handle").getBoundingClientRect(), p = row("Pan").getBoundingClientRect();
+      const h = row("Zoom in").querySelector(".ui-drag-handle").getBoundingClientRect(), p = row("Pan").getBoundingClientRect();
       return {x:h.x + h.width / 2, y:h.y + h.height / 2, to:p.y + 2};
     });
     await page.mouse.move(box.x, box.y); await page.mouse.down();
@@ -161,7 +161,7 @@ async function toolbarsPage(browser) {
     // Touch: the same handle with a finger (pointer events from a touch screen).
     await page.evaluate(async () => {
       const row = t => [...document.querySelectorAll(".prf-page [role=tree] > .ui-row")].find(x => x.querySelector(".ui-row-title").textContent === t);
-      const h = row("Zoom In").querySelector(".ui-drag-handle"), from = h.getBoundingClientRect(), to = row("Select").getBoundingClientRect();
+      const h = row("Zoom in").querySelector(".ui-drag-handle"), from = h.getBoundingClientRect(), to = row("Select").getBoundingClientRect();
       const ev = (type, y) => h.dispatchEvent(new PointerEvent(type, {bubbles:true, pointerId:7, pointerType:"touch", isPrimary:true, button:0, buttons:type === "pointerup" ? 0 : 1, clientX:from.x + 4, clientY:y}));
       ev("pointerdown", from.y + 4);
       for (let i = 1; i <= 6; i++) ev("pointermove", from.y + (to.y + to.height - 2 - from.y) * i / 6);
@@ -174,8 +174,8 @@ async function toolbarsPage(browser) {
       const r = [...document.querySelectorAll(".prf-page [role=tree] > .ui-row")].find(x => x.querySelector(".ui-row-title").textContent === "Annotate");
       r.querySelector('[aria-label^="More actions"]').click();
     });
-    await page.waitForFunction(() => [...document.querySelectorAll(".nav-menu [role=menuitem]")].some(b => /Flyout of Previous/.test(b.textContent)));
-    await page.evaluate(() => [...document.querySelectorAll(".nav-menu [role=menuitem]")].find(b => /Flyout of Previous/.test(b.textContent)).click());
+    await page.waitForFunction(() => [...document.querySelectorAll(".nav-menu [role=menuitem]")].some(b => /flyout of previous/.test(b.textContent)));
+    await page.evaluate(() => [...document.querySelectorAll(".nav-menu [role=menuitem]")].find(b => /flyout of previous/.test(b.textContent)).click());
     await settle(page);
     const group = (await stored()).find(x => typeof x === "object");
     assert.deepEqual(group, {face:"measure", more:["measure", "goto-location", "goto-object", "comment-mode"]});
@@ -274,12 +274,12 @@ async function toolbarsPage(browser) {
 async function sticky(browser) {
   const page = await open(browser);
   try {
-    // Choosing Move Object from Select's flyout makes it the face; a click then runs it.
+    // Choosing Move object from Select's flyout makes it the face; a click then runs it.
     const chosen = await page.evaluate(async () => {
       const b = document.querySelector('#tools [data-action="select"]');
       b.focus(); b.dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowDown", bubbles:true}));
       await new Promise(r => setTimeout(r, 400));
-      [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(x => x.getAttribute("aria-label") === "Move Object").click();
+      [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(x => x.getAttribute("aria-label") === "Move object").click();
       await new Promise(r => setTimeout(r, 200));
       return {tool:WaffleNavHost.tool(), faces:(WafflePref.get("workbench.barFaces") ?? null)};
     });
@@ -367,7 +367,7 @@ async function icons(browser) {
     assert.deepEqual(text, {height:true, wider:true, radius:true, oneLine:true, tooltip:"Paste"}, "the text face keeps the tool's height, radius and tooltip");
     assert.equal(capped, true, "a long title is cut with an ellipsis at four tool widths");
     assert.deepEqual(faces, {undo:"#i-undo", redo:"#i-redo", fit:"#i-fit", "zoom-in":"#i-plus", "zoom-out":"#i-minus", grid:"#i-grid", delete:"#i-delete", rotate:"#i-rotate",
-      paste:"Paste", "move-object":"Move Object"}, "faces reuse the symbols the chrome and the palette draw; Paste does not borrow Zoom In's plus");
+      paste:"Paste", "move-object":"Move object"}, "faces reuse the symbols the chrome and the palette draw; Paste does not borrow Zoom in's plus");
     console.log("PASS command icons: " + count + " built-in commands draw an existing symbol");
   } finally { await page.close(); }
 }
@@ -475,13 +475,13 @@ async function widgetsAndPower(browser) {
       for (let i = 0; i < 60 && !document.querySelector("#active-bar-flyout [role=menuitem]"); i++) await new Promise(r => setTimeout(r, 100));
       const items = [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].map(b => b.getAttribute("aria-label"));
       const n = WaffleNavHost.doc().items.length;
-      [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Rich Text").click();
+      [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Rich text").click();
       for (let i = 0; i < 40 && WaffleNavHost.doc().items.length === n; i++) await new Promise(r => setTimeout(r, 100));
       const added = WaffleNavHost.doc().items.length - n, face = button().dataset.barRun;
       WaffleNavHost.executeKey("escape");
       return {items, added, face};
     });
-    for (const name of ["Rich Text", "Calculation", "Table", "To-do list", "Counter Widget"]) assert.ok(w.items.includes(name), name + " is in Widgets: " + w.items.join(", "));
+    for (const name of ["Rich text", "Calculation", "Table", "To-do list", "Counter Widget"]) assert.ok(w.items.includes(name), name + " is in Widgets: " + w.items.join(", "));
     const {items, ...state} = w;
     assert.deepEqual(state, {added:1, face:"insert:rich-text"});
     // VDD and GND arm Place › Power Port with their nets and place them (VDD first, before WaffleSchPlace loads).
@@ -561,8 +561,8 @@ async function overflowGroups(browser) {
     await page.evaluate(() => document.querySelector("#tools [data-tool-group=overflow]").click());
     await waitFlyout(page);
     const rows = await flyoutRows(page), at = rows.indexOf("Wire");
-    assert.deepEqual(rows.slice(at - 1, at + 3), ["|", "Wire", "Split Wire", "|"], "the group's commands are one section: " + rows.join(", "));
-    await page.evaluate(() => [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Split Wire").click());
+    assert.deepEqual(rows.slice(at - 1, at + 3), ["|", "Wire", "Split wire", "|"], "the group's commands are one section: " + rows.join(", "));
+    await page.evaluate(() => [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Split wire").click());
     await settle(page);
     assert.deepEqual(await page.evaluate(() => [WaffleNavHost.tool(), (WafflePref.get("workbench.barFaces") ?? null)]), ["split-wire", {schematic:{route:"split-wire"}}],
       "choosing from the section runs the command and makes it the group's face");
@@ -857,7 +857,7 @@ async function barKeepsToolState(browser) {
       const undo = document.querySelector('#tools [data-action="undo"]').disabled, chrome = document.querySelector('[data-action="undo"]:not(#tools *)')?.disabled;
       WaffleActiveBar.open(document.querySelector('#tools [data-action="route"]'));
       for (let i = 0; i < 40 && !document.querySelector("#active-bar-flyout [role=menuitem]"); i++) await new Promise(r => setTimeout(r, 50));
-      [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Split Wire").click();
+      [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Split wire").click();
       await new Promise(r => setTimeout(r, 100));
       return {undo, chrome, tool:WaffleNavHost.tool(), pressed:document.querySelector('#tools [data-action="split-wire"]').getAttribute("aria-pressed")};
     });

@@ -171,7 +171,7 @@ function cases(page, profile = "light") {
       await target.getByRole("combobox",{name:"Net identifier scope"}).waitFor();
       await button(target,"Apply").waitFor();
     }},
-    {name:"Close Project with an unsaved design edit",async open() {
+    {name:"Close project with an unsaved design edit",async open() {
       await page.evaluate(() => WaffleNavHost.edit(() => { WaffleNavHost.project().name += " edited"; },"Edit project name"));
       await action("close-project");
       const target = dialog(/^Save changes to “.+” before closing\?$/);

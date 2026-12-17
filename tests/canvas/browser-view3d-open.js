@@ -297,7 +297,7 @@ async function checkNavigation(page) {
   await page.waitForFunction(() => !WaffleNavHost.isStarter());
   const viewMenu = page.locator('.work-menu[data-menu="view"] > summary');
   await viewMenu.click();
-  await page.getByRole("menuitemcheckbox", {name:"3D Layout Mode", exact:true}).click();
+  await page.getByRole("menuitemcheckbox", {name:"3D layout mode", exact:true}).click();
   const canvas = page.getByRole("img", {name:/^3D view of Sensor board/});
   const toolbar = page.getByRole("toolbar", {name:"3D view", exact:true});
   await page.waitForFunction(() => globalThis.Waffle3D?.isOpen());
@@ -552,7 +552,7 @@ async function checkNavigation(page) {
   assert.ok(simulated.prevented.every(Boolean) && close(simulated.gesture,.8) && close(simulated.afterCancel,Math.exp(-.18)), "WebKit signal and Ctrl-wheel zoom once, then cancel releases the input");
 
   await page.evaluate(() => WaffleLazy.need("WaffleKeymapPresets"));
-  // Some profiles display the fit-objects chord and also accept the native Fit Document shortcut.
+  // Some profiles display the fit-objects chord and also accept the native Fit document shortcut.
   const profiles = {
     altium: ["V F", "Mod+0"], classic: ["V F"], kicad: ["Home"], vscode: ["V F", "Mod+0"],
     allegro: ["F2"], modern: ["Mod+0"], rts: ["V F", "Mod+0"]
