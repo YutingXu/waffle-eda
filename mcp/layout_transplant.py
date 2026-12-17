@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import re
 
-from automation import needs
+from automation import ToolError, needs
 import confined_files
 from foreign_design import load_any_project, resolve_workspace_path
 
@@ -16,6 +16,7 @@ BOOL = {"type": "boolean"}
 XY = {"type": "array", "items": NUMBER, "minItems": 2, "maxItems": 2}
 REGION = {"type": "array", "items": NUMBER, "minItems": 4, "maxItems": 4}
 STR_MAP = {"type": "object", "maxProperties": 2000, "additionalProperties": {"type": "string", "maxLength": 256}}
+REPLACE = {"type": "boolean", "description": "With save_to_project_blocks: overwrite the stored block of the same name instead of adding a numbered copy (default false)."}
 
 UNTRUSTED_NOTE = (
     " Text under untrusted_design_text comes from the design file (designators, values, net names, "
@@ -62,6 +63,10 @@ def tools(edit, plan_mode, output_schema):
         "inline": {"type": "boolean", "description": "Include the raw block JSON in the response (default false; use block_id instead)."},
         "save_file": {"type": "boolean", "description": "Write the extracted block as a .waffle-block.json file under output_dir (requires non-read-only session)."},
         "output_dir": output_schema,
+        "save_to_project_blocks": {"type": "boolean", "description": "Also store the block in the active project's layoutBlocks, an edit like any other (not with source_project; default false)."},
+        "replace": REPLACE,
+        "mode": dict(plan_mode, description="With save_to_project_blocks: " + plan_mode["description"]),
+        "source_sha256": edit["source_sha256"],
     }
     imp_spec = {
         "type": "object", "additionalProperties": False, "required": ["net"],
@@ -87,6 +92,7 @@ def tools(edit, plan_mode, output_schema):
         "saved_block": {"type": "string", "maxLength": 256, "description": "Name or ID of an existing layout block stored in the target project's layoutBlocks."},
         "source": source_inline,
         "save_to_project_blocks": {"type": "boolean", "description": "Also store a lossless Format 2.0 waffle-block v2 copy in the target project's layoutBlocks (default false)."},
+        "replace": REPLACE,
         "adapt_impedance_widths": {"type": "boolean", "description": "Automatically adjust controlled-impedance trace widths on the target stack-up using WaffleImpedancePlan before repour and DRC verification (default false)."},
         "document_id": {"type": "string", "maxLength": 256, "description": "Target PCB document ID. Defaults to the first PCB layout."},
         "at": {**XY, "description": "Placement origin [x, y] in mm on the target board (default [0, 0])."},
@@ -123,7 +129,10 @@ def tools(edit, plan_mode, output_schema):
             "thermal & stitching vias, local copper pours & cutouts, keepouts, local design rules, source layer stack-up, "
             "and optional schematic sub-circuit) from the active board or from another native/foreign eval-kit project "
             "(Altium .PrjPcb/.PcbDoc, KiCad .kicad_pro/.kicad_pcb, Eagle, EasyEDA) inside the allowed workspace roots. "
-            "Returns a summary and a session block_id ready for transplant_layout_block. Read-only." + UNTRUSTED_NOTE,
+            "Returns a summary and a session block_id ready for transplant_layout_block. With include_schematic the summary "
+            "compares the symbols found with the PCB parts and lists warnings. Read-only unless save_to_project_blocks stores "
+            "the block in the active project (mode plan previews; proposal, the default, writes a .waffle-ai review file; "
+            "write commits in place with --allow-write)." + UNTRUSTED_NOTE,
             extract_props,
             [SELECTION],
             "read",
@@ -166,7 +175,7 @@ def _run_extract(automation, params):
         for k in (
             "document_id", "components", "sheet", "query", "region", "room", "margin",
             "anchor_component", "name", "include_copper",
-            "include_stitching_vias", "include_schematic",
+            "include_stitching_vias", "include_schematic", "save_to_project_blocks", "replace", "mode",
         )
         if k in params
     }
@@ -182,6 +191,13 @@ def _run_extract(automation, params):
 
 
 def extract_layout_block(automation, a):
+    save = a.get("save_to_project_blocks")
+    if not save and ("replace" in a or "mode" in a):
+        raise ValueError("replace and mode apply only with save_to_project_blocks.")
+    if save and a.get("source_project"):
+        raise ValueError("save_to_project_blocks stores a block of the active project; open that project to save one of its blocks.")
+    if save and (automation.server.read_only or automation.server.foreign_source):
+        raise ToolError("Source designs and read-only connections cannot save a project block.", "read_only")
     if a.get("save_file") and automation.server.read_only:
         raise ValueError("save_file cannot write files in a --read-only session.")
     if a.get("save_file") and automation.server.path is None:
@@ -206,7 +222,9 @@ def extract_layout_block(automation, a):
         result["saved_file"] = automation.save_file(folder, stem + ".waffle-block.json", block_bytes)
     if a.get("inline"):
         result["block"] = json.loads(block_bytes)
-    return result
+    if not save or a.get("mode", "proposal") == "plan":
+        return result
+    return automation.edited("extract_layout_block", dict(a, mode=a.get("mode", "proposal")), result)
 
 
 def transplant_layout_block(automation, a):

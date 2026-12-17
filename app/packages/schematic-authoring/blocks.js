@@ -155,13 +155,28 @@ globalThis.WaffleBlocks = (() => {
   function tip(parent,text) {
     const n=element("p",text,"work-note");parent.append(n);return n;
   }
+  // A stored block by ID or by name in any case: the one rule for finding, naming and replacing blocks.
+  const sameName=(a,b)=>String(a).toLowerCase()===String(b).toLowerCase();
+  function find(project,key){
+    const list=project.layoutBlocks||[];
+    return list.find(b=>b.id===key)||list.find(b=>sameName(b.name,key))||null;
+  }
   function uniqueName(project,name){
-    const used=new Set((project.layoutBlocks||[]).map(b=>b.name));
-    let s=name,n=2;while(used.has(s))s=name+" ("+(n++)+")";return s;
+    const list=project.layoutBlocks||[];
+    let s=name,n=2;while(list.some(b=>sameName(b.name,s)))s=name+" ("+(n++)+")";return s;
+  }
+  // Keep a validated block in the project: replace takes the place and ID of the stored block of the same
+  // name, otherwise the block gets a free name and a new ID. Returns whether it replaced one. The editor and
+  // headless saves both come here.
+  function store(project,block,replace=false){
+    const list=project.layoutBlocks||=[],at=replace?list.findIndex(b=>sameName(b.name,block.name)):-1;
+    if(at<0){block.name=uniqueName(project,block.name);block.id=A.id();list.push(block);}
+    else{block.id=list[at].id;list[at]=block;}
+    return at>=0;
   }
   function addBlock(ctx,block) {
-    const copy=A.clone(validate(block));copy.name=uniqueName(ctx.project,copy.name);copy.id=A.id();
-    ctx.edit(()=>{ctx.project.layoutBlocks||=[];ctx.project.layoutBlocks.push(copy);},undefined,[{fields:["layoutBlocks"]}]);
+    const copy=A.clone(validate(block));
+    ctx.edit(()=>store(ctx.project,copy),undefined,[{fields:["layoutBlocks"]}]);
     return copy;
   }
   function arm(ctx,mode,values={}) {gesture={ctx,mode,...values};}
@@ -254,5 +269,5 @@ globalThis.WaffleBlocks = (() => {
     const [x,y,x1,y1]=rectangle(a,b);
     return {kind:"graphic",layer:"Mechanical",width:.12,closed:true,points:[[x,y],[x1,y],[x1,y1],[x,y1]]};
   }
-  return {open,canvasClick,cancel,overlay,capture,prepare,validate,netNames};
+  return {open,canvasClick,cancel,overlay,capture,prepare,validate,find,store,netNames};
 })();
