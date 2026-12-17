@@ -70,21 +70,53 @@ const L=WaffleLibrary,F=WaffleFootprintEditor,A=Waffle;
 }
 {
   // The Symbol Editor shows and saves the pin text the sheet shows (Waffle.shownPinText): opened from a
-  // stored definition (symbolModel(symbol, def)) and saved unedited (buildSymbol), every demo part
-  // shows the same pin names and numbers; Hide name on one pin changes exactly that pin's name.
-  // Shown pin text by pin: "tip gate" -> [name, number], entries showing nothing left out.
-  const shown=def=>Object.fromEntries(A.shownPinText(def).filter(t=>t.name||t.number).map(t=>[A.pointKey(t.end)+" "+(t.part||0),[t.name,t.number]]));
-  const saved=(def,model)=>({...def,...L.buildSymbol(model),sourceSymbolShapes:undefined});
+  // stored definition (symbolModel(symbol, def)) and saved unedited (buildSymbol, as the editor's build()
+  // stores it), a part shows the same pin names and numbers, and its saved data keeps each pin's Hide
+  // name / Hide number (the EAGLE export's pin visible= and the MCP symbol read take them from there) and
+  // stores pin text only if it did. Hide name on one pin changes exactly that pin's name.
+  const mode=t=>Number.isInteger(t.displayMode)?t.displayMode:t.alt==null?"":+t.alt;
+  const shown=def=>A.shownPinText(def).filter(t=>t.name||t.number).map(t=>[A.pointKey(t.end),t.part||0,mode(t),t.name,t.number].join("|")).sort();
+  const save=(def,model)=>{const b=L.buildSymbol(model),d={...def,symbol:b.symbol};if(b.schDrawing)d.schDrawing=b.schDrawing;else delete d.schDrawing;delete d.sourceSymbolShapes;return d;};
+  const flags=def=>def.symbol.pins.map(p=>p.number+(p.hideName?" hideName":"")+(p.hideNumber?" hideNumber":""));
+  const unedited=(def,label)=>{
+    const after=save(def,L.symbolModel(def.symbol,def));
+    assert.deepEqual(shown(after),shown(def),label+": an unedited save keeps the sheet's pin text");
+    assert.deepEqual(flags(after),flags(def),label+": an unedited save keeps each pin's Hide name and Hide number");
+    assert.equal(!!after.schDrawing,!!def.schDrawing,label+": an unedited save stores pin text only if the part did");
+  };
   assert.ok(WaffleParts.catalogue.length>=6);
   for(const def of WaffleParts.catalogue){
-    const model=L.symbolModel(def.symbol,def);
-    assert.deepEqual(shown(saved(def,model)),shown(def),def.name+": an unedited save keeps the sheet's pin text");
-    const i=model.pins.findIndex(p=>!p.hidden&&p.name),pin=model.pins[i];if(!pin)continue;
+    unedited(def,def.name);
+    const model=L.symbolModel(def.symbol,def),i=model.pins.findIndex(p=>!p.hidden&&p.name),pin=model.pins[i];if(!pin)continue;
     const flip=JSON.parse(JSON.stringify(model));flip.pins[i].hideName=!pin.hideName;
-    const key=A.pointKey([pin.x,pin.y])+" "+(pin.part||0),before=shown(def),after=shown(saved(def,flip)),number=(before[key]||["",""])[1];
-    const expected={...before},text=[pin.hideName?pin.name:"",number];if(text[0]||text[1])expected[key]=text;else delete expected[key];
-    assert.deepEqual(after,expected,def.name+": Hide name on pin "+pin.number+" changes only that pin's name");
+    const key=[A.pointKey([pin.x,pin.y]),pin.part||0,""].join("|"),before=shown(def),number=(before.find(x=>x.startsWith(key+"|"))||"||||").split("|")[4];
+    const expected=before.filter(x=>!x.startsWith(key+"|")).concat(pin.hideName||number?[[key,pin.hideName?pin.name:"",number].join("|")]:[]).sort();
+    assert.deepEqual(shown(save(def,flip)),expected,def.name+": Hide name on pin "+pin.number+" changes only that pin's name");
   }
+  // A stored text belongs to its own gate and view: stored in reverse, each still reaches its pin.
+  const reversed=b=>({...b,schDrawing:{...b.schDrawing,pins:b.schDrawing.pins.slice().reverse()}});
+  const gated=L.buildSymbol({parts:2,pins:[{number:"1",name:"A",x:-7.62,y:0,orientation:"left",part:1,hideNumber:true},
+    {number:"2",name:"B",x:-7.62,y:0,orientation:"left",part:2,hideName:true,hideNumber:true},{number:"8",name:"VCC",x:0,y:-7.62,orientation:"up",part:0}],shapes:[]});
+  unedited(reversed({id:"g2",name:"Gated",...gated}),"gated symbol");
+  const views=L.buildSymbol({parts:1,alternate:true,pins:[{number:"2",name:"Y",x:7.62,y:0,orientation:"right",displayMode:0,hideNumber:true},
+    {number:"2",name:"Y",x:7.62,y:0,orientation:"right",displayMode:1,hideName:true,hideNumber:true}],shapes:[]});
+  unedited(reversed({id:"v2",name:"Views",...views}),"multi-view symbol");
+  // Pins stacked at one tip (Altium imports them so) keep their own text, in either order.
+  const line=[{kind:"path",style:"pin",points:[[-5.08,0],[-2.54,0]]}],stackText={start:[-2.54,0],end:[-5.08,0],direction:[-1,0]};
+  for(const order of [["1","2"],["2","1"]])unedited({id:"st",name:"Stacked",symbol:{pins:order.map(n=>({number:n,name:"GND",x:-5.08,y:0})),shapes:line},
+    schDrawing:{pins:[{...stackText,name:"GND",number:"1"},{...stackText,name:"",number:""}]}},"stacked pins "+order);
+  // A pin with no name keeps its own Hide name: a name typed later shows.
+  const unnamed={id:"un",name:"Unnamed",...L.buildSymbol({pins:[{number:"1",name:"",x:-5.08,y:0,orientation:"left"},{number:"2",name:"B",x:5.08,y:0,orientation:"right"}],shapes:[]})};
+  unedited(unnamed,"unnamed pin");
+  const typed=L.symbolModel(unnamed.symbol,unnamed);assert.equal(typed.pins[0].hideName,undefined,"an unnamed pin opens with Hide name clear");
+  typed.pins[0].name="A";assert.ok(shown(save(unnamed,typed)).some(x=>x.endsWith("|A|1")),"a name typed on an unnamed pin shows");
+  // A symbol style redraw (sourceSymbolShapes) shows no pin text; saving it unedited keeps it so.
+  const styled=L.buildSymbol({pins:[{number:"1",name:"1",x:-5.08,y:0,orientation:"left"},{number:"2",name:"2",x:5.08,y:0,orientation:"right"}],shapes:[]});
+  unedited({id:"sty",name:"Styled",...styled,sourceSymbolShapes:styled.symbol.shapes},"styled symbol");
+  // Imports that store no pin text (KiCad, EAGLE, EasyEDA, Altium without appearance draw names as body text).
+  const body=[{kind:"text",text:"IN",x:-2,y:0,size:1.27,style:"body"},{kind:"path",style:"body",points:[[-5.08,0],[-2.54,0]]},{kind:"path",style:"body",points:[[5.08,0],[2.54,0]]}];
+  unedited({id:"ea",name:"Eagle",symbol:{pins:[{number:"1",name:"IN",x:-5.08,y:0,hideNumber:true},{number:"2",name:"OUT",x:5.08,y:0,hideName:true}],shapes:body}},"EAGLE import");
+  unedited({id:"ki",name:"KiCad",symbol:{pins:[{number:"1",name:"IN",x:-5.08,y:0},{number:"2",name:"OUT",x:5.08,y:0}],shapes:body}},"KiCad import");
   // Imported pin text keeps its own font and margins (Altium) through an unedited save.
   const pinFont={family:"Arial",size:1.6},nameFont={family:"Arial",size:1.2};
   const imported={id:"imp",name:"Imp",symbol:{pins:[{number:"1",name:"IN",x:-5.08,y:0},{number:"2",name:"OUT",x:5.08,y:0}],
@@ -92,11 +124,12 @@ const L=WaffleLibrary,F=WaffleFootprintEditor,A=Waffle;
     schDrawing:{pinFont,pins:[{start:[-2.54,0],end:[-5.08,0],direction:[-1,0],name:"IN",number:"",nameFont,nameMargin:-1.5},{start:[2.54,0],end:[5.08,0],direction:[1,0],name:"",number:"2",numberMargin:2.4}]}};
   const back=L.buildSymbol(L.symbolModel(imported.symbol,imported)).schDrawing;
   assert.deepEqual(back,imported.schDrawing,"an imported symbol's pin text, font and margins come back unchanged");
+  unedited(imported,"Altium import");
   // A gated symbol saved before its pin text moved into schDrawing keeps what its pin flags show.
   const legacy={id:"old",name:"Old",symbol:{parts:2,pins:[{number:"1",name:"A",x:-7.62,y:0,orientation:"left",part:1},{number:"2",name:"B",x:-7.62,y:0,orientation:"left",part:2,hideName:true}],
     shapes:[{kind:"text",text:"A",x:-5.68,y:.7,size:2.032,pinArt:true,part:1}]}};
   const lm=L.symbolModel(legacy.symbol,legacy);assert.deepEqual(lm.pins.map(p=>!!p.hideName),[false,true]);
-  console.log("PASS Symbol Editor pin text: unedited saves keep the sheet's pin text for every demo part; Hide name changes only that pin");
+  console.log("PASS Symbol Editor pin text: unedited saves keep the sheet's pin text and pin flags (demo parts, gates, views, stacked pins, styles, imports); Hide name changes only that pin");
 }
 {
   // Footprint DRC-lite.

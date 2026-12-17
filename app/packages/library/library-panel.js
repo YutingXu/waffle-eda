@@ -280,7 +280,9 @@ globalThis.WaffleLibrary = (() => {
       // p.extra: fields a newer Waffle stored on the pin (symbolModel), kept as they are.
       const pin = {...(p.extra && typeof p.extra === "object" ? p.extra : {}), number: String(p.number), name: String(p.name ?? ""), x: tip[0], y: tip[1], electrical: p.electrical ?? 4, length: r6(length), orientation: orientationOf(dir), ...tag};
       for (const k of ["id", "nativeId", "nativeIdOwner"]) if (p[k] != null) pin[k] = p[k];
-      for (const k of ["hidden", "inverted", "clock", "hideName", "hideNumber"]) if (p[k]) pin[k] = true;
+      for (const k of ["hidden", "inverted", "clock"]) if (p[k]) pin[k] = true;
+      // A Hide name / Hide number left as opened (p.opened, symbolModel) writes back the pin's own stored flag.
+      for (const k of ["hideName", "hideNumber"]) if (p.opened && !!p[k] === p.opened[k] ? p.opened.stored[k] : p[k]) pin[k] = true;
       const cleanSwap = v => { const s = String(v ?? "").trim(); return s && s !== "0" ? s : ""; };
       const sg = cleanSwap(p.swapGroup), psg = cleanSwap(p.partSwapGroup), pss = psg ? cleanSwap(p.partSwapSeq) : "";
       if (sg) pin.swapGroup = sg; else delete pin.swapGroup;
@@ -298,6 +300,8 @@ globalThis.WaffleLibrary = (() => {
     if (parts > 1) symbol.parts = parts;
     if (hasAlt) symbol.alternate = true; else delete symbol.alternate;
     if (modes && modes.length > 1) symbol.displayModes = modes; else delete symbol.displayModes;
+    // A part that stored no pin text (model.noPinText, symbolModel) and still shows none stores none.
+    if (model.noPinText && text.every(t => !t.name && !t.number)) return {symbol, schDrawing: null};
     return {symbol, schDrawing: {...(model.pinFont ? {pinFont: model.pinFont} : {}), pins: text}};
   }
   // Which stored pin text shows each pin's name and number: a definition's text on the sheet
@@ -309,18 +313,25 @@ globalThis.WaffleLibrary = (() => {
     return shown.length || !(symbol?.shapes || []).some(s => s.pinArt && s.kind === "text") ? shown : null;
   }
   const textMode = x => Number.isInteger(x?.displayMode) && x.displayMode >= 0 ? x.displayMode : x?.alt == null ? null : x.alt ? 1 : 0;
-  function pinTextFor(p, text) {
+  // The stored text of pin p: at its tip, in its gate and view, each text used once (pins stacked at one
+  // tip, as Altium imports them, each keep their own): the one showing p's number, else one showing no number.
+  function pinTextFor(p, text, used) {
     const m = textMode(p);
-    return text.find(t => A.same(t.end, [p.x, p.y]) && (t.part || 0) === (p.part || 0) && (m == null || textMode(t) == null || textMode(t) === m));
+    const at = text.filter(t => !used.has(t) && A.same(t.end, [p.x, p.y]) && (t.part || 0) === (p.part || 0) && (m == null || textMode(t) == null || textMode(t) === m));
+    const t = at.find(x => x.number === String(p.number)) || at.find(x => !x.number) || at[0];
+    if (t) used.add(t);
+    return t;
   }
   // Editor model from a stored symbol (any source: native, imported, catalogue).
   const PIN_KEYS = ["id", "nativeId", "nativeIdOwner", "number", "name", "x", "y", "electrical", "length", "orientation", "part", "alt", "displayMode", "swapGroup", "partSwapGroup", "partSwapSeq", "hidden", "inverted", "clock", "hideName", "hideNumber", "extra"];
   // def (the stored definition): the pin text it shows on the sheet sets each pin's hideName and
-  // hideNumber, and keeps an imported pin's font and margins, so the editor shows what the sheet shows
-  // and saving an unedited symbol leaves the sheet as it was.
+  // hideNumber (a pin with no name keeps its own Hide name, so a name typed later shows), and keeps an
+  // imported pin's font and margins. The editor shows what the sheet shows, and saving an unedited
+  // symbol changes nothing: pin.opened holds the flags as opened and as stored, and noPinText says the
+  // part stored no pin text.
   function symbolModel(symbol, def) {
     const shapes = symbol?.shapes || [];
-    const pinLines = new Set(), text = def ? storedPinText(symbol, def) : null;
+    const pinLines = new Set(), text = def ? storedPinText(symbol, def) : null, used = new Set();
     const pins = (symbol?.pins || []).map(p => {
       const {dir, length, line} = pinGeometry(p, shapes);
       if (line) pinLines.add(line);
@@ -328,10 +339,12 @@ globalThis.WaffleLibrary = (() => {
       const dm = Number.isInteger(p.displayMode) && p.displayMode >= 0 ? p.displayMode : (p.alt === true ? 1 : p.alt === false ? 0 : undefined);
       const pin = {...p, number: String(p.number), name: p.name ?? "", electrical: p.electrical ?? 4, length, orientation: orientationOf(dir), ...(dm != null ? {displayMode: dm} : {}), ...(Object.keys(extra).length ? {extra} : {})};
       if (text && !p.hidden) {
-        const t = pinTextFor(p, text), paint = t && Object.fromEntries(PIN_TEXT_PAINT.filter(k => t[k] != null).map(k => [k, t[k]]));
+        const t = pinTextFor(p, text, used), paint = t && Object.fromEntries(PIN_TEXT_PAINT.filter(k => t[k] != null).map(k => [k, t[k]]));
+        const stored = {hideName: !!p.hideName, hideNumber: !!p.hideNumber};
+        const hide = {hideName: pin.name ? !t?.name : stored.hideName, hideNumber: pin.number ? !t?.number : stored.hideNumber};
         delete pin.hideName; delete pin.hideNumber; delete pin.textPaint;
-        if (!t?.name) pin.hideName = true;
-        if (!t?.number) pin.hideNumber = true;
+        for (const k of ["hideName", "hideNumber"]) if (hide[k]) pin[k] = true;
+        pin.opened = {...hide, stored};
         if (paint && Object.keys(paint).length) pin.textPaint = paint;
       }
       return pin;
@@ -346,7 +359,7 @@ globalThis.WaffleLibrary = (() => {
       const dm = Number.isInteger(s.displayMode) && s.displayMode >= 0 ? s.displayMode : (s.alt === true ? 1 : s.alt === false ? 0 : undefined);
       return {...s, ...(dm != null ? {displayMode: dm} : {})};
     }), parts: symbol?.parts || 1, alternate, displayModes, ...(Object.keys(extra).length ? {extra} : {}),
-      ...(text && def.schDrawing?.pinFont ? {pinFont: def.schDrawing.pinFont} : {})};
+      ...(text && def.schDrawing?.pinFont ? {pinFont: def.schDrawing.pinFont} : {}), ...(text && !def.schDrawing ? {noPinText: true} : {})};
   }
   // A default symbol for a footprint made by the wizard: the standard resistor or
   // capacitor for two-terminal R/C parts, otherwise a box with one pin per pad number.
