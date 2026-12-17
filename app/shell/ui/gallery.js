@@ -201,6 +201,43 @@ globalThis.WaffleUIGallery = (() => {
       return t;
     };
     const well = (face, empty) => { const w = k.el("div", "ui-cad-well"); if (face) w.dataset.face = face; w.append(empty); return w; };
+    // The edges (settled 2026-12-17): sections with a heading action, a flush table with a row glyph, a report table with
+    // a number column and a locate glyph, a list with worded and glyph actions. Text starts on one edge; what ends a row
+    // (a filled box, a glyph's or quiet label's ink, a last number) ends on the other.
+    const edgeTable = (head, rows, {flush, glyph} = {}) => {
+      const t = k.el("table", "ui-table"), hr = k.el("tr");
+      if (flush) t.dataset.flush = "";
+      t.append(k.el("thead"), k.el("tbody")); t.tHead.append(hr);
+      for (const [h, n] of head) hr.append(k.el("th", n ? "is-number" : null, h));
+      if (glyph) hr.append(k.el("th"));
+      rows.forEach((cells, i) => {
+        const tr = k.el("tr");
+        if (i === 1) tr.setAttribute("aria-selected", "true");
+        cells.forEach((text, c) => tr.append(k.el("td", head[c][1] ? "is-number" : null, text)));
+        if (glyph) { const td = k.el("td"), a = k.el("span", "ui-row-actions"); a.dataset.reveal = ""; a.append(k.iconButton(glyph, glyph === "locate" ? "Show via " + cells[0] + " on the board" : "Remove pad " + cells[0], {size: "sm"})); td.append(a); tr.append(td); }
+        t.tBodies[0].append(tr);
+      });
+      return t;
+    };
+    const edgeParts = () => [
+      k.section("Pads", {actions: [b("Add pin", {variant: "quiet", size: "sm"})]}, edgeTable([["Pad"], ["Shape"]], [["1", "Round"], ["2", "Round"], ["3", "Square"]], {flush: true, glyph: "delete"})),
+      k.section("Vias", {actions: [k.iconButton("plus", "Add via", {size: "sm"})]}, edgeTable([["Via"], ["Net"], ["Residual", true]], [["1", "GND", "0 mm"], ["3", "GND", "0.02 mm"]], {glyph: "locate"})),
+      k.section("Snapshots", {}, k.list([
+        k.row({title: "09:29:54 AM", meta: "20 KB", actions: [b("Restore", {size: "sm"}), b("Delete", {size: "sm"})], reveal: false}),
+        k.row({title: "Imported settings", meta: "12 parts", selected: true, actions: [k.iconButton("delete", "Remove imported settings", {size: "sm"})]}),
+        k.row({title: "No actions here", meta: "7 parts"})], {label: "Snapshots"}))];
+    // A manager's side list: a badge on the row that cannot be removed, counts and a remove glyph on the others, a long
+    // name that ellipsises before the count. Counts, badge and glyphs keep one x each, at rest, hovered or selected.
+    const variantsSide = () => {
+      const side = k.el("div", "ui-manager-side ui-gallery-side"), list = k.list([
+        k.row({title: "Base design", meta: k.badge("Active")}),
+        k.row({title: "Low cost", meta: "5 fitted", selected: true, actions: [k.iconButton("delete", "Delete Low cost", {size: "sm"})]}),
+        k.row({title: "Evaluation kit", meta: "7 fitted", actions: [k.iconButton("delete", "Delete Evaluation kit", {size: "sm"})]}),
+        k.row({title: "Evaluation kit for the second sensor board", meta: "12 fitted", actions: [k.iconButton("delete", "Delete Evaluation kit for the second sensor board", {size: "sm"})]})], {label: "Variants"});
+      list.classList.add("ui-manager-side-list");
+      side.append(k.section("Variants", {quiet: true, actions: [k.iconButton("plus", "New variant", {size: "sm"})]}, list));
+      return side;
+    };
     const parts = () => k.list([k.row({title: "R12", detail: "10 kΩ", meta: "0402"}), k.row({title: "C4", detail: "100 nF", meta: "0603"})], {label: "Rows"});
 
     return [
@@ -397,6 +434,9 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Table", k.popover({title: "Clearances", table: true, onClose: () => {}, body: [table()]}))),
       family("dialog", "Dialogs and sheets", "WaffleShell.dialog: compact, title, body, one action row; centred in the window's safe area.",
         specimen("Dialog", staticDialog()), specimen("Busy", staticDialog(true)), specimen("Open one", b("Open Dialog…", {run: liveDialog}))),
+      family("edges", "Edges", "Text starts on one edge; what ends a row ends on the other: a filled control's box, a quiet control's ink.",
+        specimen("In a popover", (() => { const p = k.popover({title: "Edge probe", table: true, onClose: () => {}, body: edgeParts(), status: "3 pads", actions: [b("Apply", {variant: "primary"})]}); p.classList.add("ui-gallery-static"); p.style.inlineSize = "480px"; return p; })()),
+        specimen("Side list", variantsSide())),
       family("toast", "Toasts and status lines", "WaffleToast.show for a brief notice; a status line for state inside a surface.",
         specimen("Toasts", toast("info"), toast("ok"), toast("warn")),
         specimen("Status lines", k.statusLine("Saved 2 minutes ago"), k.statusLine("Counting matches…", {busy: true}), k.statusLine("3 links are broken", {tone: "danger"}))),

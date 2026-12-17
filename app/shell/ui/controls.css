@@ -66,6 +66,7 @@
   --ui-button-fill:transparent;
   --ui-button-border:transparent;
   --ui-button-hover:var(--hover);
+  --ui-edge-outdent:calc(var(--ctl-px) + 1px); /* padding and border: its text ends a row on the edge (components.css) */
 }
 :where(.ui-button[data-variant=danger]) {
   --ui-button-fill:var(--danger-fill);
