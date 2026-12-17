@@ -32,6 +32,7 @@
 // per room as its outline shows or as the caller gives (detectTurn).
 // sheetParts(), ercParts() and netlist() give ECO, ERC, BOM and the netlist the expanded
 // channels. Everything except the dialogs is DOM-free and runs headless.
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 globalThis.WaffleMultichannel = (() => {
   const A = () => globalThis.Waffle, H = () => globalThis.WaffleHierarchy, R = () => globalThis.WaffleRooms, PE = () => globalThis.WafflePCBEdit;
   const NAMING = {suffix:"Designator then channel (R1_CH1)", index:"Channel index then number (R101, R201)", custom:"Custom template"};
@@ -535,7 +536,8 @@ globalThis.WaffleMultichannel = (() => {
   // The room with the most copper among the given rooms: the likely reference.
   function referenceGuess(board, rooms) {
     let best = rooms[0] || null, n = -1;
-    for (const r of rooms) {const c = R().copperIn(board, r).length * 1000 + R().members(board, r).length; if (c > n) {n = c; best = r;}}
+    const copper = R().roomCopper(board);
+    for (const r of rooms) {const c = copper.get(r).owned.length * 1000 + R().members(board, r).length; if (c > n) {n = c; best = r;}}
     return best;
   }
   // A target room's turn: rotation in a part angle's sense (90 takes +X to +Y: clockwise on screen, Y down) and
@@ -598,15 +600,16 @@ globalThis.WaffleMultichannel = (() => {
     for (const id of given.keys()) if (!targets.some(t => t.id === id)) throw Error("Room " + rooms.find(r => r.id === id).name + " is not a target.");
     const refParts = R().members(board, ref);
     if (!refParts.length) throw Error("Room " + ref.name + " has no components.");
-    const o0 = R().origin(ref), refByKey = new Map(refParts.map(p => [keyOf(p), p]));
+    const o0 = R().origin(ref), refByKey = new Map(refParts.map(p => [keyOf(p), p])), copies = [];
     const baseDef = id => defs.get(id)?.mirrorOf || id;
     // Nets of the reference: a net whose pads are all in the reference room is channel-local.
     const refIds = new Set(refParts.map(p => p.id)), outside = new Set();
     for (const p of board.items) if (isPart(p) && !refIds.has(p.id)) for (const n of Object.values(p.pinNets || {})) if (n) outside.add(n);
-    const refCopper = opt.routing ? R().copperIn(board, ref) : [];
-    const crossing = opt.routing ? board.items.filter(i => (i.kind === "track" || i.kind === "polygon") && !refCopper.includes(i) &&
-      R().itemPoints(i).some(p => R().inside(ref, p)) && i.net && !outside.has(i.net)) : [];
-    const plan = {board:board.id, reference:ref.id, referenceName:ref.name, options:opt, moves:[], remove:[], add:[], shapes:[], rooms:[]};
+    // The reference's own copper is copied. Not copied: another channel's copper in it (foreign, a problem) and the
+    // routing that leaves it (leaves: tracks over its outline, shared-net copper joined to copper outside).
+    const copper = opt.routing ? R().roomCopper(board, {defs, project}) : null, refOwn = copper?.get(ref) || {owned:[], foreign:[], leaving:[], crossing:[]}, refCopper = refOwn.owned;
+    const plan = {board:board.id, reference:ref.id, referenceName:ref.name, options:opt, moves:[], remove:[], add:[], shapes:[], rooms:[],
+      foreign:refOwn.foreign.map(where), leaves:[...refOwn.leaving, ...refOwn.crossing].map(where)};
     // A mirrored copy needs the flip (pcb-edit.js) and a stack whose layers it can mirror (stackup.js).
     let mirrorWhy;
     // Without the stack module the stack cannot be read, and a mirrored copy does not guess it.
@@ -618,7 +621,7 @@ globalThis.WaffleMultichannel = (() => {
         backdrills:refCopper.filter(i => i.kind === "via" && i.backdrill)}) || "";
     for (const t of targets) {
       const rep = {room:t.id, name:t.name, placed:0, locked:[], unmatched:[], extra:[], footprints:[], tracks:0, vias:0, polygons:0, removed:0,
-        unmappedNets:[], conflicts:[], crossing:crossing.length, skipped:null, rotation:0, mirror:false, turn:"none", ambiguous:false};
+        unmappedNets:[], conflicts:[], foreign:[], leaving:[], crossing:[], collisions:[], skipped:null, rotation:0, mirror:false, turn:"none", ambiguous:false};
       plan.rooms.push(rep);
       if (t.locked && opt.skipLocked) {rep.skipped = "Room " + t.name + " is locked."; continue;}
       // turn: "given" (the caller's), "outline" (detected; ambiguous when other turns fit it too) or "none" (no outline
@@ -673,7 +676,10 @@ globalThis.WaffleMultichannel = (() => {
         if (outside.has(net)) return net; // shared or global net (GND, VDD)
         unmapped.add(net); return undefined;
       };
-      if (opt.replaceRouting) for (const i of R().copperIn(board, t)) {
+      // The target's own copper is replaced; other nets' copper in it and the tracks over its outline are left untouched.
+      const own = copper.get(t);
+      rep.foreign = own.foreign.map(where); rep.leaving = own.leaving.map(where); rep.crossing = own.crossing.map(where);
+      if (opt.replaceRouting) for (const i of own.owned) {
         if (opt.skipLocked && i.locked === true) continue;
         plan.remove.push(i.id); rep.removed++;
       }
@@ -684,14 +690,47 @@ globalThis.WaffleMultichannel = (() => {
         copy.id = A().id(); delete copy.locked;
         if (i.net != null) copy.net = net;
         if (!T) A().moveItem(copy, dx, dy);
-        plan.add.push(copy);
-        if (i.kind === "track") rep.tracks++; else if (i.kind === "via") rep.vias++; else rep.polygons++;
+        copies.push([copy, rep]);
       }
       rep.unmappedNets = [...unmapped].sort(natural); rep.conflicts = [...conflicts].sort(natural);
     }
+    for (const [copy, rep] of screen(project, board, defs, plan, copies)) {
+      plan.add.push(copy);
+      if (copy.kind === "track") rep.tracks++; else if (copy.kind === "via") rep.vias++; else rep.polygons++;
+    }
+    // problems: what could not be done as asked. The copper left untouched (foreign, crossing, leaves) is reported apart.
     plan.totals = {rooms:plan.rooms.filter(r => !r.skipped).length, placed:plan.rooms.reduce((n, r) => n + r.placed, 0), copper:plan.add.length, removed:plan.remove.length,
-      problems:plan.rooms.reduce((n, r) => n + r.unmatched.length + r.locked.length + r.unmappedNets.length + r.conflicts.length + r.footprints.length + (r.skipped ? 1 : 0), 0)};
+      problems:plan.foreign.length +
+        plan.rooms.reduce((n, r) => n + r.unmatched.length + r.locked.length + r.unmappedNets.length + r.conflicts.length + r.footprints.length + r.collisions.length + (r.skipped ? 1 : 0), 0)};
     return plan;
+  }
+  // Where a piece of copper is, for the report: {id, net, kind, at} (a via's centre, a track's or pour's first point).
+  const where = i => ({id:i.id, net:i.net || "", kind:i.kind, at:i.kind === "via" ? [i.x, i.y] : [...i.points[0]]});
+  // The copies ([copy, room report]) that keep clear of the copper of other nets that stays (Clearance rules, measured
+  // with the DRC's features and gaps, WaffleRules.kit); a copy that would touch or come nearer is left out and noted in
+  // its room's collisions. Copied pours are refilled around what is there.
+  function screen(project, board, defs, plan, copies) {
+    const routed = copies.filter(([c]) => c.kind === "track" || c.kind === "via").map(([c]) => c);
+    if (!routed.length) return copies;
+    const RU = globalThis.WaffleRules;
+    if (!RU?.resolver) throw Error("Copy Room Formats needs the design rules module (rules.js) to keep copied routing clear of the copper that stays.");
+    const K = RU.kit, rules = RU.resolver(board, {project}), reach = rules.clearanceMax, far = r => [r.box[0] - reach, r.box[1] - reach, r.box[2] + reach, r.box[3] + reach];
+    // The copies' copper features, and the copper that stays near them: tracks and vias not removed, pads of parts that do not move.
+    const made = K.extract({...board, items:routed}, defs, {nettedCopperOnly:true}).copper, near = WaffleSpatial.create(made, far);
+    const gone = new Set([...plan.remove, ...plan.moves.map(m => m.id)]);
+    const box = i => {const b = A().bounds(i.kind === "part" ? R().partPoints(i, defs.get(i.def)) : R().itemPoints(i)), w = (i.width || 0) / 2; return b && [b[0] - w, b[1] - w, b[2] + w, b[3] + w];};
+    const stays = board.items.filter(i => (i.kind === "track" || i.kind === "via" || i.kind === "part" || i.kind === "pad") && !gone.has(i.id) && (b => b && near.query(b).length)(box(i)));
+    const index = WaffleSpatial.create(K.extract({...board, items:stays}, defs, {nettedCopperOnly:true}).copper, f => f.box);
+    // (a rule that cannot be read yet asks for the widest gap; no rule, for none)
+    const need = (f, o) => {const v = rules.clearanceBetween(f, o); return v === undefined ? reach : v || 0;};
+    const meets = (f, o) => {if (o.net === f.net || o.span[1] < f.span[0] || f.span[1] < o.span[0]) return false; const d = K.pieceGap(f, o, reach).d; return d <= 0 || d < need(f, o);};
+    const hits = new Map();
+    for (const f of made) if (!hits.has(f.id)) {const hit = index.query(far(f)).find(o => meets(f, o)); if (hit) hits.set(f.id, hit);}
+    return copies.filter(([c, rep]) => {
+      const hit = hits.get(c.id);
+      if (hit) rep.collisions.push({net:c.net || "", kind:c.kind, at:where(c).at, with:hit.net, other:hit.id});
+      return !hit;
+    });
   }
   // touched (optional): a list that receives what the call changed, as the undo journal's hints: the
   // objects it moved, removed and added, the board's fields (rooms, poured regions, label rows) and the
@@ -725,11 +764,13 @@ globalThis.WaffleMultichannel = (() => {
     const t = plan.totals;
     return "Copied " + plan.referenceName + " to " + plural(t.rooms, "room") + ": " + plural(t.placed, "component") + " placed" +
       (plan.options.routing ? ", " + plural(t.copper, "copper object") + " copied" + (t.removed ? ", " + t.removed + " replaced" : "") : "") +
-      (t.problems ? " · " + plural(t.problems, "item") + " could not be mapped" : "") + ".";
+      (t.problems ? " · " + plural(t.problems, "item") + " could not be mapped or copied" : "") + ".";
   }
+  // Copper in a report line: its kinds and nets, at most eight.
+  const copperText = list => list.slice(0, 8).map(c => c.kind + " " + (c.net || "(no net)") + " at " + c.at.map(v => +v.toFixed(3)).join(", ")).join("; ") + (list.length > 8 ? "; …" : "");
   // How a target room's copy was turned ("" for none): "turned 90°", "mirrored", "turned 90° and mirrored".
   const turnText = r => [r.rotation ? "turned " + r.rotation + "°" : "", r.mirror ? "mirrored" : ""].filter(Boolean).join(" and ");
-  // Plain-text lines of how each room was turned and of what could not be mapped, per room.
+  // Plain-text lines of how each room was turned, of what could not be mapped or copied, and of the copper left untouched.
   function replicateIssues(plan) {
     const out = [];
     for (const r of plan.rooms) {
@@ -743,9 +784,13 @@ globalThis.WaffleMultichannel = (() => {
       if (r.extra.length) out.push(r.name + ": not in the reference room: " + r.extra.join(", "));
       if (r.unmappedNets.length) out.push(r.name + ": nets with no counterpart (copper not copied): " + r.unmappedNets.join(", "));
       if (r.conflicts.length) out.push(r.name + ": nets that map to more than one net (copper not copied): " + r.conflicts.join("; "));
+      if (r.collisions.length) out.push(r.name + ": copies too near other nets' copper, not copied: " + copperText(r.collisions.map(c => ({...c, net:c.net + " (near " + c.with + ")"}))));
+      const untouched = [r.foreign.length ? plural(r.foreign.length, "copper object") + " of other channels" : "",
+        r.leaving.length ? plural(r.leaving.length, "copper object") + " of shared nets joined to copper outside" : "", r.crossing.length ? plural(r.crossing.length, "track") + " over the outline" : ""];
+      if (untouched.some(Boolean)) out.push(r.name + ": left untouched: " + untouched.filter(Boolean).join(", "));
     }
-    const crossing = plan.rooms[0]?.crossing || 0;
-    if (crossing) out.push(plural(crossing, "track") + " leave the reference room and were not copied.");
+    if (plan.foreign.length) out.push(plural(plan.foreign.length, "copper object") + " of other channels in the reference room, not copied: " + copperText(plan.foreign));
+    if (plan.leaves.length) out.push(plural(plan.leaves.length, "copper object") + " of routing that leaves the reference room left uncopied.");
     return out;
   }
 
@@ -865,7 +910,7 @@ globalThis.WaffleMultichannel = (() => {
       if (JSON.stringify(settings(h.project())) !== JSON.stringify({...settings(h.project()), ...state})) h.edit(() => store(h.project(), state), undefined, [{fields:["multichannel"]}]);
       const plan = runSync(); if (plan) {status.textContent = syncSummary(plan) + (plan.issues.length ? " " + plan.issues.slice(0, 3).join(" ") : ""); paint();}
     }, true);
-    const copyRoomsBtn = button(actions, "Copy Room Formats…", () => {d.close(); openReplicate();});
+    const copyRoomsBtn = button(actions, "Copy Room Formats…", () => {d.close(); h.act("room-replicate");});
     d.append(actions);
     globalThis.WaffleShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[form,tokensNote,scopeNote,preview,table,status], actions});
     paint(); d.showModal();
@@ -879,7 +924,8 @@ globalThis.WaffleMultichannel = (() => {
     const d = dialog("Copy Room Formats", "mc-replicate");
     const picked = R().roomFor(board, {selection: h.selection()});
     const form = el("div", null, "work-form mc-form"), refSel = el("select"); refSel.setAttribute("aria-label", "Reference room");
-    for (const r of rooms) refSel.add(new Option(r.name + " (" + R().members(board, r).length + " parts, " + R().copperIn(board, r).length + " copper)", r.id));
+    const copper = R().roomCopper(board);
+    for (const r of rooms) refSel.add(new Option(r.name + " (" + R().members(board, r).length + " parts, " + copper.get(r).owned.length + " copper)", r.id));
     const idle = idleWhy(h.project());
     refSel.value = (picked || referenceGuess(board, rooms.filter(r => r.channel && !idle(r))) || rooms[0]).id;
     const l = el("label"); l.append(el("span", "Reference room"), refSel); form.append(l); d.append(form);

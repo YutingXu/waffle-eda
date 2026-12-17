@@ -760,6 +760,19 @@ globalThis.WaffleConnectivity = (() => {
     const sourceNotes=(doc.notes||[]).filter(note=>/polygon|pour|plane|region|pad.stack/i.test(note));
     return {nets,airwires,shorts,excluded,unassigned,stats,sourceNotes,...(tied?{ties:tied.allowed}:{})};
   }
+  // The board's copper islands as the full pass joins them (contacts, then the stored pours' links; net ties are not
+  // resolved): each island a list of its entities ({id, net, kind, anchors}; a pad's id is its part's). o as inspectFull's;
+  // o.pours === false leaves the pours' links out (the islands of the routed copper and pads alone).
+  function islands(doc,defs,o){
+    const B=builder(doc,defs,!!globalThis.WaffleBoardShape?.holes?.(doc)?.length);
+    for(const i of doc.items)B.item(i);
+    const union=sets(B.entities.length);
+    visitCandidates(B.features,(a,b)=>{if(union.root(a.node)!==union.root(b.node)&&contact(a,b))union.join(a.node,b.node);});
+    if(o?.pours!==false)joinIslandLinks(union,B.entities,globalThis.WafflePolygonPour?.contactRegions?.(o?.scopeDoc||doc,defs,o));
+    const groups=new Map();
+    B.entities.forEach((e,n)=>{const r=union.root(n);const g=groups.get(r);if(g)g.push(e);else groups.set(r,[e]);});
+    return [...groups.values()];
+  }
   const inspect=(doc,defs,journal,o)=>doc.kind==="pcb"&&o?.airwires!==false&&globalThis.WaffleConnectivityLive?.inspect(doc,defs,journal,o)||inspectFull(doc,defs,o);
-  return {inspect,inspectFull,fillPieces,copperSpan,kit:{A,EPS,cmp,compareKey,order,witness,lessPair,ends,shortRow,bridgeRow,shortKey,pairKey,shortState,restate,sets,contact,contactAt,builder,terminals,airwireEdges,joinIslandLinks}};
+  return {inspect,inspectFull,islands,fillPieces,copperSpan,kit:{A,EPS,cmp,compareKey,order,witness,lessPair,ends,shortRow,bridgeRow,shortKey,pairKey,shortState,restate,sets,contact,contactAt,builder,terminals,airwireEdges,joinIslandLinks}};
 })();

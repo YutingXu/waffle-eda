@@ -4,7 +4,7 @@
 // net isolation vs shared power/toggled nets, row/col/grid layout on grid, frames,
 // ERC/connectivity/ECO compatibility, and model validation.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "placement", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "component-match", "channels", "wire-edit"]) {
+for (const m of ["model", "parts", "placement", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "connectivity", "component-match", "channels", "wire-edit"]) {
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 }
 
@@ -305,7 +305,7 @@ function makeChannelFixture() {
     const rk = board.items.find(i => i.kind === "part" && i.ref === "R1_CH" + k);
     assert.ok(Math.abs((rk.x - tkOrigin[0]) - (movedX - ch1Origin[0])) < 0.05, "R1_CH" + k + " replicated X offset");
     assert.ok(Math.abs((rk.y - tkOrigin[1]) - (movedY - ch1Origin[1])) < 0.05, "R1_CH" + k + " replicated Y offset");
-    const copper = WaffleRooms.copperIn(board, tkRoom);
+    const copper = WaffleRooms.roomCopper(board).get(tkRoom).owned;
     assert.ok(copper.some(i => i.kind === "track") && copper.some(i => i.kind === "via"), "CH" + k + " received replicated track & via");
   }
 }
@@ -350,7 +350,7 @@ function makeChannelFixture() {
   A.validate(p);
   for (const name of ["CH2", "CH3"].map(room)) {
     const r = rooms.find(x => x.name === name);
-    assert.ok(WaffleRooms.copperIn(board, r).length > 0, name + " cloned copper from pre-routed CH1");
+    assert.ok(WaffleRooms.roomCopper(board).get(r).owned.length > 0, name + " cloned copper from pre-routed CH1");
   }
 
   // Reverse ECO ("Update Schematic from PCB") handles inline channels cleanly without merging channels

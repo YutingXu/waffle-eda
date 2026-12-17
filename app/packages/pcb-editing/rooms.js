@@ -11,7 +11,7 @@
 //            channels that Copy Room Formats can copy between
 //   members  explicit part ids, for rooms that are not channels
 //
-// Moving a room moves its parts and the copper wholly inside it. The Room Definition
+// Moving a room moves its parts and its copper (roomCopper). The Room Definition
 // check reports a part that is not wholly inside its room (WaffleRules.drc calls drc()).
 // Model functions are DOM-free; install(host) wires the canvas overlay and actions.
 globalThis.WaffleRooms = (() => {
@@ -91,8 +91,13 @@ globalThis.WaffleRooms = (() => {
     return (ch && rooms.find(r => r.channel === ch)) || rooms.find(r => r.members?.includes(part.id) || classMembers(doc, r)?.has(part.ref)) || null;
   }
   function members(doc, room, refs = classMembers(doc, room)) {
+    const is = memberTest(room, refs);
+    return doc.items.filter(i => i.kind === "part" && is(i, room.channel ? channelOf(doc, i) : ""));
+  }
+  // Whether a part (with its channel, channelOf) is a member of a bound room.
+  function memberTest(room, refs) {
     const ids = room.members ? new Set(room.members) : null;
-    return doc.items.filter(i => i.kind === "part" && ((room.channel && channelOf(doc, i) === room.channel) || ids?.has(i.id) || refs?.has(i.ref)));
+    return (part, channel) => !!(room.channel && channel === room.channel) || !!ids?.has(part.id) || !!refs?.has(part.ref);
   }
   // A room's binding: a channel, listed members or a component class. An unbound room holds what lies in it.
   const bound = room => !!(room.channel || room.members?.length || room.componentClass);
@@ -195,8 +200,66 @@ globalThis.WaffleRooms = (() => {
     return r ? [[item.x - r, item.y - r], [item.x + r, item.y + r], [item.x - r, item.y + r], [item.x + r, item.y - r]] : [[item.x, item.y]];
   }
   const within = (room, pts) => pts.every(p => inside(room, p));
-  // Copper (tracks, vias, polygons) wholly inside the room.
-  function copperIn(doc, room) {return doc.items.filter(i => COPPER.has(i.kind) && within(room, itemPoints(i)));}
+  // Where copper is for a room: a track's vertices, a via's centre, a pour's outline. It is inside when all of
+  // them are; a track with some inside and some outside crosses the outline.
+  const spots = i => i.kind === "via" ? [[i.x, i.y]] : i.points || [];
+  const meets = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+  // Every room's parts (contents), each part's channel read once.
+  function memberMap(doc, rooms) {
+    const tests = rooms.map(r => bound(r) ? memberTest(r, classMembers(doc, r)) : null), out = new Map(rooms.map(r => [r, []]));
+    for (const i of doc.items) {
+      if (i.kind !== "part") continue;
+      const ch = channelOf(doc, i);
+      rooms.forEach((r, k) => {if (tests[k] ? tests[k](i, ch) : inside(r, [i.x, i.y])) out.get(r).push(i);});
+    }
+    return out;
+  }
+  // Every room's copper, for moving rooms and Copy Room Formats: Map room -> {owned, foreign, leaving, crossing}.
+  // Of the copper inside a room, foreign is on another room's net (on its members' pads and none of this room's).
+  // With defs, copper of a shared net (on pads of this room's members and of others') or of a net on no member's
+  // pad is leaving when its island (WaffleConnectivity.islands: routed copper and pads; a pour is refilled, so it
+  // joins nothing) does not lie wholly inside the room. The rest is owned. crossing: tracks over the outline. Nets and islands are built once.
+  function roomCopper(doc, {defs, project} = {}) {
+    const rooms = list(doc), parts = memberMap(doc, rooms), boxes = new Map(rooms.map(r => [r, bbox(r.points)]));
+    const nets = new Map(), count = new Map();
+    for (const r of rooms) {
+      const own = new Set(); for (const p of parts.get(r)) for (const n of Object.values(p.pinNets || {})) if (n) own.add(n);
+      nets.set(r, own); for (const n of own) count.set(n, (count.get(n) || 0) + 1);
+    }
+    const out = new Map(rooms.map(r => [r, {owned:[], foreign:[], leaving:[], crossing:[]}])), test = [];
+    for (const i of doc.items) {
+      const pts = COPPER.has(i.kind) ? spots(i) : [], b = pts.length && A().bounds(pts);
+      if (b) for (const r of rooms) {
+        if (!meets(b, boxes.get(r))) continue;
+        if (!within(r, pts)) {if (i.kind === "track" && pts.some(p => inside(r, p))) out.get(r).crossing.push(i); continue;}
+        const here = !!i.net && nets.get(r).has(i.net), there = !!i.net && (count.get(i.net) || 0) > (here ? 1 : 0);
+        if (there && !here) out.get(r).foreign.push(i);
+        else if (defs && i.net && there === here && i.kind !== "polygon") test.push([i, r]);
+        else out.get(r).owned.push(i);
+      }
+    }
+    const home = test.length ? islandRooms(doc, defs, project, rooms, boxes, new Set(test.map(([i]) => i.id))) : null;
+    for (const [i, r] of test) out.get(r)[home.get(i.id)?.has(r) ? "owned" : "leaving"].push(i);
+    return out;
+  }
+  // The rooms that the island of each wanted track or via lies wholly in (a pad by its centre).
+  function islandRooms(doc, defs, project, rooms, boxes, wanted) {
+    const C = globalThis.WaffleConnectivity;
+    if (!C?.islands) throw Error("Telling a room's copper from copper joined outside it needs the connectivity module (connectivity.js).");
+    const byId = new Map(doc.items.map(i => [i.id, i])), out = new Map();
+    for (const group of C.islands(doc, defs, {project, pours:false})) {
+      if (!group.some(e => wanted.has(e.id))) continue;
+      let fits = rooms;
+      for (const e of group) {
+        const item = byId.get(e.id), pts = item?.kind === "track" || item?.kind === "via" ? spots(item) : e.anchors.map(a => a.at), b = A().bounds(pts);
+        fits = b ? fits.filter(r => meets(b, boxes.get(r)) && within(r, pts)) : fits;
+        if (!fits.length) break;
+      }
+      const set = new Set(fits);
+      for (const e of group) if (wanted.has(e.id)) out.set(e.id, set);
+    }
+    return out;
+  }
   // A rectangle around parts (and optional extra points), grown by margin and snapped
   // outward to 0.01 mm so rooms have tidy coordinates.
   function around(parts, defs, margin = 1, extra = []) {
@@ -222,11 +285,11 @@ globalThis.WaffleRooms = (() => {
   }
 
   // ------------------------------------------------------------------ move
-  // Moving a room moves its parts (unless locked) and the copper wholly inside it.
+  // Moving a room moves its parts (unless locked) and the copper inside it but another channel's (roomCopper).
   function movePlan(doc, room, dx, dy, {skipLocked = true} = {}) {
     const parts = members(doc, room), skipped = [];
     const moved = parts.filter(p => {if (skipLocked && p.locked === true) {skipped.push(p.ref); return false;} return true;});
-    const copper = copperIn(doc, room).filter(i => !(skipLocked && i.locked === true));
+    const copper = roomCopper(doc).get(room).owned.filter(i => !(skipLocked && i.locked === true));
     return {room:room.id, dx, dy, parts:moved.map(p => p.id), copper:copper.map(i => i.id), skipped};
   }
   function applyMove(doc, plan, defs) {
@@ -486,6 +549,6 @@ globalThis.WaffleRooms = (() => {
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});
 
-  return {validate, list, make, rectPoints, bbox, origin, inside, channelOf, roomOf, members, contents, roomFor, ecoRoom, uniqueName, shapeProblem, corners, partsInside, add, setPoints, remove, partPoints, itemPoints, within, copperIn, around,
+  return {validate, list, make, rectPoints, bbox, origin, inside, channelOf, roomOf, members, contents, roomFor, ecoRoom, uniqueName, shapeProblem, corners, partsInside, add, setPoints, remove, partPoints, itemPoints, within, roomCopper, around,
     fitPlan, applyFit, movePlan, applyMove, repour, check, drc, roomAt, install, ensureRuleType};
 })();
