@@ -32,6 +32,8 @@ Fails when feature code adds an ad hoc control instead of using the library in a
             than --motion-instant, including transitions on the corresponding resting rule.
   dialog    a script builds its own <dialog> (el("dialog"), createElement("dialog")) or index.html declares one,
             instead of opening it through WaffleShell.dialog (shell/ui/dialog.js, docs/ui-library.md › Dialogs).
+  icon      a script (library scripts included) or index.html draws the icon bank's ⋯ by hand (three circles at
+            x 5, 12 and 19) instead of using #i-more (K.icon("more"), or <use href="#i-more">).
 Each existing site is listed once in tests/maintenance/ui-library-legacy.json. A listed entry that no longer
 matches fails too, so the list only shrinks: delete the entry when the site moves to the library.
 Its "settled" map labels the entries the user kept as settled exceptions (docs/ui-library.md › Settled
@@ -286,7 +288,20 @@ def findings():
             found.append(("menu", rel, "", what))
         for _ in hand_built_dialogs(text, html=path.suffix == ".html"):
             found.append(("dialog", rel, "", "hand-built <dialog>"))
+    for path in [*feature_js(), *sorted(APP.joinpath(*LIBRARY).glob("*.js"))]:
+        for _ in hand_drawn_more(path.read_text(encoding="utf-8"), html=path.suffix == ".html"):
+            found.append(("icon", str(path.relative_to(ROOT)), "", "hand-drawn ⋯ (use #i-more)"))
     return found
+
+
+# The icon bank's ⋯ (<symbol id="i-more"> in index.html) drawn again: its circle centres as a list or as markup.
+HAND_MORE = re.compile(r"""\[\s*5\s*,\s*12\s*,\s*19\s*\]|<circle\s+cx=["']?5["']?\s+cy=["']?12\b""")
+ICON_BANK_SYMBOL = re.compile(r"<symbol\b.*?</symbol>", re.S)
+
+
+def hand_drawn_more(text, *, html=False):
+    """Hand-drawn copies of the ⋯ icon; the icon bank's own symbol in index.html is the one definition."""
+    return HAND_MORE.findall(ICON_BANK_SYMBOL.sub("", text) if html else text)
 
 
 # One definition of a dialog constructor and of a static <dialog>, shared with the dialog inventory.
@@ -357,6 +372,11 @@ def self_test():
                     ('elWithAttributes("dialog", null, "x", {})', 1), ('d.closest("dialog")', 0), ('WaffleShell.dialog({title})', 0),
                     ('// The tab holds a non-modal <dialog open>.', 0), ('const dlg=mk("dialog",null,"x")', 1), ('node("dialog")', 1),
                     ('element("dialog",null,"x")', 1), ('el(`dialog`)', 1), ('mynode("dialog")', 0), ('$el("dialog")', 0)]
+    for text, want, html in [('for (const cx of [5, 12, 19]) g.append(circle(cx));', 1, False), ('<use href="#i-more"/>', 0, False),
+                             ('<svg viewBox="0 0 24 24"><g><circle cx="5" cy="12" r="1.7"/></g></svg>', 1, True),
+                             ('<symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7"/></symbol>', 0, True)]:
+        got = len(hand_drawn_more(text, html=html))
+        assert got == want, f"ui-library-lint self-test: {got} hand-drawn ⋯, expected {want}, in: {text!r}"
     for text, want in dialog_cases:
         got = len(hand_built_dialogs(text))
         assert got == want, f"ui-library-lint self-test: {got} hand-built dialog(s), expected {want}, in: {text!r}"

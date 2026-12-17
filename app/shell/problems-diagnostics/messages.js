@@ -379,10 +379,9 @@ globalThis.WaffleMessages = (() => {
     // Where the header has no room for its actions (a side dock), they move into this menu.
     const more = button("", () => moreMenu(more), "msg-more ui-button", "More actions");
     more.dataset.variant = "quiet"; more.dataset.size = "sm"; more.setAttribute("aria-label", "More actions"); more.setAttribute("aria-haspopup", "menu"); more.setAttribute("aria-expanded", "false");
-    const dots = svg("svg", {class:"icon", viewBox:"0 0 24 24", "aria-hidden":"true"}), g = svg("g", {fill:"currentColor", stroke:"none"});
-    for (const cx of [5, 12, 19]) g.append(svg("circle", {cx, cy:12, r:1.7}));
-    dots.append(g); more.append(dots);
+    more.append(WaffleNavCommon.icon("more"));
     head.append(heading, tabs, context, filters, chips, find, el("span", null, "ui-toolbar-spacer"), locateButton, rerun, options, extra, exportMenu, clearButton, more, close);
+    globalThis.WaffleLazy?.need?.("WaffleTabOverflow").then(o => o.edges(head), () => {}); // a cut side fades (the compact layout wraps instead)
     const grid = el("div", null, "msg-grid"); grid.tabIndex = 0; grid.setAttribute("aria-label", "Message list");
     const table = el("table"), colgroup = el("colgroup"), thead = el("thead"), hr = el("tr"), tbody = el("tbody");
     table.setAttribute("role", "grid");

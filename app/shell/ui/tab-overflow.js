@@ -10,8 +10,11 @@
 // The ⋯ goes after the strip (the document strip, which is itself the tablist) or first into the strip's
 // .ui-tab-strip-end, the group of trailing controls that stays in view while a pane strip scrolls.
 // Measured on resize, scroll and tab changes, at most once per frame; nothing runs while nothing changes.
+// A sideways scroller that is not a tab strip (a table header toolbar, .ui-toolbar[data-table]) takes only the
+// fades: edges() marks its data-overflow the same way, with no ⋯ and no tab to reveal.
 //
 //   WaffleTabOverflow.watch(strip)  start watching a strip (idempotent)
+//   WaffleTabOverflow.edges(node)   mark the cut sides of any other sideways scroller (idempotent)
 //   WaffleTabOverflow.refresh(strip) / reveal(strip, tab)
 globalThis.WaffleTabOverflow = (() => {
   const doc = globalThis.document;
@@ -22,6 +25,7 @@ globalThis.WaffleTabOverflow = (() => {
   const pending = new Set();
   let frame = 0;
 
+  const owner = n => {for (let x = n; x; x = x.parentElement) if (state.has(x)) return x; return null;};
   const tabsOf = strip => [...strip.querySelectorAll(TABS)];
   const selectedOf = strip => tabsOf(strip).find(t => t.getAttribute("aria-selected") === "true") || null;
   const fade = strip => parseFloat(getComputedStyle(strip).getPropertyValue("--ui-tab-fade")) || 0;
@@ -33,12 +37,10 @@ globalThis.WaffleTabOverflow = (() => {
     b.type = "button"; b.className = "ui-icon-button";
     b.setAttribute("aria-label", "Open documents"); b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false");
     b.dataset.tooltipLabel = "Open documents";
-    // The ⋯ every overflow menu uses (Projects, Messages, dock tab strips).
-    const NS = "http://www.w3.org/2000/svg", icon = doc.createElementNS(NS, "svg"), dots = doc.createElementNS(NS, "g");
-    icon.setAttribute("class", "icon"); icon.setAttribute("viewBox", "0 0 24 24"); icon.setAttribute("aria-hidden", "true");
-    dots.setAttribute("fill", "currentColor"); dots.setAttribute("stroke", "none");
-    for (const cx of [5, 12, 19]) {const c = doc.createElementNS(NS, "circle"); c.setAttribute("cx", cx); c.setAttribute("cy", 12); c.setAttribute("r", 1.7); dots.append(c);}
-    icon.append(dots); b.append(icon); wrap.append(b);
+    // The icon bank's ⋯ every overflow menu uses (Projects, Messages, dock tab strips).
+    const NS = "http://www.w3.org/2000/svg", icon = doc.createElementNS(NS, "svg"), use = doc.createElementNS(NS, "use");
+    icon.setAttribute("class", "icon"); icon.setAttribute("aria-hidden", "true"); use.setAttribute("href", "#i-more");
+    icon.append(use); b.append(icon); wrap.append(b);
     return {wrap, button: b};
   }
   // ⋯ sits first in the strip's trailing group, or right after a strip without one.
@@ -71,9 +73,17 @@ globalThis.WaffleTabOverflow = (() => {
     else if (t.right > hi) dx = Math.min(t.right - hi, t.left - lo);
     if (dx) strip.scrollLeft = Math.round(strip.scrollLeft + dx);
   }
+  // The sides with content beyond them: "start", "end", "start end" or none.
+  function markSides(node) {
+    const max = node.scrollWidth - node.clientWidth, x = Math.abs(node.scrollLeft);
+    const sides = max >= 1 ? [x >= 1 && "start", x <= max - 1 && "end"].filter(Boolean).join(" ") : "";
+    if ((node.dataset.overflow || "") !== sides) {if (sides) node.dataset.overflow = sides; else delete node.dataset.overflow;}
+    return sides;
+  }
   function measure(strip) {
     const s = state.get(strip);
     if (!s) return;
+    if (s.edges) {if (strip.isConnected) markSides(strip); return;}
     if (!strip.isConnected) { // a pane strip whose split closed: let it go
       state.delete(strip); s.wrap.remove();
       if (resized) for (const n of [strip, ...strip.children]) resized.unobserve(n);
@@ -87,10 +97,7 @@ globalThis.WaffleTabOverflow = (() => {
     const selected = selectedOf(strip), width = strip.clientWidth;
     if (selected && (selected !== s.selected || width !== s.width)) reveal(strip, selected);
     s.selected = selected; s.width = width;
-    const max = strip.scrollWidth - strip.clientWidth, x = Math.abs(strip.scrollLeft);
-    const sides = max >= 1 ? [x >= 1 && "start", x <= max - 1 && "end"].filter(Boolean).join(" ") : "";
-    if ((strip.dataset.overflow || "") !== sides) {if (sides) strip.dataset.overflow = sides; else delete strip.dataset.overflow;}
-    const endFade = sides.includes("end");
+    const endFade = markSides(strip).includes("end");
     if (("fade" in s.wrap.dataset) !== endFade) {if (endFade) s.wrap.dataset.fade = ""; else delete s.wrap.dataset.fade;}
   }
   function refresh(strip) {
@@ -100,13 +107,13 @@ globalThis.WaffleTabOverflow = (() => {
   }
 
   const resized = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {
-    for (const e of entries) {const strip = e.target.matches(STRIPS) ? e.target : e.target.parentElement; if (strip) refresh(strip);}
+    for (const e of entries) {const strip = owner(e.target); if (strip) refresh(strip);}
   }) : null;
   const changed = new MutationObserver(records => {
     for (const r of records) {
-      const strip = (r.target.nodeType === 1 ? r.target : r.target.parentElement)?.closest(STRIPS);
+      const strip = owner(r.target.nodeType === 1 ? r.target : r.target.parentElement);
       if (!strip) continue;
-      if (r.type === "childList" && r.target === strip && resized) {
+      if (r.type === "childList" && r.target === strip && !state.get(strip).edges && resized) {
         for (const n of r.addedNodes) if (n.nodeType === 1 && n.matches(".document-tab")) resized.observe(n);
         for (const n of r.removedNodes) if (n.nodeType === 1) resized.unobserve(n);
       }
@@ -133,7 +140,16 @@ globalThis.WaffleTabOverflow = (() => {
     changed.observe(strip, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["aria-selected", "hidden"]});
     refresh(strip);
   }
+  function edges(node) {
+    if (!node || state.has(node)) {if (node) refresh(node); return;}
+    state.set(node, {edges: true});
+    node.addEventListener("scroll", () => refresh(node), {passive: true});
+    resized?.observe(node);
+    for (const c of node.children) resized?.observe(c);
+    changed.observe(node, {childList: true, subtree: true, characterData: true});
+    refresh(node);
+  }
   // The editor's strips; others (the gallery's specimen) call watch() themselves.
   for (const strip of doc.querySelectorAll("#document-tabs, .pane-tabs")) watch(strip);
-  return Object.freeze({watch, refresh, reveal});
+  return Object.freeze({watch, edges, refresh, reveal});
 })();

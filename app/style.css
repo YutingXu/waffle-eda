@@ -225,26 +225,30 @@ h1,h2,h3,h4,p {margin:0}
 .panel-projects > .pane-heading {justify-content:space-between;height:var(--chrome-tab-height);background:var(--surface)}
 /* Before the lazy dock titles Projects with its tab: the same weight, so nothing changes when the tab takes over. */
 .panel-projects > .pane-heading h2 {font-weight:var(--fw-medium)}
+/* The title row sits in a band as tall as a touch target, so the actions' hit areas cover no other row. */
 .project-entry {
-  position:relative;--project-action-size:var(--chrome-row-height);
-  --project-title-gutter:calc((var(--project-action-size) - var(--chrome-row-height)) / 2);
+  position:relative;--project-action-size:var(--chrome-row-height);--project-action-gap:var(--s-2);--project-title-band:var(--chrome-row-height);
+  --project-title-gutter:calc((var(--project-title-band) - var(--chrome-row-height)) / 2);
   padding-block-start:var(--project-title-gutter)
 }
 .project-entry + .project-entry {margin-block-start:var(--s-4);padding-block-start:calc(var(--project-title-gutter) + var(--s-4));border-block-start:1px solid var(--divider)}
 .project-actions {
   position:absolute;inset-block-start:0;inset-inline-end:calc(var(--s-6) + var(--s-4));
-  block-size:var(--project-action-size);display:flex;align-items:center;gap:var(--s-2)
+  block-size:var(--project-title-band);display:flex;align-items:center;gap:var(--project-action-gap)
 }
 .project-entry + .project-entry > .project-actions {inset-block-start:var(--s-4)}
 .project-actions > .ui-icon-button {--ui-control-height:var(--project-action-size)}
+/* Touch reaches 44 px through a hit area while the actions stay compact, as the library's strip buttons do. */
 @media (any-pointer:coarse) {
-  .project-entry {--project-action-size:var(--ctl-h-touch)}
+  .project-entry {--project-action-gap:var(--s-8);--project-title-band:var(--ctl-h-touch)}
+  .project-actions > .ui-icon-button {position:relative}
+  .project-actions > .ui-icon-button::after {content:"";position:absolute;inset:calc(50% - var(--ctl-h-touch) / 2)}
 }
 .project-tree {--project-row-depth:0}
 .tree-folder {--project-row-depth:1}
 .project-entry > .project-tree > summary {
   margin-block-end:var(--project-title-gutter);
-  --project-row-end:calc(2 * (var(--s-4) + var(--project-action-size)) + var(--s-2))
+  --project-row-end:calc(2 * (var(--s-4) + var(--project-action-size)) + var(--project-action-gap))
 }
 .project-tree > summary {font-weight:var(--fw-semibold)}
 .project-tree > summary .tree-icon {color:var(--accent-text)}

@@ -149,6 +149,8 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 #inspector input:not([type="checkbox"],[type="range"],[type="color"]):focus,#inspector select:focus {border-color:var(--focus);outline:none}
 .ui-field[data-field-face=paper] {min-height:36px;max-width:100%;color:var(--ink);background:var(--sheet);border:1px solid var(--line)}
 :where(.ui-field)::placeholder {color:var(--muted)}
+/* A placeholder longer than its field ends in an ellipsis, not mid-glyph (the box's text-overflow drives it; a typed value still scrolls). */
+:where(.ui-field:not([data-field-face=paper]),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-popover,.ui-tool-surface,#inspector) input):placeholder-shown {text-overflow:ellipsis}
 /* Disabled fields read as unavailable: a hairline instead of the field line, a muted well and muted text.
    Read-only fields hold a value to read or copy: no box line, ink text on a quiet well. Both outrank the
    shared face above (same :is() specificity plus the state). */

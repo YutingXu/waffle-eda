@@ -195,6 +195,12 @@ globalThis.WaffleDock = (() => {
   const setPref = (k, v) => {try {globalThis.WafflePref?.set(k, v);} catch {}};
   // Plain DOM (as classedElement): a saved layout loads this module mid-parse, before nav-common.js.
   function el(tag, cls, text) {const n = D.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n;}
+  // An icon-bank glyph (#i-name), as K.icon builds it: the dock loads before the kit.
+  function icon(name) {
+    const NS = "http://www.w3.org/2000/svg", svg = D.createElementNS(NS, "svg"), use = D.createElementNS(NS, "use");
+    svg.setAttribute("class", "icon"); svg.setAttribute("aria-hidden", "true"); use.setAttribute("href", "#i-" + name); svg.append(use);
+    return svg;
+  }
   function info(text) {if (host?.info) host.info(text); else {const s = D.getElementById("status"); if (s) s.textContent = text;}}
   const bottomEl = () => {
     let b = D.getElementById("dock-bottom");
@@ -317,17 +323,12 @@ globalThis.WaffleDock = (() => {
     b.dataset.variant = "quiet"; b.dataset.size = "sm";
     b.setAttribute("aria-label", "Panels"); b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false");
     b.dataset.tooltipLabel = "More panels";
-    // The same ⋯ as Messages' More actions: one face for every overflow menu.
-    const NS = "http://www.w3.org/2000/svg", icon = D.createElementNS(NS, "svg"), dots = D.createElementNS(NS, "g");
-    icon.setAttribute("class", "icon"); icon.setAttribute("viewBox", "0 0 24 24"); icon.setAttribute("aria-hidden", "true");
-    dots.setAttribute("fill", "currentColor"); dots.setAttribute("stroke", "none");
-    for (const cx of [5, 12, 19]) {const c = D.createElementNS(NS, "circle"); c.setAttribute("cx", cx); c.setAttribute("cy", 12); c.setAttribute("r", 1.7); dots.append(c);}
-    icon.append(dots); b.append(icon);
+    // The icon bank's ⋯, as on every overflow menu.
+    b.append(icon("more"));
     // The library's counted overflow button (K.overflowButton), built here: the dock loads before the kit.
-    const over = el("button", "dock-tab-hidden-button ui-icon-button ui-overflow-button"), chevrons = D.createElementNS(NS, "svg"), use = D.createElementNS(NS, "use");
+    const over = el("button", "dock-tab-hidden-button ui-icon-button ui-overflow-button"), chevrons = icon("chevrons");
     over.type = "button"; over.dataset.size = "sm"; over.hidden = true;
     over.setAttribute("aria-haspopup", "menu"); over.setAttribute("aria-expanded", "false");
-    chevrons.setAttribute("class", "icon"); chevrons.setAttribute("aria-hidden", "true"); use.setAttribute("href", "#i-chevrons"); chevrons.append(use);
     over.append(chevrons, el("span", "ui-overflow-n"));
     // Between them, a front tool's own controls (toolChrome below); empty for any other panel.
     wrap.append(over, el("span", "ui-tool-strip-end"), b); globalThis.WaffleWorkbench?.wholePixels(over); // on whole pixels, as the tabs are

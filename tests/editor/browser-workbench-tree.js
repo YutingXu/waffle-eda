@@ -26,7 +26,9 @@ async function editorChrome(browser) {
           headerActions:header.querySelectorAll("[data-project-menu]").length,
           actions:[...document.querySelectorAll(".project-entry [data-project-menu]")].map(button => {
             const at = rect(button), mid = centre(at), icon = centre(rect(button.querySelector(".icon")));
-            return {width:at.width, height:at.height, offset:[mid[0] - icon[0], mid[1] - icon[1], mid[1] - centre(title)[1]]};
+            // A tap 21 px above or below the centre still reaches the button: its 44 px hit area.
+            const reach = [-21, 21].every(dy => button.contains(document.elementFromPoint(mid[0], mid[1] + dy)));
+            return {width:at.width, height:at.height, reach, offset:[mid[0] - icon[0], mid[1] - icon[1], mid[1] - centre(title)[1]]};
           }),
           rail:document.querySelectorAll(".panel-rail").length,
           dockMenu:!!document.querySelector("#properties .dock-tab-more[aria-label=Panels]")?.getClientRects().length,
@@ -39,9 +41,9 @@ async function editorChrome(browser) {
       assert.equal(projects.rail,0,"no icon rail on the right edge");
       assert.equal(projects.dockMenu,true);
       assert.equal(projects.actions.length,2);
-      const actionSize = touch ? 44 : 24;
-      assert.ok(projects.actions.every(({width, height, offset}) =>
-        width === actionSize && height === actionSize && offset.every(value => Math.abs(value) <= .5)));
+      // The actions stay compact on touch and reach 44 px through a hit area, so the project name keeps its room (issue 528).
+      assert.ok(projects.actions.every(({width, height, reach, offset}) =>
+        width === 24 && height === 24 && reach === touch && offset.every(value => Math.abs(value) <= .5)), JSON.stringify(projects.actions));
       const launcher = page.getByRole("button", {name:"Insert at pointer", exact:true});
       const glyph = tab => tab.locator(".document-tab-close").evaluate(node => getComputedStyle(node).opacity);
       assert.equal(await launcher.isVisible(),touch);

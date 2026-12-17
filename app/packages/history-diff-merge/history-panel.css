@@ -33,7 +33,7 @@
 /* Visual History (visual-history.js): the documents family's pager beside the time
    slider, one preview with its actions under it, and 48 px library rows with before → after tiles. */
 .hist-rail {position:relative;min-width:0}
-.hist-rail > .hist-row.ui-row {position:absolute;inset-inline:var(--s-4);block-size:48px;min-block-size:0;box-sizing:border-box;padding-block:0;
+.hist-rail > .hist-row.ui-row {position:absolute;inset-inline:var(--s-4);inline-size:auto;block-size:48px;min-block-size:0;box-sizing:border-box;padding-block:0;
   grid-template-columns:var(--s-16) minmax(0,1fr) auto;column-gap:var(--s-8);border-radius:var(--chrome-control-radius)}
 .hist-rail > .hist-row.ui-row.is-current .ui-row-title {font-weight:var(--fw-semibold)}
 .hist-rail > .hist-row.ui-row.is-future {color:var(--muted)}

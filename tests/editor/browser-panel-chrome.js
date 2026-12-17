@@ -5,7 +5,9 @@
 //  - scrolling never changes layout width: no native scrollbar takes space or paints a track (overlay
 //    thumbs, shell/ui/overlay-scroll.js), checked with Chrome's classic scrollbars turned on;
 //  - Properties shows only properties: an imported design's report lives in Reports › Import Report and the
-//    project's ⋯ menu, not in a Properties section.
+//    project's ⋯ menu, not in a Properties section;
+//  - nothing in a dock panel overflows sideways unseen (issue 528): a list's rows fit its width, and a toolbar wider
+//    than its panel fades on each cut side (data-overflow, as the editor strips do).
 // Run standalone or with integration-browser.cjs --panel-chrome-only.
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -61,11 +63,32 @@ function headerGeometry() {
   return out;
 }
 
+// Each open dock panel's lists that scroll sideways, and toolbars cut on a side that shows no fade.
+function sideways() {
+  const out = [], shown = n => n.getClientRects().length > 0;
+  for (const p of document.querySelectorAll("[data-dock-panel]")) {
+    if (!shown(p) || p.hidden || p.classList.contains("dock-inactive")) continue;
+    const name = n => p.dataset.dockPanel + " " + n.localName + "." + [...n.classList].join(".");
+    for (const n of p.querySelectorAll(".ui-dock-list, .ui-list, [role=list], [role=listbox], [role=tree]")) {
+      if (shown(n) && n.scrollWidth > n.clientWidth + .5) out.push(name(n) + ": list " + n.scrollWidth + " px in " + n.clientWidth + " px");
+    }
+    for (const n of p.querySelectorAll(".ui-toolbar, [role=toolbar]")) {
+      const max = n.scrollWidth - n.clientWidth, x = Math.abs(n.scrollLeft);
+      if (!shown(n) || max < 1) continue;
+      const fade = side => getComputedStyle(n, side === "start" ? "::before" : "::after").visibility === "visible";
+      const cut = [x >= 1 && "start", x <= max - 1 && "end"].filter(Boolean), marks = (n.dataset.overflow || "").split(" ");
+      const bare = cut.filter(side => !marks.includes(side) || !fade(side));
+      if (bare.length) out.push(name(n) + ": toolbar " + n.scrollWidth + " px in " + n.clientWidth + " px, no fade at " + bare.join(" "));
+    }
+  }
+  return out;
+}
+
 async function headers(browser) {
   const {page, errors} = await boot(browser);
   try {
     const actions = await page.evaluate(() => [...document.querySelectorAll("#sub-window-panels [data-action]")].map(n => n.dataset.action));
-    const seen = new Map();
+    const seen = new Map(), cut = new Set();
     for (const action of actions) {
       await page.evaluate(a => WaffleNavHost.act(a), action);
       // The editor runs a lazy action after its modules load, so wait for the panel the action opens, not only its code.
@@ -76,7 +99,14 @@ async function headers(browser) {
         return !id || !!panel?.getClientRects().length && !panel.classList.contains("dock-inactive");
       }, action);
       for (const g of await page.evaluate(headerGeometry)) seen.set(g.panel + " · " + g.button, g);
+      // History has no dock target to wait for above: wait for its rows (the rail that overflowed by 4 px, issue 528).
+      if (action === "history-panel") await page.locator(".hist-rail > .hist-row").first().waitFor();
+      // The fade's module loads on demand and marks on the next frame: read again for a moment before counting a cut.
+      let lines = await page.evaluate(sideways);
+      for (let i = 0; lines.length && i < 10; i++) { await page.waitForTimeout(100); lines = await page.evaluate(sideways); }
+      for (const line of lines) cut.add(line);
     }
+    assert.deepEqual([...cut], [], "no dock list scrolls sideways, and every toolbar cut by its panel fades on the cut side");
     const panels = new Set([...seen.values()].map(g => g.panel));
     assert.ok(panels.size >= 8 && panels.has("messages"), "header buttons measured on " + [...panels].join(", "));
     const off = [...seen.entries()].filter(([, g]) => Math.abs(g.off) > .5 || Math.abs(g.iconOff) > .5).map(([k, g]) => k + " " + g.off + "/" + g.iconOff);

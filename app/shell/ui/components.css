@@ -494,6 +494,13 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-toolbar-spacer) {flex:1 1 var(--ui-spacer-basis,auto)}
 :is(.ui-toolbar):where(:not([data-table])) > :is(.ui-search) {flex:0 1 var(--search-w)}
 .ui-toolbar[data-table] {--ui-spacer-basis:0%;gap:var(--s-6);flex:none;min-height:28px;padding:0 var(--s-4) 0 var(--s-8);background:var(--panel-head);border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+/* Wider than its panel, a table header scrolls sideways with no scrollbar; each cut side fades, as an overflowing
+   editor strip does (WaffleTabOverflow.edges marks data-overflow). The fades are sticky ends that take no room. */
+.ui-toolbar[data-table] {--ui-tab-fade:var(--s-24)}
+.ui-toolbar[data-table]::before,.ui-toolbar[data-table]::after {content:"";position:sticky;z-index:1;flex:none;align-self:stretch;inline-size:var(--ui-tab-fade);pointer-events:none;visibility:hidden}
+.ui-toolbar[data-table]::before {inset-inline-start:0;margin-inline-end:calc(-1 * (var(--ui-tab-fade) + var(--s-6)));background:linear-gradient(to right,var(--panel-head),transparent)}
+.ui-toolbar[data-table]::after {inset-inline-end:0;margin-inline-start:calc(-1 * (var(--ui-tab-fade) + var(--s-6)));background:linear-gradient(to left,var(--panel-head),transparent)}
+.ui-toolbar[data-table][data-overflow~=start]::before,.ui-toolbar[data-table][data-overflow~=end]::after {visibility:visible}
 .ui-toolbar[data-table] > h2 {margin:0;font-size:var(--fs-12);font-weight:600;white-space:nowrap}
 :is(.ui-toolbar-actions > button,.ui-toolbar-actions > details > summary) {height:20px;padding:0 var(--s-8);border-radius:var(--chrome-control-radius);white-space:nowrap;color:var(--ink);border:1px solid transparent;
   background:var(--button-face);font-weight:var(--fw-medium)}
