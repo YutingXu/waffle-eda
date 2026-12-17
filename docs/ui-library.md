@@ -43,6 +43,7 @@ The user has approved these rules. A change to any of them needs the user's appr
 - Scrolling never changes layout width (2026-11-23, the user's request). No native scrollbar takes space or paints a track; `shell/ui/overlay-scroll.js` draws a thin overlay thumb on the edge of what scrolls, as on the Mac, while it scrolls or while a mouse or pen is at that edge. Do not set `scrollbar-width` or `scrollbar-gutter` in feature CSS.
 - A panel header's buttons and their icons sit on the title row's centre line. `.ui-button` centres its content when a feature lays it out as flex.
 - The [settled faces](#settled-faces) keep their approved appearance.
+- Surfaces built from library parts line up on two edges and on their capitals ([Edges](#edges), 2026-12-17, the user: "none of them are aligned").
 
 ## Using the library
 
@@ -450,6 +451,29 @@ The macOS app draws the page under a transparent title bar. The window controls 
 - **Everything else pinned to the top** (banners, floating panels, notices) starts at `var(--window-safe-top)`, which is below the title bar and the app bar. Modal dialogs use `--dialog-safe-top`.
 - **Script-placed popovers** (menus, hover cards, tooltips, select lists, floating panels) clamp their top edge to `--window-caption-height` plus their margin, never to 0.
 - **Checks.** `tests/maintenance/ui-library-lint.py` (titlebar) fails a fixed rule pinned to the top without these. `tests/editor/browser-titlebar-safe-area.cjs` simulates the title bar (`--windows` for the Windows caption), opens every action, menu and context menu, and fails if anything other than a title-bar row draws in the band, or if anything at all covers the window controls. `tests/editor/browser-windows-caption.cjs` checks the Windows caption's controls, moving, resizing and window menu.
+
+<a id="edges"></a>
+### Edges
+
+Settled 2026-12-17 (the user: "For most of them, glyphs make sense but none of them are aligned"). In what the library builds (a builder dialog in either frame, `K.popover`, a tool surface, and a manager's side list made of a `K.list`), a surface composed from library parts lines up without feature CSS. A hand-built surface keeps its layout until it migrates; a builder dialog's split panes keep their own insets.
+
+- **E1, one leading edge.** The dialog title, section titles, table header text, first-cell text, list row titles, property-row captions and the status line start on the content edge.
+- **E2, one trailing edge.** What ends a row ends on the content edge: the footer's last button, a heading-row action, a table row's last action, a list row's last action, an end-aligned number column that is the last column.
+  - A control with a fill at rest (secondary, primary) puts its box on the edge.
+  - A control with no fill at rest (a quiet button, an icon button, the close) puts its ink on the edge. It is outdented by `--ui-edge-outdent`, the distance from its box to its ink: a quiet button's padding and border; an icon button's inset around its 16 px icon plus `--ui-glyph-inset` (2.4 px: the bank's glyphs keep 2.1 to 2.8 px inside their box by the keyline, so a "+" ends 0.4 px inside); the close's inset around its × (`--ui-close-ink-inset`, 5.2 of 24 units). Its hover fill reaches into the inset.
+- **E3, one x per column.** A table's actions cell is as narrow as its actions and ends them on the cell's end. A list row's actions end on the actions column's end. So a glyph has the same x in every row, and a row with fewer actions ends on the same edge. A `K.list`'s meta column ends on one line, a badge as a count does. Nothing moves between rest, hover and selection, because hidden actions keep their place.
+- **E4, fills.**
+  - A list's and a table's rows (their hover and selection fill, a table's header band) reach 8 px past the text edges on both sides, the rows' own inline padding.
+  - A list or table that is a banded body's only content bleeds to the dialog's edges, its text still on the content edge.
+  - A section's head rule runs from content edge to content edge.
+  - A manager's side list keeps its own inset: its heading, titles, counts and glyphs share the list's text edges.
+- **E5, capitals.** Text a control is centred against is trimmed to its capitals (`text-box:trim-both cap alphabetic`, padded back so its line keeps its exact height): row titles, details and meta, option labels, switch rows, read-only values, the status line, table cells beside row actions, as well as button, tab, badge, chip and section titles already. A name edited in place (`K.nameRow`) stands on the trimmed title's baseline.
+  - What it buys: exact in layout (a glyph, box or knob within 0.1 px of the text's cap centre, was 0.3 to 0.4). On screen, a lower average: over eight sub-pixel positions at scale 2, the row glyph goes from 0.38 to 0.31 px, the checkbox and the switch from 0.38 to 0.25 px. The worst case stays 0.75 px, because the engine paints boxes and text on whole pixels, each on its own. Verified in Chromium only.
+  - Where the engine lacks `text-box` (Safari before 18.2, including macOS 13's system WebKit, and older WebKitGTK) the old rule applies: within 0.5 px.
+  - The search glyph renders on its field text's capitals (0.00 px at every scale and position). A select's chevron renders 0.25 px below them: it is a background image, which the text rule cannot move.
+- Settled designs keep their own layout: the dock and tool strips and the Preferences sidebar.
+
+The kit test measures each rule on the same specimen in a plain and a banded dialog, a popover, a tool and a manager's side list, in light and touch, at device scale 1 and 2. The gallery shows the specimen in a popover and a side list ("Edges").
 
 <a id="toast"></a>
 ### Toasts and status lines

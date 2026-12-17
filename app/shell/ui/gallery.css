@@ -44,4 +44,4 @@
 .ui-gallery-tabbar .ui-tab {flex:none;white-space:nowrap}
 .ui-gallery-split-demo {flex:1 1 100%;min-block-size:168px;border:1px solid var(--line);border-radius:var(--r-md)}
 .ui-gallery-cad {block-size:64px}
-.ui-gallery-side {inline-size:240px;block-size:168px;border:1px solid var(--line);border-radius:var(--r-md)}
+.ui-gallery-side {inline-size:240px;min-block-size:168px;border:1px solid var(--line);border-radius:var(--r-md)}

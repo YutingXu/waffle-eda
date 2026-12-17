@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {textReaderSource} = require("../support/field-text-alignment.cjs");
 
 const appURL = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 const focused = node => node.evaluate(el => el === document.activeElement);
@@ -267,43 +268,76 @@ module.exports = async function uiKit(browser) {
 
 // The cap-height probe, installed once in a page (window.capProbe): how far (px, positive = lower) a control's centre,
 // or a glyph's ink centre, sits from the cap-height centre of the text it is read against. The capitals and digits are
-// what the eye lines a box or glyph up with. A text's baseline is the top of a zero-size baseline-aligned box appended
-// to it; a field's text (which cannot hold one) has its font's ascent and descent centred in the content box, as the
-// browser lays it out. Cap height, ascent and descent come from the canvas with the element's computed font; a glyph's
-// ink is the union of its drawn children.
-function installCapProbe() {
-  if (window.capProbe) return;
-  const ctx = document.createElement("canvas").getContext("2d");
-  const metrics = cs => { ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; return ctx.measureText("C"); };
-  const textCap = node => {
-    const mark = document.createElement("span");
-    mark.style.cssText = "display:inline-block;vertical-align:baseline;inline-size:0;block-size:0";
-    node.append(mark);
-    const baseline = mark.getBoundingClientRect().top;
-    mark.remove();
-    return baseline - metrics(getComputedStyle(node)).actualBoundingBoxAscent / 2;
-  };
-  const fieldCap = field => {
-    const cs = getComputedStyle(field), r = field.getBoundingClientRect(), px = p => parseFloat(cs.getPropertyValue(p)), m = metrics(cs);
-    const top = r.top + px("border-top-width") + px("padding-top"), height = r.bottom - px("border-bottom-width") - px("padding-bottom") - top;
-    return top + (height - m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2 + m.fontBoundingBoxAscent - m.actualBoundingBoxAscent / 2;
-  };
-  const fieldTextX = field => { const cs = getComputedStyle(field); return field.getBoundingClientRect().left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft); };
-  const centre = node => { const r = node.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
-  const ink = svg => { const rs = [...svg.querySelectorAll("*")].map(n => n.getBoundingClientRect()).filter(r => r.width || r.height);
-    return (Math.min(...rs.map(r => r.top)) + Math.max(...rs.map(r => r.bottom))) / 2; };
-  window.capProbe = {textCap, fieldCap, fieldTextX, centre, ink};
+// what the eye lines a box or glyph up with. A text run's baseline and cap height come from the field-text alignment
+// suite's reader (tests/support/field-text-alignment.cjs), one probe for both suites; a glyph's ink is the union of its
+// drawn children. A field's own text is not a text run: where it matters, it is measured from rendered pixels
+// (renderedPairs, nameRow).
+async function installCapProbe(page) {
+  await page.evaluate(source => {
+    if (window.capProbe) return;
+    const reader = new Function("return " + source.reader)()(document, source.measure);
+    const firstRun = node => { const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) if (walk.currentNode.data.trim()) return walk.currentNode; return null; };
+    const textCap = node => reader.capCentre(reader.read(firstRun(node)));
+    const fieldTextX = field => { const cs = getComputedStyle(field); return field.getBoundingClientRect().left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft); };
+    const centre = node => { const r = node.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
+    // Where a control's ink is, horizontally: a bank glyph's shapes (the <use> box is their geometry) widened by half its
+    // 1.6 stroke; the close's × (--icon-close: 6 to 18 of 24 units with a 1.6 round stroke, so 5.2 to 18.8); a text
+    // label's run of text.
+    const inkEdges = node => {
+      const use = node.matches("svg") ? node.querySelector("use") : node.querySelector(":scope > svg > use");
+      if (use) { const r = use.getBoundingClientRect(), half = .8 * use.ownerSVGElement.getBoundingClientRect().width / 24; return {left:r.left - half, right:r.right + half}; }
+      if (node.matches(".ui-close")) {
+        const size = parseFloat(getComputedStyle(node, "::before").width), r = node.getBoundingClientRect(), mid = (r.left + r.right) / 2;
+        return {left:mid - size * 6.8 / 24, right:mid + size * 6.8 / 24};
+      }
+      const range = document.createRange(), text = [...node.childNodes].find(n => n.nodeType === 3 && n.textContent.trim()) || node;
+      range.selectNodeContents(text);
+      const r = range.getBoundingClientRect();
+      return {left:r.left, right:r.right};
+    };
+    const ink = svg => { const rs = [...svg.querySelectorAll("*")].map(n => n.getBoundingClientRect()).filter(r => r.width || r.height);
+      return (Math.min(...rs.map(r => r.top)) + Math.max(...rs.map(r => r.bottom))) / 2; };
+    window.capProbe = {textCap, fieldTextX, centre, ink, inkEdges};
+  }, textReaderSource());
+}
+
+// The vertical centre (CSS px, page coordinates) of the ink inside each rectangle, from a screenshot: the rows whose
+// darkest pixel passes half the darkest ink's contrast against the rectangle's first pixel.
+async function inkCentres(page, rects) {
+  const out = [];
+  for (const rect of rects) {
+    const clip = {x:Math.floor(rect.x) - 1, y:Math.floor(rect.y) - 1, width:Math.ceil(rect.width) + 3, height:Math.ceil(rect.height) + 3};
+    const png = (await page.screenshot({clip})).toString("base64");
+    out.push(await page.evaluate(async ({png, clip, rect}) => {
+      const img = new Image(); img.src = "data:image/png;base64," + png; await img.decode();
+      const c = Object.assign(document.createElement("canvas"), {width:img.width, height:img.height}), x = c.getContext("2d"), scale = img.width / clip.width;
+      x.drawImage(img, 0, 0);
+      const data = x.getImageData(0, 0, img.width, img.height).data, lum = i => (data[i] + data[i + 1] + data[i + 2]) / 3;
+      const x0 = Math.max(0, Math.round((rect.x - clip.x) * scale)), x1 = Math.min(img.width, Math.round((rect.x + rect.width - clip.x) * scale));
+      const y0 = Math.max(0, Math.round((rect.y - clip.y) * scale)), y1 = Math.min(img.height, Math.round((rect.y + rect.height - clip.y) * scale));
+      const bg = lum((y0 * img.width + x0) * 4), rows = [];
+      let deepest = 0;
+      for (let y = y0; y < y1; y++) { let m = 0; for (let px = x0; px < x1; px++) m = Math.max(m, Math.abs(bg - lum((y * img.width + px) * 4))); rows.push([y, m]); deepest = Math.max(deepest, m); }
+      const ink = rows.filter(([, m]) => m > deepest / 2).map(([y]) => y);
+      return clip.y + (ink[0] + ink.at(-1) + 1) / 2 / scale;
+    }, {png, clip, rect}));
+  }
+  return out;
 }
 
 // Each pairing the owner reads together, measured with the probe: a box in a table cell against the next cell's text,
-// option rows, the search glyph, an icon beside its label, a select's chevron, a dialog head's badge and ×, a popover's
-// ×, a row's action glyph against its title. cellsOnly measures the table cells alone.
+// option rows, an icon beside its label, a dialog head's badge and ×, a popover's ×, a row's action glyph against its
+// title. The search glyph is measured in rendered pixels (renderedPairs); a select's chevron is a background image the
+// text rule cannot move (docs). cellsOnly measures the table cells alone.
 async function alignment(page, {cellsOnly = false} = {}) {
-  await page.evaluate(installCapProbe);
+  await installCapProbe(page);
   return page.evaluate(async cellsOnly => {
-    const K = await WaffleLazy.need("WaffleUIKit"), {textCap, fieldCap, centre, ink} = window.capProbe, host = K.el("div");
-    host.style.cssText = "position:fixed;inset:40px auto auto 40px;inline-size:600px";
-    document.body.append(host);
+    // Inside a library frame (K.popover), where the capitals rule applies.
+    const K = await WaffleLazy.need("WaffleUIKit"), {textCap, centre, ink} = window.capProbe, host = K.el("div");
+    const frame = K.popover({title:"Alignment", table:true, body:[host], onClose() {}});
+    frame.style.cssText = "position:fixed;inset:40px auto auto 40px";
+    document.body.append(frame);
     const box = type => { const input = K.el("input", type === "radio" ? "ui-radio" : "ui-checkbox"); input.type = type; return input; };
     const tables = ["ui-table", "ui-table flush"].map(cls => {
       const table = K.el("table", "ui-table");
@@ -321,29 +355,252 @@ async function alignment(page, {cellsOnly = false} = {}) {
     }
     if (!cellsOnly) {
       const check = K.checkbox("Snap to grid"), radio = K.radioGroup([["top", "Top side"]], {value:"top"}).firstElementChild, toggle = K.switchRow("Snap to grid");
-      const search = K.search({value:"R12", label:"Find"}), select = K.select(["Global", "Flat"], {label:"Scope"});
       const button = K.button("Show history", {variant:"quiet"}), label = button.firstChild;
       button.prepend(K.icon("history")); label.replaceWith(K.el("span", null, label.textContent));
       const popover = K.popover({title:"Snap", onClose() {}});
       const actionRow = K.row({title:"Low cost", meta:"5 fitted", actions:[K.iconButton("delete", "Delete Low cost", {size:"sm"})], reveal:false});
-      host.append(check, radio, toggle, search, select, button, popover, K.list([actionRow], {label:"Variants"}));
+      host.append(check, radio, toggle, button, popover, K.list([actionRow], {label:"Variants"}));
       const dialog = WaffleShell.dialog({title:"Layer stack manager", badges:[["Draft", "warning"]], actions:[]}), title = dialog.querySelector("h2");
       Object.assign(out, {
         "checkbox row":centre(check.querySelector("input")) - textCap(check.querySelector("span")),
         "radio row":centre(radio.querySelector("input")) - textCap(radio.querySelector("span")),
         "switch row":centre(toggle.querySelector("input")) - textCap(toggle.querySelector("span")),
-        "search glyph":ink(search.querySelector(":scope > svg")) - fieldCap(search.input),
         "button icon":ink(button.querySelector("svg")) - textCap(button.querySelector("span")),
-        "select chevron":centre(select) - fieldCap(select), // the chevron is a background centred in the select's box
         "badge after a dialog title":centre(dialog.querySelector(".ui-badge")) - textCap(title),
         "× in a dialog head":centre(dialog.querySelector(".ui-close")) - textCap(title),
         "× in a popover head":centre(popover.querySelector(".ui-close")) - textCap(popover.querySelector("h2")),
         "row action":ink(actionRow.querySelector(".ui-row-actions svg")) - textCap(actionRow.querySelector(".ui-row-title"))});
       dialog.close();
     }
-    host.remove();
+    frame.remove();
     return out;
   }, cellsOnly);
+}
+
+// The edges (settled 2026-12-17, docs/ui-library.md): a specimen built only from library parts, in a frame, measured
+// against the frame's content edges. Returns [check, px off] for each rule: E1 one leading edge (titles, table header
+// and first-cell text, list titles, captions, the status line), E2 one trailing edge (the footer's last box, a heading
+// action's ink, a row's last action, a last number column), E3 one x for a row glyph and for the meta in every row,
+// E4 fills 8 px past the text on both sides (rows, a table's band) and the section rule edge to edge, and E5 a row
+// glyph and a heading action on the cap centre of the text they sit with. frame: plain, banded, popover, tool, side
+// (a manager's side list), main (a banded body whose only content is a table, bled to the dialog's edges).
+async function edges(page, frame) {
+  await installCapProbe(page);
+  return page.evaluate(async frame => {
+    const K = await WaffleLazy.need("WaffleUIKit"), {textCap, inkEdges, ink} = window.capProbe, out = [];
+    const box = n => n.getBoundingClientRect(), on = (label, value, target) => out.push([label, +(value - target).toFixed(2)]);
+    const glyphCell = name => { const td = K.el("td"), acts = K.el("span", "ui-row-actions"); acts.dataset.reveal = ""; acts.append(K.iconButton("delete", "Remove " + name, {size:"sm"})); td.append(acts); return td; };
+    const table = (head, rows, {flush, actions} = {}) => {
+      const t = K.el("table", "ui-table"), thead = K.el("thead"), tbody = K.el("tbody"), hr = K.el("tr");
+      if (flush) t.dataset.flush = "";
+      for (const [text, number] of head) hr.append(K.el("th", number ? "is-number" : null, text));
+      if (actions) hr.append(K.el("th"));
+      rows.forEach((cells, i) => {
+        const tr = K.el("tr");
+        if (i === 1) tr.setAttribute("aria-selected", "true");
+        cells.forEach((text, c) => tr.append(K.el("td", head[c][1] ? "is-number" : null, text)));
+        if (actions) tr.append(glyphCell(cells[0]));
+        tbody.append(tr);
+      });
+      thead.append(hr); t.append(thead, tbody);
+      return t;
+    };
+    const specimen = () => [
+      K.propRow("Name", K.field({value:"Sensor board", label:"Name"})),
+      K.section("Pads", {actions:[K.button("Add pin", {variant:"quiet", size:"sm"})]}, table([["Pad"], ["Shape"]], [["1", "Round"], ["2", "Round"], ["3", "Square"]], {flush:true, actions:true})),
+      K.section("Vias", {actions:[K.iconButton("plus", "Add via", {size:"sm"})]},
+        table([["Via"], ["Net"], ["Residual", true]], [["1", "GND", "0 mm"], ["3", "GND", "0.02 mm"]], {actions:true}),
+        table([["Net"], ["Length", true]], [["VREF", "12.40 mm"], ["GND", "3.05 mm"]])),
+      K.section("Snapshots", {}, K.list([
+        K.row({title:"09:29:54 AM", meta:"20 KB", actions:[K.button("Restore", {size:"sm"}), K.button("Delete", {size:"sm"})], reveal:false}),
+        K.row({title:"Imported settings", meta:"12 parts", selected:true, actions:[K.iconButton("delete", "Remove imported settings", {size:"sm"})]}),
+        K.row({title:"No actions here", meta:"7 parts"})], {label:"Snapshots"}))];
+    const sideList = () => {
+      const side = K.el("div", "ui-manager-side"), rows = [
+        K.row({title:"Base design", meta:K.badge("Active")}),
+        K.row({title:"Low cost", meta:"5 fitted", selected:true, actions:[K.iconButton("delete", "Delete Low cost", {size:"sm"})]}),
+        K.row({title:"Evaluation kit", meta:"7 fitted", actions:[K.iconButton("delete", "Delete Evaluation kit", {size:"sm"})]}),
+        K.row({title:"Evaluation kit for the second sensor board revision", meta:"12 fitted", actions:[K.iconButton("delete", "Delete the long one", {size:"sm"})]})];
+      const list = K.list(rows, {label:"Variants"});
+      list.classList.add("ui-manager-side-list");
+      side.append(K.section("Variants", {quiet:true, actions:[K.iconButton("plus", "New variant", {size:"sm"})]}, list));
+      side.style.cssText = "position:fixed;inset:40px auto auto 40px;inline-size:240px;block-size:320px";
+      return side;
+    };
+    const footer = () => [{label:"Cancel", role:"dismiss"}, {label:"Add to library", role:"primary"}];
+    let root, content, cleanup;
+    const contentOf = (n, extra = 0) => { const r = box(n), cs = getComputedStyle(n), px = p => parseFloat(cs.getPropertyValue(p));
+      return {left:r.left + px("border-left-width") + px("padding-left") + extra, right:r.right - px("border-right-width") - px("padding-right") - extra}; };
+    if (frame === "plain" || frame === "banded" || frame === "main") {
+      root = WaffleShell.dialog({title:"Edge probe", size:frame === "plain" ? "medium" : "large", frame:frame === "plain" ? "plain" : "banded",
+        body:frame === "main" ? [table([["Pad"], ["Shape"], ["X", true]], [["1", "Round", "1.27 mm"], ["2", "Round", "2.54 mm"]], {flush:true, actions:true})] : specimen(),
+        status:"3 pads", actions:footer()});
+      content = frame === "plain" ? contentOf(root) : contentOf(root.querySelector(":scope > .ui-split-head"));
+      cleanup = () => root.close();
+    } else if (frame === "popover") {
+      root = K.popover({title:"Edge probe", table:true, body:specimen(), status:"3 pads", actions:[K.button("Apply", {variant:"primary"})]});
+      root.style.cssText = "position:fixed;inset:20px auto auto 20px;inline-size:480px";
+      document.body.append(root); content = contentOf(root); cleanup = () => root.remove();
+    } else if (frame === "tool") {
+      const T = await WaffleLazy.need("WaffleToolSurface"), body = K.el("div"), foot = document.createDocumentFragment();
+      const start = K.el("div", "ui-split-foot-start"), end = K.el("div", "ui-split-foot-end");
+      start.append(K.statusLine("3 pads")); end.append(K.button("Place", {variant:"primary"})); foot.append(start, end);
+      body.append(...specimen());
+      root = K.el("div"); root.style.cssText = "position:fixed;inset:20px auto auto 20px;inline-size:720px;block-size:760px;display:flex";
+      root.append(T.specimen({id:"edge-probe", title:"Edge probe", host:"window", content:body, footer:foot}));
+      document.body.append(root); content = contentOf(root.querySelector(".ui-tool-content")); cleanup = () => root.remove();
+    } else {
+      root = sideList(); document.body.append(root);
+      const list = root.querySelector(".ui-list");
+      content = contentOf(list, parseFloat(getComputedStyle(list.querySelector(".ui-row")).paddingInlineStart));
+      cleanup = () => root.remove();
+    }
+    const scope = root;
+    // E1, E2: the frame's own title, status line and footer.
+    const title = scope.querySelector(".ui-dialog-title, .ui-popover-head > .ui-section-title");
+    if (title && frame !== "tool") on("E1 title", inkEdges(title).left, content.left);
+    const status = scope.querySelector(".ui-status-text");
+    if (status) on("E1 status line", inkEdges(status).left, content.left);
+    // The × of a popover's or a builder dialog's head: its ink on the trailing edge (the close's own outdent).
+    const close = scope.querySelector(":is(.ui-popover-head .ui-section-actions, .ui-dialog-head) > .ui-close:last-child");
+    if (close) on("E2 close ink", inkEdges(close).right, content.right);
+    const lastButton = [...scope.querySelectorAll(":is(.ui-dialog-actions,.ui-split-foot,.ui-tool-foot) .ui-split-foot-end > button")].pop();
+    if (lastButton) on("E2 footer's last button box", box(lastButton).right, content.right);
+    for (const caption of scope.querySelectorAll(".ui-prop-row > span:first-child")) on("E1 caption", inkEdges(caption).left, content.left);
+    // Sections: title on the leading edge, the rule edge to edge, the action's ink on the trailing edge and the title's line.
+    for (const section of scope.querySelectorAll(".ui-section")) {
+      const head = section.querySelector(":scope > .ui-section-head"), name = section.querySelector(".ui-section-title"), what = name.textContent;
+      on(`E1 ${what} title`, inkEdges(name).left, content.left);
+      if (frame !== "side") { on(`E4 ${what} rule start`, box(head).left, content.left); on(`E4 ${what} rule end`, box(head).right, content.right); }
+      const action = head.querySelector(".ui-section-actions > :last-child");
+      if (action) {
+        on(`E2 ${what} heading action ink`, inkEdges(action).right, content.right);
+        const svg = action.querySelector("svg");
+        on(`E5 ${what} heading action on the title's cap centre`, svg ? ink(svg) : textCap(action), textCap(name));
+      }
+    }
+    // Tables: text on the leading edge, fills 8 px past, the last action's ink or last number on the trailing edge.
+    for (const t of scope.querySelectorAll(".ui-table")) {
+      const tag = t.tHead.rows[0].cells[0].textContent, bleed = frame === "main";
+      const fill = bleed ? {left:box(root).left + 1, right:box(root).right - 1} : {left:content.left - 8, right:content.right + 8};
+      if (bleed) on(`E4 ${tag} table bleeds to the frame`, box(t).left, fill.left);
+      on(`E1 ${tag} header text`, inkEdges(t.tHead.rows[0].cells[0]).left, content.left);
+      on(`E4 ${tag} header band start`, box(t.tHead.rows[0].cells[0]).left, fill.left);
+      on(`E4 ${tag} header band end`, box(t.tHead.rows[0].lastElementChild).right, fill.right);
+      for (const tr of t.tBodies[0].rows) {
+        on(`E1 ${tag} first-cell text`, inkEdges(tr.cells[0]).left, content.left);
+        if (tr.getAttribute("aria-selected") === "true") { on(`E4 ${tag} selected fill start`, box(tr.cells[0]).left, fill.left); on(`E4 ${tag} selected fill end`, box(tr.lastElementChild).right, fill.right); }
+        const glyph = tr.querySelector(".ui-row-actions > :last-child");
+        if (glyph) {
+          on(`E2/E3 ${tag} row glyph ink`, inkEdges(glyph).right, content.right);
+          on(`E5 ${tag} row glyph on the text's cap centre`, ink(glyph.querySelector("svg")), textCap(tr.cells[1]));
+        } else if (tr.lastElementChild.matches(".is-number")) on(`E2 ${tag} last number`, inkEdges(tr.lastElementChild).right, content.right);
+      }
+    }
+    // Lists: titles on the leading edge, fills 8 px past, the last action on the trailing edge (a filled button's box, a
+    // glyph's ink), one x for every row's glyph and meta, the glyph on the meta's cap centre.
+    for (const list of scope.querySelectorAll(".ui-list")) {
+      const rows = [...list.querySelectorAll(":scope > .ui-row")], metaEnd = rows.map(r => box(r.querySelector(":scope > :is(.ui-row-meta,.ui-badge)")).right);
+      const fillEdge = {left:content.left - 8, right:content.right + 8};
+      rows.forEach((r, i) => {
+        const titleNode = r.querySelector(".ui-row-title"), meta = r.querySelector(":scope > :is(.ui-row-meta,.ui-badge)");
+        on(`E1 row ${i + 1} title`, inkEdges(titleNode).left, content.left);
+        on(`E4 row ${i + 1} fill start`, box(r).left, fillEdge.left);
+        on(`E4 row ${i + 1} fill end`, box(r).right, fillEdge.right);
+        on(`E3 row ${i + 1} meta end in line`, box(meta).right, metaEnd[0]);
+        if (box(titleNode).right > box(meta).left + .5) out.push([`row ${i + 1} title runs under its meta`, box(titleNode).right - box(meta).left]);
+        const last = r.querySelector(".ui-row-actions > :last-child");
+        if (last) {
+          const filled = last.matches(".ui-button:not([data-variant=quiet])");
+          on(`E2/E3 row ${i + 1} last action ${filled ? "box" : "ink"}`, filled ? box(last).right : inkEdges(last).right, content.right);
+          if (!filled) on(`E5 row ${i + 1} glyph on the meta's cap centre`, ink(last.querySelector("svg")), textCap(meta));
+        }
+      });
+      // Nothing moves when a row is selected, or when it is not: hidden actions keep their place (the hover and focus
+      // reveal is the same rule as selection's).
+      const before = rows.map(r => [box(r.querySelector(":scope > :is(.ui-row-meta,.ui-badge)")).right, (r.querySelector(".ui-row-actions > :last-child") || r).getBoundingClientRect().right]);
+      for (const r of rows) r.toggleAttribute("aria-selected", r.getAttribute("aria-selected") !== "true");
+      rows.forEach((r, i) => { const [m, a] = before[i];
+        on(`E3 row ${i + 1} meta still when its selection changes`, box(r.querySelector(":scope > :is(.ui-row-meta,.ui-badge)")).right, m);
+        on(`E3 row ${i + 1} action still when its selection changes`, (r.querySelector(".ui-row-actions > :last-child") || r).getBoundingClientRect().right, a); });
+    }
+    cleanup();
+    return out;
+  }, frame);
+}
+
+// The heights of the parts the capitals rule trims, and of each kind of line that holds a control: trimming a text to
+// its capitals pads it back, so no row, option, caption, button, tab or line changes height (within the engine's
+// 1/64 px layout unit). Inside a library frame (K.popover), where the rules apply.
+function heights(page) {
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), host = K.el("div"), flex = n => { const d = K.el("div"); d.style.display = "flex"; d.append(n); return d; };
+    const frame = K.popover({title:"Heights", table:true, body:[host], onClose() {}});
+    frame.style.cssText = "position:fixed;inset:40px auto auto 40px";
+    const t = K.el("table", "ui-table"), acts = K.el("span", "ui-row-actions");
+    t.innerHTML = "<thead><tr><th>Net</th><th class='is-number'>Length</th><th></th></tr></thead><tbody><tr><td>VREF</td><td class='is-number'>1 mm</td><td></td></tr></tbody>";
+    acts.append(K.iconButton("delete", "Remove", {size:"sm"})); t.tBodies[0].rows[0].cells[2].append(acts);
+    const parts = {row:K.list([K.row({title:"R12", meta:"0402", actions:[K.iconButton("delete", "Remove", {size:"sm"})], reveal:false})]),
+      twoLine:K.list([K.row({title:"R12", detail:"10 kΩ", meta:"0402"})]), table:t, checkbox:K.checkbox("Snap"), radio:K.radioGroup([["a", "Top"]], {value:"a"}),
+      switch:flex(K.switchRow("Snap to grid")), detail:K.checkbox("Include", {detail:"A sentence under it."}), prop:K.propRow("Package", "SOT-23-5"),
+      propSwitch:K.propRow("Locked", K.switchRow("Locked", {hideLabel:true})), button:K.button("Apply"), buttonSm:K.button("Apply", {size:"sm"}),
+      tab:K.tabs(["One", "Two"], {value:"One"}), status:K.statusLine("3 pads")};
+    // Lines that hold controls: a tab strip, a toolbar, a section head with an action, a field row, a footer, a list row
+    // with a worded action, a property row with a button, a segmented group and a stepper (each with its room).
+    const sec = K.section("Pads", {actions:[K.button("Add pin", {variant:"quiet", size:"sm"})]}), field = K.el("label", "ui-field-row"), foot = K.el("div", "ui-dialog-actions");
+    field.append(K.el("span", null, "Name"), K.field({value:"VREF"})); foot.append(K.button("Cancel"), K.button("Save", {variant:"primary"}));
+    const lines = {tabStrip:K.tabs(["Physical", "Electrical"], {value:"Physical"}), toolbar:K.toolbar([K.button("Export CSV", {size:"sm"}), K.button("Columns", {size:"sm"})]),
+      sectionHead:sec, fieldRow:field, footer:foot, listRow:K.list([K.row({title:"Copy", actions:[K.button("Restore", {size:"sm"})], reveal:false})]),
+      propRow:K.propRow("Action", K.button("Run")), segmented:flex(K.segmented(["One", "Two"], {value:"One"})), stepper:flex(K.stepper({value:"3"}))};
+    host.append(...Object.values(parts), ...Object.values(lines));
+    document.body.append(frame);
+    const h = n => n.getBoundingClientRect().height, first = n => n.firstElementChild;
+    const out = {row:h(first(parts.row)), twoLine:h(first(parts.twoLine)), tableHead:h(t.tHead.rows[0]), tableRow:h(t.tBodies[0].rows[0]), checkbox:h(parts.checkbox),
+      radio:h(first(parts.radio)), switch:h(first(parts.switch)), detail:h(parts.detail), prop:h(parts.prop), propSwitch:h(parts.propSwitch), button:h(parts.button),
+      buttonSm:h(parts.buttonSm), tab:h(first(parts.tab)), status:h(parts.status),
+      tabStrip:h(lines.tabStrip), toolbar:h(lines.toolbar), sectionHead:h(sec.querySelector(".ui-section-head")), fieldRow:h(field), footer:h(foot),
+      listRow:h(first(lines.listRow)), propRow:h(lines.propRow), segmented:h(lines.segmented), stepper:h(lines.stepper)};
+    frame.remove();
+    return out;
+  });
+}
+
+// The same pairings as the owner sees them: rendered pixels at device scale 2. The engine paints boxes and text on whole
+// pixels, so one position says little: each pairing is drawn at eight sub-pixel heights (0 to 7/8 px), and the ink rows
+// of the text's capitals ("H", flat at top and bottom) and of the control are compared in CSS px at each. Returns the
+// mean and the worst offset per pairing. The worst case, 0.75 px, is the engine's floor (two boxes snapped to whole
+// pixels separately); the capitals rule lowers the mean (on the branch point 0.38 row glyph, 0.38 checkbox, 0.50 switch).
+// The search glyph is measured against its field's text the same way.
+async function renderedPairs(page) {
+  const sums = {};
+  for (let step = 0; step < 8; step++) {
+    const rects = await page.evaluate(async top => {
+      const K = await WaffleLazy.need("WaffleUIKit"), host = K.el("div");
+      host.style.cssText = "display:grid;gap:12px;justify-items:start";
+      const row = K.row({title:"HHHH", actions:[K.iconButton("delete", "Remove", {size:"sm"})], reveal:false});
+      const check = K.checkbox("HHHH"), toggle = K.switchRow("HHHH"), search = K.search({value:"HHHH", label:"Find"});
+      const wrap = n => { const d = K.el("div"); d.style.display = "flow-root"; d.append(n); return d; };
+      host.append(wrap(K.list([row], {label:"Rows"})), wrap(check), wrap(toggle), wrap(search));
+      const frame = K.popover({title:"Pixels", body:[host], onClose() {}});
+      frame.style.cssText = `position:fixed;inset:${top}px auto auto 40px;inline-size:320px`;
+      document.body.append(frame);
+      window.pixelFrame = frame;
+      const r = n => { const b = n.getBoundingClientRect(); return {x:b.left, y:b.top, width:b.width, height:b.height}; };
+      const run = n => { const range = document.createRange(); range.selectNodeContents(n); return r(range); };
+      const si = search.input.getBoundingClientRect(), sb = search.getBoundingClientRect();
+      return {"row glyph":[run(row.querySelector(".ui-row-title")), r(row.querySelector(".ui-row-actions svg"))],
+        "checkbox":[run(check.querySelector("span")), r(check.querySelector("input"))],
+        "switch":[run(toggle.querySelector("span")), r(toggle.querySelector("input"))],
+        "search glyph":[{x:si.left + 4, y:sb.top + 2, width:40, height:sb.height - 4}, r(search.querySelector(":scope > svg"))]};
+    }, 40 + step / 8);
+    for (const [pairing, [text, control]] of Object.entries(rects)) {
+      const [t, c] = await inkCentres(page, [text, control]), off = Math.abs(c - t);
+      sums[pairing] = sums[pairing] || {total:0, worst:0};
+      sums[pairing].total += off; sums[pairing].worst = Math.max(sums[pairing].worst, off);
+    }
+    await page.evaluate(() => window.pixelFrame.remove());
+  }
+  return Object.fromEntries(Object.entries(sums).map(([k, {total, worst}]) => [k, {mean:+(total / 8).toFixed(3), worst:+worst.toFixed(3)}]));
 }
 
 // What an older engine (system WebKit on macOS 13, older WebKitGTK) draws: the declarations the stylesheets give before
@@ -390,16 +647,43 @@ function wellContrast(page, lightCanvas) {
   }, lightCanvas);
 }
 
-// The alignment probe at device scale 1 and 2, then as an engine without the cap unit draws it (a box alone in a table
-// cell must still sit on the text's centre), and L2 as an engine without relative colours draws it.
+// The alignment and edge probes at device scale 1 and 2, the rendered pixels at scale 2, then as an engine without the
+// cap unit draws it (a box alone in a table cell must still sit on the text's centre), and L2 as an engine without
+// relative colours draws it. Where the engine trims text to its capitals (text-box), a control sits within 0.1 px of
+// the text's cap centre; without it, within 0.5 px. A field's own text cannot be trimmed: the search glyph and a select's
+// chevron keep the 0.5 px limit everywhere.
 async function alignmentScales(browser, touch) {
   for (const deviceScaleFactor of [1, 2]) {
-    const page = await browser.newPage({hasTouch:touch, deviceScaleFactor, viewport:{width:1200, height:800}, reducedMotion:"reduce"});
+    const page = await browser.newPage({hasTouch:touch, deviceScaleFactor, viewport:{width:1280, height:900}, reducedMotion:"reduce"});
     try {
       await page.goto(appURL, {waitUntil:"domcontentloaded"});
-      const where = `(${touch ? "touch" : "desktop"}, scale ${deviceScaleFactor})`;
+      await page.locator("dialog.sp-dialog[open]").waitFor();
+      await page.evaluate(() => { for (const d of document.querySelectorAll("dialog.sp-dialog[open]")) d.close(); });
+      const where = `(${touch ? "touch" : "desktop"}, scale ${deviceScaleFactor})`, trims = await page.evaluate(() => CSS.supports("text-box", "trim-both cap alphabetic"));
+      const limit = () => trims ? .1 : .5;
       for (const [pairing, offset] of Object.entries(await alignment(page)))
-        assert.ok(Math.abs(offset) <= .5, `${pairing} sits ${offset.toFixed(2)} px off the cap-height centre of its text ${where}`);
+        assert.ok(Math.abs(offset) <= limit(pairing), `${pairing} sits ${offset.toFixed(2)} px off the cap-height centre of its text ${where}`);
+      for (const frame of ["plain", "banded", "main", "popover", "tool", "side"])
+        for (const [check, off] of await edges(page, frame))
+          assert.ok(Math.abs(off) <= (check.startsWith("E5") ? limit(check) : .5), `${frame}: ${check} is ${off} px off ${where}`);
+      // As on main, desktop and touch: the capitals rule changes no height.
+      const expected = touch
+        ? {row:28, twoLine:35.031, tableHead:19.844, tableRow:25, checkbox:44, radio:44, switch:16.188, detail:44, prop:44, propSwitch:48, button:44, buttonSm:44, tab:44, status:20,
+          tabStrip:44, toolbar:44, sectionHead:45, fieldRow:48.172, footer:44, listRow:48, propRow:48, segmented:44, stepper:44}
+        : {row:24, twoLine:35.031, tableHead:19.844, tableRow:25, checkbox:24, radio:24, switch:16.188, detail:39.031, prop:32, propSwitch:32, button:24, buttonSm:20, tab:24, status:20,
+          tabStrip:24, toolbar:32, sectionHead:24, fieldRow:48.172, footer:24, listRow:24, propRow:32, segmented:24, stepper:28};
+      for (const [part, height] of Object.entries(await heights(page)))
+        assert.ok(Math.abs(height - expected[part]) <= 1 / 64 + .001, `${part} is ${height} px tall, not ${expected[part]} ${where}`);
+      // Rendered (scale 2, eight sub-pixel heights): the capitals rule lowers the mean (branch point 0.38, 0.38, 0.38 in
+      // this frame); the worst stays at the engine's 0.75 px floor. The search glyph renders on its text's capitals.
+      if (deviceScaleFactor === 2) {
+        const px = await renderedPairs(page), means = {"row glyph":.35, "checkbox":.3, "switch":.3};
+        for (const [pairing, limit] of Object.entries(means)) {
+          assert.ok(px[pairing].mean <= limit, `rendered: ${pairing} averages ${px[pairing].mean} px off its text's capitals ${where}`);
+          assert.ok(px[pairing].worst <= .75, `rendered: ${pairing} is ${px[pairing].worst} px off at worst ${where}`);
+        }
+        assert.ok(px["search glyph"].worst <= .125, `rendered: the search glyph is ${px["search glyph"].worst} px off its field's text ${where}`);
+      }
       await olderEngine(page, "cap");
       for (const [pairing, offset] of Object.entries(await alignment(page, {cellsOnly:true})))
         assert.ok(Math.abs(offset) <= .5, `without the cap unit, ${pairing} sits ${offset.toFixed(2)} px off ${where}`);
@@ -436,18 +720,28 @@ async function sideList(page) {
   const field = side.getByRole("textbox", {name:"New variant name"});
   // The heading's noun starts on the rows' text; renaming a row keeps its title's x, baseline and the row's height, and
   // Escape gives the focus back to the row (a plain div row: K.nameRow makes it focusable).
-  await page.evaluate(installCapProbe);
-  const geometry = await page.evaluate(async () => {
-    const K = await WaffleLazy.need("WaffleUIKit"), {textCap, fieldCap, fieldTextX} = window.capProbe, side = window.side, row = side.querySelectorAll(".ui-row")[1];
-    const title = row.querySelector(".ui-row-title"), before = {x:title.getBoundingClientRect().left, cap:textCap(title), height:row.getBoundingClientRect().height};
+  // The field's text against the title's capitals, in rendered pixels (scale 1: within one pixel's rounding).
+  await installCapProbe(page);
+  const title = await page.evaluate(() => { const row = window.side.querySelectorAll(".ui-row")[1], t = row.querySelector(".ui-row-title"), range = document.createRange();
+    range.selectNodeContents(t); const r = range.getBoundingClientRect(); return {x:r.left, y:r.top, width:r.width, height:r.height}; });
+  const [titleInk] = await inkCentres(page, [title]);
+  const opened = await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), {fieldTextX} = window.capProbe, side = window.side, row = side.querySelectorAll(".ui-row")[1];
+    const title = row.querySelector(".ui-row-title"), before = {x:title.getBoundingClientRect().left, height:row.getBoundingClientRect().height};
     const head = side.querySelector(".ui-section-title").getBoundingClientRect().left;
-    const naming = K.nameRow(row, {label:"Variant name"}), input = row.querySelector("input");
-    const after = {x:fieldTextX(input), cap:fieldCap(input), height:row.getBoundingClientRect().height};
-    const value = [input.value, input.selectionStart, input.selectionEnd];
-    input.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
-    return {head:Math.abs(head - before.x) <= .5, x:Math.abs(after.x - before.x) <= .5, baseline:Math.abs(after.cap - before.cap) <= .5,
-      height:after.height === before.height, value, cancelled:await naming, title:row.querySelector(".ui-row-title")?.textContent, focus:document.activeElement === row};
+    window.naming = K.nameRow(row, {label:"Variant name"});
+    const input = row.querySelector("input"), value = [input.value, input.selectionStart, input.selectionEnd], f = input.getBoundingClientRect();
+    input.setSelectionRange(input.value.length, input.value.length); input.style.caretColor = "transparent";
+    return {head:Math.abs(head - before.x) <= .5, x:Math.abs(fieldTextX(input) - before.x) <= .5, height:row.getBoundingClientRect().height === before.height, value,
+      text:{x:fieldTextX(input), y:f.top + 2, width:40, height:f.height - 4}};
   });
+  const [fieldInk] = await inkCentres(page, [opened.text]);
+  const geometry = await page.evaluate(async () => {
+    const row = window.side.querySelectorAll(".ui-row")[1], input = row.querySelector("input");
+    input.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
+    return {cancelled:await window.naming, title:row.querySelector(".ui-row-title")?.textContent, focus:document.activeElement === row};
+  });
+  Object.assign(geometry, {head:opened.head, x:opened.x, baseline:Math.abs(fieldInk - titleInk) <= .5 || `${fieldInk} vs ${titleInk}`, height:opened.height, value:opened.value});
   assert.deepEqual(geometry, {head:true, x:true, baseline:true, height:true, value:["Low cost", 0, 8], cancelled:null, title:"Low cost", focus:true},
     "a row named in place keeps its title's place and height, and the focus comes back to it");
   const focused = () => page.evaluate(() => document.activeElement.matches("input") ? "field" : document.activeElement.getAttribute("aria-label") || document.activeElement.textContent);
@@ -639,15 +933,17 @@ async function libraryParts(browser, touch) {
       out.L3 = {text:title(plain).left - box(plain).left, icon:box(iconed.querySelector(".ui-row-icon")).left - box(iconed).left,
         gap:title(iconed).left - box(iconed.querySelector(".ui-row-icon")).right};
 
-      // L4: a list's rows share its columns, so badges start on one line, text meta end on one line and actions line up.
+      // L4: a list's rows share its columns, so badges and text meta end on one line (a badge keeps its own width: it is
+      // not stretched to the column) and actions line up.
       const remove = name => K.iconButton("delete", "Remove " + name, {size:"sm"});
       const badged = K.list([K.row({title:"R1", meta:K.badge("Stale", "warning"), actions:[remove("R1")], reveal:false}),
         K.row({title:"A much longer row title", meta:K.badge("Ok"), actions:[remove("R2")], reveal:false})], {label:"Badges"});
       const metas = K.list([K.row({title:"C1", meta:"0402"}), K.row({title:"C2", meta:"10 µF 0805"}), K.row({title:"C3"})], {label:"Meta"});
       host.append(badged, metas);
-      const lefts = list => [...list.querySelectorAll(".ui-badge")].map(n => Math.round(box(n).left));
+      const ends = list => [...list.querySelectorAll(".ui-badge")].map(n => Math.round(box(n).right));
       const rights = (list, sel) => [...list.querySelectorAll(sel)].map(n => Math.round(box(n).right));
-      out.L4 = {badges:new Set(lefts(badged)).size, actions:new Set(rights(badged, ".ui-row-actions")).size, meta:new Set(rights(metas, ".ui-row-meta")).size};
+      const [stale, ok] = badged.querySelectorAll(".ui-badge");
+      out.L4 = {badges:new Set(ends(badged)).size, ownWidth:box(ok).width < box(stale).width, actions:new Set(rights(badged, ".ui-row-actions")).size, meta:new Set(rights(metas, ".ui-row-meta")).size};
 
       // The popover frame: its head (title and ×) on its 8/12/12 inset; × and Escape run onClose; a commit's footer
       // groups 12 px under the body; 340 px, or 480 px for a table; its lists flush.
@@ -768,7 +1064,7 @@ async function libraryParts(browser, touch) {
     // on a light canvas (a theme may make the canvas light).
     assert.deepEqual(await wellContrast(page, true), [true, true, true, true, true, true], "L2: an empty state in a well reads at 4.5:1");
     assert.deepEqual(parts.L3, {text:8, icon:8, gap:6}, "L3: row text on the row's inset");
-    assert.deepEqual(parts.L4, {badges:1, actions:1, meta:1}, "L4: a list's rows share its columns");
+    assert.deepEqual(parts.L4, {badges:1, ownWidth:true, actions:1, meta:1}, "L4: a list's rows share its columns");
     assert.deepEqual(parts.popover, {role:"dialog", name:"Snap", head:true, close:"Close Snap", closes:2, inset:[8, 12, 12, 12], max:"340px",
       foot:["2 targets", "Apply", 12], flush:0, table:"480px"});
     assert.deepEqual(parts.section, {tag:"DETAILS", summary:true, open:[true, false], marker:"none", foot:8});
