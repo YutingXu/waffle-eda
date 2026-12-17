@@ -208,6 +208,60 @@ assert.equal(block.rules.impedanceSpecs.length, 1, "RF_CLK 50-ohm signal spec ex
 assert.equal(block.rules.rules.length, 2, "component-scoped and query-scoped rules extracted");
 assert.equal(block.blobs?.[STEP_SHA], "ISO-10303-21;STEP-IC-BUCK", "3D STEP blob extracted with block");
 
+// 1b. Copper selection takes only the selected parts' nets plus, when asked, vias on pour or plane nets,
+// in every mode and whatever the item order. R1 sits on A and GND; R2 has no GND pin.
+function makeNetFilterBoard(pinNets, order, extra = []) {
+  const p = A.project("NetFilter");
+  const pcb = p.documents.find(d => d.kind === "pcb");
+  pcb.outline = [[0, 0], [100, 0], [100, 80], [0, 80]];
+  const def = makeFootprint("C0603", [{number: "1", x: -1, y: 0}, {number: "2", x: 1, y: 0}]);
+  p.library.push(def);
+  pcb.items.push({id: A.id(), kind: "part", def: def.id, ref: "R1", value: "1k", x: 20, y: 20, angle: 0, pinNets});
+  const via = {id: A.id(), kind: "via", net: "SD1", x: 21, y: 21.5, diameter: 0.5, drill: 0.25};
+  const track = {id: A.id(), kind: "track", layer: "Bottom", net: "SD1", width: 0.2, points: [[21, 21.5], [21, 60]]};
+  pcb.items.push(
+    ...(order === "via-first" ? [via, track] : [track, via]),
+    {id: A.id(), kind: "track", layer: "Top", net: "OTHER", width: 0.2, points: [[19, 21.2], [19.5, 21.2]]},
+    {id: A.id(), kind: "track", layer: "Top", net: "A", width: 0.2, points: [[19, 19.2], [19.5, 19.2]]},
+    {id: A.id(), kind: "track", layer: "Top", net: "A", width: 0.2, points: [[19, 20], [5, 20]]},
+    {id: A.id(), kind: "via", net: "GND", x: 19, y: 18.5, diameter: 0.5, drill: 0.25},
+    ...extra,
+  );
+  return p;
+}
+const copperOf = b => b.items.filter(i => i.kind === "track" || i.kind === "via").map(i => i.kind + ":" + i.net).sort().join(" ");
+const gndPour = () => ({id: A.id(), kind: "polygon", layer: "Bottom", net: "GND", points: [[0, 0], [100, 0], [100, 80], [0, 80]]});
+const expectNets = {
+  strict: "track:A via:GND",
+  region: "track:A via:GND",
+  connected: "track:A track:A via:GND",
+};
+for (const mode of ["strict", "region", "connected"]) {
+  for (const stitch of [true, false]) {
+    const run = (pinNets, order, extra) => LT.extract(makeNetFilterBoard(pinNets, order, extra), {components: ["R1"], include_copper: mode, include_stitching_vias: stitch});
+    const own = run({"1": "A", "2": "GND"}, "via-first", [gndPour()]);
+    assert.equal(copperOf(own), expectNets[mode], mode + " stitch=" + stitch + ": own-net copper only, GND via kept");
+    assert.deepEqual(own.nets, ["A", "GND"], mode + " stitch=" + stitch + ": block nets are the selected nets");
+    const swapped = run({"1": "A", "2": "GND"}, "track-first", [gndPour()]);
+    assert.equal(copperOf(swapped), copperOf(own), mode + " stitch=" + stitch + ": via-first and track-first agree");
+    assert.deepEqual(swapped.nets, own.nets);
+    const stitchVia = stitch ? " via:GND" : "";
+    const viaGnd = expectNets[mode].replace(" via:GND", "");
+    const pour = run({"1": "A", "2": "B"}, "via-first", [gndPour()]);
+    assert.equal(copperOf(pour), viaGnd + stitchVia, mode + " stitch=" + stitch + ": GND via on a pour net is a stitching via");
+    assert.deepEqual(pour.nets, stitch ? ["A", "B", "GND"] : ["A", "B"]);
+    const bare = run({"1": "A", "2": "B"}, "track-first");
+    assert.equal(copperOf(bare), viaGnd, mode + " stitch=" + stitch + ": a via on a net with no pour or plane is not stitching");
+  }
+}
+{
+  // A negative Plane layer named after the net makes it a plane net.
+  const p = makeNetFilterBoard({"1": "A", "2": "B"}, "via-first");
+  p.documents.find(d => d.kind === "pcb").stackup = A.clone(evalKit.documents.find(d => d.kind === "pcb").stackup);
+  const b = LT.extract(p, {components: ["R1"], include_copper: "strict"});
+  assert.equal(copperOf(b), "track:A via:GND", "GND via on the GND plane is a stitching via");
+}
+
 // 2. Transplant onto 2-layer target WITHOUT layer_map fails with actionable message
 const targetFail = makeTwoLayerTargetBoard();
 assert.throws(

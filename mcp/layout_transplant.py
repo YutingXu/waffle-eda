@@ -50,8 +50,8 @@ def _extract_props():
         "margin": {"type": "number", "minimum": 0, "maximum": 100, "description": "Padding around selected components in mm (default 0.5)."},
         "anchor_component": {"type": "string", "maxLength": 256, "description": "Designator or ID whose origin becomes the block's [0, 0] anchor."},
         "name": {"type": "string", "maxLength": 128, "description": "Name for the extracted layout block."},
-        "include_copper": {"enum": ["region", "connected", "strict"], "description": "How tracks/pours near the block boundary are selected (default region)."},
-        "include_stitching_vias": {"type": "boolean", "description": "Include thermal and ground stitching vias inside the block region (default true)."},
+        "include_copper": {"enum": ["region", "connected", "strict"], "description": "Which copper of the selected parts' nets is taken: strict = only copper wholly inside the region, so the parts' own copper that runs past the margin is left out; region (default) = copper within the region plus margin; connected = whole tracks that touch the region."},
+        "include_stitching_vias": {"type": "boolean", "description": "Also take vias on other ground or plane nets inside the region (default true). Vias on the parts' own nets are always kept."},
         "include_schematic": {"type": "boolean", "description": "Also extract matching schematic symbols, wires, net labels and power ports for the selected components."},
     }
 

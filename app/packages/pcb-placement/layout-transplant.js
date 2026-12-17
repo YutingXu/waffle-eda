@@ -524,8 +524,22 @@ globalThis.WaffleLayoutTransplant = (() => {
     }
 
     const pickedPartIds = new Set(pickedParts.map(p => p.id));
-    const blockNets = new Set();
-    for (const part of pickedParts) for (const n of itemNets(part)) blockNets.add(n);
+    // Copper follows the nets of the selection itself, fixed before any item is taken.
+    const selNets = new Set();
+    for (const part of pickedParts) for (const n of itemNets(part)) selNets.add(n);
+    for (const item of doc.items) if (queryMatchedItemIds.has(item.id)) for (const n of itemNets(item)) selNets.add(n);
+    // Stitching vias ride ground and power copper: the nets of pours and negative planes.
+    const stitchNets = new Set();
+    if (includeStitching) {
+      for (const item of doc.items) if (item.kind === "polygon" && !item.cutout && !item.teardrop && item.net) stitchNets.add(item.net);
+      for (const r of doc.pcbDrawing?.pours || []) if (r.net) stitchNets.add(r.net);
+      const S = ST();
+      for (const l of S ? S.get(doc, defs).layers : []) {
+        if (l.type !== "Plane") continue;
+        const net = S.planeNet(doc, defs, l.key, l);
+        if (S.isReferenceNet(net)) stitchNets.add(net);
+      }
+    }
 
     // Collect non-part PCB objects inside the region.
     const selectedItems = [...pickedParts];
@@ -534,6 +548,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     const pourBox = [regionBox[0] - pourPad, regionBox[1] - pourPad, regionBox[2] + pourPad, regionBox[3] + pourPad];
     const outlineBox = doc.outline?.length >= 3 ? boxOfPoints(doc.outline) : null;
     const outlineArea = outlineBox ? Math.max(1, (outlineBox[2] - outlineBox[0]) * (outlineBox[3] - outlineBox[1])) : Infinity;
+    const strict = includeMode === "strict";
 
     for (const item of doc.items) {
       if (!PCB_TYPES.has(item.kind) || item.kind === "part") continue;
@@ -547,36 +562,32 @@ globalThis.WaffleLayoutTransplant = (() => {
       const strictlyIn = boxWithin(b, regionBox, 0.05);
       const inPadded = boxWithin(b, expandedBox, 0.05);
       const touchesRegion = boxOverlaps(b, regionBox, 0.05);
-      const onBlockNet = item.net && blockNets.has(item.net);
+      const netOk = !item.net || selNets.has(item.net) || !selNets.size;
 
       let take = false;
       if (item.kind === "via") {
-        const inViaZone = boxWithin(b, pourBox, 0.05);
-        take = includeMode === "strict" ? strictlyIn : ((inPadded || (inViaZone && onBlockNet)) && (includeStitching || onBlockNet || !blockNets.size));
+        const inZone = strict ? strictlyIn : inPadded || (boxWithin(b, pourBox, 0.05) && selNets.has(item.net));
+        take = inZone && (netOk || stitchNets.has(item.net));
       } else if (item.kind === "polygon") {
         // Keep local pours/cutouts associated with the block without grabbing a full-board GND plane.
         const area = Math.max(0, (b[2] - b[0]) * (b[3] - b[1]));
-        const localSize = area < outlineArea * 0.5;
-        if (item.cutout) take = inPadded || (boxWithin(b, pourBox, 0.05) && localSize);
-        else take = strictlyIn || (includeMode !== "strict" && localSize && boxWithin(b, pourBox, 0.05) && touchesRegion && (onBlockNet || !blockNets.size));
-      } else if (item.kind === "track") {
-        if (includeMode === "strict") take = strictlyIn;
-        else if (includeMode === "connected") take = touchesRegion && (onBlockNet || !blockNets.size);
-        else take = strictlyIn || (inPadded && (onBlockNet || !blockNets.size));
+        const local = !strict && area < outlineArea * 0.5 && boxWithin(b, pourBox, 0.05);
+        if (item.cutout) take = strict ? strictlyIn : inPadded || local;
+        else take = netOk && (strictlyIn || (local && touchesRegion));
+      } else if (item.kind === "track" || item.kind === "pad") {
+        take = netOk && (strict ? strictlyIn : includeMode === "connected" ? touchesRegion : inPadded);
       } else if (item.kind === "graphic") {
         // Keepouts and mechanical/silk artwork inside the block.
         take = strictlyIn || (item.keepout && inPadded);
       } else {
-        // Free pads, labels
         take = strictlyIn;
       }
-      if (take) {
-        selectedItems.push(item);
-        for (const n of itemNets(item)) blockNets.add(n);
-      }
+      if (take) selectedItems.push(item);
     }
 
     if (!selectedItems.length) fail("No PCB objects found in the requested layout block selection.");
+    const blockNets = new Set();
+    for (const item of selectedItems) for (const n of itemNets(item)) blockNets.add(n);
 
     // Determine block origin: anchor_component if provided, else top-left of extracted items.
     const allPts = [];
