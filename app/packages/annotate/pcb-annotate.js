@@ -261,20 +261,20 @@ globalThis.WafflePCBAnnotate = (() => {
 
     const order = AN().orderRow(K, ORDERS, state.order, "", v => { state.order = v; refresh(); });
     const optRows = [
-      K.propRow("Sides", K.select(SIDE_MODES.map(s => [s.key, s.label]), {value: state.sides, onChange: v => { state.sides = v; refresh(); }})),
-      K.propRow("Scope", K.select(SCOPES.filter(s => s.key === "all" || selected.length).map(s => [s.key, s.label]), {value: state.scope, disabled: !selected.length, onChange: v => { state.scope = v; refresh(); }}))
+      K.propRow("Sides", K.select(SIDE_MODES.map(s => [s.key, s.label]), {value: state.sides, label: "Board sides", onChange: v => { state.sides = v; refresh(); }})),
+      K.propRow("Scope", K.select(SCOPES.filter(s => s.key === "all" || selected.length).map(s => [s.key, s.label]), {value: state.scope, label: "Component scope", disabled: !selected.length, onChange: v => { state.scope = v; refresh(); }}))
     ];
-    if (rooms.length) optRows.push(K.propRow("Room", K.select([["", "All rooms"], ...rooms.map(r => [r.id, r.name])], {value: "", onChange: v => { state.room = v; refresh(); }})));
+    if (rooms.length) optRows.push(K.propRow("Room", K.select([["", "All rooms"], ...rooms.map(r => [r.id, r.name])], {value: "", label: "Room filter", onChange: v => { state.room = v; refresh(); }})));
     const numIn = (opts, min, step, onChange) => {
       const f = K.field({type: "number", ...opts}), inp = opts.unit ? f.firstElementChild : f;
       inp.min = String(min); inp.step = String(step); inp.onchange = () => onChange(inp); return f;
     };
-    const suffixIn = K.field({type: "text", value: ""}); suffixIn.maxLength = 12; suffixIn.spellcheck = false;
+    const suffixIn = K.field({type: "text", value: "", label: "Designator suffix"}); suffixIn.maxLength = 12; suffixIn.spellcheck = false;
     suffixIn.onchange = () => { suffixIn.value = suffixIn.value.replace(/[\s?]/g, ""); state.suffix = suffixIn.value; refresh(); };
     optRows.push(
-      K.propRow("Row/col band", numIn({value: state.band, unit: "mm"}, 0, 0.5, i => { state.band = Math.max(0, Number(i.value) || 0); refresh(); })),
-      K.propRow("Start index", numIn({value: 1}, 1, 1, i => { state.startIndex = Math.max(1, Math.floor(Number(i.value) || 1)); i.value = String(state.startIndex); refresh(); })),
-      K.propRow("Bottom start", numIn({value: "", placeholder: "Continue"}, 1, 1, i => { const n = Math.floor(Number(i.value)); state.bottomStartIndex = n >= 1 ? n : null; refresh(); })),
+      K.propRow("Row/col band", numIn({value: state.band, unit: "mm", label: "Row or column band tolerance (mm)"}, 0, 0.5, i => { state.band = Math.max(0, Number(i.value) || 0); refresh(); })),
+      K.propRow("Start index", numIn({value: 1, label: "Start index"}, 1, 1, i => { state.startIndex = Math.max(1, Math.floor(Number(i.value) || 1)); i.value = String(state.startIndex); refresh(); })),
+      K.propRow("Bottom start", numIn({value: "", placeholder: "Continue", label: "Bottom start index"}, 1, 1, i => { const n = Math.floor(Number(i.value)); state.bottomStartIndex = n >= 1 ? n : null; refresh(); })),
       K.propRow("Suffix", suffixIn),
       K.propRow("", K.checkbox("Back-annotate linked schematics and channel overrides", {checked: true, onChange: v => { state.backAnnotate = v; refresh(); }})));
     const rail = el("div", null, "ui-workspace-controls");

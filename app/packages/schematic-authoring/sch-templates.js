@@ -94,11 +94,11 @@ globalThis.WaffleSchTemplates = (() => {
       if (pickId && all.some(t => t.id === pickId)) tplSel.value = pickId;
       delBtn.disabled = !canDelete(tplSel.value);
     }
-    const scopeSel = K.select([["current", "This sheet (" + (doc.name || "Sheet") + ")"], ["all", "All schematic sheets"]], {value: "current"});
+    const scopeSel = K.select([["current", "This sheet (" + (doc.name || "Sheet") + ")"], ["all", "All schematic sheets"]], {value: "current", label: "Apply template to"});
     const preserveRow = K.checkbox("Preserve per-sheet title and document number", {checked: true}), preserve = preserveRow.firstElementChild;
     const applySection = K.section("Apply template", {}, K.propRow("Template", K.fieldWith(tplSel, delBtn)), K.propRow("Apply to", scopeSel), K.propRow("", preserveRow));
 
-    const saveName = K.field({placeholder: "Template name (e.g. Company A3)"}); saveName.spellcheck = false;
+    const saveName = K.field({placeholder: "Template name (e.g. Company A3)", label: "Template name"}); saveName.spellcheck = false;
     const saveCurrent = () => {
       const name = saveName.value.trim();
       if (!name) { saveName.setAttribute("aria-invalid", "true"); saveName.focus(); return; }
