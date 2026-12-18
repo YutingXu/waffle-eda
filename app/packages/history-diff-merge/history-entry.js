@@ -13,7 +13,7 @@ globalThis.WaffleHistoryEntry = (() => {
     }
     return load().catch(async error => {
       if (!current()) return;
-      const retry = {label: "Try again", primary: true, run: async () => {
+      const retry = {label: "Try again", role: "primary", run: async () => {
         if (!current()) return;
         try { await load(); } catch (failure) {
           message.textContent = failure.message;
@@ -23,7 +23,7 @@ globalThis.WaffleHistoryEntry = (() => {
       const message = document.createElement("p");
       message.setAttribute("role", "alert");
       message.textContent = error.message;
-      G.WaffleUI.dialog({title:"History could not open", body:[message], actions:[{label:"Close"}, retry]});
+      G.WaffleUI.dialog({title:"History could not open", body:[message], actions:[{label:"Close", role:"dismiss"}, retry]});
     });
   }
   function targetFor(doc, item) {

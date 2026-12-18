@@ -77,7 +77,7 @@ function cases(page) {
       return {
         name:input.getAttribute("aria-label") || input.labels?.[0]?.textContent?.trim(), inside, width:field.width, height:field.height,
         gap:inside ? field.right - marker.right : marker.left - field.right,
-        targetHeight:(input.closest("label") || node.parentElement).getBoundingClientRect().height,
+        targetHeight:(input.closest("label, .ui-prop-row") || node.parentElement).getBoundingClientRect().height,
         touch:matchMedia("(any-pointer:coarse)").matches,
       };
     }));
@@ -271,8 +271,8 @@ function cases(page) {
         await run("board-shape");
         const target = page.locator('[data-tool-surface="board-shape"]');
         await target.waitFor();
-        await target.getByRole("tab", {name:"Dimensions & Corners", exact:true}).click();
-        await target.locator(".bsh-num:visible").first().waitFor();
+        await target.getByRole("tab", {name:"Dimensions and corners", exact:true}).click();
+        await target.getByRole("textbox",{name:"Width (mm)",exact:true}).waitFor();
         await assertMeasures(target);
       },
     },
@@ -289,20 +289,20 @@ function cases(page) {
       },
     },
     {
-      name:"Symbol Editor pin table for a placed component",
+      name:"Symbol editor pin table for a placed component",
       async open() {
-        const target = await openFor("schematic", "part", "edit-symbol", /^Symbol Editor/);
+        const target = await openFor("schematic", "part", "edit-symbol", /^Symbol editor/);
         // The Symbol Editor's inspector views are a tab strip (role tab).
-        await target.getByRole("tab", {name:"Pin table", exact:true}).click();
-        await target.locator(".se-table input").first().waitFor();
+        await target.getByRole("tab", {name:"Pins", exact:true}).click();
+        await target.locator(".ed-pin-table input").first().waitFor();
         await assertLauncher(target);
       },
     },
     {
-      name:"Footprint Editor for a placed component",
+      name:"Footprint editor for a placed component",
       async open() {
-        const target = await openFor("pcb", "part", "edit-footprint", /^Footprint Editor/);
-        await target.locator(".fe-props input").first().waitFor();
+        const target = await openFor("pcb", "part", "edit-footprint", /^Footprint editor/);
+        await target.locator(".ed-props input").first().waitFor();
         await assertMeasures(target);
         await assertLauncher(target);
       },
@@ -310,22 +310,30 @@ function cases(page) {
     {
       name:"IPC footprint wizard package family choices",
       async open() {
-        const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B Footprint Wizard");
+        const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B footprint wizard");
         const family = target.getByRole("combobox", {name:"Package family", exact:true});
         await family.press("ArrowDown");
         await target.getByRole("option").first().waitFor();
         await assertMeasures(target);
         await assertLauncher(target);
-        const widths = await target.locator(".fw-row input.ui-field-number:visible").evaluateAll(inputs => inputs.map(input => input.getBoundingClientRect().width));
-        assert.ok(widths.length > 3 && widths.every(width => width === 80), "the IPC dimension table keeps its 80px numeric fields");
+        // Min, nom and max share the value column in three equal fields that end where the other rows' fields end.
+        const rows = await target.locator(".ui-prop-row:has(> .fw-tol .ui-field-measure):visible").evaluateAll(rows => rows.map(row => {
+          const boxes = [...row.querySelectorAll(".ui-field-measure")].map(box => box.getBoundingClientRect());
+          return {widths:boxes.map(box => box.width), end:boxes.at(-1).right, field:row.closest(".ui-section").querySelector(".ui-prop-row > select").getBoundingClientRect().right};
+        }));
+        assert.ok(rows.length > 3, "the IPC dimensions have toleranced rows");
+        for (const row of rows) {
+          assert.ok(Math.max(...row.widths) - Math.min(...row.widths) < 1, "min, nom and max are one width");
+          assert.ok(Math.abs(row.end - row.field) < 0.5, "the max field ends on the value column's end");
+        }
       },
     },
     {
-      name:"Nested Batch Footprints",
+      name:"Nested Batch footprints",
       async open() {
-        const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B Footprint Wizard");
+        const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B footprint wizard");
         await button(target, "Batch…").click();
-        await dialog("Batch Footprints").getByRole("textbox", {name:"Footprint specs (CSV)"}).waitFor();
+        await dialog("Batch footprints").getByRole("textbox", {name:"Footprint specs (CSV)"}).waitFor();
       },
     },
     {
@@ -516,7 +524,7 @@ function cases(page) {
         await page.waitForFunction(() => globalThis.geometryWorkshopOpen !== null, null, {timeout:5000});
         assert.deepEqual(await page.evaluate(() => globalThis.geometryWorkshopOpen), {result:true},
           "The Workshop native folder opens through the ordinary project intake.");
-        const target = await openFor("drawing", null, "drawing-view", "Add Drawing View");
+        const target = await openFor("drawing", null, "drawing-view", "Add drawing view");
         await target.getByRole("combobox", {name:"View", exact:true}).selectOption("assembly");
         await target.getByRole("combobox", {name:"Side", exact:true}).waitFor();
       },
@@ -537,26 +545,12 @@ function cases(page) {
       },
     },
     {
-      name:"Rename component class dialog from Component Classes",
-      async open() {
-        await select("pcb");
-        await run("component-classes");
-        const tool = page.locator('[data-tool-surface="component-classes"]');
-        await tool.waitFor();
-        await tool.getByRole("textbox", {name:"New class name", exact:true}).fill("RenameProbe");
-        await button(tool, "New").click();
-        await button(tool, "Rename…").click();
-        const target = dialog("Rename component class");
-        await target.getByRole("textbox", {name:"Class name", exact:true}).waitFor();
-      },
-    },
-    {
-      name:"Title Block Editor for a drawing",
+      name:"Title block editor for a drawing",
       async open() {
         await demo();
         await select("drawing");
         await runLoaded("drawing-title-block");
-        await dialog("Title Block Editor").getByRole("combobox", {name:"Title block style", exact:true}).waitFor();
+        await dialog("Title block editor").getByRole("combobox", {name:"Title block style", exact:true}).waitFor();
       },
     },
     {

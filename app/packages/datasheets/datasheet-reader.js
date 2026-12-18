@@ -425,8 +425,9 @@ globalThis.WaffleDatasheetReader = (() => {
   function confirmDownload(url) {
     return new Promise(resolve => {
       const host_ = new URL(url).host;
-      G.WaffleShell.dialog({title: "Download datasheet", body: [K.el("p", null, "Download the PDF from " + host_ + "? Waffle sends no cookies or referrer, and checks the file against this datasheet's recorded copy.")],
-        actions: [{label: "Cancel", run: () => resolve(false)}, {label: "Download", primary: true, run: () => resolve(true)}], onClose: () => resolve(false)});
+      // Focus starts on Cancel: a key press alone never sends a request to the supplier.
+      G.WaffleShell.dialog({title: "Download the datasheet from " + host_ + "?", body: [K.el("p", null, "Waffle sends no cookies or referrer, and checks the file against this datasheet’s recorded copy.")],
+        actions: [{label: "Cancel", role: "dismiss", focus: true, run: () => resolve(false)}, {label: "Download", role: "primary", run: () => resolve(true)}], onClose: () => resolve(false)});
     });
   }
 
@@ -636,7 +637,7 @@ globalThis.WaffleDatasheetReader = (() => {
   }
   function onPagesPointerDown(e) {
     if (snipState !== "idle" || e.pointerType === "touch" || (e.button !== 0 && e.button !== 1)) return;
-    if (e.target.closest("button,input,select,a,.docs-snip-card")) return;
+    if (e.target.closest("button,input,select,a,.ui-popover")) return;
     const el = ui.pages;
     if (el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1) return;
     e.preventDefault();
@@ -876,10 +877,31 @@ globalThis.WaffleDatasheetReader = (() => {
   async function snipPreview(page, region, mark) {
     const o = open_; if (!o) { mark.remove(); return; }
     setSnipState("previewing");
-    const card = K.el("div", "ui-popover docs-snip-card"); card.setAttribute("role", "dialog"); card.setAttribute("aria-label", "Snip");
-    const art = K.el("div", "ui-skeleton docs-snip-art");
+    // The snip, drawn on the paper face at the region's shape; a tall region is letterboxed, as wide as 1.6 × its height.
+    const art = K.el("canvas", "ui-skeleton"), box = mark.getBoundingClientRect();
+    art.width = 640; art.height = Math.max(64, Math.round(640 * Math.min(box.height / Math.max(1, box.width), 0.625)));
+    art.setAttribute("role", "img"); art.setAttribute("aria-label", "Snip of page " + page);
+    const well = K.el("div", "ui-cad-well"); well.dataset.face = "paper"; well.append(art);
     const meta = K.statusLine("Page " + page, {busy: true});
-    let previewUrl = null, closed = false;
+    let closed = false;
+    // Save PNG…, Copy text and Extract pins… wait in the More menu until the snip is drawn.
+    let extra = null;
+    const more = K.iconButton("more", "More snip actions", {size: "sm"});
+    more.setAttribute("aria-haspopup", "menu");
+    more.onclick = () => void G.WaffleLazy.need("WaffleContextMenu").then(M => M.dropdown(more, [
+      {label: "Save PNG…", enabled: !!extra, run: () => extra.save()},
+      {label: "Copy text", enabled: !!extra, run: () => extra.copyText()},
+      {label: "Extract pins…", enabled: !!extra, run: () => extra.extractPins()}
+    ]));
+    const copy = K.button("Copy PNG", {disabled: true});
+    const place = K.button("Place on sheet", {variant: "primary", disabled: true});
+    // A popover has no Cancel: its ×, Escape and a press outside the reader's pages close it. The More menu takes the
+    // footer's start group, which K.popover fills from its status slot.
+    const card = K.popover({title: "Snip", body: [well, meta], status: more, actions: [copy, place], onClose: () => {
+      done({disarm: true});
+      (ui.snip?.offsetParent ? ui.snip : ui.pages)?.focus({preventScroll: true});
+    }});
+    Object.assign(card.style, {position: "absolute", zIndex: "var(--z-popover)"});
 
     const position = () => {
       if (!card.isConnected || !mark.isConnected) return;
@@ -903,7 +925,6 @@ globalThis.WaffleDatasheetReader = (() => {
       closed = true;
       ui.pages.removeEventListener("scroll", onScroll);
       ro.disconnect();
-      if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
       card.remove(); mark.remove();
       if (disarm) {
         removeEventListener("keydown", onSnipEscape, true);
@@ -918,21 +939,9 @@ globalThis.WaffleDatasheetReader = (() => {
 
     const session = host.folderProject?.(), doc = host.doc?.();
     const canPlace = !!session && !session.readOnly && session.canEdit?.(doc?.id) !== false && doc?.kind === "schematic";
-    const cancel = K.button("Cancel", {size: "sm", variant: "quiet", run: () => done({disarm: true})});
-    const save = K.button("Save PNG…", {size: "sm", disabled: true});
-    const copy = K.button("Copy PNG", {size: "sm", disabled: true});
-    const place = K.button("Place on sheet", {size: "sm", variant: "primary", disabled: true});
     if (!canPlace) place.dataset.tooltip = "Open an editable schematic in a folder project to place this snip.";
     else place.dataset.tooltip = "Place this snip on the active schematic";
-    const actions = K.el("div", "docs-snip-actions");
-    actions.append(cancel, save, copy, place);
 
-    const copyText = K.button("Copy text", {size: "sm", variant: "quiet", disabled: true});
-    const extractPins = K.button("Extract pins…", {size: "sm", variant: "quiet", disabled: true});
-    const secondary = K.el("div", "docs-snip-secondary");
-    secondary.append(copyText, extractPins);
-
-    card.append(art, meta, actions, secondary);
     ui.viewport.append(card);
     ui.pages.addEventListener("scroll", onScroll, {passive: true});
     ro.observe(ui.viewport);
@@ -942,24 +951,21 @@ globalThis.WaffleDatasheetReader = (() => {
     try {
       const r = await o.pagesReader.snip({page, region, side: 640});
       if (closed || open_ !== o) return;
-      const blob = new Blob([r.png], {type: "image/png"}), img = new Image();
-      previewUrl = URL.createObjectURL(blob);
-      img.src = previewUrl; img.alt = "Snip of page " + page;
-      art.className = "docs-snip-art"; art.replaceChildren(img);
+      const blob = new Blob([r.png], {type: "image/png"}), bitmap = await createImageBitmap(blob);
+      if (closed || open_ !== o) { bitmap.close(); return; }
+      const k = Math.min(art.width / bitmap.width, art.height / bitmap.height), w = bitmap.width * k, h = bitmap.height * k;
+      art.getContext("2d").drawImage(bitmap, (art.width - w) / 2, (art.height - h) / 2, w, h);
+      bitmap.close();
+      art.classList.remove("ui-skeleton");
       const mm = r.physical ? r.physical.map((v, i) => Math.round(v * (region[i + 2] - region[i]) / 1e6 * 25.4 / 72)) : null;
       meta.replaceWith(K.statusLine("Page " + page + (mm ? " · " + mm[0] + " × " + mm[1] + " mm" : "") + " · keeps its page link"));
-      save.disabled = copy.disabled = copyText.disabled = extractPins.disabled = false;
+      copy.disabled = false;
       place.disabled = !canPlace;
-      void img.decode?.().then(position, position);
       position();
 
       copy.onclick = async () => {
         try { await navigator.clipboard.write([new ClipboardItem({"image/png": blob})]); G.WaffleToast?.show("Copied the snip. Paste it on a sheet to place it."); done({disarm: true}); }
         catch { G.WaffleToast?.show("Couldn't copy the image.", {kind: "warn"}); }
-      };
-      save.onclick = async () => {
-        try { await G.WaffleButterEditor.apply("butter.datasheets.snip", {id: o.ref.id, page, region}); done({disarm: true}); }
-        catch (error) { G.WaffleToast?.show(error.message, {kind: "error"}); }
       };
       place.onclick = async () => {
         try {
@@ -975,17 +981,23 @@ globalThis.WaffleDatasheetReader = (() => {
           if (error?.name !== "AbortError") G.WaffleToast?.show(error.message, {kind: "error"});
         }
       };
-      copyText.onclick = async () => {
-        try {
-          const res = await o.pagesReader.text({page, region});
-          const text = joinFields(res?.fields || []);
-          if (!text) { G.WaffleToast?.show("No text in this snip.", {kind: "info"}); done({disarm: true}); return; }
-          await navigator.clipboard.writeText(text);
-          G.WaffleToast?.show("Copied text from the snip.");
-          done({disarm: true});
-        } catch (error) { G.WaffleToast?.show(error.message, {kind: "warn"}); }
+      extra = {
+        async save() {
+          try { await G.WaffleButterEditor.apply("butter.datasheets.snip", {id: o.ref.id, page, region}); done({disarm: true}); }
+          catch (error) { G.WaffleToast?.show(error.message, {kind: "error"}); }
+        },
+        async copyText() {
+          try {
+            const res = await o.pagesReader.text({page, region});
+            const text = joinFields(res?.fields || []);
+            if (!text) { G.WaffleToast?.show("No text in this snip.", {kind: "info"}); done({disarm: true}); return; }
+            await navigator.clipboard.writeText(text);
+            G.WaffleToast?.show("Copied text from the snip.");
+            done({disarm: true});
+          } catch (error) { G.WaffleToast?.show(error.message, {kind: "warn"}); }
+        },
+        extractPins() { done({disarm: true}); void pinTable(region, page); }
       };
-      extractPins.onclick = () => { done({disarm: true}); void pinTable(region, page); };
       (canPlace ? place : copy).focus();
     } catch (error) {
       if (!closed) { meta.replaceWith(K.statusLine(error.message, {tone: "danger"})); position(); }
@@ -1075,7 +1087,7 @@ globalThis.WaffleDatasheetReader = (() => {
     try {
       const ref = await D().chooseEmbedded({expected: o.ref, confirm: () => new Promise(resolve => G.WaffleShell.dialog({title: "Embed datasheet",
         body: [K.el("p", null, "Copy this PDF into the project so everyone who opens it can read it offline. Embed only datasheets whose licence allows redistribution.")],
-        actions: [{label: "Cancel", run: () => resolve(false)}, {label: "Choose PDF…", primary: true, run: () => resolve(true)}], onClose: () => resolve(false)}))});
+        actions: [{label: "Cancel", role: "dismiss", focus: true, run: () => resolve(false)}, {label: "Choose PDF…", role: "primary", run: () => resolve(true)}], onClose: () => resolve(false)}))});
       if (ref) { G.WaffleToast?.show("Embedded “" + (ref.title || "datasheet") + "” in the project.", {kind: "ok"}); o.ref = ref; status(statusText()); }
     } catch (error) {
       const text = {source_changed: "The chosen PDF differs from this datasheet. Choose the exact original.", unsupported_surface: "Open the project as an editable folder to embed files."}[error.code] || error.message;

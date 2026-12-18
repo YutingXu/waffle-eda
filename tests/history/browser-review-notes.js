@@ -86,10 +86,12 @@ async function test(browser) {
       const reopen=page.getByRole("button",{name:"Reopen",exact:true});await reopen.click();await check.waitFor();assert.equal(await check.isChecked(),false);
       await panel.getByRole("button",{name:"Edit checklist",exact:true}).click();
       const widget=page.locator("dialog.sw-editor");
-      await widget.getByRole("button",{name:"Add item",exact:true}).click();const field=widget.locator("fieldset").filter({has:page.getByRole("checkbox",{name:"New item"})}).last();
-      await field.getByRole("button",{name:"Create Review thread"}).click();
+      // A new item is named in place (Enter keeps "New item"); its detail heading carries Create Review thread.
+      await widget.getByRole("button",{name:"Add item",exact:true}).click();await widget.getByRole("textbox",{name:"Item",exact:true}).first().press("Enter");
+      await widget.getByRole("checkbox",{name:"New item"}).waitFor();
+      await widget.getByRole("button",{name:"Create Review thread"}).click();
       await page.waitForFunction(id=>WaffleNavHost.doc().items.find(i=>i.id===id).widget.state.rows.every(r=>r.threadId),cid);
-      await widget.getByRole("button",{name:"Done",exact:true}).click();
+      await widget.getByRole("button",{name:"Close",exact:true}).click();
       step("sketch");await insert(page,"Sketch");
       const count=()=>page.evaluate(()=>WaffleNavHost.doc().items.filter(i=>i.ink).length);
       await gesture(page,{cancel:true});assert.equal(await count(),0);

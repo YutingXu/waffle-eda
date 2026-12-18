@@ -100,14 +100,15 @@ function cases(page) {
     }},
     {name:"Edit a saved linked checklist", async open() {
       const dialog = await itemEditor("review-todo", "Edit checklist", "To-do list");
-      const row = dialog.getByRole("group").filter({has:page.getByRole("checkbox", {name:"Confirm the rail", exact:true})});
-      assert.equal(await row.getByRole("textbox", {name:"Assignee", exact:true}).inputValue(), "Reviewer");
+      // The first item is selected in the side list; its fields show beside it.
+      await dialog.locator(".ui-list .ui-row[aria-selected=true]", {hasText:"Confirm the rail"}).waitFor();
+      assert.equal(await dialog.getByRole("textbox", {name:"Assignee", exact:true}).inputValue(), "Reviewer");
       await libraryButtons(dialog);
     }},
     {name:"Edit an image attachment and its crop", async open() {
       const dialog = await itemEditor("photo", "Edit image…", "Edit image");
       assert.equal(await dialog.getByRole("textbox", {name:"Caption", exact:true}).inputValue(), "Reference photograph");
-      assert.equal(await dialog.getByRole("spinbutton", {name:"Right %", exact:true}).inputValue(), "95");
+      assert.equal(await dialog.getByRole("spinbutton", {name:"Right", exact:true}).inputValue(), "95");
       await libraryButtons(dialog);
       await page.waitForFunction(() => {
         const canvas = document.querySelector(".notebook-image-dialog[open] .notebook-image-preview canvas");
@@ -129,8 +130,8 @@ function cases(page) {
       try {
         await source.click();
         const dialog = page.getByRole("dialog", {name:"Datasheet.pdf", exact:true});
-        await dialog.locator("button:enabled").filter({hasText:/^Done$/}).waitFor();
-        assert.equal(await dialog.getByRole("spinbutton", {name:"Page", exact:true}).inputValue(), "1");
+        await dialog.locator("button:enabled").filter({hasText:/^Close$/}).waitFor();
+        assert.equal(await dialog.getByRole("spinbutton", {name:"Page number", exact:true}).inputValue(), "1");
       } finally {
         // The handler has read the preference by now; the fixtures that follow use the reader.
         await page.evaluate(value => WafflePrefs.set("butter.datasheets", value), datasheets);
@@ -193,7 +194,7 @@ function cases(page) {
       await page.mouse.down();
       await page.mouse.move(box.x + box.width * .7, box.y + box.height * .3, {steps:5});
       await page.mouse.up();
-      await page.getByRole("dialog", {name:"Snip", exact:true}).locator("img").waitFor();
+      await page.getByRole("dialog", {name:"Snip", exact:true}).locator("canvas:not(.ui-skeleton)").waitFor();
     }, async finish() {
       await button(reader, "Snip").click();
     }},
@@ -227,7 +228,10 @@ function cases(page) {
       await reader.locator(".ui-row", {hasText:"TPS7A20"}).click();
       await reader.locator(".ui-notice", {hasText:"Not on this computer"}).waitFor();
       await button(reader, "Download").click();
-      await button(page.getByRole("dialog", {name:"Download datasheet", exact:true}), "Download").waitFor();
+      const confirm = page.getByRole("dialog", {name:"Download the datasheet from www.ti.com?", exact:true});
+      await button(confirm, "Download").waitFor();
+      // Focus starts on Cancel, as before the builder: a key press alone sends no request to the supplier.
+      assert.equal(await confirm.evaluate(d => d.ownerDocument.activeElement.textContent), "Cancel");
     }},
   ];
 }

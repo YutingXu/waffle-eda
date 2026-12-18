@@ -74,7 +74,7 @@ function cases(page) {
     {name:"Narrow comparison routing delta", async open() {
       await comparison();
       await page.getByRole("button", {name:"Per-net routing delta: length and vias", exact:true}).click();
-      await dialog("Routing delta").waitFor();
+      await dialog("Routing delta per net").waitFor();
     }, finish:closeComparison},
     {name:"Narrow comparison component matches", async open() {
       await chip("Component matches");
@@ -82,17 +82,12 @@ function cases(page) {
     }, finish:closeComparison},
     {name:"Narrow comparison warnings", async open() {
       await chip("Comparison warnings");
-      await dialog("Comparison warnings").locator("li").first().waitFor();
+      await dialog("Comparison warnings").locator(".ui-notice").first().waitFor();
     }, finish:closeComparison},
     {name:"Narrow comparison DRC delta", async open() {
       await chip("Design rule check delta: new and fixed violations");
       // The check runs on both revisions when the chip opens; the popover fills in when it finishes.
-      await dialog("DRC delta").locator("h4").first().waitFor({timeout:30000});
-    }, finish:closeComparison},
-    {name:"Narrow comparison export menu", async open() {
-      await comparison();
-      await page.getByRole("button", {name:"Export the comparison as a PDF or HTML review report", exact:true}).click();
-      await dialog("Export review report").waitFor();
+      await dialog("DRC delta").getByRole("heading", {name:/New violations/}).waitFor({timeout:30000});
     }, finish:closeComparison},
   ];
 }

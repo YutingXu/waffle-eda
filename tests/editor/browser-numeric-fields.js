@@ -603,7 +603,7 @@ async function run() {
       await widget.getByRole("status").filter({hasText:"1.5 V"}).first().waitFor();
       await volts.press("Enter");
       await page.waitForFunction(id=>WaffleNavHost.doc().items.find(i=>i.id===id)?.widget.state.vin===1.5,calcId);
-      await widget.getByRole("button",{name:"Done"}).click();
+      await widget.getByRole("button",{name:"Close"}).click();
       await page.evaluate(async()=>{
         const h=WaffleNavHost;await WaffleLazy.need(["WaffleProjectRules","WaffleRules"]);
         const board=h.project().documents.find(d=>d.kind==="pcb");h.selectDocument(board.id);h.act("rules");

@@ -315,7 +315,7 @@ async function drawings(page) {
   await page.evaluate(() => WaffleLazy.need(["WaffleDrawing"]));
   await step(page, "add a drawing", async () => {
     await act(page, "add-drawing");
-    await page.locator('dialog.drawing-dialog[open] button[type="submit"]').click();
+    await page.getByRole("dialog", {name: "Add drawing", exact: true}).getByRole("button", {name: "Add", exact: true}).click();
     await page.waitForFunction(() => WaffleNavHost.doc().kind === "drawing");
   });
   await page.evaluate(() => WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(d => d.kind === "drawing").id));

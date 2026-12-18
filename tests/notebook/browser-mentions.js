@@ -183,7 +183,7 @@ const { chromium } = require("../support/playwright.cjs");
 
     const swDlg = page.locator("dialog.sw-editor[open]");
     await swDlg.waitFor();
-    const itemField = swDlg.getByLabel("Item").first();
+    const itemField = swDlg.getByRole("textbox", { name: "Item", exact: true });
     await itemField.fill("");
     await itemField.focus();
     await page.keyboard.type("Verify @R4");
@@ -204,7 +204,7 @@ const { chromium } = require("../support/playwright.cjs");
     assert.equal(await page.locator(".am-mention-list .ui-select-option", { hasText: "@R42" }).count(), 0, "Assignee kinds:['person'] excludes parts");
     await page.keyboard.press("Tab");
     assert.match(await assigneeField.inputValue(), /@Alice/);
-    await swDlg.getByRole("button", { name: "Done" }).click();
+    await swDlg.getByRole("button", { name: "Close" }).click();
     await page.locator("dialog.sw-editor").waitFor({ state: "detached" });
 
     // Verify todo canvas accent span, backlink edge, and canvas row jump

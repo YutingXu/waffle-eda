@@ -209,16 +209,18 @@ globalThis.__uiProbes = (() => {
     host().act("footprint-wizard");
     const wizard = await live(".fw-dialog[open]");
     try {
-      await check(scene, "Footprint Wizard combobox and preset", async () => {
+      await check(scene, "Footprint wizard combobox and preset", async () => {
         const combo = await live('[role="combobox"]', wizard);
         const preset = await live('select[aria-label="Preset"]', wizard);
         combo.blur();
-        // These are vertically paired, with separate captions above. Match the
-        // displayed text in both real controls without applying any form edit.
+        // The family field sits on its own row above Preset. Match the displayed
+        // text in both real controls without applying any form edit, and compare
+        // each one's ink with its own box (the rows' offset taken out).
         combo.value = value(preset);
-        const text = value(preset);
-        if (!text || box(combo).top !== box(preset).top) throw Error("Fixture control row is not aligned");
-        return readMasks([fieldMask(preset, text), fieldMask(combo, text)], text);
+        const text = value(preset), shift = box(combo).top - box(preset).top;
+        if (!text || box(combo).height !== box(preset).height) throw Error("Fixture controls differ in height");
+        const read = await readMasks([fieldMask(preset, text), fieldMask(combo, text)], text);
+        return {...read, baseline:read.baseline - shift, top:read.top - shift};
       });
     } finally { wizard.close(); }
   }

@@ -331,6 +331,9 @@ function board() {
   require(require("../support/app-source-paths.cjs").appFile("nav-common"));
   const {withMiniDOM} = require("./support/mini-dom.cjs");
   withMiniDOM(() => {
+    // The dialog builder and the kit it composes, loaded against this document.
+    for (const m of ["dialog", "kit"]) require(require("../support/app-source-paths.cjs").appFile(m));
+    globalThis.WaffleShell = {dialog: WaffleUI.dialog};
     const dp = A.project("DynSave", []), dsch = dp.documents[0];
     const {def, part} = DS.place(dp, dsch, [20.32, 20.32]);
     const [x0] = def.dynamic.body;
