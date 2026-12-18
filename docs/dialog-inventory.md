@@ -2,7 +2,7 @@
 
 Each row names the source that owns the surface. Several workflow outcomes can use the same construction site. The **Sites** column counts code or markup locations, including the shared constructors.
 
-Modal forms can submit with Enter where the workflow supplies a default action. Modeless dialogs and anchored popovers keep the canvas available. Confirmations and action footers end with the primary action on every platform. Find and Replace keeps its commands grouped in workflow order. OS-owned alerts and file pickers keep their host layouts and keyboard conventions.
+Modal forms can submit with Enter where the workflow supplies a default action. Modeless dialogs and anchored popovers keep the canvas available. Confirmations and action footers end with the primary action on every platform. OS-owned alerts and file pickers keep their host layouts and keyboard conventions.
 
 Design Rule Check results appear in the Messages dock. The Dock surface inventory covers that panel.
 
@@ -11,95 +11,53 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
 | app/shell/workbench/about.js | modal | 1 | About Waffle EDA and Licenses and notices |
-| app/packages/ai-assistant/ai.js | modal | 1 | AI integration and proposed edit review |
-| app/packages/import-export-altium/altium-project-export.js | modal | 1 | Export Altium project |
-| app/packages/annotate/annotate.js | modal | 1 | Annotate schematics |
-| app/packages/pcb-placement/autoplace.js | modal | 1 | Auto Place proposal and Plan Power Planes |
-| app/packages/pcb-autorouter/autorouter.js | modal | 1 | Autorouter |
-| app/packages/schematic-authoring/blocks.js | modal | 1 | Layout blocks, Save layout block and Place layout block |
+| app/packages/schematic-authoring/blocks.js | modal | 1 | Save layout block and Place layout block |
 | app/packages/bom/bom.js | shell | 1 | Bill of materials |
 | app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part, Place calculation and Edit calculation |
-| app/packages/schematic-authoring/channels.js | popover | 2 | Repeat as channels card and channel group card |
-| app/packages/editor-tools/clip-history.js | modal | 1 | Clipboard history |
-| app/packages/collab-ui/collab-presence.js | modal | 2 | People here, Collaboration, save before joining, local network access, Live Session and host restore progress |
-| app/packages/editor-tools/command-bar.js | modeless | 1 | Coordinate entry |
+| app/packages/schematic-authoring/channels.js | popover | 1 | Channel group card |
 | app/packages/drc/constraints.js | modeless | 1 | Constraint Manager |
-| app/packages/review/design-review.js | modal | 1 | Export Design |
 | app/packages/drc/drc-fixes.js | popover | 1 | Suggested fixes |
-| app/packages/schematic-authoring/dynamic-symbol.js | modal | 1 | Dynamic Connector Pins |
-| app/packages/eco-netlist/eco.js | modal | 1 | Sync Settings |
-| app/shell/project-io-staging/editor-files.js | modal | 1 | Import report, text prompt and file compatibility confirmation |
-| app/shell/commands-keymap/editor-key-dialogs.js | modal | 1 | Grid picker |
+| app/shell/project-io-staging/editor-files.js | modal | 1 | Import report and file compatibility confirmation |
 | app/packages/erc/erc.js | modal | 1 | Project options |
-| app/shell/extension-host/extension-dev.js | modal | 1 | Set up an extension development server |
-| app/shell/extension-host/extension-dev.js | modeless | 1 | Extension development console |
-| app/shell/extension-host/extension-registry.js | modal | 1 | Extension gallery |
-| app/shell/extension-host/extensions.js | modal | 2 | Extension UI prompts and extension manager |
-| app/shell/extension-host/extensions.js | modeless | 1 | Extension-contributed dialogs |
-| app/packages/fab-outputs/fab-outputs.js | modal | 1 | Fabrication outputs |
-| app/packages/fab-outputs/fab-presets.js | modal | 1 | Fab preset |
-| app/packages/fab-outputs/fab-profiles.js | modal | 1 | Fab profiles |
-| app/packages/pcb-autorouter/fanout.js | modal | 1 | Fanout |
-| app/packages/editor-tools/find-replace.js | modeless | 1 | Find and Replace Text |
-| app/shell/project-io-staging/foreign-draft-ui.js | modal | 1 | Close or restore a foreign project draft |
-| app/packages/pcb-stackup/hdi.js | modal | 1 | HDI Via Setup |
-| app/packages/translator-worker/import-worker-client.js | modal | 1 | Choose design files |
+| app/shell/extension-host/extension-dev.js | modeless | 1 | Extension console |
+| app/shell/extension-host/extensions.js | modal | 1 | Extension UI prompts (input, pick, confirm, write and review) |
 | app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input Diagnostics (Help › Troubleshooting) |
 | app/index.html | modal | 1 | Command palette in palette.js |
 | app/packages/insights/insights-ui.js | popover | 1 | Insight details |
-| app/packages/editor-tools/find-similar-dialog.js | modal | 1 | Find Similar Objects on boards and schematics |
-| app/shell/commands-keymap/keymap-editor.js | modal | 1 | Keyboard shortcuts editor |
 | app/packages/library/library-editor.js | shell | 1 | New component |
 | app/packages/library/library-panel.js | factory | 1 | The Symbol and Footprint editor tabs (a non-modal dialog in a document view) |
-| app/packages/editor-tools/logo-creator.js | modal | 1 | Logo Creator |
-| app/packages/mcad-dxf/mcad-panel.js | modal | 1 | Mechanical collaboration prompts |
-| app/packages/schematic-authoring/multichannel.js | modal | 1 | Multichannel Manager and Copy Room Formats |
-| app/packages/editor-tools/paste-special.js | modal | 1 | Paste Special and Paste Array |
-| app/packages/pcb-pours/polygon-pour.js | modal | 1 | Polygon Pour |
+| app/packages/schematic-authoring/multichannel.js | modal | 1 | Copy room formats |
+| app/packages/editor-tools/paste-special.js | modal | 1 | Smart paste |
+| app/packages/pcb-pours/polygon-pour.js | modal | 1 | Polygon pour |
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
-| app/packages/fab-outputs/print.js | modal | 1 | Print and Export PDF |
-| app/packages/fab-outputs/print-report.js | modal | 1 | Print and Export PDF for reports (BOM, Messages, comparison) |
-| app/shell/project-io-staging/project-archive-ui.js | modal | 2 | Archive and project file selection |
-| app/shell/project-io-staging/project-windows.js | modal | 1 | Project window location |
-| app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work, Recover and Crash Diagnostics |
-| app/shell/project-io-staging/release-ui.js | modal | 1 | Release |
-| app/packages/review/review-annotate.js | popover | 1 | Add comment on canvas |
-| app/packages/review/revision-panel.js | modal | 1 | Change table |
+| app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work |
 | app/packages/drc/rule-sets.js | modal | 1 | Design rule sets |
 | app/packages/drc/rules.js | modal | 1 | Rules and Constraints Editor |
 | app/packages/schematic-authoring/sch-object-forms.js | modal | 1 | Place sheet symbol and Add sheet entry |
 | app/packages/schematic-authoring/sch-place.js | popover | 1 | Placement properties when a dock is unavailable |
-| app/shell/commands-keymap/scripting.js | modal | 1 | Save script |
-| app/packages/editor-tools/selection-memory.js | popover | 1 | Selection Memory |
-| app/packages/pcb-stackup/stackup.js | modal | 1 | Layer Stack Manager |
 | app/shell/workbench/start-page.js | modal | 1 | New project and project templates |
-| app/packages/mcad-dxf/step-export.js | modal | 1 | Export 3D model |
 | app/packages/stress/stress.js | shell | 1 | Component stress |
-| app/packages/pcb-placement/support-placement.js | popover | 1 | Support component placement |
 | app/shell/prefs-theme-i18n/theme-editor.js | modal | 1 | Theme editor and customization |
 | app/shell/prefs-theme-i18n/theme-picker.js | modal | 1 | Quick theme picker |
 | app/shell/ui/dialog.js | factory | 1 | Shared dialog builder for the shell workflows listed below |
 | app/shell/ui/kit.js | popover | 1 | Shared popover frame (K.popover); each feature places it |
-| app/packages/editor-tools/variants.js | modal | 1 | Variants |
-| app/packages/pcb-stackup/via-stubs.js | modal | 1 | Via stub report |
-| app/packages/pcb-stackup/viastack.js | modal | 2 | Via stack and Via templates |
 | app/shell/navigation/view-config.js | popover | 1 | View Configuration |
 | app/packages/view3d/view3d.js | popover | 1 | 3D view options |
 | app/packages/onboarding-compat/vscode-keys.js | modal | 1 | Import VS Code keybindings |
 | app/packages/onboarding-compat/vscode-theme.js | shell | 2 | Import VS Code colour theme and Import VS Code keybindings |
-| app/packages/annotate/pcb-annotate.js | modal | 1 | Positional re-annotate PCB and Board-level channel designators |
+| app/packages/annotate/pcb-annotate.js | modal | 1 | Board-level channel designators |
 | app/packages/drc/testpoint-manager.js | modal | 1 | Testpoint Manager |
-| app/packages/schematic-authoring/parameter-manager.js | modal | 1 | Parameter Manager |
-| app/packages/schematic-authoring/sheet-sync.js | modal | 1 | Synchronize Sheet Entries and Ports |
 | app/packages/spice/spice-import-ui.js | shell | 1 | Import vendor SPICE model |
 
 ## Tool surfaces
 
-Nine CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a dialog. A tool floats, docks beside the editor or tears off into its own window, and stays open while the design changes. Each row is an `openTool` call. Panelize has two: the tool itself, and the request a Mirror window forwards to the Writer.
+Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dialog. A tool floats, docks beside the editor or tears off into its own window, and stays open while the design changes. Each row is an `openTool` call. Panelize has two: the tool itself, and the request a Mirror window forwards to the Writer.
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
-| app/packages/eco-netlist/eco.js | tool | 1 | Update PCB from Schematics and Update Schematics from PCB |
+| app/packages/eco-netlist/eco.js | tool | 1 | Update PCB from schematics and Update schematics from PCB |
+| app/packages/editor-tools/command-bar.js | tool | 1 | Coordinate entry |
+| app/packages/editor-tools/find-replace.js | tool | 1 | Find and replace text |
 | app/packages/panelize/panel-ui.js | tool | 2 | Panelize |
 | app/packages/pcb-editing/board-shape-ui.js | tool | 1 | Board shape |
 | app/packages/pcb-editing/component-classes.js | tool | 1 | Component classes |
@@ -113,12 +71,39 @@ Nine CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a di
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
-| app/packages/schematic-authoring/altium-tools.js | shell | 1 | Align Objects |
+| app/packages/schematic-authoring/altium-tools.js | shell | 1 | Align objects |
+| app/packages/annotate/annotate.js | shell | 1 | Annotate schematics |
+| app/packages/annotate/pcb-annotate.js | shell | 1 | Positional re-annotate PCB |
+| app/packages/editor-tools/clip-history.js | shell | 1 | Clipboard history |
+| app/packages/editor-tools/find-similar-dialog.js | shell | 1 | Find similar objects on boards and schematics |
+| app/packages/editor-tools/paste-special.js | shell | 1 | Paste special and Paste array |
+| app/packages/editor-tools/logo-creator.js | shell | 1 | Logo creator |
+| app/packages/editor-tools/variants.js | shell | 2 | Variant management and a variant's description |
+| app/packages/eco-netlist/eco.js | shell | 1 | Sync settings (the change order in a dialog) |
+| app/packages/schematic-authoring/blocks.js | shell | 1 | Layout blocks |
+| app/packages/schematic-authoring/dynamic-symbol.js | shell | 1 | Dynamic connector pins |
+| app/packages/schematic-authoring/multichannel.js | shell | 1 | Multichannel |
+| app/packages/schematic-authoring/parameter-manager.js | shell | 1 | Parameter manager |
+| app/packages/schematic-authoring/sheet-sync.js | shell | 1 | Synchronise sheet entries and ports |
 | app/packages/schematic-authoring/channels.js | shell | 1 | Delete or cut in a linked channel |
 | app/packages/ai-assistant/ai-ui.js | shell | 2 | Ask AI: clear activity and forget a provider key |
 | app/shell/workbench/workspace-tools.js | shell | 1 | Review changes, shared by AI suggestions and macro replays |
 | app/packages/slides-views/links-ui.js | shell | 4 | Links: target picker, remove link, broken link and open link |
+| app/packages/pcb-placement/autoplace.js | shell | 2 | Auto place and Plan power planes |
+| app/packages/pcb-autorouter/autorouter.js | shell | 1 | Autorouter |
+| app/packages/pcb-autorouter/fanout.js | shell | 1 | Fanout options |
+| app/packages/pcb-stackup/hdi.js | shell | 1 | HDI via setup |
+| app/packages/pcb-stackup/stackup.js | shell | 1 | Layer stack manager |
+| app/packages/pcb-stackup/via-stubs.js | shell | 1 | Via stub report |
+| app/packages/pcb-stackup/viastack.js | shell | 2 | Via stack and Via templates |
 | app/packages/macros/macros-ui.js | shell | 4 | Macros: delete, import, run parameters and export |
+| app/packages/ai-assistant/ai.js | shell | 1 | AI integration and proposed edit review |
+| app/shell/commands-keymap/editor-key-dialogs.js | shell | 1 | PCB and schematic snap grid |
+| app/shell/commands-keymap/keymap-editor.js | shell | 1 | Keyboard shortcuts editor |
+| app/shell/commands-keymap/scripting.js | shell | 1 | Save script |
+| app/shell/extension-host/extension-dev.js | shell | 1 | New extension |
+| app/shell/extension-host/extension-registry.js | shell | 1 | Browse extensions |
+| app/shell/extension-host/extensions.js | shell | 2 | Extensions manager and install or activate consent |
 | app/packages/query/query-ui.js | shell | 2 | Query: save or rename a saved group and delete it |
 | app/shell/project-io-staging/window-commands-ui.js | shell | 2 | Windows (butter.windows) and Pending edit review |
 | app/shell/workbench/context-menu.js | shell | 1 | DRC rule explanation |
@@ -148,6 +133,12 @@ Nine CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a di
 | app/packages/history-diff-merge/history-entry.js | shell | 1 | Retry opening History |
 | app/shell/project-io-staging/import-save-view.js | shell | 1 | First Save for imported Altium, KiCad, EAGLE and EasyEDA designs |
 | app/shell/project-io-staging/native-member-ui.js | shell | 1 | Standalone library component details and editing |
+| app/shell/project-io-staging/editor-files.js | shell | 2 | Name prompt (New project, Add PCB layout, Add schematic sheet, Rename document) and Replace current project |
+| app/shell/project-io-staging/release-ui.js | shell | 1 | Release |
+| app/shell/project-io-staging/foreign-draft-ui.js | shell | 2 | Close an unsaved import and Recover imported projects |
+| app/shell/project-io-staging/project-archive-ui.js | shell | 2 | Archive and project file selection |
+| app/shell/project-io-staging/project-windows.js | shell | 1 | Project window location |
+| app/shell/project-io-staging/recover.js | shell | 2 | Recover and Crash diagnostics |
 | app/shell/prefs-theme-i18n/prefs-controls.js | shell | 2 | Confirm Restore Defaults and enable selected settings from imports |
 | app/shell/prefs-theme-i18n/prefs-storage.js | shell | 1 | Confirm Reset all settings |
 | app/shell/navigation/project-connections.js | shell | 1 | Project connections |
@@ -160,12 +151,23 @@ Nine CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a di
 | app/packages/fab-outputs/pick-and-place.js | shell | 1 | Pick-and-place centroids and rotation offsets |
 | app/packages/schematic-authoring/sch-templates.js | shell | 1 | Sheet templates and title block |
 | app/shell/prefs-theme-i18n/adaptive-prefs.js | shell | 1 | Clear all learned data |
-| app/packages/review/design-review.js | shell | 1 | Board connectivity |
+| app/packages/review/design-review.js | shell | 2 | Board connectivity and Export design |
+| app/packages/collab-ui/collab-presence.js | shell | 1 | Collaboration, Live session, People here, Let Waffle use the local network?, save before joining and Restoring a shared version |
+| app/packages/review/revision-panel.js | shell | 1 | Change table |
 | app/packages/history-diff-merge/diff-view.js | shell | 2 | Compare picker and stale comparison review |
 | app/packages/history-diff-merge/history-panel.js | shell | 2 | Leave the live session and Restore for everyone |
 | app/packages/history-diff-merge/merge-ui.js | shell | 2 | Resolve merge conflicts, merge conflict guidance and exact saved versions |
 | app/packages/history-diff-merge/revisions-ui.js | shell | 2 | Board revisions and the revision pickers |
-| app/packages/review/review-comments.js | shell | 1 | Add Comment to a review |
+| app/packages/review/review-comments.js | shell | 1 | Add comment to a review |
+| app/packages/import-export-altium/altium-project-export.js | shell | 1 | Export Altium project (ASCII) |
+| app/packages/fab-outputs/fab-outputs.js | shell | 1 | Fabrication outputs |
+| app/packages/fab-outputs/fab-presets.js | shell | 1 | Apply fab profile |
+| app/packages/fab-outputs/fab-profiles.js | shell | 1 | Fab profiles |
+| app/packages/translator-worker/import-worker-client.js | shell | 1 | Open Altium project (choose its folder or documents) |
+| app/packages/mcad-dxf/mcad-panel.js | shell | 1 | Export IDX changes and Export IDX response prompts |
+| app/packages/fab-outputs/print.js | shell | 1 | Print and Export PDF |
+| app/packages/fab-outputs/print-report.js | shell | 1 | Print and Export PDF for reports (BOM, Messages, comparison) |
+| app/packages/mcad-dxf/step-export.js | shell | 1 | Export 3D model |
 | app/packages/library/generic-parts-ui.js | shell | 5 | Place generic component and Place placeholder (one picker), Connector and header generator or Edit connector, Bind to a manufacturer part, Finalise and Add a part of a dynamic connector |
 | app/packages/group-library/group-library-ui.js | shell | 5 | Group library, Propose a component revision, Propose naming conventions, Review proposal and Component history |
 | app/packages/library/library-diff.js | shell | 1 | Update a component from its library |

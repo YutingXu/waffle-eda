@@ -208,102 +208,106 @@ globalThis.WaffleExtensionRegistry = (() => {
   const provenance = id => deps.storage.get(PROVENANCE, {})[id] || null;
 
   // ------------------------------------------------------------------ the view
+  // The manager split of Extensions: packages under their source in the side list, the selected one's detail beside
+  // it. The registry URL belongs to the whole dialog, so it is a captioned field on the toolbar.
   let view = null;
+  // Without a document nothing opens (null at once); otherwise it resolves with the view once the kit is loaded.
   function open(opts = {}) {
     const doc = deps.document();
     if (!doc) return null;
-    if (view?.dialog.isConnected) { view.dialog.showModal?.(); return view; }
+    if (view) { view.render(); return Promise.resolve(view); }
+    return globalThis.WaffleLazy.need("WaffleUIKit").then(K => view ? (view.render(), view) : build(doc, K, opts));
+  }
+  function build(doc, K, opts) {
     const X = deps.extensions();
     const el = (tag, text, cls) => WaffleNavCommon.elementIn(doc, tag, text, cls);
-    const button = (text, fn, variant = "secondary") => {
-      const b = el("button", text, "ui-button"); b.type = "button"; b.onclick = fn; b.dataset.variant = variant; return b;
-    };
-    const d = el("dialog", null, "work-dialog ext-registry");
-    d.setAttribute("aria-label", "Browse Extensions");
-    const status = el("p", null, "ext-registry-status"); status.setAttribute("role", "status");
-    const list = el("div", null, "ext-registry-list");
-    const urlInput = el("input", null, "ui-field"); urlInput.type = "url"; urlInput.placeholder = "https://example.org/atrium-extensions.json"; urlInput.value = config().url;
-    urlInput.setAttribute("aria-label", "Registry URL"); urlInput.spellcheck = false;
+    const quiet = (label, run) => K.button(label, {variant: "quiet", size: "sm", run});
+    const urlInput = K.field({type: "url", value: config().url, placeholder: "https://example.org/atrium-extensions.json", label: "Registry URL"});
+    urlInput.spellcheck = false;
     const indexInput = el("input"), pkgInput = el("input");
     indexInput.type = pkgInput.type = "file"; indexInput.hidden = pkgInput.hidden = true;
     indexInput.accept = ".json"; pkgInput.accept = ".zip,.waffle-extension";
-    let pendingEntry = null, busy = false;
-    const say = (text, level) => { status.textContent = text || ""; status.className = "ext-registry-status" + (level ? " is-" + level : ""); };
+    let pendingEntry = null, busy = false, selected = null, status = "", tone;
+    const say = (text, level) => { status = text || ""; tone = level === "error" ? "danger" : undefined; };
     const guard = fn => async () => { if (busy) return; busy = true; try { await fn(); } catch (e) { say(e.message, "error"); } finally { busy = false; render(); } };
-
-    const settings = el("div", null, "ext-registry-settings");
-    const field = el("label", null, "ext-registry-field");
-    field.append(el("span", "Registry URL"), urlInput);
-    settings.append(field,
-      button("Save", guard(async () => { setUrl(urlInput.value); if (enabled()) { say("Loading…"); await refresh(); say(""); } else say("Registry turned off. Waffle will not contact any registry."); }), "primary"),
-      button("Refresh", guard(async () => { if (!enabled()) return say("Set a registry URL first, or open an index file."); say("Loading…"); await refresh(); say(""); })),
-      button("Open index file…", () => indexInput.click()));
-    indexInput.onchange = guard(async () => { const f = indexInput.files?.[0]; indexInput.value = ""; if (f) { loadIndexText(await f.text()); say("Loaded " + f.name + ". Choose each package file to install; it is checked against the index."); } });
+    const installed = e => { say(e.name + " " + e.version + " installed."); };
+    const save = K.button("Save", {size: "sm", run: guard(async () => { setUrl(urlInput.value); if (enabled()) { say("Loading…"); render(); await refresh(); say(""); } else say("Registry turned off. Waffle will not contact any registry."); })});
+    indexInput.onchange = guard(async () => { const f = indexInput.files?.[0]; indexInput.value = ""; if (f) { loadIndexText(await f.text()); selected = null; say("Loaded " + f.name + ". Choose each package file to install; it is checked against the index."); } });
     pkgInput.onchange = guard(async () => {
       const f = pkgInput.files?.[0], entry = pendingEntry; pkgInput.value = ""; pendingEntry = null;
       if (!f || !entry) return;
       if (f.size > MAX_PACKAGE) throw Error("Extension packages are limited to " + MAX_PACKAGE / 1e6 + " MB.");
       const rec = await install(entry, {bytes: new Uint8Array(await f.arrayBuffer())});
-      say(entry.name + " " + entry.version + " installed."); opts.onInstalled?.(rec.id);
+      installed(entry); opts.onInstalled?.(rec.id);
     });
-    const note = el("p", "Off until you set a registry. Waffle then contacts only that address, when this view opens or you press Refresh, and the package addresses of extensions you install. Every package is checked against the SHA-256 in the index, and installing shows the permissions again.", "ext-registry-note");
-
-    function card(e) {
-      const c = el("article", null, "ext-registry-card");
-      const head = el("div", null, "ext-registry-head"), title = el("div", null, "ext-registry-title");
-      title.append(el("strong", e.name), el("small", e.publisher + " · " + e.id + " · " + e.version + (e.license ? " · " + e.license : "")));
-      const installed = X?.list().find(x => x.id === e.id);
-      let action;
-      if (installed?.origin === "builtin") action = el("span", "Built-in", "ui-badge");
-      else if (installed && installed.version === e.version) { action = el("span", "Installed", "ui-badge"); action.dataset.tone = "success"; }
-      else {
-        const label = (installed ? "Update to " + e.version : "Install") + (state.origin === "file" ? " from file…" : "");
-        action = button(label, state.origin === "file" ? () => { pendingEntry = e; pkgInput.click(); }
-          : guard(async () => { say("Downloading " + e.name + "…"); const rec = await install(e); say(e.name + " " + e.version + " installed."); opts.onInstalled?.(rec.id); }), "primary");
-      }
-      head.append(title, action);
-      c.append(head);
-      if (e.description) c.append(el("p", e.description, "ext-registry-desc"));
-      const perms = el("ul", null, "ext-registry-perms");
-      perms.setAttribute("aria-label", "Permissions");
-      if (!e.permissions.length) perms.append(el("li", "No permissions: it cannot read or change the design."));
-      for (const p of e.permissions) {
-        const li = el("li", null, /^network:|^write:edits$|^run:external$/.test(p) ? "is-sensitive" : "");
-        li.append(el("code", p), el("span", X?.describePermission ? X.describePermission(p) : p));
-        perms.append(li);
-      }
-      c.append(el("h4", "Permissions requested"), perms);
-      const meta = el("dl", null, "ext-registry-meta");
-      const row = (k, v) => meta.append(el("dt", k), el("dd", v));
-      row("SHA-256", e.sha256);
-      row("Package", e.download + (e.size ? " (" + Math.ceil(e.size / 1024) + " KB)" : ""));
-      if (e.source) row("Source", e.source);
-      row("Signature", e.signature ? "Present, not verified (signing is not implemented yet)" : "Unsigned");
+    const list = K.list([], {label: "Extensions", onSelect: r => { selected = r.dataset.package; render(); }}), side = el("div", null, "ui-manager-side"), main = el("div", null, "ui-manager-main");
+    list.classList.add("ui-manager-side-list");
+    const note = "Off until you set a registry. Waffle then contacts only that address, when this view opens or you press Refresh, and the package addresses of extensions you install. Every package is checked against the SHA-256 in the index, and installing shows the permissions again.";
+    const split = el("div", null, "ui-split-manager");
+    split.append(side, main);
+    const d = WaffleShell.dialog({title: "Browse extensions", size: "large", height: 640, labelWidth: 96, className: "ext-registry",
+      toolbar: [K.toolbarField("Registry URL", K.fieldWith(urlInput, save)), "|",
+        quiet("Refresh", guard(async () => { if (!enabled()) return say("Set a registry URL first, or open an index file."); say("Loading…"); render(); await refresh(); say(""); })),
+        quiet("Open index file…", () => indexInput.click())],
+      body: [split], onClose: () => { view = null; },
+      // Enter in the registry URL changes nothing, as before the builder: Close is not the Enter default.
+      actions: [{label: "Close", role: "primary", default: false}]});
+    d.append(indexInput, pkgInput);
+    // The install action for one package: what it would do, or nothing when it is installed or built in.
+    function installAction(e) {
+      const present = X?.list().find(x => x.id === e.id);
+      if (present?.origin === "builtin" || (present && present.version === e.version)) return null;
+      return {label: (present ? "Update to " + e.version : "Install") + (state.origin === "file" ? " from file…" : ""), role: "utility",
+        run: state.origin === "file" ? () => { pendingEntry = e; pkgInput.click(); return false; }
+          : () => guard(async () => { say("Downloading " + e.name + "…"); render(); const rec = await install(e); installed(e); opts.onInstalled?.(rec.id); })().then(() => false)};
+    }
+    function detail(e) {
+      const present = X?.list().find(x => x.id === e.id);
+      const bar = el("div", null, "ui-manager-bar"), name = el("h3", e.name, "ui-section-title");
+      bar.append(name);
+      if (present?.origin === "builtin") bar.append(K.badge("Built-in"));
+      else if (present && present.version === e.version) bar.append(K.badge("Installed", "success"));
+      const body = el("div", null, "ext-detail");
+      body.append(el("p", e.publisher + " · " + e.id + " · " + e.version + (e.license ? " · " + e.license : ""), "ui-section-note"));
+      if (e.description) body.append(el("p", e.description));
+      const perms = e.permissions.map(p => {
+        const risky = /^network:|^write:edits$|^run:external$/.test(p);
+        const r = K.row({title: X?.describePermission ? X.describePermission(p) : p, detail: p, role: "listitem",
+          meta: risky ? K.badge(p === "run:external" ? "Runs programs" : p === "write:edits" ? "Changes" : "Network", p === "run:external" ? "danger" : "warning") : null});
+        r.querySelector(".ui-row-detail").replaceChildren(el("code", p, "ui-code"));
+        return r;
+      });
+      body.append(K.section("Permissions requested", {}, perms.length ? K.list(perms, {label: "Permissions", role: "list"}) : el("p", "No permissions: it cannot read or change the design.")));
       const prov = provenance(e.id);
-      if (prov) row("Installed from", (prov.index === "file" ? "a local index" : prov.index) + " · " + prov.version);
-      c.append(meta);
-      return c;
+      body.append(K.section("Integrity", {},
+        K.propRow("SHA-256", e.sha256, {code: true}),
+        K.propRow("Package", e.download + (e.size ? " (" + Math.ceil(e.size / 1024) + " KB)" : ""), {code: true}),
+        ...(e.source ? [K.propRow("Source", e.source, {code: true})] : []),
+        K.propRow("Signature", e.signature ? "Present, not verified (signing is not implemented yet)" : "Unsigned"),
+        ...(prov ? [K.propRow("Installed from", (prov.index === "file" ? "a local index" : prov.index) + " · " + prov.version)] : [])));
+      main.replaceChildren(bar, body);
     }
     function render() {
-      list.replaceChildren();
       urlInput.value = config().url;
-      if (!state.index) {
-        list.append(el("p", state.error ? "The index could not be loaded: " + state.error : enabled() ? "Press Refresh to load the index." : "No registry is set. Enter a registry URL and press Save, or open an index file from disk.", "ext-registry-empty"));
-        return;
-      }
-      const entries = latest(state.index.extensions);
-      list.append(el("p", (state.index.name || (state.origin === "file" ? "Local index" : state.origin)) + " · " + entries.length + " extension" + (entries.length === 1 ? "" : "s"), "ext-registry-source"));
-      for (const e of entries) list.append(card(e));
+      const entries = state.index ? latest(state.index.extensions) : [];
+      if (!entries.some(e => e.id === selected)) selected = entries[0]?.id ?? null;
+      const chosen = entries.find(e => e.id === selected);
+      const focused = list.contains(doc.activeElement) ? /** @type {HTMLElement} */ (doc.activeElement).dataset.package : null;
+      list.replaceChildren(...entries.map(e => {
+        const r = K.row({title: e.name, detail: e.version + (e.license ? " · " + e.license : ""), selected: e.id === selected});
+        r.dataset.package = e.id;
+        return r;
+      }));
+      if (!state.index) list.append(K.empty({text: state.error ? "The index could not be loaded: " + state.error : enabled() ? "Press Refresh to load the index." : "No registry is set. Enter a registry URL and press Save, or open an index file from disk."}));
+      side.replaceChildren(K.section(state.index ? (state.index.name || (state.origin === "file" ? "Local index" : state.origin)) + " · " + entries.length + " extension" + (entries.length === 1 ? "" : "s") : "Extensions", {quiet: true, note}, list));
+      if (focused) list.querySelector(`[data-package="${CSS.escape(focused)}"]`)?.focus();
+      if (chosen) detail(chosen); else main.replaceChildren();
+      const action = chosen && installAction(chosen);
+      d.update({status: status ? K.statusLine(status, {tone}) : "", actions: [...(action ? [action] : []), {label: "Close", role: "primary", default: false}]});
     }
-    const head = el("header", null, "ext-registry-header"), heading = el("h2", "Browse Extensions");
-    head.append(heading, button("Close", () => d.close()));
-    d.append(head, settings, note, status, list, indexInput, pkgInput);
-    globalThis.WaffleShell?.adoptDialog(d, {title:heading, body:[settings, note, status, list]});
-    doc.body.append(d);
-    d.addEventListener("close", () => { view = null; d.remove(); });
     view = {dialog: d, render};
-    render(); d.showModal?.();
-    if (enabled() && !state.index) guard(async () => { say("Loading…"); await refresh(); say(""); })();
+    render();
+    if (enabled() && !state.index) guard(async () => { say("Loading…"); render(); await refresh(); say(""); })();
     return view;
   }
 

@@ -47,30 +47,6 @@ globalThis.WafflePanelUI = (() => {
     r.append(el("span", label, null, doc), control);
     return r;
   }
-  function switchRow(label, input, doc = document) {
-    input.classList.add("ui-switch");
-    input.setAttribute("role", "switch");
-    const r = el("label", null, "ui-switch-row", doc);
-    r.append(el("span", label, null, doc), input);
-    return r;
-  }
-  function measure(input, unit, doc = document) {
-    const wrap = el("span", null, "ui-field-measure", doc);
-    wrap.append(input, el("span", unit, "ui-field-unit", doc));
-    return wrap;
-  }
-  function pairX(a, sep, b, doc = document) {
-    const wrap = el("span", null, "panel-pair-x", doc);
-    wrap.append(a, el("span", sep, "panel-sep", doc), b);
-    return wrap;
-  }
-  function num(v, step, min, max, label, unit = "mm", doc = document) {
-    const i = el("input", null, "ui-field", doc);
-    i.dataset.numericUnit = unit;
-    i.type = "number"; i.step = String(step); i.min = String(min); i.max = String(max); i.value = String(v);
-    if (label) i.setAttribute("aria-label", label);
-    return i;
-  }
   function checkbox(v, label, doc = document) {
     const i = el("input", null, null, doc);
     i.type = "checkbox"; i.checked = !!v;
@@ -87,11 +63,6 @@ globalThis.WafflePanelUI = (() => {
     s.value = String(v);
     if (label) s.setAttribute("aria-label", label);
     return s;
-  }
-  function sec(title, doc = document) {
-    const d = el("section", null, "panel-sec", doc);
-    d.append(el("h3", title, "panel-sec-title", doc));
-    return d;
   }
   const svg = (tag, attrs = {}, doc = document) => { const n = (doc || document).createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v)); return n; };
   const css = name => { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || null; } catch { return null; } };
@@ -409,6 +380,10 @@ globalThis.WafflePanelUI = (() => {
         build: () => null,
       }) ?? null;
     }
+    // The rail is built from the UI kit (lazy): the tool opens once it is there.
+    return WaffleLazy.need("WaffleUIKit").then(() => openPanel(host, options), e => host.info?.(e.message));
+  }
+  function openPanel(host, options) {
     ensureCss();
     const project = host.project();
     let doc = host.doc();
@@ -454,197 +429,152 @@ globalThis.WafflePanelUI = (() => {
       build(sctx) {
         const tDoc = () => sctx.doc(), tWin = () => sctx.win();
         winFn = tWin;
+        const K = globalThis.WaffleUIKit;
         const pel = (tag, text, cls) => el(tag, text, cls, tDoc());
-        const pbtn = (text, fn, cls, variant) => button(text, fn, cls, variant, tDoc());
-        const pPropRow = (label, ctl) => propRow(label, ctl, tDoc());
-        const pSwitchRow = (label, input) => switchRow(label, input, tDoc());
-        const pMeasure = (input, unit) => measure(input, unit, tDoc());
-        const pPairX = (a, sep, b) => pairX(a, sep, b, tDoc());
-        const pNum = (v, step, min, max, label, unit = "mm") => num(v, step, min, max, label, unit, tDoc());
-        const pCheckbox = (v, label) => checkbox(v, label, tDoc());
-        const pSel = (values, v, label) => sel(values, v, label, tDoc());
-        const pSec = title => sec(title, tDoc());
+        // A number field with its unit inside (no unit for a count), named by its row's caption.
+        const pNum = (v, step, min, max, label, unit = "mm") => {
+          const box = K.field({type: "number", value: v, label, unit: unit === "ea" ? undefined : unit, doc: tDoc()}), i = box.querySelector?.("input") || box;
+          i.dataset.numericUnit = unit; i.step = String(step); i.min = String(min); i.max = String(max);
+          return [box, i];
+        };
+        const pStepper = (v, min, max, label) => { const box = K.stepper({value: v, min, max, step: 1, label}); box.input.dataset.numericUnit = "ea"; return [box, box.input]; };
+        const pSwitch = (v, label) => { const row = K.switchRow(label, {checked: !!v, hideLabel: true}); return [row, row.querySelector("input")]; };
+        const pSel = (values, v, label) => K.select(values, {value: v, label});
+        const row = (caption, control, o) => K.propRow(caption, control, o);
+        const section = (title, ...content) => K.section(title, {}, ...content);
 
         const cur = () => docById(pid) || host.doc(), P = () => PN().normalize(cur().panel);
         const set = (fn, message) => { if (cur().kind !== "panel") return; if (commit(pid, fn, message)) { fill(); refresh(); } };
 
-        const statusBadge = pel("span", "", "ui-badge");
+        const statusBadge = K.badge("");
         sctx.setBadge(statusBadge);
-        const summary = pel("p", null, "panel-summary");
-        const status = pel("span", null, "panel-status");
-        status.setAttribute("role", "status");
+        const status = K.statusLine("");
+        const statusText = status.querySelector(".ui-status-text");
 
-        // Preset selector (replaces boxed preset cards).
+        // Preset, with what it is for as the row's help.
         const p0 = P(), boards = PN().panelBoards(project);
         const presetList = PN().PRESETS;
-        const presetSel = pSel([["", "Custom"], ...presetList.map(pr => [pr.id, pr.name])], p0.preset || "", "Preset");
-        const presetHint = pel("p", "", "panel-hint");
+        const presetSel = pSel([["", "Custom"], ...presetList.map(pr => [pr.id, pr.name])], p0.preset || "");
         presetSel.onchange = () => {
           const pr = presetList.find(x => x.id === presetSel.value);
           if (!pr) return;
           set(next => { const q = PN().applyPreset(next, pr.id); Object.keys(next).forEach(k => delete next[k]); Object.assign(next, q); }, "Preset applied: " + pr.name + ".");
           pv.classList.remove("is-changing"); void pv.offsetWidth; pv.classList.add("is-changing");
         };
-        const presetBar = pel("div", null, "panel-preset-bar");
-        presetBar.append(pPropRow("Preset", presetSel), presetHint);
+        const presetRow = row("Preset", presetSel, {help: " "}), presetHint = presetRow.querySelector(".ui-prop-help");
 
-        // Right CAD preview pane.
-        const cadDim = pel("span", "", "panel-cad-dim");
+        // The stage: the live preview under its head, whose meta is the panel's size and contents.
+        const cadDim = pel("span", "", "ui-split-meta");
         const cadHead = pel("div", null, "ui-workspace-stage-hd");
-        cadHead.append(pel("span", "Live Panel Preview"), cadDim);
+        cadHead.append(pel("span", "Live panel preview"), cadDim);
         const pv = pel("div", null, "ui-cad-well panel-preview-wrap");
         const pvCaption = pel("p", "Click a board to edit its cell; drag tabs, gaps or rails on the canvas.", "panel-hint");
         const cellBox = pel("div", null, "panel-cell");
         const cadPane = pel("div", null, "ui-workspace-stage panel-cad");
-        cadPane.append(cadHead, summary, pv, cellBox, pvCaption);
+        cadPane.append(cadHead, pv, cellBox, pvCaption);
+        let sizeText = "";
 
-        // Array.
-        const name = pel("input", null, "ui-field"); name.value = cur().name; name.setAttribute("aria-label", "Panel name");
+        // Array: one field per row, units inside.
+        const name = K.field({value: cur().name, label: "Panel name", doc: tDoc()});
         name.onchange = () => { host.edit(() => { const t = docById(pid); if (t) t.name = name.value.trim() || "Panel"; }, undefined, () => { const t = docById(pid); return t ? [{doc: t, items: [], fields: ["name"]}] : []; }); };
-        const board = pSel(boards.map(b => [b.id, b.name]), p0.board, "Board"); board.onchange = () => set(p => { p.board = board.value; });
-        const rows = pNum(p0.rows, 1, 1, 30, "Rows", "ea"), cols = pNum(p0.cols, 1, 1, 30, "Columns", "ea");
-        rows.onchange = () => set(p => { p.rows = +rows.value; }); cols.onchange = () => set(p => { p.cols = +cols.value; });
-        const sx = pNum(p0.spacing, .1, 0, 50, "Column gap"), sy = pNum(p0.spacingY ?? p0.spacing, .1, 0, 50, "Row gap"), link = pCheckbox(p0.spacingY == null, "Same X and Y gap");
+        const board = pSel(boards.map(b => [b.id, b.name]), p0.board); board.onchange = () => set(p => { p.board = board.value; });
+        const [rowsBox, rows] = pStepper(p0.rows, 1, 30, "Rows"), [colsBox, cols] = pStepper(p0.cols, 1, 30, "Columns");
+        // A stepper sends change on Enter as well; an unchanged count is not an edit.
+        rows.onchange = () => { if (+rows.value !== P().rows) set(p => { p.rows = +rows.value; }); };
+        cols.onchange = () => { if (+cols.value !== P().cols) set(p => { p.cols = +cols.value; }); };
+        const [sxBox, sx] = pNum(p0.spacing, .1, 0, 50, "Column gap"), [syBox, sy] = pNum(p0.spacingY ?? p0.spacing, .1, 0, 50, "Row gap"), [linkRow, link] = pSwitch(p0.spacingY == null, "Same X and Y gap");
         sx.onchange = () => set(p => { p.spacing = +sx.value; if (link.checked) delete p.spacingY; });
         sy.onchange = () => set(p => { if (link.checked) { p.spacing = +sy.value; delete p.spacingY; } else p.spacingY = +sy.value; });
         link.onchange = () => set(p => { if (link.checked) delete p.spacingY; else p.spacingY = p.spacing; });
-        const rot = pSel([[0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]], p0.rotation, "Rotation"); rot.onchange = () => set(p => { p.rotation = +rot.value; });
-        const alt = pSel([["none", "None"], ["rows", "Every other row 180°"], ["cols", "Every other column 180°"], ["both", "Checkerboard 180°"]], p0.alternate || "none", "Alternate");
+        const rot = pSel([[0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]], p0.rotation); rot.onchange = () => set(p => { p.rotation = +rot.value; });
+        const alt = pSel([["none", "None"], ["rows", "Every other row 180°"], ["cols", "Every other column 180°"], ["both", "Checkerboard 180°"]], p0.alternate || "none");
         alt.onchange = () => set(p => { if (alt.value === "none") delete p.alternate; else p.alternate = alt.value; });
-        const fitW = pNum(100, 1, 10, 600, "Fill width"), fitH = pNum(100, 1, 10, 600, "Fill height");
-        const fit = pbtn("Fill", () => {
+        const [fitWBox, fitW] = pNum(100, 1, 10, 600, "Fill width"), [fitHBox, fitH] = pNum(100, 1, 10, 600, "Fill height");
+        const fit = K.button("Fill", {run: () => {
           try {
             const f = PN().fitArray(host.project(), cur(), [+fitW.value, +fitH.value]);
-            if (!f.count) { status.textContent = "Not even one board fits " + fitW.value + " × " + fitH.value + " mm with these rails and gaps."; return; }
+            if (!f.count) { statusText.textContent = "Not even one board fits " + fitW.value + " × " + fitH.value + " mm with these rails and gaps."; return; }
             set(p => { p.rows = f.rows; p.cols = f.cols; p.rotation = f.rotation; }, f.rows + " × " + f.cols + " boards fit (" + f.size.join(" × ") + " mm).");
-          } catch (e) { status.textContent = e.message; }
-        }, null, "secondary");
-        const fitRow = pel("span", null, "panel-fit");
-        fitRow.append(fitW, pel("span", "×", "panel-sep"), fitH, fit);
-        const arr = pSec("Array");
-        arr.append(
-          pPropRow("Board", board),
-          pPropRow("Rows × Columns", pPairX(rows, "×", cols)),
-          pPropRow("Gap X / Y (mm)", pPairX(sx, "/", sy)),
-          pSwitchRow("Same X and Y gap", link),
-          pPropRow("Rotation", rot),
-          pPropRow("Alternate", alt),
-          pPropRow("Fill size (mm)", fitRow)
-        );
+          } catch (e) { statusText.textContent = e.message; }
+        }});
+        const arr = section("Array", row("Board", board), row("Rows", rowsBox), row("Columns", colsBox), row("Column gap", sxBox), row("Row gap", syBox),
+          row("Same X and Y gap", linkRow), row("Rotation", rot), row("Alternate", alt), row("Fill width", fitWBox), row("Fill height", fitHBox), row("", fit));
 
-        // Separation.
-        const seg = pel("div", null, "ui-segmented panel-segmented"); seg.setAttribute("role", "radiogroup"); seg.setAttribute("aria-label", "Separation");
-        const sepBtn = (v, text) => {
-          const b = pel("button", text, "ui-segment"); b.type = "button"; b.dataset.value = v; b.setAttribute("role", "radio");
-          b.onclick = () => set(p => { p.separation = v; if (v === "vscore") { p.spacing = 0; delete p.spacingY; } else if (!(p.spacing > 0)) p.spacing = 2; });
-          return b;
-        };
-        seg.append(sepBtn("mousebite", "Mouse-bite tabs"), sepBtn("vscore", "V-score"));
-        const tw = pNum(p0.tabs.width, .1, .3, 50, "Tab width"), tn = pNum(p0.tabs.perEdge, 1, 0, 12, "Tabs per edge", "ea");
-        const th = pNum(p0.tabs.hole, .05, 0, 3, "Mouse-bite hole"), tp = pNum(p0.tabs.pitch, .05, .1, 10, "Hole pitch"), to = pNum(p0.tabs.offset, .05, -2, 2, "Hole offset");
+        // Separation: mouse-bite tabs or V-score, and the tabs' rows.
+        const seg = K.segmented([["mousebite", "Mouse-bite tabs"], ["vscore", "V-score"]], {value: p0.separation, label: "Separation", onChange: v => set(p => {
+          p.separation = v; if (v === "vscore") { p.spacing = 0; delete p.spacingY; } else if (!(p.spacing > 0)) p.spacing = 2;
+        })});
+        const [twBox, tw] = pNum(p0.tabs.width, .1, .3, 50, "Tab width"), [tnBox, tn] = pNum(p0.tabs.perEdge, 1, 0, 12, "Tabs per edge", "ea");
+        const [thBox, th] = pNum(p0.tabs.hole, .05, 0, 3, "Hole diameter"), [tpBox, tp] = pNum(p0.tabs.pitch, .05, .1, 10, "Hole pitch"), [toBox, to] = pNum(p0.tabs.offset, .05, -2, 2, "Hole offset");
         tw.onchange = () => set(p => { p.tabs.width = +tw.value; }); tn.onchange = () => set(p => { p.tabs.perEdge = +tn.value; });
         th.onchange = () => set(p => { p.tabs.hole = +th.value; }); tp.onchange = () => set(p => { p.tabs.pitch = +tp.value; }); to.onchange = () => set(p => { p.tabs.offset = +to.value; });
-        const mill = pNum(p0.mill?.radius || 0, .1, 0, 5, "Mill radius"); mill.onchange = () => set(p => { if (+mill.value > 0) p.mill = {radius: +mill.value}; else delete p.mill; });
-        const resetTabs = pbtn("Reset dragged tabs", () => set(p => { delete p.tabs.manual; }, "Every tab is automatic again."), null, "secondary");
-        const resetRow = pel("div", null, "panel-reset-row"); resetRow.append(resetTabs);
-        const tabRows = pel("div", null, "panel-grid");
-        tabRows.append(
-          pPropRow("Tab width", pMeasure(tw, "mm")),
-          pPropRow("Tabs per edge", pMeasure(tn, "ea")),
-          pPropRow("Hole / pitch (mm)", pPairX(th, "/", tp)),
-          pPropRow("Hole offset", pMeasure(to, "mm")),
-          pPropRow("Mill radius", pMeasure(mill, "mm")),
-          resetRow
-        );
-        const sepS = pSec("Separation");
-        sepS.append(seg, tabRows);
+        const [millBox, mill] = pNum(p0.mill?.radius || 0, .1, 0, 5, "Mill radius"); mill.onchange = () => set(p => { if (+mill.value > 0) p.mill = {radius: +mill.value}; else delete p.mill; });
+        const resetRow = row("", K.button("Reset dragged tabs", {run: () => set(p => { delete p.tabs.manual; }, "Every tab is automatic again.")}));
+        const tabRows = pel("div");
+        tabRows.append(row("Tab width", twBox), row("Tabs per edge", tnBox), row("Hole diameter", thBox), row("Hole pitch", tpBox), row("Hole offset", toBox), row("Mill radius", millBox), resetRow);
+        const sepS = section("Separation", seg, tabRows);
 
-        // Rails & Features.
-        const rails = pel("div", null, "panel-sides"), railW = pNum(p0.rails.width, .5, 0, 50, "Rail width");
-        const railLabels = {top: "Top", bottom: "Bottom", left: "Left", right: "Right"};
-        for (const s of ["top", "bottom", "left", "right"]) {
-          const c = pCheckbox(p0.rails[s], railLabels[s] + " rail");
-          c.onchange = () => set(p => { p.rails[s] = c.checked; });
-          const l = pel("label", null, "ui-checkbox-row");
-          l.append(c, pel("span", railLabels[s]));
-          rails.append(l);
-        }
+        // Rails and features: each feature a switch on its caption row, its own rows under it while on.
+        const railLabels = {top: "Top", bottom: "Bottom", left: "Left", right: "Right"}, railBoxes = {};
+        const rails = K.chips(["top", "bottom", "left", "right"].map(side => {
+          const c = K.checkbox(railLabels[side], {checked: p0.rails[side], onChange: on => set(p => { p.rails[side] = on; })});
+          railBoxes[side] = c.querySelector("input"); railBoxes[side].setAttribute("aria-label", railLabels[side] + " rail");
+          return c;
+        }), "Rails");
+        const [railWBox, railW] = pNum(p0.rails.width, .5, 0, 50, "Rail width");
         railW.onchange = () => set(p => { p.rails.width = +railW.value; });
-
-        const fe = pCheckbox(p0.fiducials.enabled, "Fiducials"), fd = pNum(p0.fiducials.diameter, .1, .2, 5, "Fiducial diameter"), fo = pNum(p0.fiducials.opening, .1, .2, 10, "Fiducial mask opening");
+        const [feRow, fe] = pSwitch(p0.fiducials.enabled, "Fiducials"), [fdBox, fd] = pNum(p0.fiducials.diameter, .1, .2, 5, "Fiducial diameter"), [foBox, fo] = pNum(p0.fiducials.opening, .1, .2, 10, "Fiducial mask opening");
         fe.onchange = () => set(p => { p.fiducials.enabled = fe.checked; }); fd.onchange = () => set(p => { p.fiducials.diameter = +fd.value; }); fo.onchange = () => set(p => { p.fiducials.opening = +fo.value; });
-        const fidSub = pel("div", null, "panel-sub");
-        fidSub.append(pPropRow("Copper / mask (mm)", pPairX(fd, "/", fo)));
-
-        const ge = pCheckbox(p0.tooling.enabled, "Tooling holes"), gd = pNum(p0.tooling.diameter, .1, .5, 6.5, "Tooling hole diameter");
+        const fidSub = pel("div"); fidSub.append(row("Copper", fdBox), row("Mask opening", foBox));
+        const [geRow, ge] = pSwitch(p0.tooling.enabled, "Tooling holes"), [gdBox, gd] = pNum(p0.tooling.diameter, .1, .5, 6.5, "Tooling hole diameter");
         ge.onchange = () => set(p => { p.tooling.enabled = ge.checked; }); gd.onchange = () => set(p => { p.tooling.diameter = +gd.value; });
-        const toolSub = pel("div", null, "panel-sub");
-        toolSub.append(pPropRow("Hole diameter", pMeasure(gd, "mm")));
-
-        const xe = pCheckbox(p0.text.enabled, "Rail text"), xr = pel("input", null, "ui-field"), xd = pCheckbox(p0.text.date, "Date on rail");
-        xr.value = p0.text.revision; xr.placeholder = "A"; xr.setAttribute("aria-label", "Revision");
+        const toolSub = pel("div"); toolSub.append(row("Hole diameter", gdBox));
+        const [xeRow, xe] = pSwitch(p0.text.enabled, "Rail text"), xr = K.field({value: p0.text.revision, placeholder: "A", label: "Revision", short: true, doc: tDoc()});
+        const dateRow = K.checkbox("Date", {checked: p0.text.date}), xd = dateRow.querySelector("input");
+        xd.setAttribute("aria-label", "Date on rail");
         xe.onchange = () => set(p => { p.text.enabled = xe.checked; }); xr.onchange = () => set(p => { p.text.revision = xr.value; }); xd.onchange = () => set(p => { p.text.date = xd.checked; });
-        const dateLbl = pel("label", null, "ui-checkbox-row"); dateLbl.append(xd, pel("span", "Date"));
-        const revRow = pel("span", null, "panel-rev-row"); revRow.append(xr, dateLbl);
-        const textSub = pel("div", null, "panel-sub");
-        textSub.append(pPropRow("Revision", revRow));
-
-        const T0 = p0.thieving || PN().THIEVING, ce = pCheckbox(T0.enabled, "Copper thieving"), cp = pSel([["dots", "Dots"], ["hatch", "Hatch"]], T0.pattern, "Thieving pattern");
-        const cs = pNum(T0.size, .1, .2, 5, "Thieving size"), cg = pNum(T0.pitch, .1, .5, 20, "Thieving pitch");
+        const textSub = pel("div"); textSub.append(row("Revision", xr), row("", dateRow));
+        const T0 = p0.thieving || PN().THIEVING, [ceRow, ce] = pSwitch(T0.enabled, "Copper thieving"), cp = pSel([["dots", "Dots"], ["hatch", "Hatch"]], T0.pattern);
+        const [csBox, cs] = pNum(T0.size, .1, .2, 5, "Thieving size"), [cgBox, cg] = pNum(T0.pitch, .1, .5, 20, "Thieving pitch");
         const thv = fn => set(p => { p.thieving = {...(p.thieving || PN().THIEVING)}; fn(p.thieving); });
         ce.onchange = () => thv(t => { t.enabled = ce.checked; }); cp.onchange = () => thv(t => { t.pattern = cp.value; }); cs.onchange = () => thv(t => { t.size = +cs.value; }); cg.onchange = () => thv(t => { t.pitch = +cg.value; });
-        const thvSub = pel("div", null, "panel-sub");
-        thvSub.append(pPropRow("Pattern", cp), pPropRow("Size / pitch (mm)", pPairX(cs, "/", cg)));
+        const thvSub = pel("div"); thvSub.append(row("Pattern", cp), row("Size", csBox), row("Pitch", cgBox));
+        const frame = section("Rails and features", row("Rails", rails), row("Rail width", railWBox),
+          row("Fiducials", feRow), fidSub, row("Tooling holes", geRow), toolSub, row("Rail text", xeRow), textSub, row("Copper thieving", ceRow), thvSub);
 
-        const frame = pSec("Rails & Features");
-        frame.append(
-          pPropRow("Rails", rails),
-          pPropRow("Rail width", pMeasure(railW, "mm")),
-          pSwitchRow("Fiducials", fe), fidSub,
-          pSwitchRow("Tooling holes", ge), toolSub,
-          pSwitchRow("Rail text", xe), textSub,
-          pSwitchRow("Copper thieving", ce), thvSub
-        );
-
-        // Panel Check.
+        // Panel check: the fab profile it checks against and its findings (a finding with a place zooms to it).
         const FP = globalThis.WaffleFabProfiles, profs = FP?.list ? (() => { try { return FP.list(); } catch { return FP.BUILTIN || []; } })() : FP?.BUILTIN || [];
         const fab = pSel([["", "From board (default JLCPCB 2-layer)"], ...profs.map(x => [x.id, x.name])], p0.fabProfile || "", "Check against");
         fab.onchange = () => set(p => { if (fab.value) p.fabProfile = fab.value; else delete p.fabProfile; });
         const drcList = pel("ul", null, "panel-drc");
-        const chk = pSec("Panel Check (approximate)");
-        chk.append(pPropRow("Fab profile", fab), drcList);
+        const chk = section("Panel check (approximate)", row("Fab profile", fab), drcList);
+        const more = K.section("Panel name", {collapsible: true, open: false}, row("Name", name));
 
-        const more = pel("details", null, "panel-more");
-        more.append(pel("summary", "Panel Name", "ui-disclosure-marker"), pPropRow("Name", name));
-
-        const form = pel("div", null, "ui-workspace-controls panel-form");
-        form.append(presetBar, arr, sepS, frame, chk, more);
+        const form = pel("div", null, "ui-workspace-controls panel-form"), blocks = pel("div");
+        blocks.append(presetRow, arr, sepS, frame, chk, more);
+        form.append(blocks);
         const body = pel("div", null, "ui-split-workspace");
         body.append(form, cadPane);
 
-        // Footer: Export… menu + New panel on left; Export fab ZIP on right.
-        async function save(fileName, data) { const ok = await WaffleIO.exportFile(fileName, data); if (ok) status.textContent = "Exported " + fileName + "."; }
+        // Footer: the Export menu and New panel at the start, with the status; Export fab ZIP… at the end.
+        async function save(fileName, data) { const ok = await WaffleIO.exportFile(fileName, data); if (ok) statusText.textContent = "Exported " + fileName + "."; }
         const now = () => new Date();
-        const exportMenuBtn = pbtn("Export…", null, null, "secondary");
-        WaffleNavCommon.actionMenu(exportMenuBtn, () => [
-          {label: "Panel Drawing (SVG)…", run: async () => { try { const r = PN().drawing(host.project(), cur(), {date: now()}); await save(r.name, r.content); } catch (e) { status.textContent = e.message; } }},
-          {label: "Order Notes (.txt)…", run: async () => { try { const r = PN().orderNotes(host.project(), cur(), {date: now()}); await save(globalThis.WaffleFabOutputs.baseName(cur().name) + "-Order-Notes.txt", r.text); } catch (e) { status.textContent = e.message; } }},
-          {label: "3D Model (STEP)…", run: async () => {
+        const exportMenuBtn = K.menuButton("Export", () => [
+          {label: "Panel drawing (SVG)…", run: async () => { try { const r = PN().drawing(host.project(), cur(), {date: now()}); await save(r.name, r.content); } catch (e) { statusText.textContent = e.message; } }},
+          {label: "Order notes (.txt)…", run: async () => { try { const r = PN().orderNotes(host.project(), cur(), {date: now()}); await save(globalThis.WaffleFabOutputs.baseName(cur().name) + "-Order-Notes.txt", r.text); } catch (e) { statusText.textContent = e.message; } }},
+          {label: "3D model (STEP)…", run: async () => {
             try { const L = globalThis.WaffleLazy; if (L && !globalThis.WaffleSTEP) await L.need("WaffleSTEP"); const r = PN().step(host.project(), cur(), {format: "step"}); await save(r.name, r.data); }
-            catch (e) { status.textContent = e.message; }
+            catch (e) { statusText.textContent = e.message; }
           }}
         ]);
         const footFrag = tDoc().createDocumentFragment ? tDoc().createDocumentFragment() : pel("div");
         const footStart = pel("div", null, "ui-split-foot-start");
-        footStart.append(exportMenuBtn, pbtn("New panel", () => open(host, {create: true}), null, "secondary"), status);
-        const actions = pel("div", null, "ui-split-foot-end work-actions");
-        actions.append(
-          pbtn("Export fab ZIP", async () => {
-            try { const r = PN().build(host.project(), cur(), {date: now()}); await save(r.name, globalThis.WaffleFabOutputs.zip(r)); if (r.warnings.length) status.textContent += " " + r.warnings.length + " note(s) in the readme."; }
-            catch (e) { status.textContent = e.message; }
-          }, "is-primary", "primary")
-        );
-        globalThis.WaffleUI?.orderActions?.(actions);
+        footStart.append(exportMenuBtn, K.button("New panel", {run: () => open(host, {create: true})}), status);
+        const actions = pel("div", null, "ui-split-foot-end");
+        actions.append(K.button("Export fab ZIP…", {variant: "primary", run: async () => {
+          try { const r = PN().build(host.project(), cur(), {date: now()}); await save(r.name, globalThis.WaffleFabOutputs.zip(r)); if (r.warnings.length) statusText.textContent += " " + r.warnings.length + " note(s) in the readme."; }
+          catch (e) { statusText.textContent = e.message; }
+        }}));
         footFrag.append(footStart, actions);
 
         function pick(i) { state.sel = i.row + "," + i.col; state.tab = null; refresh(); refreshInspector(); H.redraw(); }
@@ -659,12 +589,12 @@ globalThis.WafflePanelUI = (() => {
             const old = pv.querySelector("svg");
             const next = preview(G, pick, tDoc());
             if (old) old.replaceWith(next); else pv.append(next);
-            cadDim.textContent = fmt(G.W) + " × " + fmt(G.H) + " mm";
+            cadDim.textContent = fmt(G.W) + " × " + fmt(G.H) + " mm" + sizeText;
           }
           const pr = presetList.find(x => x.id === q.preset);
           presetSel.value = pr ? pr.id : "";
           presetHint.textContent = pr ? pr.hint : "Custom panel parameters.";
-          for (const b of seg.children) b.setAttribute("aria-checked", String(q.separation === b.dataset.value));
+          seg.select(q.separation);
           tabRows.hidden = q.separation === "vscore";
           resetRow.hidden = !q.tabs.manual;
           fidSub.hidden = !q.fiducials.enabled;
@@ -675,17 +605,17 @@ globalThis.WafflePanelUI = (() => {
           try {
             const r = checkOf(host.project(), dd);
             const e = r.items.filter(i => i.level === "error").length, w = r.items.filter(i => i.level === "warning").length;
-            summary.textContent = fmt(r.size[0]) + " × " + fmt(r.size[1]) + " mm · " + r.boards + " board" + (r.boards === 1 ? "" : "s") + " · " +
-              (q.separation === "vscore" ? r.vlines + " V-score lines" : r.tabs + " tabs, " + r.bites + " mouse bites");
+            sizeText = " · " + r.boards + " board" + (r.boards === 1 ? "" : "s") + " · " + (q.separation === "vscore" ? r.vlines + " V-score lines" : r.tabs + " tabs · " + r.bites + " mouse bites");
+            cadDim.textContent = fmt(r.size[0]) + " × " + fmt(r.size[1]) + " mm" + sizeText;
             statusBadge.textContent = e ? e + " error" + (e === 1 ? "" : "s") : w ? w + " warning" + (w === 1 ? "" : "s") : "Ready for fab";
             statusBadge.dataset.tone = e ? "danger" : w ? "warning" : "success";
             drcList.replaceChildren(...(r.items.length ? r.items : [{level: "ok", message: "No panel problems found."}]).map(i => {
               const li = pel("li", null); li.dataset.level = i.level;
               const text = (i.level === "error" ? "Error: " : i.level === "warning" ? "Warning: " : "") + i.message;
-              if (i.at) { const b = pbtn(text, () => zoomTo(i.at), "panel-finding", "quiet"); li.append(b); } else li.textContent = text;
+              if (i.at) { const b = K.button(text, {variant: "quiet", size: "sm", run: () => zoomTo(i.at)}); b.classList.add("panel-finding"); li.append(b); } else li.textContent = text;
               return li;
             }));
-          } catch (e) { summary.textContent = e.message; statusBadge.textContent = "Error"; statusBadge.dataset.tone = "danger"; }
+          } catch (e) { sizeText = ""; cadDim.textContent = e.message; statusBadge.textContent = "Error"; statusBadge.dataset.tone = "danger"; }
         }
         function fill() {
           if (closed) return;
@@ -693,7 +623,7 @@ globalThis.WafflePanelUI = (() => {
           if (cur().kind !== "panel") return;
           if (tDoc().activeElement !== name) name.value = cur().name;
           v(board, q.board); v(rows, q.rows); v(cols, q.cols); v(sx, q.spacing); v(sy, q.spacingY ?? q.spacing); link.checked = q.spacingY == null; v(rot, q.rotation); v(alt, q.alternate || "none");
-          v(railW, q.rails.width); [...rails.querySelectorAll("input")].forEach((c, k) => { c.checked = q.rails[["top", "bottom", "left", "right"][k]]; });
+          v(railW, q.rails.width); for (const side of ["top", "bottom", "left", "right"]) railBoxes[side].checked = q.rails[side];
           v(tw, q.tabs.width); v(tn, q.tabs.perEdge); v(th, q.tabs.hole); v(tp, q.tabs.pitch); v(to, q.tabs.offset); v(mill, q.mill?.radius || 0);
           fe.checked = q.fiducials.enabled; v(fd, q.fiducials.diameter); v(fo, q.fiducials.opening); ge.checked = q.tooling.enabled; v(gd, q.tooling.diameter);
           xe.checked = q.text.enabled; v(xr, q.text.revision); xd.checked = q.text.date; v(fab, q.fabProfile || "");

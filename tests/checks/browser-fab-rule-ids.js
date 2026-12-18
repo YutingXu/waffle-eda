@@ -89,7 +89,7 @@ async function run() {
       return dialog;
     };
     const dialog = await selectPreset();
-    await dialog.getByRole("button", {name: "Apply", exact: true}).click();
+    await dialog.getByRole("button", {name: "Apply profile", exact: true}).click();
     await dialog.waitFor({state: "hidden"});
     const preset = await current(page);
     assertIds(preset);
@@ -108,7 +108,7 @@ async function run() {
     assert.deepEqual(await current(page), preset);
     const profile = async () => {
       await menu(page, "design", "fabProfiles");
-      const dialog = page.locator("dialog.fp-dialog[open]");
+      const dialog = page.locator("dialog.fab-profiles-dialog[open]");
       await dialog.getByRole("option").filter({hasText: "OSH Park 2-layer"}).click();
       await dialog.getByRole("button", {name: "Apply profile", exact: true}).click();
       await dialog.getByRole("status").filter({hasText: /Applied\./}).waitFor();

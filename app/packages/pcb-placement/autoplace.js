@@ -954,7 +954,6 @@ globalThis.WaffleAutoplace = (() => {
 
   // ------------------------------------------------------------------ dialogs (browser)
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function button(text, fn) { const b = el("button", text); b.classList.add("ui-button"); b.type = "button"; b.onclick = fn; return b; }
   const SVGNS = "http://www.w3.org/2000/svg";
   function svgEl(tag, attrs) { const n = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; }
   // Visual diff: the board, fixed parts, and each moved part's old (dashed) and new (filled) courtyard.
@@ -994,83 +993,79 @@ globalThis.WaffleAutoplace = (() => {
     h.selectDocument?.(b.id);
     return b;
   }
-  function modal(title, cls) {
-    const dlg = el("dialog", null, "ui-dialog work-dialog autoplace-dialog " + (cls || "")), head = el("h2", title, "ui-dialog-title"), body = el("div", null, "autoplace-body ui-dialog-body"), msg = el("p", null, "side-note autoplace-msg"), footer = el("div", null, "work-actions ui-dialog-actions");
-    dlg.append(head, body, msg, footer); document.body.append(dlg);
-    dlg.addEventListener("close", () => { preview.clear(); dlg.remove(); }, {once: true});
-    return {dlg, body, msg, footer};
+  // Both dialogs are a settings rail beside the drawing (the library's rail and stage) at the large size.
+  function workspace(K, rail) {
+    const side = el("div", null, "ui-workspace-controls"), blocks = el("div"), well = el("div", null, "ui-cad-well autoplace-well"), stage = el("div", null, "ui-workspace-stage"), body = el("div", null, "ui-split-workspace");
+    blocks.append(...rail); side.append(blocks); stage.append(well); body.append(side, stage);
+    return {body, well};
   }
-  function field(label, input) { const l = el("label", null, "autoplace-field"); input.classList.add("ui-field"); l.append(el("span", label), input); return l; }
+  // The placer's notes are data (the AI tool reads them); the dialog states the rip-up note in the user's words.
+  const userNote = n => n.replace(/ kept in place \(constraints\.rip_up moves them; their copper is not moved\)\./, " stay in place; their copper is not moved.");
+  const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
 
-  function openPlacement(h) {
+  async function openPlacement(h) {
     const doc = boardOf(h), defs = h.defs(), sel = new Set(h.selection?.() || []);
+    const K = await WaffleLazy.need("WaffleUIKit");
     const selectedParts = doc.items.filter(i => i.kind === "part" && sel.has(i.id)).map(i => i.id);
-    const {dlg, body, msg, footer} = modal("Auto Place (Proposal)");
-    const scope = el("select"), strategy = el("select"), seed = el("input"), rotate = el("input", null, "ui-checkbox");
-    for (const [v, t] of [["auto", "Unplaced footprints (else all unlocked)"], ["selected", "Selected footprints (" + selectedParts.length + ")"], ["all", "All unlocked footprints"]]) scope.add(new Option(t, v));
+    const scope = K.select([["auto", "Unplaced footprints (else all unlocked)"], ["selected", "Selected footprints (" + selectedParts.length + ")"], ["all", "All unlocked footprints"]]);
     if (selectedParts.length) scope.value = "selected"; else scope.options[1].disabled = true;
-    for (const k of ORDER) strategy.add(new Option(STRATEGIES[k].label, k));
-    seed.type = "number"; seed.min = "1"; seed.value = "1"; seed.style.width = "5em"; rotate.type = "checkbox"; rotate.checked = true;
-    const controls = el("div", null, "autoplace-controls"), rot = el("label", null, "autoplace-field");
-    rot.append(rotate, el("span", "Allow rotation"));
-    controls.append(field("Place", scope), field("Strategy", strategy), field("Seed", seed), rot);
-    const alts = el("div", null, "autoplace-alts"), view = el("div", null, "autoplace-view"), list = el("div", null, "work-list autoplace-rows");
-    body.append(controls, el("p", "Nothing changes until you apply. Locked footprints, locked rooms and footprints outside the chosen scope stay where they are. Applying is one undo step.", "side-note"), alts, view, list);
-    let result = null, chosen = 0, checks = [];
+    const strategy = K.select(ORDER.map(k => [k, STRATEGIES[k].label]));
+    const seed = K.field({type: "number", value: "1"});
+    seed.min = "1";
+    const rotation = K.checkbox("Allow rotation", {checked: true}), rotate = rotation.querySelector("input");
+    const alts = K.list([], {label: "Alternatives", role: "radiogroup"}), moves = el("div");
+    const {body, well} = workspace(K, [el("p", "Nothing changes until you apply. Locked footprints, locked rooms and footprints outside the chosen scope stay where they are. Applying is one undo step."),
+      K.section("Alternatives", {}, alts), K.section("Moves", {}, moves)]);
+    let result = null, chosen = 0, checks = [], d = null;
+    const apply = {label: "Apply selected", role: "primary", default: false, run: () => {
+      const alt = result?.alternatives[chosen];
+      if (!alt) return false;
+      const ids = checks.filter(([c]) => c.checked).map(([, id]) => id);
+      if (!ids.length) { d.update({status: "Choose at least one footprint."}); return false; }
+      const picked = alt.moves.filter(m => ids.includes(m.id)), gone = stale(doc, picked);
+      if (gone.length) { d.update({status: "The board changed since this proposal was computed. Compute again."}); return false; }
+      h.edit(() => applyMoves(doc, defs, picked), undefined, [{doc, items: picked.map(m => m.id)}]);
+      h.info?.("Auto place · " + picked.length + " footprint" + (picked.length === 1 ? "" : "s") + " moved");
+    }};
     function show() {
       const alt = result?.alternatives[chosen];
-      view.replaceChildren(); list.replaceChildren(); checks = [];
+      for (const [n, row] of [...alts.children].entries()) row.setAttribute("aria-checked", String(n === chosen));
+      well.replaceChildren(); moves.replaceChildren(); checks = [];
+      if (apply.button) apply.button.disabled = !alt?.moves.length;
       if (!alt) return;
-      view.append(diffSvg(doc, defs, alt.moves));
+      well.append(diffSvg(doc, defs, alt.moves));
       preview.show(doc, defs, alt.moves);
       for (const m of alt.moves.slice(0, 2000)) {
-        const l = el("label", null, "work-row"), cb = el("input", null, "ui-checkbox"), t = el("span", m.ref);
-        cb.type = "checkbox"; cb.checked = true;
-        t.append(el("small", "(" + m.from.map(v => round(v, 2)).join(", ") + ") " + m.from_angle + "° → (" + m.to.map(v => round(v, 2)).join(", ") + ") " + m.angle + "°"));
-        l.append(cb, t); list.append(l); checks.push([cb, m.id]);
+        const row = K.checkbox(m.ref, {checked: true, detail: "(" + m.from.map(v => round(v, 2)).join(", ") + ") " + m.from_angle + "° → (" + m.to.map(v => round(v, 2)).join(", ") + ") " + m.angle + "°"});
+        moves.append(row); checks.push([row.querySelector("input"), m.id]);
       }
-      if (alt.moves.length > 2000) list.append(el("p", "… and " + (alt.moves.length - 2000) + " more", "side-note"));
+      if (!alt.moves.length) moves.append(K.empty({text: "No footprints move in this alternative."}));
+      if (alt.moves.length > 2000) moves.append(el("p", "… and " + (alt.moves.length - 2000) + " more"));
       const u = alt.stats.unplaced.length;
-      msg.textContent = alt.moves.length + " footprints move." + (u ? " " + u + " could not be placed." : "") + (result.notes.length ? " " + result.notes.join(" ") : "");
+      d.update({status: alt.moves.length + " footprints move." + (u ? " " + u + " could not be placed." : "") + (result.notes.length ? " " + result.notes.map(userNote).join(" ") : "")});
     }
-    function compute() {
-      msg.textContent = "Placing…";
-      setTimeout(() => {
-        try {
-          const o = {scope: scope.value === "auto" ? undefined : scope.value, strategy: strategy.value, seed: Math.max(1, Math.round(+seed.value || 1)), constraints: {rotate: rotate.checked}};
-          if (scope.value === "selected") o.components = selectedParts;
-          result = propose(h.project(), doc, defs, o); chosen = 0;
-          alts.replaceChildren();
-          const group = "ap-alt-" + Date.now();
-          result.alternatives.forEach((a, n) => {
-            const l = el("label", null, "ui-radio-row autoplace-alt"), r = el("input", null, "ui-radio");
-            r.type = "radio"; r.name = group; r.checked = n === 0; r.onchange = () => { chosen = n; show(); };
-            const s = a.score;
-            l.append(r, el("b", a.label), el("small", "airwires " + s.wirelength_mm + " mm · DFA " + s.dfa_violations + " · overlaps " + s.overlaps + " · density " + Math.round(s.density * 100) + "% (peak " + Math.round(s.peak_density * 100) + "%)" + (a.ms ? " · " + a.ms + " ms" : "") + (a.stats.unplaced.length ? " · " + a.stats.unplaced.length + " not placed" : "")));
-            alts.append(l);
-          });
-          show();
-        } catch (e) { msg.textContent = e.message; }
-      }, 20);
-    }
-    const run = button("Compute", compute);
-    const apply = button("Apply selected", () => {
-      const alt = result?.alternatives[chosen];
-      if (!alt) return;
-      const ids = checks.filter(([c]) => c.checked).map(([, id]) => id);
-      if (!ids.length) { msg.textContent = "Choose at least one footprint."; return; }
-      const moves = alt.moves.filter(m => ids.includes(m.id)), gone = stale(doc, moves);
-      if (gone.length) { msg.textContent = "The board changed since this proposal was computed. Compute again."; return; }
-      h.edit(() => applyMoves(doc, defs, moves), undefined, [{doc, items: moves.map(m => m.id)}]);
-      dlg.close();
-      h.info?.("Auto place · " + moves.length + " footprint" + (moves.length === 1 ? "" : "s") + " moved");
-    });
-    apply.dataset.variant = "primary";
-    footer.append(button("Close", () => dlg.close()), run, apply);
-    globalThis.WaffleShell?.adoptDialog?.(dlg, {defaultAction: false});
-    dlg.showModal();
+    // Placing runs after the status has painted "Placing…".
+    const compute = async () => {
+      d.update({status: "Placing…"});
+      await new Promise(resolve => setTimeout(resolve, 20));
+      try {
+        const o = {scope: scope.value === "auto" ? undefined : scope.value, strategy: strategy.value, seed: Math.max(1, Math.round(+seed.value || 1)), constraints: {rotate: rotate.checked}};
+        if (scope.value === "selected") o.components = selectedParts;
+        result = propose(h.project(), doc, defs, o); chosen = 0;
+        alts.replaceChildren(...result.alternatives.map((a, n) => {
+          const s = a.score;
+          return K.row({title: a.label, checked: n === 0, run: () => { chosen = n; show(); },
+            detail: "Airwires " + s.wirelength_mm + " mm · DFA " + s.dfa_violations + " · overlaps " + s.overlaps + " · density " + Math.round(s.density * 100) + "% (peak " + Math.round(s.peak_density * 100) + "%)" + (a.stats.unplaced.length ? " · " + a.stats.unplaced.length + " not placed" : "")});
+        }));
+        show();
+      } catch (e) { d.update({status: e.message}); }
+      return false;
+    };
+    d = WaffleShell.dialog({title: "Auto place · " + doc.name, size: "large", height: 640, labelWidth: 120, className: "autoplace-dialog", body: [body], initialFocus: scope,
+      toolbar: [K.toolbarField("Place", scope), K.toolbarField("Strategy", strategy), K.toolbarField("Seed", seed), rotation],
+      actions: [{label: "Compute", run: compute}, {label: "Cancel", role: "dismiss"}, apply], onClose: () => preview.clear()});
     compute();
-    return dlg;
+    return d;
   }
 
   const LAYER_COLORS = ["#d4553a", "#3a7bd4", "#c9a227", "#4caf50", "#9c27b0", "#00897b", "#e91e63", "#795548"];
@@ -1078,55 +1073,48 @@ globalThis.WaffleAutoplace = (() => {
     const doc = boardOf(h), defs = h.defs();
     const PL = globalThis.WafflePlanePlanner;
     if (!PL) { h.info?.("Plane planning is unavailable in this build."); return null; }
-    const {dlg, body, msg, footer} = modal("Plan Power Planes");
+    const K = await WaffleLazy.need("WaffleUIKit");
     let planned;
-    try { await PL.ready(); planned = PL.plan(doc, defs, {project: h.project()}); } catch (e) { h.info?.(e.message); dlg.remove(); return null; }
+    try { await PL.ready(); planned = PL.plan(doc, defs, {project: h.project()}); } catch (e) { h.info?.(e.message); return null; }
     const layers = [...new Set(planned.assignments.map(a => a.layer))], color = l => LAYER_COLORS[Math.max(0, layers.indexOf(l)) % LAYER_COLORS.length];
-    const view = el("div", null, "autoplace-view"), list = el("div", null, "work-list autoplace-rows"), checks = [];
-    body.append(el("p", planned.summary, "side-note"), view, list);
-    const redraw = () => {
-      const on = planned.assignments.filter((a, n) => checks[n]?.[0].checked !== false && !a.exists);
-      view.replaceChildren(diffSvg(doc, defs, [], {regions: on.map(a => ({points: a.points, fill: color(a.layer), stroke: color(a.layer)})), label: "Proposed pours, coloured by layer."}));
-    };
-    planned.assignments.forEach((a, n) => {
-      const l = el("label", null, "work-row"), cb = el("input", null, "ui-checkbox"), t = el("span", a.layer + " · " + a.net + (a.region === "local" ? " (local)" : ""));
-      cb.type = "checkbox"; cb.checked = !a.exists; cb.disabled = !!a.exists; cb.onchange = redraw;
-      const sw = el("i", null, "autoplace-swatch"); sw.style.setProperty("--swatch", color(a.layer));
-      t.prepend(sw);
-      t.append(el("small", a.reason + (a.current != null ? " · " + round(a.current, 2) + " A" : "") + (a.width != null ? " → " + round(a.width, 2) + " mm track" : "")));
-      l.append(cb, t); list.append(l); checks.push([cb, n]);
+    const rows = planned.assignments.map(a => {
+      const swatch = K.dot(); swatch.style.setProperty("--swatch", color(a.layer));
+      return K.checkbox(a.layer + " · " + a.net + (a.region === "local" ? " (local)" : ""), {checked: !a.exists, disabled: !!a.exists, meta: swatch,
+        detail: capital(a.reason) + (a.current != null ? " · " + round(a.current, 2) + " A" : "") + (a.width != null ? " → " + round(a.width, 2) + " mm track" : "")});
     });
-    for (const n of planned.notes) body.append(el("p", n, "side-note"));
+    const checks = rows.map(row => row.querySelector("input"));
+    const {body, well} = workspace(K, [K.section("Pours", {}, ...rows, ...planned.notes.map(n => el("p", n)))]);
+    const redraw = () => {
+      const on = planned.assignments.filter((a, n) => checks[n].checked && !a.exists);
+      well.replaceChildren(diffSvg(doc, defs, [], {regions: on.map(a => ({points: a.points, fill: color(a.layer), stroke: color(a.layer)})), label: "Proposed pours, coloured by layer."}));
+    };
+    for (const c of checks) c.addEventListener("change", redraw);
     redraw();
-    const create = button("Create pours", () => {
-      const pick = checks.filter(([c]) => c.checked && !c.disabled).map(([, n]) => n);
-      if (!pick.length) { msg.textContent = "Choose at least one pour."; return; }
+    let d = null;
+    const create = () => {
+      const pick = checks.flatMap((c, n) => c.checked && !c.disabled ? [n] : []);
+      if (!pick.length) { d.update({status: "Choose at least one pour."}); return false; }
       let made = null;
       // The undo journal is told the pours made and the board's poured copper.
       try { h.edit(() => { made = PL.apply(doc, defs, planned, {select: pick}); }, undefined, () => [{doc, items: made?.polygons || [], fields: ["pcbDrawing", "sourcePourSignature"]}]); }
-      catch (e) { msg.textContent = e.message; return; }
-      dlg.close();
+      catch (e) { d.update({status: e.message}); return false; }
       h.info?.("Power planes · " + (made?.polygons.length || 0) + " pour" + ((made?.polygons.length || 0) === 1 ? "" : "s") + " created");
-    });
-    create.dataset.variant = "primary";
-    footer.append(button("Close", () => dlg.close()), create);
-    globalThis.WaffleShell?.adoptDialog?.(dlg, {defaultAction: false});
-    dlg.showModal();
-    return dlg;
+    };
+    d = WaffleShell.dialog({title: "Plan power planes · " + doc.name, size: "large", labelWidth: 120, className: "autoplace-dialog", body: [body], status: planned.summary,
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Create pours", role: "primary", default: false, run: create}], onClose: () => preview.clear()});
+    return d;
   }
 
   function install(h) {
-    h.registerAction("autoplace-proposal", () => { try { openPlacement(h); } catch (e) { h.info?.(e.message); } });
+    h.registerAction("autoplace-proposal", () => { openPlacement(h).catch(e => h.info?.(e.message)); });
     h.registerAction("plan-power-planes", () => { openPlanes(h).catch?.(e => h.info?.(e.message)); });
   }
   if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) {
     WaffleNavCommon.ready(install);
     if (!document.getElementById("autoplace-style")) {
+      // The drawing fills the stage's well (the library sizes a well's drawing by its width only).
       const s = document.createElement("style"); s.id = "autoplace-style";
-      s.textContent = ".autoplace-dialog{width:min(860px,94vw)}.autoplace-controls{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}" +
-        ".autoplace-field{display:inline-flex;gap:6px;align-items:center}.autoplace-alts{display:grid;gap:4px;margin:8px 0}.autoplace-alt{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}" +
-        ".autoplace-alt small{opacity:.75}.autoplace-view svg{width:100%;max-height:46vh;background:var(--canvas-bg,rgba(0,0,0,.04));border:1px solid var(--border,rgba(128,128,128,.3));border-radius:6px}" +
-        ".autoplace-rows{max-height:22vh;overflow:auto}.autoplace-swatch{display:inline-block;width:.8em;height:.8em;border-radius:2px;margin-right:6px;vertical-align:-1px}";
+      s.textContent = ".autoplace-well{flex:1 1 auto;min-block-size:0}.autoplace-well > svg{block-size:100%}";
       document.head.append(s);
     }
   }

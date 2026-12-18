@@ -152,7 +152,7 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
       const offline=path.dirname(extracted);unchanged(offline);
       assert.equal(await exportedAngle(),"12.1234567894");
       await action("discard-import-data");
-      const dialog=page.getByRole("dialog",{name:"Discard Import Data",exact:true});
+      const dialog=page.getByRole("dialog",{name:"Discard import data",exact:true});
       await dialog.getByRole("button",{name:"Discard selected import",exact:true}).click();
       await page.waitForFunction(()=>WaffleNavHost.isDirty()&&WaffleImportReports.retained().length===0);
       assert.equal(await page.evaluate(()=>WaffleNavHost.saveAll()),true);
@@ -263,11 +263,20 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
       h.edit(()=>{track.width+=0.1;},"Change track width",[track.id],{documents:[doc.id],items:[track.id]});
     });
     const version=page.locator('dialog[open][aria-label="Use saved project"]');
+    // Alternatives, the dismiss, then the primary; focus starts on Cancel, so Enter and Escape both cancel.
+    await action("save-project-zip");
+    assert.deepEqual(await version.getByRole("button").allTextContents(),["Zip last saved","Cancel","Save all and zip"]);
+    for(const key of ["Enter","Escape"]){
+      if(!await version.isVisible())await action("save-project-zip");
+      assert.equal(await version.getByRole("button",{name:"Cancel",exact:true}).evaluate(b=>b===document.activeElement),true);
+      await page.keyboard.press(key);await version.waitFor({state:"hidden"});
+      assert.equal(exportCount,2,key+" leaves the project unzipped");assert.equal(await page.evaluate(()=>WaffleNavHost.isDirty()),true);
+    }
     await action("save-project-zip");await version.getByRole("button",{name:"Cancel",exact:true}).click();
     await version.waitFor({state:"hidden"});assert.equal(exportCount,2);
-    await action("save-project-zip");await version.getByRole("button",{name:"Zip Last Saved",exact:true}).click();
+    await action("save-project-zip");await version.getByRole("button",{name:"Zip last saved",exact:true}).click();
     await exportsAtLeast(3);assert.deepEqual(zip,first);assert.equal(await page.evaluate(()=>WaffleNavHost.isDirty()),true);
-    await action("save-project-zip");await version.getByRole("button",{name:"Save All and Zip",exact:true}).click();
+    await action("save-project-zip");await version.getByRole("button",{name:"Save all and zip",exact:true}).click();
     await exportsAtLeast(4);assert.notDeepEqual(zip,first);assert.equal(await page.evaluate(()=>WaffleNavHost.isDirty()),false);
     await page.evaluate(()=>WaffleNavHost.act("undo"));assert.equal(await page.evaluate(()=>WaffleNavHost.saveAll()),true);
     await action("save-project-zip");await exportsAtLeast(5);
@@ -325,7 +334,7 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
       .find(row=>row.kind==="document"&&row.docKind==="pcb");
     const boardPath=path.join(path.dirname(extracted),boardMember.path),savedBoard=fs.readFileSync(boardPath);
     await action("discard-import-data");
-    const discard=page.getByRole("dialog",{name:"Discard Import Data",exact:true});
+    const discard=page.getByRole("dialog",{name:"Discard import data",exact:true});
     await discard.getByRole("button",{name:"Cancel",exact:true}).click();
     await discard.waitFor({state:"hidden"});
     assert.equal(await page.evaluate(()=>WaffleImportReports.retained().length),1);

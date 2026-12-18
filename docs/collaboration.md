@@ -28,9 +28,9 @@ Waffle supports shared-folder collaboration and live co-editing. Both work witho
 
 **Changes from other programs.** Git (checkout, pull, merge, restore) and sync clients rewrite the project file too. With no unsaved changes the window reloads. With unsaved changes in other regions it merges. With overlapping changes it shows "The project file changed on disk…" with Compare with Theirs, Keep Mine and Discard Mine and Reload. Waffle never writes over a file that changed since it was read; the desktop host refuses such a write as well.
 
-**Your name.** Preferences › Collaboration › Your display name. Waffle never uses your account name, computer name or email. The lock file also holds a random machine id (made once, stored in Waffle's settings folder), a per-window session id, the process id and the time.
+**Your name.** Preferences › Collaboration › Display name. Waffle never uses your account name, computer name or email. The lock file also holds a random machine id (made once, stored in Waffle's settings folder), a per-window session id, the process id and the time.
 
-**Git.** Add `*.waffle-lock` to `.gitignore` so local editing locks stay in the shared folder. An atomic lock update uses a temporary `.waffle.pending-<unique>.waffle-lock` file beside the lock and removes it on publication. Other editors only list the published lock. For teams that use **Git LFS locking**, Project › Collaboration… shows whether the repository marks `.waffle` files lockable (`*.waffle filter=lfs diff=lfs merge=lfs -text lockable` in `.gitattributes`) and whether git-lfs is installed. That check is local. **Check Locks**, **Lock on Server** and **Unlock on Server** contact your LFS server with your own Git credentials, only when you press them and after a confirmation.
+**Git.** Add `*.waffle-lock` to `.gitignore` so local editing locks stay in the shared folder. An atomic lock update uses a temporary `.waffle.pending-<unique>.waffle-lock` file beside the lock and removes it on publication. Other editors only list the published lock. For teams that use **Git LFS locking**, Project › Collaboration… shows whether the repository marks `.waffle` files lockable (`*.waffle filter=lfs diff=lfs merge=lfs -text lockable` in `.gitattributes`) and whether git-lfs is installed. That check is local. **Check locks…**, **Lock on server…** and **Unlock on server…** contact your LFS server with your own Git credentials, only when you press them and after a confirmation.
 
 **Turning it off.** Preferences › Collaboration › "Lock the documents I open".
 
@@ -42,19 +42,19 @@ Use **Share** at the top right of the editor to start or join a session. **Proje
 
 A session shares the project you chose. Opening another project, creating one, or restoring a separate copy leaves the session in that window. Canceling the switch keeps the session open.
 
-When joining, choose **Save and Join** to keep unsaved edits in a file or **Keep Editing** to stay in your project. If you start an edit while waiting for the shared design, Waffle keeps your work in this window and cancels the join. You can finish and save, then join again.
+When joining, choose **Save and join** to keep unsaved edits in a file or **Keep Editing** to stay in your project. If you start an edit while waiting for the shared design, Waffle keeps your work in this window and cancels the join. You can finish and save, then join again.
 
 ### Set up a relay server once
 
 Live sessions between computers go through a relay server that you run: a small Linux server with the Waffle relay, a TURN server and a certificate. [deploy/collab-server](../deploy/collab-server/README.md) sets one up on AWS Lightsail (or any Ubuntu 24.04 server) from one launch script. Then enter its address in **Preferences › Collaboration › Relay server**, for example `wss://collab.example.org`, and turn on **Enable live sessions**. Anyone with the address can host; on a server its owner made private, open the host invitation link they sent you instead. Waffle never contacts a server you did not enter.
 
-Without a relay server, **Start Session** hosts with pairing codes (below), computer to computer; a window without WebRTC keeps the session between windows on this computer.
+Without a relay server, **Start session** hosts with pairing codes (below), computer to computer; a window without WebRTC keeps the session between windows on this computer.
 
 ### Host and invite
 
-1. Choose **Share › Start Session**. The project in this window becomes the shared project.
-2. Choose **Copy Link** and send it privately (chat, e-mail). **Copy as Text** gives the same invitation as three lines (relay, room key, host) for places where links are awkward.
-3. A guest opens the link (or pastes it, or the text, into **Share › Join**) and chooses **Join Session**. The shared project replaces the project in their window, as an unsaved copy.
+1. Choose **Share › Start session**. The project in this window becomes the shared project.
+2. Choose **Copy link** and send it privately (chat, e-mail). **Copy as text** gives the same invitation as three lines (relay, room key, host) for places where links are awkward.
+3. A guest opens the link (or pastes it, or the text, into **Share › Join**) and chooses **Join session**. The shared project replaces the project in their window, as an unsaved copy.
 
 Anyone with the invitation can join and edit while the host keeps the session open, so share it like a password. The room key and a fresh session salt travel after the `#` in the link: browsers never send that part to a server, and Waffle removes it from the address bar once the join form opens. (Whoever controls the server could change its `/join` page to read the address bar; Waffle never loads that page, and the server kit keeps it static.)
 
@@ -72,9 +72,9 @@ WebRTC is available in the macOS app (WKWebView), the Windows app (WebView2) and
 
 | Way | When | What the host does | What the guest does |
 |---|---|---|---|
-| **Link** (default) | A relay server is set | Start Session, then Copy Link, Copy as Text, or show the QR code | Opens the link, or pastes it into Join |
-| **Pairing code** | No server at all, or a guest who cannot reach the server | Create Pairing Code, send it; paste the reply that comes back | Pastes the code into Join, sends back the reply it shows |
-| **Same network** (hosting and finding: the Waffle app on macOS and Linux) | Everyone on one Wi-Fi or office network | Ticks **Visible on this network**, names the session, Start Session, reads out the 16-character code | **Find Sessions on This Network**, chooses it, enters the code |
+| **Link** (default) | A relay server is set | Start session, then Copy link, Copy as text, or show the QR code | Opens the link, or pastes it into Join |
+| **Pairing code** | No server at all, or a guest who cannot reach the server | Create pairing code, send it; paste the reply that comes back | Pastes the code into Join, sends back the reply it shows |
+| **Same network** (hosting and finding: the Waffle app on macOS and Linux) | Everyone on one Wi-Fi or office network | Ticks **Visible on this network**, names the session, Start session, reads out the 16-character code | **Find sessions on this network**, chooses it, enters the code |
 | **Address** (joining: every Waffle app, Windows included) | A host who shares on the network, reached by address (another subnet, or a port the user forwarded) | As above; the session controls show `address:48765` | Types the address into Join, then the code |
 
 A pairing code carries a WebRTC offer and the session's key, so share it like the link; the reply carries only the guest's connection details. The two computers connect directly (on the same network, or when one of them is reachable), with no relay, STUN or TURN server. In a session with a relay server, the host carries a paired guest's traffic to the relay; without one, the host's window is the relay. Each code is for one guest and one use. Everything stays end-to-end encrypted with the session key, as on every other path.
@@ -85,7 +85,7 @@ A pairing code carries a WebRTC offer and the session's key, so share it like th
 
 **Join** takes whatever the host sent: an invitation link or its text, a host invitation for a private server (sets up hosting instead), or a pairing code. It says which one it recognised before anything connects.
 
-**People** in the session controls are buttons: each shows the person's connection (Direct, via TURN, via the relay server, through the host, Connecting). Choosing one explains it in a line below; there are no hover pop-ups. **Preferences › Collaboration › Test Connection** opens a connection to the relay server and reports whether it answered, how fast, and whether it offers TURN.
+**People** in the session controls are buttons: each shows the person's connection (Direct, via TURN, via the relay server, through the host, Connecting). Choosing one explains it in a line below; there are no hover pop-ups. **Preferences › Collaboration › Test connection** opens a connection to the relay server and reports whether it answered, how fast, and whether it offers TURN.
 
 Everything works from the keyboard (Tab order follows the reading order; Enter in the Join field joins) in both themes, and notices appear in the status line without blocking.
 
@@ -99,11 +99,11 @@ Everything works from the keyboard (Tab order follows the reading order; Enter i
 
 **Checks.** `native/tests/lan_relay.py` is one conformance suite for all three listeners, on loopback only: the Linux listener, `LanRelay.swift` compiled with a small driver on macOS, and `LanRelay.cs` through the Windows test program (`--lan-relay`) wherever the .NET SDK is installed (`--target NAME=COMMAND` runs any listener that follows its driver contract). It checks the bridge replies, info, the join rules, peer notices, routing without echo, frames, capacity and the owner, and every limit (join and idle timeouts, joins and connections per address, the rate limit that slows a sender, a stalled reader), and that a quiet room stays open. `tests/project/collab-pair-browser.cjs` drives the dialog in Chrome against the Linux listener. Bonjour and the permission prompt need a person, on two Macs on one network (hand-run, before a release); the Windows checks are in [Windows](windows.md#same-network-sessions):
 
-1. On a Mac that never ran Waffle's network features: Share, tick Visible on this network, Start Session. Waffle's explanation appears first; Not Now starts nothing (`lsof -iTCP:48765` shows no listener). Continue: macOS asks for Local Network access; allow it.
+1. On a Mac that never ran Waffle's network features: Share, tick Visible on this network, Start session. Waffle's explanation appears first; Cancel starts nothing (`lsof -iTCP:48765` shows no listener). Continue: macOS asks for Local Network access; allow it.
 2. The session controls show the code and `address:48765`. `dns-sd -B _waffle._tcp` on the other Mac lists the session name only; `dns-sd -L "<name>" _waffle._tcp` shows the port and `v=2`.
-3. On the other Mac: Share › Find Sessions on This Network lists it; choose it, type the code in lower case without dashes, Join: the project arrives, edits flow both ways, the people list says Direct.
+3. On the other Mac: Share › Find sessions on this network lists it; choose it, type the code in lower case without dashes, Join: the project arrives, edits flow both ways, the people list says Direct.
 4. A wrong code does not join. Typing `address:48765` and the code joins the same way.
-5. Leave Session on the host: `lsof -iTCP:48765` is empty and `dns-sd -B` no longer lists it. Repeat with closing the window and with reloading.
+5. Leave session on the host: `lsof -iTCP:48765` is empty and `dns-sd -B` no longer lists it. Repeat with closing the window and with reloading.
 6. With a VPN connected, `lsof -iTCP:48765` shows no listener on the VPN's utun address (connections there are refused).
 
 ### See who is here

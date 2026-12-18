@@ -388,8 +388,8 @@ async function extensionsAndMacros(browser) {
         "main.js":'exports.activate = api => {api.commands.register("bar.hello", () => api.ui.showMessage("Bar hello ran")); api.ui.addActiveBarButton({command:"bar.hello", title:"Say Hello"});};'};
       globalThis.__install = WaffleLazy.need("WaffleExtensions").then(() => WaffleExtensions.install(files));
     });
-    await page.waitForFunction(() => document.querySelector("dialog.ext-prompt[open]"), null, {timeout:20000});
-    await page.evaluate(() => [...document.querySelectorAll("dialog.ext-prompt[open] button")].find(b => b.textContent === "Install").click());
+    await page.waitForFunction(() => document.querySelector("dialog.ext-consent[open]"), null, {timeout:20000});
+    await page.evaluate(() => [...document.querySelectorAll("dialog.ext-consent[open] button")].find(b => b.textContent === "Install").click());
     await page.waitForFunction(() => document.querySelector('#tools .ext-tool[data-command="bar.hello"]'), null, {timeout:20000});
     await settle(page);
     assert.equal((await visible(page)).at(-1), "bar.hello", "a new extension button joins the customised bar at its end");
@@ -743,8 +743,8 @@ async function whenFollowsSelection(browser) {
       const files = {"waffle-extension.json":JSON.stringify(manifest), "main.js":'exports.activate = api => {api.commands.register("when.sel", () => {});};'};
       globalThis.__install = WaffleLazy.need("WaffleExtensions").then(() => WaffleExtensions.install(files));
     });
-    await page.waitForFunction(() => document.querySelector("dialog.ext-prompt[open]"), null, {timeout:20000});
-    await page.evaluate(() => [...document.querySelectorAll("dialog.ext-prompt[open] button")].find(b => b.textContent === "Install").click());
+    await page.waitForFunction(() => document.querySelector("dialog.ext-consent[open]"), null, {timeout:20000});
+    await page.evaluate(() => [...document.querySelectorAll("dialog.ext-consent[open] button")].find(b => b.textContent === "Install").click());
     await page.waitForFunction(() => document.querySelector('#tools .ext-tool[data-command="when.sel"]'), null, {timeout:20000});
     await settle(page);
     const shown = () => page.evaluate(async () => {

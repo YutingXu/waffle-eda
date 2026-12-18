@@ -4,7 +4,7 @@ const harness = require("../harness.cjs");
 
 module.exports = async function test(h, dir) {
   const {assert, X} = h;
-  const id = "atrium-samples.silk-labels";
+  const id = "waffle-samples.silk-labels";
   await X.install(h.files(dir));
   assert.deepEqual(X.permissions(id).live, {"read:project": true, "propose:edits": true, "ui:command": true}, "proposals only: no direct writes");
 

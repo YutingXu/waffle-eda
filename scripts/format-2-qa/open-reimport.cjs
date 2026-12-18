@@ -29,10 +29,10 @@ async function main() {
     else await page.locator('.quick-access [data-action="save"]').click();
     phase = "selecting native Save As";
     const sheet = page.locator(".import-save-sheet[open]");
-    await sheet.getByRole("button",{name:"Save as Waffle Project…",exact:true}).click();
+    await sheet.getByRole("button",{name:"Save as Waffle project…",exact:true}).click();
     phase = "native ZIP download";
     const downloading = page.waitForEvent("download",{timeout:180000});
-    await sheet.getByRole("button",{name:"Download Format 2 ZIP",exact:true}).click();
+    await sheet.getByRole("button",{name:"Download ZIP",exact:true}).click();
     const download = await downloading;
     await download.saveAs(input.archive);
     if (await download.failure()) throw Error("The native ZIP did not finish");

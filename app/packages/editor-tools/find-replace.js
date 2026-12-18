@@ -179,62 +179,69 @@ globalThis.WaffleFindReplace = (() => {
     return n;
   }
 
-  // ------------------------------------------------------------------ dialog
-  let dialog = null;
+  // ------------------------------------------------------------------ tool
+  // A floating tool (WaffleShell.openTool): its dock tab is its title and closes it. A second open (Find text, Find
+  // and replace) reaches the open tool and focuses the field it is for.
+  let focusField = null, teardown = null;
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const host = () => globalThis.WaffleNavHost;
-  function open(focusReplace = false) {
+  async function open(focusReplace = false) {
     const H = host();
     if (!H) return;
-    // The native close event may still be queued when another command arrives.
-    if (dialog?.open && dialog.isConnected) {
-      dialog.querySelector(focusReplace ? ".fr-replace" : ".fr-find")?.focus();
-      dialog.querySelector(focusReplace ? ".fr-replace" : ".fr-find")?.select?.();
-      return;
-    }
-    const d = el("dialog", null, "fr-dialog"); d.setAttribute("aria-label", "Find and Replace Text");
-    const head = el("header", null, "fr-head"); head.append(el("h2", "Find and Replace Text"));
-    const close = el("button", "×", "ui-close fr-close"); close.type = "button"; WaffleNavCommon.shortcutTitle(close, "Close", "Escape"); close.setAttribute("aria-label", "Close"); head.append(close);
-    const form = el("form", null, "fr-form");
-    const input = (cls, label, placeholder) => {const l = el("label", null, "fr-row"), i = el("input", null, "ui-field " + cls); i.type = "text"; i.placeholder = placeholder; i.autocomplete = "off"; i.spellcheck = false; i.setAttribute("aria-label", label); l.append(el("span", label), i); form.append(l); return i;};
-    const find = input("fr-find", "Find", "Text, R1, NET_*…"), repl = input("fr-replace", "Replace with", "Replacement");
-    const scopeRow = el("label", null, "fr-row"), scope = el("select", null, "ui-field");
-    for (const [v, t] of [["doc", "Current document"], ["project", "Whole project"], ["selection", "Selection"]]) scope.add(new Option(t, v));
-    scope.setAttribute("aria-label", "Scope"); scopeRow.append(el("span", "Scope"), scope); form.append(scopeRow);
-    const opts = el("div", null, "fr-options"), flag = (label, on = false) => {const l = el("label", null, "ui-checkbox-row"), c = el("input", null, "ui-checkbox"); c.type = "checkbox"; c.checked = on; l.append(c, " " + label); opts.append(l); return c;};
-    const matchCase = flag("Match case"), wholeWord = flag("Whole words"), regex = flag("Regular expression");
-    form.append(opts);
-    const cats = el("fieldset", null, "fr-fields"); cats.append(el("legend", "Search in"));
-    const fieldBoxes = {};
-    for (const [k, t] of Object.entries(FIELD_LABELS)) {const l = el("label", null, "ui-checkbox-row"), c = el("input", null, "ui-checkbox"); c.type = "checkbox"; c.checked = true; fieldBoxes[k] = c; l.append(c, " " + t); cats.append(l);}
-    form.append(cats);
-    const actions = el("div", null, "fr-actions");
-    const bFind = el("button", "Find All", "is-primary"), bOne = el("button", "Replace"), bAll = el("button", "Replace All");
-    bFind.type = "submit"; bOne.type = bAll.type = "button"; actions.append(bFind, bOne, bAll); form.append(actions);
-    const summary = el("p", "", "fr-summary"); summary.setAttribute("role", "status");
-    const list = el("ol", null, "fr-results"); list.setAttribute("aria-label", "Results");
-    d.append(head, form, summary, list); document.body.append(d); dialog = d;
-    let hits = [], count = 0, current = -1, queuedSearch, shown, pending, hydration, writing = false, composing = false;
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit");
+    H.info(focusReplace ? "Find and replace: type the text and its replacement." : "Find: type the text to look for.");
+    return globalThis.WaffleShell.openTool({id:"find-replace", title:"Find and replace text", scope:"any", defaultHost:"float",
+      defaultSize:{w:470, h:440}, minSize:{w:320, h:300}, labelWidth:120, className:"fr-tool", args:{focusReplace},
+      build: ctx => build(K, H, ctx, focusReplace),
+      onReuse: (ctx, args) => focusField?.(args?.focusReplace), onClose: () => teardown?.()});
+  }
+  function build(K, H, ctx, focusReplace) {
+    const text = (placeholder, cls) => {const i = K.field({placeholder}); i.classList.add(cls); i.autocomplete = "off"; i.spellcheck = false; return i;};
+    const find = text("Text, R1, NET_*", "fr-find"), repl = text("Replacement", "fr-replace");
+    const scope = K.select([["doc", "Current document"], ["project", "Whole project"], ["selection", "Selection"]], {label: "Scope"});
+    // Checkboxes in two columns on the value column: the match options under Scope, and the fields to search in.
+    const flags = (pairs, checked) => {
+      const grid = el("div", null, "fr-checks"), boxes = {};
+      for (const [k, t] of pairs) {const row = K.checkbox(t, {checked}); boxes[k] = row.querySelector("input"); grid.append(row);}
+      return {grid, boxes};
+    };
+    const match = flags([["matchCase", "Match case"], ["wholeWord", "Whole words"], ["regex", "Regular expression"]], false);
+    const fields = flags(Object.entries(FIELD_LABELS), true), fieldBoxes = fields.boxes;
+    const {matchCase, wholeWord, regex} = match.boxes;
+    const list = K.list([], {label:"Results"}), more = K.statusLine("");
+    list.hidden = more.hidden = true;
+    const content = ctx.doc().createDocumentFragment();
+    content.append(K.propRow("Find", find), K.propRow("Replace with", repl), K.propRow("Scope", scope), K.propRow("", match.grid),
+      K.section("Search in", {quiet:true}, K.propRow("", fields.grid)), list, more);
+    const summary = K.statusLine(""), say = (message, tone) => {summary.querySelector(".ui-status-text").textContent = message; if (tone) summary.dataset.tone = tone; else delete summary.dataset.tone;};
+    const bOne = K.button("Replace"), bAll = K.button("Replace all"), bFind = K.button("Find all", {variant:"primary"});
+    const start = el("div", null, "ui-split-foot-start"), end = el("div", null, "ui-split-foot-end"), footer = ctx.doc().createDocumentFragment();
+    start.append(summary); end.append(bOne, bAll, bFind); footer.append(start, end);
+    let hits = [], count = 0, current = -1, queuedSearch, shown, pending, hydration, writing = false, composing = false, closed = false;
     const options = () => ({query:find.value, scope:scope.value, docId:scope.value === "project" ? undefined : H.currentId(),
       selection:scope.value === "selection" ? H.selection() : undefined, matchCase:matchCase.checked, wholeWord:wholeWord.checked, regex:regex.checked,
       fields:Object.fromEntries(Object.entries(fieldBoxes).map(([k, c]) => [k, c.checked]))});
     function render() {
       const rows = hits.map((h, n) => {
-        const li = el("li"), b = el("button", null, "fr-hit"); b.type = "button"; b.setAttribute("aria-current", String(n === current));
-        const pre = h.text.slice(0, h.index), mid = h.text.slice(h.index, h.index + h.length), post = h.text.slice(h.index + h.length);
-        const t = el("span", null, "fr-text"); t.append(pre, el("mark", mid), post);
-        b.append(el("span", h.label, "fr-kind"), t, el("span", h.docName, "fr-doc"));
-        b.onclick = () => {
-          list.children[current]?.firstElementChild?.setAttribute("aria-current", "false");
-          b.setAttribute("aria-current", "true");
+        const row = K.row({title:h.text, meta:h.label + " · " + h.docName, run:() => {
+          list.children[current]?.setAttribute("aria-current", "false");
+          row.setAttribute("aria-current", "true");
           current = n;
           go(h);
-        };
-        li.append(b);
-        return li;
+        }});
+        row.setAttribute("aria-current", String(n === current));
+        const pre = h.text.slice(0, h.index), mid = h.text.slice(h.index, h.index + h.length), post = h.text.slice(h.index + h.length);
+        row.querySelector(".ui-row-title").replaceChildren(pre, el("mark", mid), post);
+        return row;
       });
-      if (count > hits.length) rows.push(el("li", "… " + (count - hits.length) + " more", "fr-more"));
       list.replaceChildren(...rows);
+      list.hidden = !rows.length;
+      more.hidden = count <= hits.length;
+      more.querySelector(".ui-status-text").textContent = "… " + (count - hits.length) + " more";
+    }
+    function clearResults() {
+      hits = []; count = 0; current = -1;
+      list.replaceChildren(); list.hidden = more.hidden = true;
     }
     function go(hit) {
       if (shown?.key !== JSON.stringify(options()) || shown.project !== H.project() || shown.version !== revision()) return;
@@ -270,13 +277,13 @@ globalThis.WaffleFindReplace = (() => {
       if (!o.query) { cancelHydration(); showResults({key,hits:[],count:0}); return; }
       const job = pending = {controller:new AbortController()};
       const {signal} = job.controller;
-      const live = () => !signal.aborted && d.open && H.project() === project;
+      const live = () => !signal.aborted && !closed && H.project() === project;
       try {
         const worker = globalThis.WaffleDesignWorker ?? await globalThis.WaffleLazy.need("WaffleDesignWorker");
         if (!live()) return;
         const closure = hydrate(project,o);
         if (closure) {
-          summary.textContent = "Loading the rest of the project…";
+          say("Loading the rest of the project…");
           await closure;
         }
         if (!live()) return;
@@ -308,10 +315,10 @@ globalThis.WaffleFindReplace = (() => {
       hits = result.hits;
       count = result.count;
       current = Math.min(at, hits.length - 1);
-      summary.textContent = result.error ? result.error.message : !find.value ? "Type the text to find." : replaced == null
+      say(result.error ? result.error.message : !find.value ? "Type the text to find." : replaced == null
         ? count + (count === 1 ? " match" : " matches")
-        : replaced + (replaced === 1 ? " field replaced" : " fields replaced") + (count ? " · " + count + " still match" : "") + ".";
-      summary.classList.toggle("fr-error", !!result.error);
+        : replaced + (replaced === 1 ? " field replaced" : " fields replaced") + (count ? " · " + count + " still match" : "") + ".",
+        result.error ? "danger" : null);
       render();
     }
     function showSearch({at = 0, probe = false, replaced = null, coalesce = false} = {}) {
@@ -320,18 +327,16 @@ globalThis.WaffleFindReplace = (() => {
         if (probe && hits[current]) go(hits[current]);
       },coalesce);
     }
-    form.onsubmit = e => {e.preventDefault(); void showSearch({probe:true});};
     function searchSoon({invalidate = false} = {}) {
       cancelSearch();
-      if (composing || !d.open) return;
+      if (composing || closed) return;
       if (shown && (invalidate || shown.key !== JSON.stringify(options()))) {
         shown = undefined;
-        hits = []; count = 0; current = -1;
-        list.replaceChildren();
+        clearResults();
       }
       const queued = queuedSearch = {};
       queueMicrotask(() => {
-        if (queuedSearch === queued && d.open) void showSearch({coalesce:true});
+        if (queuedSearch === queued && !closed) void showSearch({coalesce:true});
       });
     }
     find.oninput = e => {if (!e.isComposing) searchSoon();};
@@ -356,17 +361,25 @@ globalThis.WaffleFindReplace = (() => {
         finally {writing = false;}
         if (!committed) return;
         shown = undefined;
-        hits = []; count = 0; current = -1;
-        list.replaceChildren();
+        clearResults();
         const changed = n + (n === 1 ? " field" : " fields");
-        H.info(all ? "Replace All: " + changed + " changed (one undo step)." : hit
+        H.info(all ? "Replace all: " + changed + " changed (one undo step)." : hit
           ? "Replaced in " + hit.label.toLowerCase() + " " + hit.text + "." : "Text replaced.");
-        summary.textContent = changed + " replaced.";
+        say(changed + " replaced.");
         void showSearch({at:index,probe:!all,replaced:all ? n : null});
       });
     }
+    bFind.onclick = () => void showSearch({probe:true});
     bOne.onclick = () => replaceMatches(false);
     bAll.onclick = () => replaceMatches(true);
+    find.addEventListener("keydown", e => {if (e.key === "Enter" && !e.isComposing) {e.preventDefault(); bFind.click();}});
+    repl.addEventListener("keydown", e => {if (e.key === "Enter" && !e.isComposing) {e.preventDefault(); bOne.click();}});
+    // One Escape anywhere in the tool closes it and hands the keyboard back to the canvas, as the dialog did.
+    const escape = e => {
+      if (e.key !== "Escape" || e.isComposing) return;
+      e.preventDefault(); e.stopPropagation(); cancelSearch(); ctx.close(); H.canvas?.()?.focus?.();
+    };
+    for (const part of [...content.children, start, end]) part.addEventListener("keydown", escape);
     const subscriptions = [
       H.on("change", detail => { if (!writing && detail?.source !== "pours") searchSoon({invalidate:true}); }),
       H.on("replace", () => { cancelHydration(); searchSoon({invalidate:true}); }),
@@ -374,28 +387,23 @@ globalThis.WaffleFindReplace = (() => {
       H.on("document", () => { if (scope.value !== "project") searchSoon(); }),
       H.on("selection", () => { if (scope.value === "selection") searchSoon(); })
     ];
-    d.addEventListener("close", () => {
-      cancelSearch();
-      cancelHydration();
-      for (const off of subscriptions) off();
-      d.remove();
-      if (dialog === d) dialog = null;
-    }, {once: true});
-    const done = () => {cancelSearch(); d.close(); H.canvas?.()?.focus?.();};
-    close.onclick = done;
-    d.addEventListener("keydown", e => {
-      if (e.isComposing) return;
-      if (e.key === "Escape") {e.preventDefault(); e.stopPropagation(); done();}
-      else if (e.key === "Enter" && e.target === repl) {e.preventDefault(); bOne.click();}
-    });
-    globalThis.WaffleShell?.adoptDialog?.(d, {title:head.querySelector("h2"), body:[form,summary,list], actions, order:"provided"});
-    d.show();
+    focusField = replace => {(replace ? repl : find).focus(); find.select();};
     const sel = H.selection(), item = sel.length === 1 && H.doc().items.find(i => i.id === sel[0]);
     const seed = item && (item.ref || item.text || item.name);
     if (seed && typeof seed === "string") find.value = seed;
-    (focusReplace ? repl : find).focus(); find.select();
-    H.info(focusReplace ? "Find and replace: type the text and its replacement." : "Find: type the text to look for.");
-    if (find.value) void showSearch();
+    queueMicrotask(() => {
+      if (closed) return;
+      focusField(focusReplace);
+      if (find.value) void showSearch();
+    });
+    teardown = () => {
+      closed = true;
+      cancelSearch();
+      cancelHydration();
+      for (const off of subscriptions) off();
+      focusField = teardown = null;
+    };
+    return {content, footer};
   }
   function install(H) {
     H.registerAction("find-replace", () => open(true));

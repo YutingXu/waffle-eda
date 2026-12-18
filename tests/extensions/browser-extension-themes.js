@@ -73,7 +73,8 @@ module.exports = async function extensionThemes(browser, appURL = pathToFileURL(
           input = {name: "theme.waffle-extension", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({manifest, files}))};
         }
         const manager = await openManager();
-        const trigger = button(manager, {folder: "Install folder…", dev: "Load unpacked…"}[format] || "Install from package…");
+        await button(manager, "Install").click();
+        const trigger = page.getByRole("menuitem", {name: {folder: "Install folder…", dev: "Load unpacked…"}[format] || "Install from package…", exact: true});
         const [chooser] = await Promise.all([page.waitForEvent("filechooser"), trigger.click()]);
         await chooser.setFiles(input);
         const consent = dialog("Install " + name + "?");
@@ -82,7 +83,7 @@ module.exports = async function extensionThemes(browser, appURL = pathToFileURL(
         assert.ok(await consent.isVisible(), await status.textContent());
         await button(consent, "Install").click();
         if (format === "dev") {
-          await manager.locator(".ext-detail").getByRole("button", {name: "Unload", exact: true}).waitFor();
+          await manager.locator(".ui-manager-bar").getByRole("button", {name: "Unload", exact: true}).waitFor();
         } else {
           await manager.getByText(name + " 1.0.0 installed.", {exact: true}).waitFor();
         }
@@ -109,7 +110,7 @@ module.exports = async function extensionThemes(browser, appURL = pathToFileURL(
           await openEditor();
           await page.waitForFunction(themeId => globalThis.WaffleThemes?.has(themeId), themeId);
           await openManager();
-          await dialog("Extensions").locator(".ext-cards").getByText(name, {exact: true}).click();
+          await dialog("Extensions").locator(".ui-manager-side").getByText(name, {exact: true}).click();
         }
         assert.equal(await page.evaluate(themeId => {
           WaffleThemes.select(themeId);

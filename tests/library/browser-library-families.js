@@ -457,7 +457,7 @@ module.exports = async function libraryFamilies(browser) {
       starter: WaffleNavHost.isStarter(), open: WaffleDocViews.isOpen("symbol-editor:family-bga")}));
     assert.deepEqual(refused, {asked: 1, prompt: false, starter: false, open: true}, "Cancel in the tab stops before the project prompt");
     await closeWith(true);
-    await page.locator("dialog.close-project-dialog[open]").getByRole("button", {name: "Don’t Save", exact: true}).click();
+    await page.locator("dialog.close-project-dialog[open]").getByRole("button", {name: "Don’t save", exact: true}).click();
     await page.waitForFunction(() => WaffleNavHost.isStarter());
     const afterClose = await page.evaluate(() => ({asked: __asked, open: WaffleDocViews.isOpen("symbol-editor:family-bga")}));
     assert.deepEqual(afterClose, {asked: 1, open: false}, "the tab asked once, then closed with the project");

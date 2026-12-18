@@ -52,20 +52,11 @@ globalThis.WaffleMCADPanel = (() => {
   }
 
   // ---------------------------------------------------------------- exports
-  // A short dialog when an export has nothing to send yet, with the step that would help.
+  // A short dialog when an export has nothing to send yet, with the step that would help: Cancel, and that step as
+  // the primary (the focus starts on Cancel); a lone Close when there is no step.
   function notice(title, text, action, label) {
-    const d = el("dialog", "work-dialog ui-dialog mcad-dialog"); d.setAttribute("aria-label", title);
-    const foot = el("div", "work-actions ui-dialog-actions"), close = btn("Close", "ui-button", () => d.close());
-    foot.append(close);
-    if (action) {
-      const go = btn(label, "ui-button", () => { d.close(); run(action); });
-      go.dataset.variant = "primary"; foot.append(go);
-    } else close.dataset.variant = "primary";
-    const heading = el("h2", null, title), body = el("div");
-    body.append(el("p", "fab-hint", text));
-    d.append(heading, body, foot);
-    G.WaffleShell.openDialog(d, {title: heading, body, actions: foot, initialFocus: close});
-    return d;
+    const actions = action ? [{label: "Cancel", role: "dismiss", focus: true}, {label, role: "primary", run: d => { d.close(); run(action); }}] : [{label: "Close", role: "primary"}];
+    return G.WaffleShell.dialog({title, body: [el("p", null, text)], actions});
   }
   const translator = () => G.WaffleLazy.need("WaffleTranslatorClient");
   async function exchange(id, p, d, options) {
@@ -99,10 +90,10 @@ globalThis.WaffleMCADPanel = (() => {
   }
   async function exportChanges() {
     const p = host.project(), d = board();
-    if (!MC().peek(d)?.baseline) { notice("Export IDX Changes", "Changes are sent relative to an IDX baseline, and this board has none yet. Export the baseline first and send it to MCAD.", exportBaseline, "Export Baseline…"); return; }
+    if (!MC().peek(d)?.baseline) { notice("Export IDX changes", "Changes are sent relative to an IDX baseline, and this board has none yet. Export the baseline first and send it to MCAD.", exportBaseline, "Export baseline…"); return; }
     const previous = MC().peek(d).baseline;
     const date = nowISO(), r = await exchange("idx", p, d, {date, mode:"changes", captureBaseline:true});
-    if (!r.stats.added && !r.stats.changed && !r.stats.removed) { notice("Export IDX Changes", "Nothing changed since the last IDX baseline or change set.", null); return; }
+    if (!r.stats.added && !r.stats.changed && !r.stats.removed) { notice("Export IDX changes", "Nothing changed since the last IDX baseline or change set.", null); return; }
     if (!await host.exportFile(r.name, r.text)) return;
     if (host.project() === p && p.documents.includes(d) && MC().peek(d)?.baseline === previous)
       host.edit(() => { MC().store(d).baseline = r.baseline; }, "Export IDX changes", record(d));
@@ -112,7 +103,7 @@ globalThis.WaffleMCADPanel = (() => {
   async function exportResponse() {
     const p = host.project(), d = board();
     if (!(MC().peek(d)?.inbox || []).some(x => (x.status === "accepted" || x.status === "rejected") && x.ident?.number)) {
-      notice("Export IDX Response", "A response answers a file received from MCAD. Import its changes, accept or reject them in the MCAD panel, then export the response.", importChanges, "Import MCAD Changes…");
+      notice("Export IDX response", "A response answers a file received from MCAD. Import its changes, accept or reject them in the MCAD panel, then export the response.", importChanges, "Import MCAD changes…");
       return;
     }
     const r = await exchange("idx", p, d, {date:nowISO(), mode:"response"});

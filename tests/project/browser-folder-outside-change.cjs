@@ -6,7 +6,8 @@
 // (the schematic sheets and their definitions), so a broken board cannot fail it, and it equals the PDF made
 // with everything loaded; a whole-project PDF refuses, naming the broken file. Open sheets deleted outside
 // (file and manifest row) leave the project with one notice and no prompt; open sheets whose files alone went
-// missing get one prompt between them, whose Restore Saved Copies writes each back.
+// missing get one prompt between them, whose Restore saved copies writes each back. The conflict's Keep my changes keeps the
+// edit made here (tests/project/browser-project-prompts.cjs presses Use disk version).
 // Real app controls and workers, with native folder grants backed by an in-memory fixture.
 // Run with installed Chrome and Playwright Core.
 const assert=require("node:assert/strict"),path=require("node:path"),{pathToFileURL}=require("node:url");
@@ -134,16 +135,16 @@ async function removedOutside(browser) {
     await page.evaluate(()=>again([],true));
     assert.equal((await settled()).modals.length,1,"an overflow event opens no second prompt");
     const prompt=page.locator("dialog[open]").filter({hasText:"are missing on disk"});
-    assert.deepEqual(await prompt.locator(".ui-dialog-actions button").allTextContents(),["Cancel","Restore Saved Copies"]);
-    await prompt.getByRole("button",{name:"Restore Saved Copies",exact:true}).click();
+    assert.deepEqual(await prompt.locator(".ui-dialog-actions button").allTextContents(),["Cancel","Restore saved copies"]);
+    await prompt.getByRole("button",{name:"Restore saved copies",exact:true}).click();
     await page.waitForFunction(()=>!WaffleNavHost.folderProject().conflicts.size,null,{timeout:10000})
-      .catch(()=>assert.fail("Restore Saved Copies restores every listed document"));
+      .catch(()=>assert.fail("Restore saved copies restores every listed document"));
     const restored=await settled();
     assert.deepEqual(restored.modals,[]);
     assert.equal(restored.status,"3 documents restored.");
     assert.deepEqual(await page.evaluate(paths=>paths.map(onDisk),missing),[true,true,true]);
     assert.deepEqual(await page.evaluate(()=>["s4","s5","s6"].map(id=>WaffleNavHost.folderProject().getDocumentRef(id).missing)),[undefined,undefined,undefined]);
-    console.log("PASS three open sheets whose files went missing are asked about once, and Restore Saved Copies writes each back");
+    console.log("PASS three open sheets whose files went missing are asked about once, and Restore saved copies writes each back");
     assert.deepEqual(errors,[]);
   } finally { await context.close(); }
 }
@@ -211,8 +212,8 @@ for(const [key,file] of before) file.path=key;
   await page.evaluate(()=>WaffleNavHost.act("export-pdf"));
   const dialog=page.locator("dialog.print-dialog[open]");
   await dialog.waitFor();
-  assert.deepEqual(await dialog.locator(".print-check input").evaluateAll(boxes=>boxes.slice(0,3).map(b=>b.checked)),[true,false,false]);
-  await page.waitForFunction(()=>/page/.test(document.querySelector("dialog.print-dialog .print-status")?.textContent));
+  assert.deepEqual(await dialog.locator("input.ui-checkbox").evaluateAll(boxes=>boxes.slice(0,3).map(b=>b.checked)),[true,false,false]);
+  await page.waitForFunction(()=>/page/.test(document.querySelector("dialog.print-dialog .ui-dialog-status")?.textContent));
   await page.keyboard.press("Escape");
   const previewReads=await page.evaluate(()=>WaffleNavHost.folderProject().metrics().reads.map(r=>r.path));
   assert.ok(previewReads.includes("Load.wsch") && !previewReads.includes(boardPath),"the preview reads the Load sheet, not the board: "+previewReads.join(", "));
@@ -244,6 +245,14 @@ for(const [key,file] of before) file.path=key;
   assert.deepEqual(await page.evaluate(()=>WaffleNavHost.doc().items.filter(i=>i.kind==="part").map(i=>i.ref+"="+i.value)),["R1=22k","TP1=TP"],
     "the edit made during the read stays; the disk version waits for review");
   console.log("PASS an edit made while an outside change's definition is read is kept, and the change becomes a conflict");
+  // Its prompt, by the label a person reads: Keep my changes keeps the edit made here (R1 stays 22k; the disk version would
+  // put back 10k). The part the outside change added comes with it.
+  await page.getByRole("dialog",{name:"Document changed on disk"}).getByRole("button",{name:"Keep my changes",exact:true}).click();
+  await page.waitForFunction(()=>!WaffleNavHost.folderProject().conflicts.size,null,{timeout:10000})
+    .catch(()=>assert.fail("Keep my changes resolves the conflict"));
+  assert.deepEqual(await page.evaluate(()=>WaffleNavHost.doc().items.filter(i=>i.kind==="part").map(i=>i.ref+"="+i.value)),["R1=22k","TP1=TP","C1=100n"],
+    "Keep my changes keeps the edit made here");
+  console.log("PASS Keep my changes keeps the edit made here");
   assert.deepEqual(errors,[]);
   await removedOutside(browser);
  } catch(error) {

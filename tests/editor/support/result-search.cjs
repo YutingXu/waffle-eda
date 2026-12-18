@@ -40,7 +40,8 @@ async function find({page,type,repeat}) {
   for(let i=0;i<repeat;i++) {
     const target=refs[i%2];
     await type("project-find-matching-row",box,target.ref,t=>()=> {
-      const row=Array.from(document.querySelectorAll(".fr-hit")).find(e=>e.querySelector("mark")?.textContent===t.ref && e.querySelector(".fr-doc")?.textContent===t.doc);
+      // A result row: the match marked in its title, "kind · document" as its meta.
+      const row=Array.from(document.querySelectorAll('[data-tool-surface="find-replace"] .ui-list .ui-row')).find(e=>e.querySelector("mark")?.textContent===t.ref && e.querySelector(".ui-row-meta")?.textContent.endsWith(" · "+t.doc));
       return row?.getClientRects().length && t;
     },target);
   }

@@ -66,7 +66,7 @@ assert.equal(key("e",{...mod,shiftKey:true},docView).defaultPrevented,true,"Mod+
 assert.equal(last(),"focus-projects");
 assert.equal(key("x",{...mod,shiftKey:true},docView).defaultPrevented,true,"Mod+Shift+X shows Extensions in docView");
 assert.equal(last(),"extensions");
-assert.equal(key("`",{ctrlKey:true},docView).defaultPrevented,true,"Ctrl+` toggles Scripting Console in docView");
+assert.equal(key("`",{ctrlKey:true},docView).defaultPrevented,true,"Ctrl+` toggles the Scripting console in docView");
 assert.equal(last(),"scripting-console");
 assert.equal(key("F1",{shiftKey:true},docView).defaultPrevented,true,"Shift+F1 opens shortcuts in docView");
 assert.equal(last(),"shortcuts");

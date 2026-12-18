@@ -166,7 +166,7 @@ async function checkTabs(browser) {
     await page.getByRole("menuitem",{name:"Fabrication outputs…"}).click();
     const fab=page.getByRole("dialog",{name:"Fabrication outputs"});
     const manufacturing=page.waitForEvent("download");
-    await fab.getByRole("button",{name:"Download all (.zip)"}).click();
+    await fab.getByRole("button",{name:"Export fab ZIP"}).click();
     const packageFile=await manufacturing;
     assert.equal(await packageFile.failure(),null);
     const archive=WaffleImportFormats.unzip(await fs.readFile(await packageFile.path()));
@@ -333,8 +333,8 @@ async function downloadProject(page, imported = false) {
   await page.getByRole("button",{name:"Save",exact:true}).click();
   if(imported){
     await page.getByRole("dialog",{name:/^Save “.*” as a Waffle project\?$/})
-      .getByRole("button",{name:"Save as Waffle Project…",exact:true}).click();
-    await page.getByRole("button",{name:"Download Format 2 ZIP",exact:true}).click();
+      .getByRole("button",{name:"Save as Waffle project…",exact:true}).click();
+    await page.getByRole("button",{name:"Download ZIP",exact:true}).click();
   }
   const file=await next, name=file.suggestedFilename();
   assert.match(name,/\.zip$/);

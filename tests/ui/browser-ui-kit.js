@@ -1373,19 +1373,19 @@ async function productEnter(browser) {
       WaffleNavHost.select(parts.map(p => p.id)); window.before = JSON.stringify(parts.map(p => [p.x, p.y]));
       WaffleNavHost.act("align-dialog");
     });
-    const align = page.locator("dialog[open]", {hasText:"Align Objects"}), spacing = align.getByRole("textbox", {name:/Horizontal spacing/});
+    const align = page.getByRole("dialog", {name:"Align objects", exact:true}), spacing = align.getByRole("textbox", {name:/Horizontal spacing/});
     await spacing.waitFor(); await spacing.click(); await spacing.fill(""); await spacing.pressSequentially("3", {delay:20}); await page.waitForTimeout(200);
     await spacing.press("Enter"); await page.waitForTimeout(900);
     const out = {align:await page.evaluate(() => { const ids = WaffleNavHost.selection(), items = WaffleNavHost.doc().items.filter(i => ids.includes(i.id));
-      return {open:!!document.querySelector("dialog[open].align-dialog"), moved:JSON.stringify(items.map(p => [p.x, p.y])) !== window.before}; })};
+      return {open:[...document.querySelectorAll("dialog[open]")].some(d => d.textContent.includes("Align objects")), moved:JSON.stringify(items.map(p => [p.x, p.y])) !== window.before}; })};
     await page.evaluate(() => document.querySelectorAll("dialog[open]").forEach(x => x.close()));
     await page.evaluate(async () => { await WaffleLazy.need(WaffleLazy.forAction("pcb-annotate", "pcb") || []);
       window.names = JSON.stringify(WaffleNavHost.doc().items.filter(i => i.kind === "part").map(p => p.ref || p.designator || p.name)); WaffleNavHost.act("pcb-annotate"); });
-    const annotate = page.locator("dialog[open].pcb-ann-dialog"); await annotate.waitFor(); await page.waitForTimeout(400);
+    const annotate = page.getByRole("dialog", {name:"Positional re-annotate PCB", exact:true}); await annotate.waitFor(); await page.waitForTimeout(400);
     const band = annotate.getByRole("textbox", {name:/band tolerance/i}).or(annotate.getByRole("spinbutton", {name:/band tolerance/i})).first();
     await band.click(); const v = await band.inputValue(); await band.fill(""); await band.pressSequentially(v || "1", {delay:20}); await page.waitForTimeout(300);
     await band.press("Enter"); await page.waitForTimeout(1200);
-    out.annotate = await page.evaluate(() => ({open:!!document.querySelector("dialog[open].pcb-ann-dialog"),
+    out.annotate = await page.evaluate(() => ({open:[...document.querySelectorAll("dialog[open]")].some(d => d.textContent.includes("Positional re-annotate PCB")),
       renamed:JSON.stringify(WaffleNavHost.doc().items.filter(i => i.kind === "part").map(p => p.ref || p.designator || p.name)) !== window.names}));
     return out;
   } finally { await page.close(); }
