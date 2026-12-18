@@ -241,9 +241,10 @@ function fieldClipResults(items) {
 // as [surface, field]. The list can only shrink: an exhaustive run fails on an entry it no longer sees clipped.
 const CLIPPED_FIELDS = [
   ["Add New Drawing", "Contents"],
-  ["Bill of Materials", "Filter Line #"],
-  ["Bill of Materials", "Manufacturer part number"],
-  ["Bill of Materials", "Supplier part number"],
+  ["Bill of materials · Reference", "Filter Line #"],
+  ["Bill of materials · Sensor interface", "Filter Line #"],
+  ["Bill of materials · Sensor interface", "Manufacturer part number"],
+  ["Bill of materials · Sensor interface", "Supplier part number"],
   ["Connector / Header Generator", "Numbering"],
   ["Constraint Manager", "Filter Status"],
   ["Edit Connector J3", "Numbering"],
@@ -251,7 +252,6 @@ const CLIPPED_FIELDS = [
   ["HDI Via Setup", "Build-up"],
   ["IPC-7351B Footprint Wizard", "Package family"],
   ["Layer Stack Manager", "Copper roughness model"],
-  ["PDN Analyzer", "Upstream rail"],
   ["Panelize", "Check against"],
   ["Sheet templates and title blocks", "Template name"],
 ];
