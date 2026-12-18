@@ -129,6 +129,15 @@ async function testpoints(browser) {
     await tpm.getByRole("button", {name: "Auto-assign", exact: true}).click();
     assert.match(await summary.textContent(), /^Assigned [1-9]\d* fabrication testpoint/, "Auto-assign assigns testpoints");
     assert.notEqual(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items)), before);
+    // Export CSV… writes the testpoints as main does: its header, then one line per assigned testpoint.
+    await page.evaluate(() => { window.__exports = []; WaffleIO.exportFile = async (name, text) => { window.__exports.push({name, text}); return true; }; });
+    await tpm.getByRole("button", {name: "Export CSV…", exact: true}).click();
+    await page.waitForFunction(() => window.__exports.length === 1);
+    const csv = await page.evaluate(() => window.__exports[0]);
+    assert.match(csv.name, /-testpoints\.csv$/);
+    const lines = csv.text.split("\r\n");
+    assert.equal(lines[0], "Net,Type,Object,Side,X (mm),Y (mm),Diameter (mm),Drill (mm)", "the CSV header");
+    assert.ok(lines.length > 2 && lines.slice(1, -1).every(l => l.split(",").length === 8), "one 8-field line per testpoint");
     await tpm.getByRole("button", {name: "Clear all", exact: true}).click();
     assert.match(await summary.textContent(), /^Cleared [1-9]\d* testpoint assignment/, "Clear all clears them");
     assert.equal(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items)), before, "and the board is as it was");
