@@ -9,7 +9,7 @@
 .hdi-bar {border-radius:var(--r-pill);margin:4px 3px;background:var(--muted)}
 .hdi-bar.is-laser {background:var(--accent)}
 .hdi-bar.is-bad {background:var(--error)}
-.hdi-legend {display:flex;align-items:center;gap:6px;font-size:var(--fs-11);font-weight:var(--fw-regular);color:var(--muted)}
+.hdi-legend {display:flex;align-items:center;gap:6px;font-size:var(--fs-12);font-weight:var(--fw-regular);color:var(--muted)}
 .hdi-swatch {display:inline-block;width:14px;height:6px;border-radius:var(--r-pill);background:var(--muted)}
 .hdi-swatch.is-laser {background:var(--accent);margin-inline-start:8px}
 .hdi-hint {color:var(--faint)}

@@ -1297,7 +1297,7 @@ globalThis.WaffleStackup = (() => {
     select.append(o);
     return o;
   }
-  const SIDE_MIN = 260, SIDE_MAX = 440, SIDE_DEFAULT = 260, SIDE_KEY = "atrium-stk-side-w";
+  const SIDE_MIN = 260, SIDE_MAX = 440, SIDE_DEFAULT = 272, SIDE_KEY = "atrium-stk-side-w";
   function loadSideW() {
     try { const v = Number(globalThis.localStorage?.getItem(SIDE_KEY)); return Number.isFinite(v) && v >= SIDE_MIN && v <= SIDE_MAX ? v : SIDE_DEFAULT; } catch { return SIDE_DEFAULT; }
   }
@@ -1593,13 +1593,13 @@ globalThis.WaffleStackup = (() => {
     function svg(tag, attrs, text) {const n = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v); if (text != null) n.textContent = text; return n;}
 
     // The via-span graphic in the table's last column: one cell spanning the rows, each span drawn from row to row.
-    // It reads the rows' laid-out positions, so it draws again on the next frame while the table is not laid out.
+    // It reads the rows' laid-out positions, so it draws again once the dialog is open while the table is not laid out.
     function paintViaColumn(retry = true) {
       viaCol.replaceChildren();
       const list = cur(), spans = view ? [] : resolvedSpans(), trs = [...tbody.children];
       viaHead.hidden = viaCol.hidden = !!view;
       if (view || !list.length) return;
-      if (!trs[0]?.offsetHeight) {if (retry) requestAnimationFrame(() => {if (!dialogClosed && trs[0]?.isConnected) paintViaColumn(false);}); return;}
+      if (!trs[0]?.offsetHeight) {if (retry) setTimeout(() => {if (!dialogClosed && trs[0]?.isConnected) paintViaColumn(false);}); return;}
       const top = trs[0].offsetTop, mid = tr => tr.offsetTop - top + tr.offsetHeight / 2;
       const PITCH = 30, colW = Math.max(52, spans.length * PITCH + 18), H = trs.at(-1).offsetTop - top + trs.at(-1).offsetHeight;
       const startX = (colW - (spans.length - 1) * PITCH) / 2;

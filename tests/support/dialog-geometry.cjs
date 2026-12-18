@@ -220,7 +220,8 @@ function fieldResults(items) {
     const columnX = entry => entry?.text == null ? null : entry.direction === "rtl"
       ? entry.text.x + entry.text.width + (entry.search ? 20 : 0)
       : entry.text.x - (entry.search ? 20 : 0);
-    if (column?.length > 1) metrics.push({kind:"field text column", label:item.name, actual:columnX(item), expected:columnX(column[0]),
+    // A stepper's value is end-aligned (its own check is the stepper text end above), so it has no start column.
+    if (column?.length > 1 && item.valueEnd === null) metrics.push({kind:"field text column", label:item.name, actual:columnX(item), expected:columnX(column[0]),
       column:item.column});
     if (item.unitNumber) metrics.push({kind:"number with external unit", label:item.name, actual:item.width, expected:80});
   }
@@ -250,9 +251,7 @@ const CLIPPED_FIELDS = [
   ["Constraint Manager", "Filter Status"],
   ["Edit Connector J3", "Numbering"],
   ["Fabrication outputs", "Origin"],
-  ["HDI Via Setup", "Build-up"],
   ["IPC-7351B Footprint Wizard", "Package family"],
-  ["Layer Stack Manager", "Copper roughness model"],
   ["PDN Analyzer", "Upstream rail"],
   ["Panelize", "Check against"],
   ["Sheet templates and title blocks", "Template name"],

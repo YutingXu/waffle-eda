@@ -19,6 +19,8 @@
 .ui-field.stk-inline-edit {width:100%;min-width:54px;min-block-size:22px;block-size:24px;padding-inline:var(--s-4)}
 .ui-field.stk-inline-edit.stk-r {text-align:right;font-variant-numeric:tabular-nums}
 /* The via-span drawing: one cell spanning the table's rows. */
+/* The drawing column is as wide as its drawing: no inline inset around it or its head. */
+.stk-table > thead > tr > th.stk-via-head {padding-inline:var(--s-2)}
 .stk-table > tbody > tr > td.stk-via-col {vertical-align:top;padding:0;line-height:0;border-inline-start:1px solid var(--line)}
 :root[data-focus-nav=keys] .stk-via-col:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
 .stk-via-svg {display:block;margin-inline:auto}
