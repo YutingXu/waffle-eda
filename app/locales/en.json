@@ -3857,6 +3857,7 @@
   "review.annotate.alt_steps": "Alt steps up.",
   "review.annotate.area": "Area {size}",
   "review.annotate.comment_on": "Comment · {target}",
+  "review.annotate.comment_on_area": "Comment · area {size}",
   "review.annotate.commenting": "Commenting on {target}. Type, then press {key} to post, or Escape to cancel.",
   "review.annotate.enter": "Enter to comment.",
   "review.annotate.group": "{count} objects · {names}",
