@@ -256,7 +256,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
     const targetDoc = docForHost(host);
     let dialog = null, selectedId = "fabrication";
     // Results and errors go to the footer status.
-    const say = text => dialog?.update({status: text});
+    const status = text => dialog?.update({status: text});
 
     const listEl = K.list([], {label: "Drawing templates"});
     let renderedRows = [];
@@ -280,13 +280,13 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
               if (tpl.scope === "user") {
                 try {
                   DT.deleteTemplate(project, tpl.id, {scope: "user"});
-                  say("Deleted user template “" + tpl.name + "”.");
+                  status("Deleted user template “" + tpl.name + "”.");
                   renderList();
-                } catch (e) { say(e.message || String(e)); }
+                } catch (e) { status(e.message || String(e)); }
               } else {
                 if (host.project() !== project) { dialog.close(); return; }
                 if (!host.edit(() => { DT.deleteTemplate(project, tpl.id, {scope: "project"}); }, "Delete drawing template")) return;
-                say("Deleted template “" + tpl.name + "”.");
+                status("Deleted template “" + tpl.name + "”.");
                 renderList();
               }
             }
@@ -342,9 +342,9 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
           }
           if (!saved?.id) return;
           selectedId = saved.id;
-          say("Saved template “" + saved.name + "” to " + scope + ".");
+          status("Saved template “" + saved.name + "” to " + scope + ".");
           renderList();
-        } catch (e) { say(e.message || String(e)); }
+        } catch (e) { status(e.message || String(e)); }
       }
     });
     // Enter in the name saves the template, not the dialog's primary.
@@ -360,7 +360,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
       variant: "quiet", size: "sm",
       run: async () => {
         const pick = host?.pickFile || globalThis.WaffleIO?.pickFile;
-        if (!pick) { say("File picker is unavailable."); return; }
+        if (!pick) { status("File picker is unavailable."); return; }
         try {
           const f = await pick([".json", ".waffle-template.json"], {doc: targetDoc});
           if (!f) return;
@@ -386,9 +386,9 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
           }
           if (!saved?.id) return;
           selectedId = saved.id;
-          say("Imported template “" + saved.name + "”.");
+          status("Imported template “" + saved.name + "”.");
           renderList();
-        } catch (e) { say(e.message || String(e)); }
+        } catch (e) { status(e.message || String(e)); }
       }
     });
     const exportJsonBtn = K.button("Export JSON…", {
@@ -397,13 +397,13 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
         const cur = DT.getTemplate(project, selectedId);
         if (!cur) return;
         const exporter = host?.exportFile || globalThis.WaffleIO?.exportFile;
-        if (!exporter) { say("File export is unavailable."); return; }
+        if (!exporter) { status("File export is unavailable."); return; }
         try {
           const json = DT.exportTemplateJSON(cur);
           const safeId = String(cur.id || "template").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-");
           const saved = await exporter(safeId + ".waffle-template.json", json);
-          if (saved !== false) say("Exported “" + DT.labelOf(cur).name + "” JSON.");
-        } catch (e) { say(e.message || String(e)); }
+          if (saved !== false) status("Exported “" + DT.labelOf(cur).name + "” JSON.");
+        } catch (e) { status(e.message || String(e)); }
       }
     });
 
