@@ -1348,9 +1348,9 @@ globalThis.WaffleViaStack = (() => {
   }
   // The stack editor shared by the Via stack dialog and the template library: the settings rail beside the
   // cross-section stage (the library's rail and stage). state: a via-like object edited in place. A read-only editor
-  // draws its controls disabled. opt.header heads the rail. Returns {node, paint}.
+  // draws its controls disabled. opt.header heads the rail; opt.kit is the UI kit its caller loaded. Returns {node, paint}.
   function stackEditor(state, ctx, onChange, opt = {}) {
-    const K = globalThis.WaffleUIKit, doc = ctx.doc, defs = ctx.defs, u = unitsFor(ctx), keys = keysOf(doc, state, defs), readOnly = !!opt.readOnly;
+    const K = opt.kit, doc = ctx.doc, defs = ctx.defs, u = unitsFor(ctx), keys = keysOf(doc, state, defs), readOnly = !!opt.readOnly;
     const node = el("div", null, "ui-split-workspace vs-editor"), side = el("div", null, "ui-workspace-controls"), blocks = el("div");
     const stage = el("div", null, "ui-workspace-stage");
     const stageChip = K.badge("");
@@ -1536,7 +1536,7 @@ globalThis.WaffleViaStack = (() => {
     let d = null;
     // Editing the construction detaches the via from its template.
     const mount = () => {
-      const editor = stackEditor(state, ctx, () => {delete state.template; tplSel.value = "";});
+      const editor = stackEditor(state, ctx, () => {delete state.template; tplSel.value = "";}, {kit:K});
       if (vias.length > 1) editor.node.querySelector(".ui-workspace-controls > div").prepend(el("p", "Edits apply to all."));
       return editor.node;
     };
@@ -1759,7 +1759,7 @@ globalThis.WaffleViaStack = (() => {
         if (!editable) return;
         try {const i = lib.list.findIndex(x => x.id === t.id); const raw = {id:t.id, name:lib.list[i].name}; for (const k of FIELDS) if (state[k] !== undefined) raw[k] = copy(state[k]); lib.list[i] = cleanTemplate(raw); dirty = true; paintList();}
         catch (e) {ctx.info?.(e.message);}
-      }, {header, readOnly:!editable});
+      }, {header, readOnly:!editable, kit:K});
       main.replaceChildren(ed.node);
     }
     function commit() {

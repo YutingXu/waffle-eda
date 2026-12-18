@@ -368,8 +368,6 @@ globalThis.WafflePanelUI = (() => {
   // ------------------------------------------------------------------ tool surface
   function open(host, options = {}) {
     H ||= host;
-    // The rail is built from the UI kit (lazy): the tool opens once it is there.
-    if (!globalThis.WaffleUIKit && globalThis.WaffleLazy?.need) return WaffleLazy.need("WaffleUIKit").then(() => open(host, options), e => host.info?.(e.message));
     if (globalThis.WaffleProjectWindowClient?.isMirror?.()) {
       return globalThis.WaffleShell?.openTool?.({
         id: "panelize",
@@ -382,6 +380,10 @@ globalThis.WafflePanelUI = (() => {
         build: () => null,
       }) ?? null;
     }
+    // The rail is built from the UI kit (lazy): the tool opens once it is there.
+    return WaffleLazy.need("WaffleUIKit").then(() => openPanel(host, options), e => host.info?.(e.message));
+  }
+  function openPanel(host, options) {
     ensureCss();
     const project = host.project();
     let doc = host.doc();
