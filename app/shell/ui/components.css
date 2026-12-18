@@ -497,10 +497,11 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :where(.ui-list[data-layout=stacked]) .ui-row[aria-selected=true] {box-shadow:var(--ui-row-marker,none)}
 :where(.ui-list[data-layout=stacked][data-row-focus]) .ui-row:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:-1px}
 :is(.ui-row) > :is(.ui-row-icon) {grid-column:1;color:var(--icon-ink)}
-/* A glyph as a row's icon is 16 px; a dot, a thumbnail or a keycap in that place keeps its own size, and a leading
-   checkbox or dot (K.row({lead})) sits centred in the icon's column. */
+/* A row's icon place is 16 px square (a glyph, or a feature's own mark such as a step number), as on main; the
+   library's parts with a size of their own keep it there (a dot, a thumbnail, a keycap), and a leading checkbox or dot
+   (K.row({lead})) sits centred in the icon's column. */
 :is(.ui-row) > :is(.ui-row-lead) {justify-self:center;margin:0}
-:is(.ui-row) > :is(svg,.icon).ui-row-icon:not(.ui-row-icons) {inline-size:var(--s-16);block-size:var(--s-16)}
+:is(.ui-row) > :is(.ui-row-icon):not(.ui-row-icons,.ui-dot,.ui-row-lead,.ui-thumb,.ui-shortcut) {inline-size:var(--s-16);block-size:var(--s-16)}
 :is(.ui-row-icons) {display:inline-flex;align-items:center;gap:var(--s-2);color:var(--icon-ink)}
 :is(.ui-row-icons) > .icon {inline-size:var(--chrome-glyph-dense);block-size:var(--chrome-glyph-dense)}
 :is(.ui-row-icons) > .icon[data-absent] {opacity:.22;color:var(--muted)}
@@ -811,9 +812,9 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
    a K.list) start their text on the bar's 16 px edge, 12 px under the bar; a list's rows overhang that edge by their
    8 px inset, as everywhere. A part's own class weight only, after the parts' own rules: a band a feature builds keeps
    its own place, and a feature's own margin for a part still wins. */
-:where(.ui-manager-main) > :is(.ui-section,.ui-prop-row,.ui-settings-group) {margin:var(--s-12) var(--s-16) 0}
-:where(.ui-manager-main) > .ui-list:where([data-columns]) {margin:var(--s-12) var(--s-8) 0}
-:where(.ui-manager-main) > :is(.ui-section,.ui-prop-row,.ui-settings-group,.ui-list):where([data-columns],:not(.ui-list)):where(:last-child) {margin-block-end:var(--s-12)}
+:where(.ui-manager-main > .ui-manager-bar) ~ :is(.ui-section,.ui-prop-row,.ui-settings-group) {margin:var(--s-12) var(--s-16) 0}
+:where(.ui-manager-main > .ui-manager-bar) ~ .ui-list:where([data-columns]) {margin:var(--s-12) var(--s-8) 0}
+:where(.ui-manager-main > .ui-manager-bar) ~ :is(.ui-section,.ui-prop-row,.ui-settings-group,.ui-list):where([data-columns],:not(.ui-list)):where(:last-child) {margin-block-end:var(--s-12)}
 :is(.ui-manager-bar) {
   display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);flex-wrap:wrap;flex:none;
   padding:var(--s-8) var(--s-16);border-block-end:1px solid var(--line);

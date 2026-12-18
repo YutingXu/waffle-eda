@@ -774,6 +774,9 @@ async function managerLayouts(page) {
     on("main detail caption on the main's edge", inkEdges(detail.querySelector(".ui-prop-row > span")).left, edge);
     on("main list row title on the main's edge", box(main.querySelector(".ui-list .ui-row-title")).left, edge);
     on("a feature's own band in the main pane takes no margin", parseFloat(getComputedStyle(band).marginLeft) + parseFloat(getComputedStyle(band).marginTop) + parseFloat(getComputedStyle(band).marginBottom), 0);
+    // A main pane without a bar that pads itself (Customise Waffle's step pane): its sections take no rhythm margin.
+    const barless = K.el("div", "ui-manager-main"), stepSection = K.section("Coming from", {}, K.propRow("Preset", "Altium")); barless.append(stepSection); main.after(barless);
+    on("a main pane without a bar adds no margin to its sections", parseFloat(getComputedStyle(stepSection).marginLeft) + parseFloat(getComputedStyle(stepSection).marginTop), 0);
     dialog.close();
     return out;
   });
@@ -951,7 +954,9 @@ async function migrationGaps(page) {
       const compact = K.el("input", "ui-compact-field"), dot = K.dot("warning", {label:"Stale"}), check = K.el("input", "ui-checkbox"); check.type = "checkbox";
       const rows = K.list([K.row({title:"Stale", icon:dot}), K.row({title:"Fitted", lead:check})], {label:"Parts"});
       const d = WaffleShell.dialog({title:"Compact", body:[compact, rows], actions:[{label:"Close", role:"dismiss"}]});
-      res.sizes = {compact:box(compact).height, dot:box(dot).width, check:box(check).width}; d.close();
+      // A feature's own mark in the icon place (Customise Waffle's step number) keeps the place's 16 px, as on main.
+      const mark = K.el("span", null, "1"), marked = K.list([K.row({title:"Coming from", icon:mark})], {role:"list", label:"Steps"}); rows.after(marked);
+      res.sizes = {compact:box(compact).height, dot:box(dot).width, check:box(check).width, mark:box(mark).width}; d.close();
     }
     // 30: a lead narrower than its column (a dot) sits on the centre of the icon column the list's other rows use, and
     // on the title's cap centre.
@@ -1785,7 +1790,7 @@ async function libraryParts(browser, touch) {
       for (const [k, v] of Object.entries(gaps.trailing)) assert.ok(Math.abs(v) <= .5, `the trailing edge: ${k} is ${v} px off`);
       delete gaps.trailing;
       assert.deepEqual(gaps, {nameRow:{overlap:0, x:true, height:true}, help:{stacked:0, stackedError:0, oneColumn:1, lone:0, faces:["11px", true]},
-        height:{free:300, dockedOwn:true}, sizes:{compact:20, dot:8, check:14}, stackedCaption:"none", labelWidth:{popover:120, tool:160},
+        height:{free:300, dockedOwn:true}, sizes:{compact:20, dot:8, check:14, mark:16}, stackedCaption:"none", labelWidth:{popover:120, tool:160},
         dimmed:["0.45", "0.45"], wraps:true, icons:[true, true, true], update:["5 commits", "Draft", true, true], emptyMenu:{inMenu:true, menuClosed:true, dialogOpen:true},
         emptySub:{inSub:"Move to", subClosed:true, menuOpen:true, focus:"Move to", dialogOpen:true},
         lead:{narrower:true, x:0, y:true}, bodyRhythm:{sectionRow:12, rowSection:12, sectionSection:12, sectionList:12, listSection:12, rowRow:0},
