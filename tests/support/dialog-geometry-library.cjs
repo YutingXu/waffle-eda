@@ -400,12 +400,23 @@ function cases(page) {
         buttons:[...node.querySelectorAll(":scope > .ui-split-foot > .ui-split-foot-end > button")].map(b => ({label:b.textContent.trim(), variant:b.dataset.variant}))}));
       assert.equal(row.head, false, `The ${title} tab has no head row.`);
       assert.deepEqual(row.buttons, [{label:"Save and place", variant:"secondary"}, {label:"Save", variant:"primary"}], `The ${title} tab ends Save and place · Save.`);
-      if (title !== "Symbol editor") return;
-      // The pin table's fields and selects only exist once the symbol has a pin.
-      await target.getByRole("tab", {name:"Pins", exact:true}).click();
-      await button(target, "Add pin").click();
-      await target.getByRole("combobox", {name:"Type of pin 1", exact:true}).waitFor();
-    }, finish:closeLibraryTab});
+      if (title === "Symbol editor") {
+        // The pin table's fields and selects only exist once the symbol has a pin.
+        await target.getByRole("tab", {name:"Pins", exact:true}).click();
+        await button(target, "Add pin").click();
+        await target.getByRole("combobox", {name:"Type of pin 1", exact:true}).waitFor();
+      }
+      // Closing a changed editor tab asks the app's save question; Cancel keeps the tab and its change.
+      await target.evaluate(node => { const e = node.editor; e.change(() => { (e.meta || e.draft).value = "Changed"; }); node.requestClose(); });
+      const question = dialog(/^Save changes to “.+” before closing\?$/);
+      assert.deepEqual(await question.locator(".ui-split-foot-end button, .work-actions button").allTextContents(), ["Don’t save", "Cancel", "Save"]);
+      await button(question, "Cancel").click();
+      await question.waitFor({state:"detached"});
+      assert.equal(await target.evaluate(node => node.open && node.unsaved()), true, `Cancel keeps the changed ${title} tab.`);
+    }, async finish() {
+      await page.evaluate(() => document.querySelector(".lib-editor-surface[open]")?.close()); // drops the change
+      await closeLibraryTab();
+    }});
   }
   return outcomes;
 }
