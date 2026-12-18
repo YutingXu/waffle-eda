@@ -73,14 +73,16 @@ globalThis.WaffleFootprintEditor = (() => {
     const undo = [], redo = [];
     let saved = snapshot(), discarded = null;
     const unsaved = () => { const s = snapshot(); return s !== saved && s !== discarded; };
+    // "Don't save" holds for the state it was asked about: an edit made while the question was open asks again (a
+    // project switch's ready() asks every participant again; a close checks before it closes).
     const settle = async () => {
       if (!unsaved()) return true;
-      const choice = await (await globalThis.WaffleLazy.need("WaffleDocTabs")).askSave(name());
+      const asked = snapshot(), choice = await (await globalThis.WaffleLazy.need("WaffleDocTabs")).askSave(name());
       if (choice === "save") return save() !== false;
-      if (choice === "discard") discarded = snapshot();
+      if (choice === "discard") discarded = asked;
       return choice === "discard";
     };
-    const tryClose = async () => { if (await settle()) dlg.close(); };
+    const tryClose = async () => { if (await settle()) { if (unsaved()) return tryClose(); dlg.close(); } };
     const leave = WaffleLeaveProject.register("library-editor:" + ++editors, {order: "tabs",
       unsaved: t => !t.sameProject && !t.inactive && unsaved(),
       ask: t => t.sameProject || t.inactive || !unsaved() || (reveal?.(), settle()),
