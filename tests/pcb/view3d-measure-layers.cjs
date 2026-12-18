@@ -548,7 +548,7 @@ function make4LayerProject() {
   }, {get: (t, k) => k in t ? t[k] : typeof k === "string" && /^[A-Z_0-9]+$/.test(k) ? consts[k] : () => {}});
 
   const elt = (tag = "div") => ({
-    tagName: tag, style: {}, dataset: {}, children: [], attributes: new Map(), className: "", textContent: "",
+    tagName: tag, style: {setProperty(k, v) { this[k] = String(v); }, removeProperty(k) { delete this[k]; }}, dataset: {}, children: [], attributes: new Map(), className: "", textContent: "",
     isConnected: true, clientWidth: 600, clientHeight: 400, hidden: false,
     classList: {toggle() {}, add() {}, remove() {}},
     get firstChild() { return this.children[0] || null; },
@@ -999,7 +999,7 @@ function make4LayerProject() {
 
   const elt = (tag = "div") => {
     const node = {
-      tagName: tag, style: {}, dataset: {}, children: [], attributes: new Map(), className: "", textContent: "",
+      tagName: tag, style: {setProperty(k, v) { this[k] = String(v); }, removeProperty(k) { delete this[k]; }}, dataset: {}, children: [], attributes: new Map(), className: "", textContent: "",
       isConnected: true, clientWidth: 600, clientHeight: 400, hidden: false,
       classList: {toggle() {}, add() {}, remove() {}},
       get firstChild() { return this.children[0] || null; },
