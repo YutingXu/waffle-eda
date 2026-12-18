@@ -202,8 +202,8 @@ async function sessionDialogs(page) {
   // The session from saveBeforeJoining: People here, then the host's restore hold.
   await page.locator("#collab-faces").getByRole("button", {name: "Local review host", exact: true}).click();
   const people = page.getByRole("dialog", {name: "People here", exact: true});
-  await people.getByRole("option", {name: /Local review host/}).waitFor();
-  assert.match(await people.getByRole("option", {name: /Local review host/}).locator(".ui-row-detail").textContent(), /^(Viewing .+|Holds an edit lock on .+|No open document reported yet)/, "People here: each row says what the person has open");
+  await people.getByRole("listitem").filter({hasText: "Local review host"}).waitFor();
+  assert.match(await people.getByRole("listitem").filter({hasText: "Local review host"}).locator(".ui-row-detail").textContent(), /^(Viewing .+|Holds an edit lock on .+|No open document reported yet)/, "People here: each row says what the person has open");
   assert.equal(await focused(page), "Close", "People here: focus starts on Close");
   await page.keyboard.press("Enter");
   await closed(page);
@@ -281,6 +281,14 @@ async function connectivity(page) {
   const [first, second] = [row.locator("button").first(), row.locator("button").last()];
   assert.equal(await first.textContent(), "First");
   assert.equal(await second.textContent(), "Second");
+  // The list is one tab stop after the filter (K.list): Tab reaches the first row, a pointer press on a row runs
+  // nothing, and Enter on the focused row runs First.
+  await d.getByRole("searchbox", {name: "Filter nets or terminals"}).focus();
+  await page.keyboard.press("Tab");
+  assert.equal(await row.evaluate(r => r === document.activeElement), true, "Board connectivity: Tab from the filter reaches the first row");
+  assert.equal(await d.getByRole("option").evaluateAll(rows => rows.filter(r => r.tabIndex === 0).length), 1, "Board connectivity: the list is one tab stop");
+  await row.click({position: {x: 4, y: 4}});
+  assert.ok(await d.isVisible(), "Board connectivity: a press on a row runs nothing");
   await row.focus();
   await page.keyboard.press("Enter");
   await closed(page);

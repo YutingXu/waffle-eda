@@ -182,7 +182,8 @@ globalThis.WaffleCollabPresence = (() => {
     return initial(words[0]) + (words.length > 1 ? initial(words[words.length - 1]) : "");
   }
   let peopleBar, roster, lastPeople, nextTip = 0;
-  // People here: a list row per person, their face as its icon; it follows arrivals and departures while open.
+  // People here: a list row per person, their face as its icon; it follows arrivals and departures while open. The
+  // rows only show who is here (role list), so they take no tab stop and focus starts on Close, as before.
   function fillRoster(box, people) {
     const K = G.WaffleUIKit;
     if (!people.length) { box.replaceChildren(K.empty({text: "No one else is here."})); return; }
@@ -191,8 +192,8 @@ globalThis.WaffleCollabPresence = (() => {
       face.dataset.hue = String(colourIndex(p.id) % 5);
       setBadgeText(face, initials(p.name));
       face.setAttribute("aria-hidden", "true");
-      return K.row({icon: face, title: p.name, detail: p.detail});
-    }), {label: "People here"}));
+      return K.row({icon: face, title: p.name, detail: p.detail, role: "listitem"});
+    }), {label: "People here", role: "list"}));
   }
   function openRoster() {
     roster = el("div");
@@ -411,6 +412,8 @@ globalThis.WaffleCollabPresence = (() => {
   }
   // The project's documents and who holds them, each row with its one action (shown on the hovered or focused row).
   // A row takes the focus, so the keyboard reaches its action; Enter or Space on the row, or a double-click, runs it.
+  // Workaround, to remove when a .ui-table's rows get the library's keys (K.list has them; a table has none, and its
+  // hidden actions take no Tab).
   function lockTable(M, close) {
     const table = el("table", null, "ui-table"), head = el("thead"), titles = el("tr"), rows = el("tbody");
     for (const h of ["Document", "Edited by", "Also open for", ""]) { const th = el("th", h); th.scope = "col"; titles.append(th); }

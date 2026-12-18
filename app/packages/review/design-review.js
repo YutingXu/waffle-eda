@@ -9,7 +9,7 @@ globalThis.WaffleDesignReview = (() => {
   const count=(n,one,many=one+"s")=>globalThis.WaffleI18n?.plural?.(n,one,many)??n+" "+(n===1?one:many);
   // Board connectivity: the filter in the toolbar band, the connections (or the empty state) and the geometry notes as
   // the body, the unrouted filter first in the footer and the counts as its status. Each row's First and Second locate
-  // its ends; a row takes the focus, and Enter or a double-click on it runs First.
+  // its ends; Enter or a double-click on a row runs First.
   function connectivity(ctx){
     const K=globalThis.WaffleUIKit, result=ctx.connections();let d=null;
     const search=el("input", null, "ui-field");search.type="search";search.placeholder="Filter nets or terminals";search.setAttribute("aria-label","Filter nets or terminals");
@@ -25,8 +25,9 @@ globalThis.WaffleDesignReview = (() => {
       const first=small("First",issue.fromId,issue.from,issue.fromLabel);
       const row=K.row({title:label,detail:issue.bridge?issue.fromLabel+" (no net)":issue.fromLabel+" ↔ "+issue.toLabel,
         actions:[first,small("Second",issue.toId,issue.to,issue.toLabel)]});
-      row.tabIndex=0;
-      row.addEventListener("keydown",e=>{if(e.target===row&&e.key==="Enter"){e.preventDefault();first.click();}});
+      // The list's keys (K.list) click the focused row on Enter or Space: that runs First, as a double-click does.
+      // A press on the row only reveals its actions.
+      row.addEventListener("click",e=>{if(e.target===row&&!e.detail)first.click();});
       row.addEventListener("dblclick",e=>{if(!e.target.closest("button"))first.click();});
       return row;
     }
