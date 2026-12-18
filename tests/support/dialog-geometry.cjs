@@ -141,10 +141,11 @@ async function fields(page, session, scope) {
           rightBorder:parseFloat(style.borderRightWidth)};
       }
       let palette = null;
-      if (node.matches("#palette > .nav-palette-query > input[role=combobox][aria-controls=nav-palette-list]")) {
+      // Quick search's query, and any palette frame's (the colour theme picker takes Quick search's markup).
+      if (node.matches(".nav-palette > .nav-palette-query > input[role=combobox][aria-controls]")) {
         const header = node.parentElement, icon = header.querySelector(":scope > .nav-palette-search-icon");
         const previous = [...header.children].slice(0, [...header.children].indexOf(node)).filter(visible).at(-1);
-        const touch = matchMedia("(any-pointer:coarse)").matches || node.closest("#palette").dataset.palettePointer === "touch";
+        const touch = matchMedia("(any-pointer:coarse)").matches || node.closest(".nav-palette").dataset.palettePointer === "touch";
         const x = box.left + Math.min(32,box.width / 2);
         const edges = [box.top + 1, box.bottom - 1].map(y => Number(document.elementFromPoint(x, y) === node));
         palette = {fontSize:parseFloat(style.fontSize), systemFont:Number(/(?:system-ui|-apple-system|BlinkMacSystemFont|Segoe UI)/i.test(style.fontFamily)),
