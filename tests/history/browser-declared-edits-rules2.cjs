@@ -210,6 +210,11 @@ async function records(browser) {
       await dialog.getByRole("button", {name: "Save", exact: true}).click();
       await dialog.waitFor({state: "detached"});
       assert.equal(await page.evaluate(() => WaffleNavHost.project().variants.find(v => v.name === "Lite").description), value || undefined);
+      // The keyboard stays in Variant management: on the variant's row from its menu, on Actions from Actions.
+      await page.waitForFunction(from => {
+        const a = document.activeElement;
+        return from === "row" ? a?.matches(".ui-manager-side .ui-row") && a.textContent.includes("Lite") : a?.textContent.trim().startsWith("Actions");
+      }, open === fromRow ? "row" : "actions");
     };
     // The menu item is pressed as soon as it is there: the menu still slides in.
     const describeItem = () => page.locator(".nav-menu [role=menuitem]").filter({hasText: "Edit description…"}).first().evaluate(b => b.click());

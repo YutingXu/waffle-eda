@@ -660,7 +660,7 @@ globalThis.WaffleVariants = (() => {
     const side = el("div", null, "ui-manager-side");
     side.append(K.section("Variants", {quiet: true, actions: [plus]}, sideList));
 
-    const detailTitle = el("h3", "Base design", "ui-section-title"), detailMeta = el("span", "", "ui-split-meta");
+    const detailTitle = el("span", "Base design", "ui-section-title"), detailMeta = el("span", "", "ui-split-meta");
     const barLeft = el("div", null, "vr-bar-left"); barLeft.append(detailTitle, detailMeta);
     const searchWrap = K.search({placeholder: "Filter designators", label: "Filter designators"}), search = searchWrap.input;
     const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "parts", project: () => c.live(), onReady: () => paint_(), onAccept: () => { state.query = search.value; paint_(); }});
@@ -724,7 +724,11 @@ globalThis.WaffleVariants = (() => {
     function describeVariant(v) {
       const text = el("textarea", null, "ui-field");
       text.rows = 4; text.maxLength = LIMIT.description; text.value = v.description || ""; text.setAttribute("aria-label", "Description");
-      WaffleShell.dialog({title: "Description · " + v.name, size: "small", className: "variant-description", body: [text], initialFocus: text,
+      // Opened from the row's menu, the opener is gone when it closes: the keyboard goes back to the variant's row.
+      const back = () => requestAnimationFrame(() => {
+        if (d?.isConnected && !d.contains(document.activeElement)) sideList.querySelector('[data-id="' + CSS.escape(v.id) + '"]')?.focus({preventScroll: true});
+      });
+      WaffleShell.dialog({title: "Description · " + v.name, size: "small", className: "variant-description", body: [text], initialFocus: text, onClose: back,
         actions: [{label: "Cancel", role: "dismiss"}, {label: "Save", role: "primary", run: () => {
           run(p => { rename(p, v.id, {description: text.value}); return find(p, v.id)?.description ? "Description of " + v.name + " saved." : "Description of " + v.name + " cleared."; });
         }}]});
@@ -869,7 +873,7 @@ globalThis.WaffleVariants = (() => {
     function paintSelection() {
       const n = state.selRows.size, isBase = !state.selectedId;
       for (const a of [aFit, aNot, aReset]) a.button.disabled = !n;
-      aAlt.button.hidden = aPar.button.hidden = isBase;
+      aAlt.button.hidden = aPar.button.hidden = isBase || !model.rows.length;
       aAlt.button.disabled = aPar.button.disabled = !n || isBase;
       for (const tr of tableWrap.querySelectorAll("tbody tr[data-id]")) {
         const on = state.selRows.has(tr.dataset.id);
@@ -951,6 +955,7 @@ globalThis.WaffleVariants = (() => {
       }
       const tbl = el("table", null, "ui-table vr-table"); tbl.dataset.flush = "";
       const thead = el("thead"), htr = el("tr"), thCb = el("th");
+      thCb.style.width = "36px";
       thCb.append(checkbox("Select all components", false, e => {
         if (e.target.checked) for (const r of model.shown) state.selRows.add(r.id);
         else state.selRows.clear();
