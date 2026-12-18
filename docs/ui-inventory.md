@@ -139,7 +139,6 @@ Library: `.ui-field`, `.ui-field-measure`, `.ui-field-unit`. Used in 136 files.
 | `.stress-field` | `packages/stress/stress.css` |
 | `.stress-unit` | `packages/stress/stress.css` |
 | `.sw-field` | `packages/widgets/sheet-widgets.css` |
-| `.table-field` | `packages/tables/table-editor.css` |
 | `.teardrop-field` | `packages/pcb-editing/pcb-edit.css` |
 | `.thp-field` | `shell/prefs-theme-i18n/prefs.css`, `shell/prefs-theme-i18n/theme.css` |
 | `.thq-input` | `shell/prefs-theme-i18n/theme-ui.css` |
@@ -208,7 +207,7 @@ Library: `.ui-checkbox`, `.ui-checkbox-row`. Used in 63 files.
 | `.rules-check` | `packages/drc/rules-editor.css` |
 | `.spc-check` | `packages/pcb-placement/support-placement.css` |
 | `.stk-check` | `packages/pcb-stackup/stackup.css` |
-| `.sw-check` | `packages/library/symbol-wizard.css`, `packages/widgets/sheet-widgets.css` |
+| `.sw-check` | `packages/library/symbol-wizard.css` |
 | `.thm-check` | `packages/thermal/thermal.css` |
 | `.thp-check` | `shell/prefs-theme-i18n/prefs.css`, `shell/prefs-theme-i18n/theme.css` |
 | `.variants-check` | `packages/editor-tools/variants.css` |
@@ -368,7 +367,6 @@ Library: `.ui-row`, `.ui-tree-row`, `.ui-list`. Used in 58 files.
 | `.cc-item` | `packages/pcb-editing/component-classes.css` |
 | `.clip-item` | `shell/workbench/touch-precision.css`, `packages/editor-tools/clip-history.css` |
 | `.doc-row` | `style.css` |
-| `.drawing-row` | `packages/drawings/drawing.css` |
 | `.ds-row` | `packages/pcb-editing/component-classes.css` |
 | `.dv-row` | `shell/workbench/polish.css`, `packages/history-diff-merge/diff-view.css` |
 | `.eco-row` | `packages/eco-netlist/eco.css` |
@@ -545,7 +543,6 @@ Library: `WaffleShell.dialog`, `adoptDialog`, `openDialog`. Used in 130 files.
 | `.cm-dialog` | `packages/drc/constraints.css` |
 | `.collab-dialog` | `packages/collab-ui/collab.css` |
 | `.dock-dialog` | `shell/workbench/dock.css` |
-| `.drawing-dialog` | `packages/drawings/drawing.css` |
 | `.ds-dialog` | `packages/pcb-editing/component-classes.css` |
 | `.eco-dialog` | `packages/eco-netlist/eco.css` |
 | `.ext-dialog` | `shell/extension-host/extensions.css` |
@@ -607,7 +604,6 @@ Library: `WaffleToast.show`; `.ui-status-line`; `.ui-dialog-status`. Used in 27 
 | `.calculation-status` | `packages/calculations/calculation-sheet.css` |
 | `.cc-status` | `packages/pcb-editing/component-classes.css` |
 | `.cm-status` | `packages/drc/constraints.css` |
-| `.drawing-status` | `packages/drawings/drawing.css` |
 | `.drop-status` | `packages/editor-tools/drop-ui.css` |
 | `.ds-status` | `packages/pcb-editing/component-classes.css` |
 | `.dv-status` | `packages/history-diff-merge/diff-view.css` |
@@ -640,8 +636,7 @@ Library: `WaffleToast.show`; `.ui-status-line`; `.ui-dialog-status`. Used in 27 
 | `.rules-status` | `packages/drc/rules-editor.css` |
 | `.sp-status` | `shell/workbench/start-page.css` |
 | `.stress-status` | `packages/stress/stress.css` |
-| `.sw-status` | `packages/library/symbol-wizard.css`, `packages/widgets/sheet-widgets.css` |
-| `.table-status` | `packages/tables/table-editor.css` |
+| `.sw-status` | `packages/library/symbol-wizard.css` |
 | `.thp-status` | `shell/prefs-theme-i18n/prefs.css`, `shell/prefs-theme-i18n/theme.css` |
 | `.update-status` | `shell/workbench/compat.css` |
 | `.variants-status` | `packages/editor-tools/variants.css` |
@@ -777,7 +772,6 @@ Library: `.ui-section-head`, `WaffleUIKit.section`. Used in 13 files.
 | `.spc-head` | `packages/pcb-placement/support-placement.css` |
 | `.stk-head` | `packages/pcb-stackup/stackup.css` |
 | `.stress-head` | `packages/stress/stress.css` |
-| `.table-group-title` | `packages/tables/table-editor.css` |
 | `.thg-head` | `shell/prefs-theme-i18n/theme-ui.css` |
 | `.thp-head` | `shell/prefs-theme-i18n/theme.css` |
 | `.thp-heading` | `shell/prefs-theme-i18n/prefs.css`, `shell/prefs-theme-i18n/theme-ui.css`, `shell/prefs-theme-i18n/theme.css` |
