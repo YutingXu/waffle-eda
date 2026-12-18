@@ -1,6 +1,6 @@
 "use strict";
 // Layer sets (Altium's layer sets): named layer-visibility presets for a board.
-// Built in: All Layers, Signal Layers, Plane Layers, Non-Signal Layers, Mechanical Layers.
+// Built in: All layers, Signal layers, Plane layers, Non-signal layers, Mechanical layers.
 // Custom sets are saved with the board as doc.layerSets = [{name, shown:[layer, ...]}].
 //
 // The PCB layer bar (pcb-layer-bar.js) offers these sets and loads their editor on a selection.
@@ -11,7 +11,7 @@
 //   WaffleLayerSets.validate(list)               -> list (throws on a bad doc.layerSets)
 globalThis.WaffleLayerSets = (() => {
   const MAX_SETS = 32, MAX_NAME = 60;
-  const BUILTIN = [["all", "All Layers"], ["signal", "Signal Layers"], ["plane", "Plane Layers"], ["nonsignal", "Non-Signal Layers"], ["mech", "Mechanical Layers"]];
+  const BUILTIN = [["all", "All layers"], ["signal", "Signal layers"], ["plane", "Plane layers"], ["nonsignal", "Non-signal layers"], ["mech", "Mechanical layers"]];
   const STANDARD = ["Silk", "Bottom silk", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Mechanical", "Keepout", "Multi"];
   const isMech = k => /mech|keep-?out|outline|dimension|assembly|courtyard|fab/i.test(k);
   const validName = s => typeof s === "string" && !!s.trim() && s === s.trim() && s.length <= MAX_NAME && !/[\u0000-\u001f]/.test(s);
@@ -87,10 +87,17 @@ globalThis.WaffleLayerSets = (() => {
     const U = universe(), hidden = host.hiddenLayers();
     return [...U.copper.map(c => c.key), ...U.other].filter(k => !hidden.has(k));
   }
+  // Why a set cannot take a name: a new set replaces a saved set of the same name; a renamed one (from) does not.
+  function refusal(d, name, from) {
+    if (!validName(name)) return "Give the layer set a name (up to " + MAX_NAME + " characters).";
+    if (BUILTIN.some(b => b[1].toLowerCase() === name.toLowerCase())) return name + " is a built-in layer set.";
+    if (from != null && custom(d).some(s => s.name.toLowerCase() === name.toLowerCase() && s.name !== from)) return "A layer set named " + name + " already exists.";
+    return "";
+  }
   function saveAs(name) {
     const d = host.doc(); name = String(name || "").trim();
-    if (!validName(name)) throw Error("Give the layer set a name (up to " + MAX_NAME + " characters).");
-    if (BUILTIN.some(b => b[1].toLowerCase() === name.toLowerCase())) throw Error(name + " is a built-in layer set.");
+    const why = refusal(d, name);
+    if (why) throw Error(why);
     const list = custom(d).filter(s => s.name !== name);
     if (list.length >= MAX_SETS) throw Error("A board keeps at most " + MAX_SETS + " layer sets.");
     const set = {name, shown:currentShown()};
@@ -107,55 +114,62 @@ globalThis.WaffleLayerSets = (() => {
   }
   function rename(from, to) {
     const d = host.doc(); to = String(to || "").trim();
-    if (!validName(to)) throw Error("Give the layer set a name.");
-    if (custom(d).some(s => s.name.toLowerCase() === to.toLowerCase() && s.name !== from) || BUILTIN.some(b => b[1].toLowerCase() === to.toLowerCase())) throw Error("A layer set named " + to + " already exists.");
+    const why = refusal(d, to, from);
+    if (why) throw Error(why);
     host.edit(() => {d.layerSets = custom(d).map(s => s.name === from ? {...s, name:to} : s);}, undefined, SETS(d));
+    if (active.get(d.id) === "custom:" + from) active.set(d.id, "custom:" + to);
     refresh();
   }
-  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
-  const btn = (text, fn, cls, title) => {const b = el("button", text, cls); b.classList.add("ui-button"); if (cls === "is-primary") b.dataset.variant = "primary"; if (cls === "ls-small" || cls === "ls-save") b.dataset.size = "sm"; b.type = "button"; b.onclick = fn; if (title) b.title = title; return b;};
-  // Layer Sets dialog: pick, save the current visibility, rename or delete custom sets.
-  function manage(focusSave) {
-    const d0 = host.doc();
-    if (d0.kind !== "pcb") {host.info("Open a board layout to use layer sets."); return null;}
-    const dlg = el("dialog", null, "ui-dialog work-dialog ls-dialog"); dlg.setAttribute("aria-labelledby", "ls-title");
-    const h = el("h2", "Layer Sets", "ui-dialog-title"); h.id = "ls-title";
-    const help = el("p", "Show a named group of layers. Save the layers shown now as a set; sets are stored with the board.", "ls-help");
-    const list = el("div", null, "ui-list ls-list ui-dialog-body"); list.setAttribute("role", "listbox"); list.setAttribute("aria-label", "Layer sets");
-    const status = el("p", null, "ls-status"); status.setAttribute("role", "status");
-    const safe = fn => (...a) => {try {status.textContent = ""; fn(...a);} catch (e) {status.textContent = e.message;}};
-    function paint() {
+  // Layer sets dialog: show a set, save the layers shown now as a set, rename or delete saved sets (the row's menu).
+  // Resolves with the dialog; null on a document that is not a board.
+  function manage(saveNow) {
+    if (host.doc().kind !== "pcb") {host.info("Open a board layout to use layer sets."); return null;}
+    return WaffleLazy.need("WaffleUIKit").then(K => open(K, saveNow));
+  }
+  function open(K, saveNow) {
+    const list = K.list([], {label:"Layer sets"});
+    let dlg = null;
+    const status = message => dlg.update({status:message ? K.statusLine(message, {tone:"danger"}) : null});
+    const safe = fn => (...a) => {try {status(""); fn(...a);} catch (e) {status(e.message);}};
+    const rowOf = id => [...list.children].find(r => r.dataset.id === id);
+    function paint(focusId) {
       const d = host.doc(), cur = active.get(d.id);
-      list.replaceChildren();
-      const rows = [...BUILTIN.map(([id, name]) => ({id, name, builtin:true})), ...custom(d).map(s => ({id:"custom:" + s.name, name:s.name, count:s.shown.length}))];
-      for (const r of rows) {
-        // A library list row: the set's name (a button that shows it), its size, then its actions.
-        const row = el("div", null, "ui-row ls-row"), text = el("span", null, "ui-row-text"); row.setAttribute("role", "option"); row.setAttribute("aria-selected", String(r.id === cur)); row.tabIndex = -1; row.dataset.id = r.id;
-        const pick = btn(r.name, safe(() => {applySet(r.id); paint();}), "ui-row-title ls-pick", "Show " + r.name);
-        text.append(pick); row.append(text, el("small", r.builtin ? "Built in" : r.count + " layers", "ui-row-meta"));
-        const actions = el("span", null, "ui-row-actions"); if (!r.builtin) row.append(actions); actions.append(
-          btn("Rename", safe(() => {const to = globalThis.prompt?.("Rename layer set", r.name); if (to != null && to.trim() !== r.name) {rename(r.name, to); paint();}}), "ls-small"),
-          btn("Delete", safe(() => {remove(r.name); paint();}), "ls-small", "Delete " + r.name));
-        list.append(row);
-      }
+      const sets = [...BUILTIN.map(([id, name]) => ({id, name, meta:"Built in"})), ...custom(d).map(s => ({id:"custom:" + s.name, name:s.name, meta:s.shown.length + " layers"}))];
+      list.replaceChildren(...sets.map(s => {
+        const saved = s.id.startsWith("custom:");
+        const row = K.row({title:s.name, meta:s.meta, selected:s.id === cur,
+          menu:saved ? () => [{label:"Rename…", run:() => renameRow(row, s.name)}, "-", {label:"Delete", run:safe(() => {remove(s.name); paint();})}] : null});
+        row.dataset.id = s.id;
+        row.addEventListener("click", safe(() => {if (!("editing" in row.dataset) && applySet(s.id)) paint(s.id);}));
+        return row;
+      }));
+      // The list's keys and its one tab stop are the library's (↑/↓, Home, End; Enter or Space shows a set).
+      if (focusId) queueMicrotask(() => rowOf(focusId)?.focus());
     }
-    list.addEventListener("keydown", e => {
-      const items = [...list.querySelectorAll(".ls-pick")], at = items.indexOf(document.activeElement);
-      const to = e.key === "ArrowDown" ? at + 1 : e.key === "ArrowUp" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : null;
-      if (to == null) return;
-      e.preventDefault(); items[Math.max(0, Math.min(items.length - 1, to))]?.focus();
-    });
-    const addRow = el("div", null, "ls-add"), input = el("input", null, "ui-field"); input.placeholder = "Name for the layers shown now"; input.maxLength = MAX_NAME; input.setAttribute("aria-label", "New layer set name");
-    const save = safe(() => {saveAs(input.value); input.value = ""; paint();});
-    input.onkeydown = e => {if (e.key === "Enter") {e.preventDefault(); save();}};
-    addRow.append(input, btn("Save current", save, "ls-save"));
-    const foot = el("div", null, "work-actions ui-dialog-actions"), done = btn("Done", () => dlg.close(), "is-primary");
-    foot.append(done);
-    dlg.append(h, help, list, addRow, status, foot);
-    document.body.append(dlg);
-    dlg.addEventListener("close", () => {dlg.remove(); host.canvas()?.focus();}, {once:true});
-    paint(); globalThis.WaffleShell?.adoptDialog?.(dlg, {initialFocus: () => focusSave ? input : list.querySelector('[aria-selected="true"] .ls-pick') || list.querySelector(".ls-pick")}); dlg.showModal();
-    (focusSave ? input : list.querySelector('[aria-selected="true"] .ls-pick') || list.querySelector(".ls-pick"))?.focus();
+    async function renameRow(row, name) {
+      const to = await K.nameRow(row, {label:"Layer set name", validate:to => refusal(host.doc(), to, name)});
+      if (to && to !== name) safe(() => {rename(name, to); paint("custom:" + to);})();
+    }
+    // The + names a new row in place; the name saves the layers shown now under it.
+    async function add() {
+      const d = host.doc(), taken = n => custom(d).some(s => s.name.toLowerCase() === "layer set " + n);
+      let n = custom(d).length + 1;
+      while (taken(n)) n++;
+      const row = K.row({title:""});
+      list.append(row);
+      const name = await K.nameRow(row, {value:"Layer set " + n, label:"Name for the layers shown now", validate:name => refusal(d, name)});
+      row.remove();
+      if (name) safe(() => {saveAs(name); paint("custom:" + name);})();
+      else plus.focus();
+    }
+    const plus = K.iconButton("plus", "Save the layers shown now", {size:"sm", run:add});
+    paint();
+    dlg = WaffleShell.dialog({title:"Layer sets", size:"small", frame:"banded",
+      body:[K.el("p", null, "Show a named group of layers. Save the layers shown now as a set; sets are stored with the board."), K.section("Sets", {quiet:true, actions:[plus]}, list)],
+      onClose:() => host.canvas()?.focus()});
+    // The focus starts on the list's tab stop (the shown set, else the first), which the library sets a microtask on.
+    queueMicrotask(() => { if (!saveNow) /** @type {HTMLElement} */ (list.querySelector('[tabindex="0"]'))?.focus(); });
+    if (saveNow) add();
     return dlg;
   }
   // A choice from the layer bar's picker: "all", "signal", ..., "custom:Name", "save", "manage".

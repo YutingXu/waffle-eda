@@ -1068,7 +1068,7 @@ globalThis.WafflePCBEdit = (() => {
       const section = el("section", null, "inspect-section pcb-edit-filter-section");
       section.dataset.collapseKey = "Selection Filter";
       const header = el("div", null, "inspect-section-heading");
-      const head = el("h3", "Selection Filter"), count = kinds.filter(([k]) => f[k]).length;
+      const head = el("h3", "Selection filter"), count = kinds.filter(([k]) => f[k]).length;
       if (count < kinds.length) head.append(el("span", " " + count + "/" + kinds.length, "pcb-edit-filter-count"));
       const bar = el("div", null, "pcb-edit-filter"); bar.setAttribute("role", "group"); bar.setAttribute("aria-label", "Selection filter");
       bar.id = "selection-filter";
@@ -1082,15 +1082,13 @@ globalThis.WafflePCBEdit = (() => {
         b.setAttribute("aria-pressed", String(f[k])); b.title = (f[k] ? "Exclude " : "Include ") + label.toLowerCase() + " (Alt-click: only " + label.toLowerCase() + ")";
         bar.append(b);
       }
-      const all = el("a", "Select all", "selection-filter-all");
-      all.href = "#selection-filter";
-      all.dataset.selectionKind = "all";
-      all.onclick = e => {
-        e.preventDefault();
+      // Select all acts on the whole section: a quiet small button on its heading row.
+      const all = WaffleUI.nativeButton("Select all", () => {
         if (count === kinds.length) return;
         for (const [k] of kinds) if (!f[k]) setFilter(k, true, docKind);
         changed();
-      };
+      }, "selection-filter-all", null, {variant: "quiet", size: "sm"});
+      all.dataset.selectionKind = "all";
       header.append(head, all);
       section.append(header, bar);
       if (docKind === "pcb") globalThis.WaffleComponentClasses?.filterControl?.(ctx, section, changed);

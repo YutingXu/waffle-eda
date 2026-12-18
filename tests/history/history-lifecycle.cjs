@@ -35,7 +35,7 @@ require("../support/async-suite.cjs")(async()=>{
   active=false;globalThis.WaffleDiffView={start:()=>mounted++};finish();
   await assert.rejects(compare,/active project changed/);
   assert.equal(mounted,0,"A cold Compare cannot open its former project after cancellation");
-  // A failed visual load keeps the same sides and shared-review action for Retry.
+  // A failed visual load keeps the same sides and shared-review action for Try again.
   const before = {project:{}, label:"Shared project now"}, after = {project:{}, label:"Checkpoint"};
   const reviewAction = {label:"Restore for everyone…", run() {}}, calls = [], notices = [];
   // A minimal element: its tag, its text and its attributes.
@@ -58,12 +58,11 @@ require("../support/async-suite.cjs")(async()=>{
     return viewer;
   }};
   const compareShared = WaffleGit.compare(before, after, {reviewAction}); await pause();
-  assert.deepEqual(notices[0].spec.actions.map(action => action.label), ["Cancel", "Retry"]);
-  // The notice says what failed, as an alert, before the retry sentence.
-  assert.deepEqual(notices[0].spec.body.map(({text, attrs}) => [text, attrs]),
-    [["Load failed", {role:"alert"}], ["Retry to open the same comparison.", {}]]);
+  assert.deepEqual(notices[0].spec.actions.map(action => action.label), ["Close", "Try again"]);
+  // The notice says what failed, as an alert.
+  assert.deepEqual(notices[0].spec.body.map(({text, attrs}) => [text, attrs]), [["Load failed", {role:"alert"}]]);
   assert.equal(calls.length, 0);
-  fail = false; notices[0].choose("Retry");
+  fail = false; notices[0].choose("Try again");
   const [left, right, options] = await compareShared;
   assert.equal(left, before);
   assert.equal(right, after);
@@ -79,7 +78,7 @@ require("../support/async-suite.cjs")(async()=>{
   globalThis.WaffleNavHost = {project: () => before.project, revision: () => revision};
   const expired = WaffleGit.compare(before, after); await pause();
   revision++;
-  notices[2].choose("Retry");
+  notices[2].choose("Try again");
   await assert.rejects(expired, /active project changed/);
   assert.equal(calls.length, 1, "a retry cannot open a stale comparison");
 

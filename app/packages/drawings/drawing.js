@@ -1453,7 +1453,6 @@ globalThis.WaffleDrawing = (() => {
   // A library warning notice (.ui-notice): a status dot and the message, on the warning tint.
   function notice(text) { const n = el("div", null, "ui-notice drawing-warning"), body = el("div", text, "ui-notice-text"), dot = el("span", null, "ui-dot"); n.dataset.tone = dot.dataset.tone = "warning"; n.append(dot, body); return n; }
   function selectOf(values, value, label) { const s = el("select", null, "ui-field"); for (const [v, t] of values) s.add(new Option(t, v)); s.value = value; if (label) s.setAttribute("aria-label", label); return s; }
-  function labelled(label, control, cls = "drawing-row") { const l = el("label", null, cls); l.append(el("span", label), control); return l; }
   // A Properties row (docs/ui-library.md › Property rows): a unit suffix such as "(mm)" moves from the caption
   // into the field, and a check is a switch. The label stays the control's name.
   function prop(label, control) {
@@ -1465,28 +1464,27 @@ globalThis.WaffleDrawing = (() => {
     control.classList.add("ui-field");
     l.append(el("span", m ? label.slice(0, m.index) : label), m ? WaffleNavCommon.measure(control, m[1]) : control); return l;
   }
-  function modal(title, build, onOk, okText = "Add") {
-    const d = el("dialog", null, "work-dialog drawing-dialog"); d.setAttribute("aria-label", title);
-    const form = el("form", null, "work-form drawing-form"); form.method = "dialog";
-    const status = el("p", null, "drawing-status"); status.setAttribute("role", "status");
-    const ok = el("button", okText, "is-primary"); ok.type = "submit";
-    const cancel = button("Cancel", () => d.close(), "");
-    const actions = el("div", null, "work-actions"); actions.append(cancel, ok);
-    const get = build(form);
-    form.append(status, actions);
-    d.append(el("h2", title), form);
-    form.onsubmit = ev => { ev.preventDefault(); try { onOk(get()); d.close(); } catch (e) { status.textContent = e.message || String(e); } };
-    d.addEventListener("close", () => d.remove());
-    const initialFocus = form.querySelector("textarea, input, select");
-    globalThis.WaffleShell?.adoptDialog?.(d, {title:d.firstElementChild, body:form, actions, initialFocus});
-    document.body.append(d); d.showModal(); initialFocus?.focus();
-    return d;
+  // Add drawing, Add drawing view, Add table, Place text and Edit text: one small form on the builder. build(K) returns
+  // the rows (caption and control), the hint and a reader of the values; onOk(values) throws to refuse them, and its
+  // message takes the footer status.
+  async function modal(title, build, onOk, okText = "Add") {
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit");
+    const {rows, hint, get} = build(K), fields = K.el("div");
+    fields.append(...rows.map(([caption, control]) => caption ? K.propRow(caption, control) : control));
+    // A <form> on main: Enter in any field runs Add (form:true).
+    return globalThis.WaffleShell.dialog({title, size: "small", labelWidth: 120, form: true, body: [fields, K.el("p", null, hint)],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: okText, role: "primary", run: d => {
+        // A required field left empty shows the browser's own prompt on it, as the form did.
+        const empty = fields.querySelector(":invalid");
+        if (empty) { empty.reportValidity(); return false; }
+        try { onOk(get()); } catch (e) { d.update({status: K.statusLine(e.message || String(e), {tone: "danger"})}); return false; }
+      }}]});
   }
   function addDrawing(host) {
     const p = host.project(), boards = boardsOf(p), DT = globalThis.WaffleDrawingTemplates;
     const tpls = DT?.listTemplates ? DT.listTemplates(p) : [];
-    modal("Add New Drawing", form => {
-      const name = el("input"); name.value = uniqueName(p, "Drawing"); name.required = true;
+    void modal("Add drawing", K => {
+      const name = K.field({value: uniqueName(p, "Drawing")}); name.required = true;
       const board = selectOf(boards.length ? boards.map(b => [b.id, b.name]) : [["", "No board yet"]], boards[0]?.id || "", "Board");
       const presetOpts = [
         ["full", "Fabrication and assembly sheets"],
@@ -1494,13 +1492,13 @@ globalThis.WaffleDrawing = (() => {
         ["fabrication", "Fabrication sheet (compact)"],
         ["assembly", "Assembly sheet"],
         ["empty", "Empty sheet"],
-        ...tpls.map(t => ["tpl:" + t.id, "Template: " + t.name])
+        ...tpls.map(t => ["tpl:" + t.id, "Template: " + DT.labelOf(t).name])
       ];
       const preset = selectOf(presetOpts, boards.length ? "full" : "empty", "Contents");
       const size = selectOf(Object.keys(V().SIZES).map(k => [k, k]), "A3", "Sheet size");
-      form.append(labelled("Name", name), labelled("Board", board), labelled("Contents", preset), labelled("Sheet size", size),
-        el("p", "Views, tables and dimensions read the board live: board edits flow into the drawing.", "drawing-hint"));
-      return () => ({name: name.value, board: board.value || undefined, preset: preset.value, size: size.value});
+      return {rows: [["Name", name], ["Board", board], ["Contents", preset], ["Sheet size", size]],
+        hint: "Views, tables and dimensions read the board live: board edits flow into the drawing.",
+        get: () => ({name: name.value, board: board.value || undefined, preset: preset.value, size: size.value})};
     }, o => {
       if (host.project() !== p) return;
       const createOpts = o.preset?.startsWith("tpl:")
@@ -1525,16 +1523,17 @@ globalThis.WaffleDrawing = (() => {
     const d = liveDoc();
     if (!d) { host.info("Open a drawing first: Project › Add drawing…"); return; }
     const types = tables ? TABLE_TYPES : VIEW_TYPES;
-    modal(tables ? "Add Table" : "Add Drawing View", form => {
+    void modal(tables ? "Add table" : "Add drawing view", K => {
       const type = selectOf(types.map(t => [t, VIEW_LABELS[t] + (t === "section" || t === "detail" ? " (draw it on a board view)" : "")]), preset || types[0], tables ? "Table" : "View");
       const side = selectOf([["Top", "Top"], ["Bottom", "Bottom (mirrored)"]], "Top", "Side");
       const sheet = selectOf(d.drawing.sheets.map((s, i) => [s.id, (i + 1) + ". " + s.name]), currentSheetId(d), "Sheet");
-      const sideRow = labelled("Side", side), sheetRow = labelled("Sheet", sheet);
+      const sideRow = K.propRow("Side", side), sheetRow = K.propRow("Sheet", sheet);
       const sync = () => { sideRow.hidden = type.value !== "assembly"; sheetRow.hidden = type.value === "section" || type.value === "detail"; };
       type.onchange = sync; sync();
-      form.append(labelled(tables ? "Table" : "View", type), sideRow, sheetRow, el("p", tables ? "The table is placed in a free spot and reads the board and the drawing live; drag it into place." :
-        "The view is placed in a free spot; drag it into place and drag its corner handle to scale it.", "drawing-hint"));
-      return () => ({type: type.value, side: side.value, sheet: sheet.value});
+      return {rows: [[tables ? "Table" : "View", type], [null, sideRow], [null, sheetRow]],
+        hint: tables ? "The table is placed in a free spot and reads the board and the drawing live; drag it into place." :
+          "The view is placed in a free spot; drag it into place and drag its corner handle to scale it.",
+        get: () => ({type: type.value, side: side.value, sheet: sheet.value})};
     }, o => {
       if (o.type === "section") { startTool("drawing-section"); return; }
       if (o.type === "detail") { startTool("drawing-detail"); return; }
@@ -1543,14 +1542,13 @@ globalThis.WaffleDrawing = (() => {
   }
   // Text: the dialog after the click (or to edit a selected text).
   function textDialog(host, at, existing) {
-    modal(existing ? "Edit Text" : "Place Text", form => {
-      const t = el("textarea"); t.rows = 3; t.value = existing?.text || ""; t.required = true; t.setAttribute("aria-label", "Text");
+    void modal(existing ? "Edit text" : "Place text", K => {
+      const t = el("textarea", null, "ui-field"); t.rows = 3; t.value = existing?.text || ""; t.required = true; t.setAttribute("aria-label", "Text");
       const size = selectOf([[1.8, "1.8 mm"], [2.5, "2.5 mm"], [3.5, "3.5 mm"], [5, "5 mm"], [7, "7 mm"], [10, "10 mm"]].map(([v, l]) => [String(v), l]), String(existing?.height || 2.5), "Height");
       const ang = selectOf([0, 90, 180, 270].map(v => [String(v), v + "°"]), String(existing?.angle || 0), "Angle");
-      const bold = el("input"); bold.type = "checkbox"; bold.checked = !!existing?.bold; bold.setAttribute("aria-label", "Bold");
-      const bl = el("label", null, "drawing-check"); bl.append(bold, el("span", "Bold"));
-      form.append(labelled("Text", t), labelled("Height", size), labelled("Angle", ang), bl, el("p", "ISO 3098 lettering heights; Enter starts a new line.", "drawing-hint"));
-      return () => ({text: t.value, height: +size.value, angle: +ang.value, bold: bold.checked});
+      const bold = K.checkbox("Bold", {checked: !!existing?.bold});
+      return {rows: [["Text", t], ["Height", size], ["Angle", ang], [null, bold]], hint: "ISO 3098 lettering heights; Enter starts a new line.",
+        get: () => ({text: t.value, height: +size.value, angle: +ang.value, bold: bold.querySelector("input").checked})};
     }, o => {
       if (!o.text.trim()) throw Error("Type the text first.");
       if (existing) run([{op: "set_text", id: existing.id, ...o}], "Text changed.");
