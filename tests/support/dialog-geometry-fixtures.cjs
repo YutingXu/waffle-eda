@@ -164,6 +164,39 @@ function cases(page) {
       },
       finish:demo,
     },
+    // A circuit repeated as channels on the demo sheet (Repeat as channels, as tests/schematic/browser-channels.js
+    // commits it): its group card, and the guard a delete in a linked channel raises.
+    {
+      name:"Channel group card of a repeated circuit",
+      async open() {
+        await select("schematic");
+        await page.evaluate(async () => {
+          const C = await WaffleLazy.need("WaffleSchChannels"), host = WaffleNavHost, doc = host.doc();
+          const parts = doc.items.filter(item => item.kind === "part").slice(0, 2).map(item => item.id);
+          host.edit(() => C.applyPlan(host.project(), doc, C.buildPlan(host.project(), doc, host.defs(), parts, {count:2, wrapFrames:true})), "Repeat");
+          const group = doc.channelGroups[0];
+          C.openGroupPopover(group.id, group.channels[0].id);
+        });
+        await page.locator('.sch-channels-card[aria-label^="Channels"]').waitFor();
+      },
+      finish:demo,
+    },
+    {
+      name:"Delete in a linked channel",
+      async open() {
+        await select("schematic");
+        await page.evaluate(async () => {
+          const C = await WaffleLazy.need("WaffleSchChannels"), host = WaffleNavHost, doc = host.doc();
+          const parts = doc.items.filter(item => item.kind === "part").slice(0, 2).map(item => item.id);
+          host.edit(() => C.applyPlan(host.project(), doc, C.buildPlan(host.project(), doc, host.defs(), parts, {count:2, wrapFrames:true})), "Repeat");
+          const linked = doc.channelGroups[0].channels.find(channel => channel.role !== "master");
+          host.select([doc.items.find(item => item.kind === "part" && C.findOwner(doc, item.id)?.channel?.id === linked.id).id]);
+          host.act("delete");
+        });
+        await dialog(/ is linked to /).getByRole("button", {name:"Cancel", exact:true}).waitFor();
+      },
+      finish:demo,
+    },
     {
       name:"Smart paste of copied net labels",
       async open() {

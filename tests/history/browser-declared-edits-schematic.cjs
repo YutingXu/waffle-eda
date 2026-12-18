@@ -216,6 +216,54 @@ async function commands(page) {
     await page.keyboard.press("Escape");
     await act(page, "select");
   });
+  await page.evaluate(() => WaffleNavHost.selectDocument("sheet"));
+  // Align objects: Left lines the parts up on the first one's left edge; Cancel moves nothing.
+  const lefts = () => page.evaluate(() => { const h = WaffleNavHost, d = h.doc(); return ["R1", "R2", "R3"].map(id => Math.round(WaffleGuides.itemBox(d.items.find(i => i.id === id), h.defs(), d.kind)[0] * 1000) / 1000); });
+  await select(page, ["R1", "R2", "R3"]);
+  const before = await lefts();
+  assert.notEqual(new Set(before).size, 1, "the parts start unaligned");
+  await act(page, "align-dialog");
+  const align = page.getByRole("dialog", {name: "Align objects", exact: true});
+  await align.getByRole("radio", {name: "Left", exact: true}).check();
+  await align.getByRole("button", {name: "Cancel", exact: true}).click();
+  assert.deepEqual(await lefts(), before, "Cancel aligns nothing");
+  await step(page, "align left", async () => {
+    await act(page, "align-dialog");
+    await align.getByRole("radio", {name: "Left", exact: true}).check();
+    await align.getByRole("button", {name: "Align", exact: true}).click();
+    await page.waitForFunction(() => { const h = WaffleNavHost, d = h.doc(); return new Set(["R1", "R2", "R3"].map(id => Math.round(WaffleGuides.itemBox(d.items.find(i => i.id === id), h.defs(), d.kind)[0] * 1000))).size === 1; });
+  });
+  // Find similar objects: Select selects the matching parts and keeps the view; Select and zoom also moves the view.
+  const view = () => page.evaluate(() => WaffleNavHost.view().worldToScreen([0, 0]).map(v => Math.round(v)));
+  const parts = await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "part" && /^R/.test(i.ref)).map(i => i.id).sort());
+  const similar = page.getByRole("dialog", {name: "Find similar objects", exact: true});
+  const findSimilar = async button => {
+    await select(page, ["R1"]);
+    await act(page, "find-similar");
+    await similar.getByRole("button", {name: button, exact: true}).click();
+    await similar.waitFor({state: "detached"});
+    await page.waitForFunction(n => WaffleNavHost.selection().length === n, parts.length);
+  };
+  const was = await view();
+  await findSimilar("Select");
+  assert.deepEqual((await page.evaluate(() => [...WaffleNavHost.selection()].sort())), parts, "Select selects every similar part");
+  assert.deepEqual(await view(), was, "Select keeps the view");
+  await findSimilar("Select and zoom");
+  await page.waitForFunction(was => JSON.stringify(WaffleNavHost.view().worldToScreen([0, 0]).map(v => Math.round(v))) !== JSON.stringify(was), was);
+  // Sheet templates: Apply template sets the sheet the template names; Cancel sets nothing.
+  await select(page, []);
+  const sheet = () => page.evaluate(() => { const s = WaffleNavHost.doc().sheet || {}; return [s.size, s.titleBlock]; });
+  const templates = page.getByRole("dialog", {name: "Sheet templates and title blocks", exact: true});
+  const pick = async () => { await act(page, "sch-sheet-template"); await templates.getByRole("combobox", {name: "Sheet template", exact: true}).selectOption("builtin-a3-iso"); };
+  const unchanged = await sheet();
+  await pick();
+  await templates.getByRole("button", {name: "Cancel", exact: true}).click();
+  assert.deepEqual(await sheet(), unchanged, "Cancel applies nothing");
+  await step(page, "apply a sheet template", async () => {
+    await pick();
+    await templates.getByRole("button", {name: "Apply template", exact: true}).click();
+    await page.waitForFunction(() => { const s = WaffleNavHost.doc().sheet || {}; return s.size === "A3" && s.titleBlock === "iso"; });
+  });
 }
 
 // Channels: a sheet symbol that repeats a sheet twice; the board takes a footprint per channel part and a room per channel.
