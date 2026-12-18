@@ -1349,7 +1349,7 @@ globalThis.WafflePickAndPlace = (() => {
       const list = rulesList;
       list.replaceChildren();
       if (!state.overrides.length) {
-        list.append(K.empty({text: "No part overrides. Add a rule to set the rotation or centroid of a refdes, footprint, MPN or value."}));
+        list.append(K.empty({text: "No custom rotation overrides. Add a rule to override a refdes, footprint, MPN or value."}));
       } else {
         state.overrides.forEach((rule, idx) => {
           const matchSel = K.select([

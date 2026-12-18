@@ -3,6 +3,9 @@
 .print-stage {position:relative}
 .print-stage > .ui-thumbs {--ui-thumb-min:180px}
 .print-stage > .ui-thumbs:has(> :only-child) {grid-template-columns:minmax(0,360px);justify-content:center}
+/* A page's label wraps under its tile from its start edge, as before, so the whole name shows: to remove when the
+   library's thumbnail label wraps. */
+.print-stage .ui-thumb-label {white-space:normal;justify-self:stretch;text-align:start}
 .print-zoom {position:absolute;inset:0;background:var(--soft);padding:var(--s-12);display:flex;align-items:center;justify-content:center}
 .print-zoom[hidden] {display:none}
 .print-zoom img {max-inline-size:100%;max-block-size:100%}

@@ -21,8 +21,12 @@ module.exports = async function outputDialogs(browser) {
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project()?.documents?.length);
     await page.evaluate(async () => {
-      window.__exports = []; window.__prints = [];
-      window.WaffleHost = {exportFile: async name => { window.__exports.push(name); return true; }, printPDF: async name => { window.__prints.push(name); return true; }};
+      window.__exports = []; window.__prints = []; window.__sizes = {}; window.__acts = [];
+      window.WaffleHost = {exportFile: async (name, data) => { window.__exports.push(name); window.__sizes[name] = data?.length ?? 0; return true; },
+        printPDF: async name => { window.__prints.push(name); return true; }};
+      // The commands a dialog runs through the host (DFM check).
+      const act = WaffleNavHost.act;
+      WaffleNavHost.act = (name, ...rest) => { window.__acts.push(name); return act.call(WaffleNavHost, name, ...rest); };
       await WaffleNavHost.selectDocument(WaffleNavHost.documentRefs().find(d => d.kind === "pcb").id);
     });
     const run = action => page.evaluate(async action => {
@@ -63,11 +67,18 @@ module.exports = async function outputDialogs(browser) {
     await d.getByRole("textbox", {name: "File names"}).press("Enter");
     await settle();
     assert.deepEqual((await written()).exports, [], "Enter in a field exports nothing");
+    // The warnings: one list item per warning, the same texts as the analysis.
+    const expected = await page.evaluate(() => WaffleFabOutputs.warnings(WaffleFabOutputs.analyse(WaffleNavHost.project(), WaffleNavHost.doc())));
+    assert.deepEqual(await d.locator(".ui-notice .fab-warnings li").allTextContents(), expected, "one item per warning");
     await d.getByRole("tab", {name: "Files"}).click();
     const file = d.getByRole("list", {name: "Files"}).locator(".ui-row").first();
     const name = await file.locator(".ui-row-title").textContent();
-    await file.hover();
-    await file.getByRole("button", {name: "Export"}).click();
+    // Each file's Export is a tab stop: Tab from the tab panel reaches the first one, and Enter there exports that file.
+    await d.getByRole("tab", {name: "Files"}).focus();
+    for (let i = 0; i < 3 && await page.evaluate(() => document.activeElement.tagName !== "BUTTON" || document.activeElement.getAttribute("role") === "tab"); i++) await page.keyboard.press("Tab");
+    assert.ok(await file.getByRole("button", {name: "Export"}).evaluate(b => b === document.activeElement), "Tab reaches the first file's Export");
+    assert.ok(await file.getByRole("button", {name: "Export"}).isVisible(), "a file's Export shows at rest");
+    await page.keyboard.press("Enter");
     await page.waitForFunction(() => window.__exports.length === 1);
     assert.deepEqual((await written()).exports, [name], "a file's Export writes that file");
     await foot(d).getByRole("button", {name: "Export fab ZIP"}).click();
@@ -92,6 +103,21 @@ module.exports = async function outputDialogs(browser) {
     await foot(d).getByRole("button", {name: "Export…"}).click();
     await closed();
     assert.deepEqual((await written()).exports, ["Sensor board.glb"]);
+    // Copper adds the copper layers to the model: the same export with it is larger.
+    const sizeOf = async copper => {
+      await run("step");
+      d = top();
+      await d.getByRole("combobox", {name: "Format"}).selectOption("step");
+      const box = d.getByRole("checkbox", {name: "Copper", exact: true});
+      if (await box.isChecked() !== copper) await box.click();
+      await foot(d).getByRole("button", {name: "Export…"}).click();
+      await closed();
+      const [file] = (await written()).exports;
+      return page.evaluate(file => window.__sizes[file], file);
+    };
+    const plain = await sizeOf(false), withCopper = await sizeOf(true);
+    await sizeOf(false);
+    assert.ok(withCopper > plain, `Copper adds to the model: ${withCopper} > ${plain}`);
     console.log("PASS Export 3D model: Export… writes the chosen format; Enter and Cancel write nothing");
 
     // The IDX changes notice without a baseline: the focus starts on Cancel; Export baseline… writes the baseline.
@@ -153,6 +179,15 @@ module.exports = async function outputDialogs(browser) {
     await foot(d).getByRole("button", {name: "Cancel"}).click();
     await closed();
     assert.equal(await revision(), before, "Cancel applies nothing");
+    // DFM check closes the dialog and runs the DFM check.
+    await run("fab-preset");
+    await top().locator("table").first().waitFor();
+    await page.evaluate(() => { window.__acts.length = 0; });
+    await foot(top()).getByRole("button", {name: "DFM check"}).click();
+    await page.waitForFunction(() => window.__acts.includes("dfm-check"));
+    assert.equal(await revision(), before, "DFM check applies nothing");
+    await page.evaluate(() => { for (const x of document.querySelectorAll("dialog[open]")) x.close(); });
+    await closed();
     await run("fab-preset");
     d = top();
     await d.locator("table").first().waitFor();
@@ -173,12 +208,49 @@ module.exports = async function outputDialogs(browser) {
     await settle();
     if (!await d.isVisible()) { await run("fabProfiles"); d = top(); await d.locator("table").first().waitFor(); }
     assert.equal(await revision(), before, "Enter in the Rules select applies nothing");
+    // The board check sits at the footer's start, neutral, and stays beside a command's message.
+    const boardCheck = d.locator(".ui-split-foot-start > .ui-status-line").first();
+    assert.match(await boardCheck.textContent(), /board/);
+    assert.equal(await boardCheck.getAttribute("data-tone"), null, "the board check is neutral");
+    const checked = await boardCheck.textContent();
     await foot(d).getByRole("button", {name: "Apply profile"}).click();
     await d.getByRole("status").filter({hasText: /^Applied\./}).waitFor();
     assert.notEqual(await revision(), before, "Apply profile applies");
+    assert.match(await boardCheck.textContent(), /board/, "the board check stays after Apply: " + checked);
+    // Save current rules names the new profile in place; the focus lands on its row. Delete moves it to the next row.
+    await d.getByRole("button", {name: "Save current rules…"}).click();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.type("Probe rules");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.matches?.(".ui-row[aria-selected=true]"));
+    assert.equal(await page.evaluate(() => document.activeElement.querySelector(".ui-row-title").textContent), "Probe rules", "the new profile's row has the focus");
+    await d.getByRole("button", {name: "Delete"}).click();
+    await page.waitForFunction(() => document.activeElement?.matches?.(".ui-row[aria-selected=true]"));
+    assert.ok(!await page.evaluate(() => [...document.querySelectorAll(".ui-row-title")].some(t => t.textContent === "Probe rules")), "the profile is deleted");
+    assert.ok(await page.evaluate(() => !!document.activeElement.closest("dialog")), "the focus stays in the dialog after Delete");
     await page.keyboard.press("Escape");
     await closed();
-    console.log("PASS Fab profiles: Enter applies nothing, Apply profile applies and stays open");
+    console.log("PASS Fab profiles: Enter applies nothing, Apply profile applies and stays open, the board check stays, a named or deleted profile keeps the focus on a row");
+
+    // With two boards, choosing the other one renames the dialog after it: Fabrication outputs and Export 3D model.
+    await page.evaluate(async () => {
+      const p = structuredClone(WaffleNavHost.project()), board = structuredClone(p.documents.find(d => d.kind === "pcb"));
+      p.documents.push({...board, id: "second-board", name: "Second board"});
+      await WaffleNavHost.replaceProject(p, {force: true, dirty: false});
+      await WaffleNavHost.selectDocument(p.documents.find(d => d.kind === "pcb").id);
+    });
+    for (const [action, title] of [["fab", "Fabrication outputs"], ["step", "Export 3D model"]]) {
+      await run(action);
+      d = top();
+      const board = d.getByRole("combobox", {name: "Board", exact: true});
+      await board.waitFor();
+      assert.equal(await d.locator("h2").textContent(), title + " · Sensor board");
+      await board.selectOption({label: "Second board"});
+      assert.equal(await d.locator("h2").textContent(), title + " · Second board", title + " names the board it outputs");
+      await page.keyboard.press("Escape");
+      await closed();
+    }
+    console.log("PASS Fabrication outputs and Export 3D model name the board chosen");
 
     assert.deepEqual(errors, []);
   } finally { await page.close(); }

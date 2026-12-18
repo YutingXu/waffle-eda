@@ -455,10 +455,10 @@ globalThis.WaffleFabProfiles = (() => {
     const U = globalThis.Waffle?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
     const fmt = mm => mm == null ? "—" : U ? U.format(mm, unit, unit === "mil" ? 2 : 3) : round(mm) + "mm";
     let profiles = list(), current = doc.fabProfile?.id && profiles.some(p => p.id === doc.fabProfile.id) ? doc.fabProfile.id : profiles[0].id;
-    let check = "", tone;
-    // The footer status: the board check, or what a command just did (until the next pick).
-    const say = (text, toneName) => d.update({status: K.statusLine(text || check, {tone: text ? toneName : tone})});
-    const fail = e => say(e.message, "danger");
+    // The footer's start holds the board check of the selected profile and, after it, what a command just did.
+    const check = K.statusLine(""), say = text => d.update({status: text || null}), fail = e => say(e.message);
+    // The focus goes to a profile's row after it is named, picked or removed.
+    const focusRow = () => view.selected()?.focus({preventScroll: true});
     // + names a new profile in place, with the board's current rules (Save current rules).
     async function saveRules() {
       const row = K.row({title: ""});
@@ -466,8 +466,8 @@ globalThis.WaffleFabProfiles = (() => {
       const name = await K.nameRow(row, {value: (doc.name || "Board") + " rules", label: "Profile name"});
       row.remove();
       if (!name) {save.focus(); return;}
-      try {const p = saveUser(fromBoard(doc, name, {project:ctx.project, defs:ctx.defs})); profiles = list(); pick(p.id); say("Saved profile " + p.name + " on this computer.");}
-      catch (e) {fail(e);}
+      try {const p = saveUser(fromBoard(doc, name, {project:ctx.project, defs:ctx.defs})); profiles = list(); pick(p.id); focusRow(); say("Saved profile " + p.name + " on this computer.");}
+      catch (e) {fail(e); save.focus();}
     }
     const save = K.iconButton("plus", "Save current rules…", {size:"sm", run:saveRules});
     const load = K.iconButton("open", "Import…", {size:"sm", run:async () => {
@@ -483,7 +483,13 @@ globalThis.WaffleFabProfiles = (() => {
       try {await (ctx.exportFile || globalThis.WaffleViaStack?.ui.saveText.bind(null, ctx))?.((p.short || p.name).replace(/[\\/:*?"<>|]/g, "-") + ".waffle-fab", exportText([p]));}
       catch (e) {fail(e);}
     }});
-    const remove = K.iconButton("delete", "Delete", {size:"sm", run:() => {const p = get(current); removeUser(p.id); profiles = list(); pick(profiles[0].id);}});
+    // Delete selects the next profile, else the one before it; the focus follows to its row.
+    const remove = K.iconButton("delete", "Delete", {size:"sm", run:() => {
+      const at = profiles.findIndex(x => x.id === current);
+      removeUser(current); profiles = list();
+      const next = profiles[at] || profiles[at - 1];
+      if (next) {pick(next.id); focusRow();} else {pick(null); save.focus();}
+    }});
     save.title = "Store the board's current rules as a user profile";
     write.title = "Export the selected profile as a .waffle-fab file";
     const view = globalThis.WaffleFabPresets.manager(K, {heading:{title:"Profiles", actions:[save, load, write, remove]}}), right = view.detail;
@@ -516,16 +522,15 @@ globalThis.WaffleFabProfiles = (() => {
         ["Via technology", FLAGS.filter(([k]) => p[k]).map(([, l]) => l).join(", ") || "Through vias only"]];
       for (const [k, v] of facts) line(k, v);
       right.append(K.section("Compared with the board", {}, t));
-      // The board check: the headline and what fails, in the footer status, its tone the worst of them.
+      // The board check: the headline and what fails, at the footer's start, in the status ink.
       if (cmp) {
         const found = [];
-        for (const [type, count] of Object.entries(cmp.byType)) if (count) found.push([count + " × " + (R().types[type]?.title || type), "error"]);
-        for (const c of cmp.capability) found.push([c.text, c.level]);
-        if (cmp.viaStack.length) found.push([cmp.viaStack.length + " via stack problem" + (cmp.viaStack.length === 1 ? "" : "s") + ": " + cmp.viaStack[0].text, "error"]);
-        check = [cmp.total ? cmp.total + " board object" + (cmp.total === 1 ? "" : "s") + " would violate this profile" : "The board meets this profile's checked rules",
-          ...(found.length ? found.map(([text]) => text) : ["No violations found."])].join(" · ");
-        tone = found.some(([, level]) => level === "error") ? "danger" : found.some(([, level]) => level === "warning") ? "warning" : undefined;
-      } else {check = ""; tone = undefined;}
+        for (const [type, count] of Object.entries(cmp.byType)) if (count) found.push(count + " × " + (R().types[type]?.title || type));
+        for (const c of cmp.capability) found.push(c.text);
+        if (cmp.viaStack.length) found.push(cmp.viaStack.length + " via stack problem" + (cmp.viaStack.length === 1 ? "" : "s") + ": " + cmp.viaStack[0].text);
+        check.firstChild.textContent = [cmp.total ? cmp.total + " board object" + (cmp.total === 1 ? "" : "s") + " would violate this profile" : "The board meets this profile's checked rules",
+          ...(found.length ? found : ["No violations found."])].join(" · ");
+      } else check.firstChild.textContent = "";
       // Apply: how, and the via templates; the primary applies.
       mode = K.select([["replace", "Replace manufacturing rules"], ["merge", "Merge: keep net, class and layer rules"]], {label:"How to apply"});
       templates = K.checkbox("Add matching via templates", {checked:true});
@@ -547,7 +552,7 @@ globalThis.WaffleFabProfiles = (() => {
     }
     view.paintList(rows(), current, pick);
     const d = globalThis.WaffleShell.dialog({title:"Fab profiles · " + (doc.name || "Board"), size:"large", height:640, className:"fab-profiles-dialog",
-      body:[view.body], initialFocus:view.selected,
+      body:[view.body], initialFocus:view.selected, footStart:[check],
       actions:[{label:"Cancel", role:"dismiss"}, {label:"Apply profile", role:"primary", default:false, run:applySelected}]});
     paintDetail();
     return d;

@@ -2104,7 +2104,8 @@ globalThis.WaffleFabOutputs = (() => {
     // The footer status: the board's counts, or what the dialog is doing or why it failed.
     const say = (text = "") => { message = text; d?.update({status: text || stats}); };
     const select = (values, value, label, onChange) => K.select(values, {value, label, onChange: (_v, target) => onChange({target})});
-    const check = (on, label, onChange) => { const box = el("input", null, "ui-checkbox"); box.type = "checkbox"; box.checked = !!on; box.setAttribute("aria-label", label); box.onchange = onChange; return box; };
+    // A checkbox in a row's value column; the row's caption names it (as a switch in a prop row is named).
+    const check = (on, label, onChange) => { const box = K.checkbox("", {checked: on}), input = box.querySelector("input"); input.setAttribute("aria-label", label); input.onchange = onChange; return box; };
     const number = (value, label) => {
       const box = K.field({type: "number", value: String(value), unit: "mm", label}), input = box.querySelector("input");
       input.dataset.numericUnit = "mm";
@@ -2116,7 +2117,12 @@ globalThis.WaffleFabOutputs = (() => {
       if (key === "files") renderFiles();
       d?.update({body: [warn, panel[key]]});
     }
-    const boardSelect = select(boards.map(b => [b.id, b.name]), doc.id, "Board", s => { choice++; settling?.abort(); settling = null; doc = boards.find(b => b.id === s.value) || doc; options = null; load(); });
+    const boardSelect = select(boards.map(b => [b.id, b.name]), doc.id, "Board", ({target}) => {
+      choice++; settling?.abort(); settling = null; doc = boards.find(b => b.id === target.value) || doc; options = null;
+      d.querySelector(".ui-dialog-title").textContent = title(); // the builder's update() takes no title
+      load();
+    });
+    const title = () => "Fabrication outputs · " + doc.name;
     function version() {
       const v = globalThis.WaffleUndoStore?.documentVersions?.(doc, ctx.project);
       const rev = ctx.revision?.();
@@ -2178,8 +2184,10 @@ globalThis.WaffleFabOutputs = (() => {
       const holes = model.drills.length, parts = model.parts.length;
       stats = model.stack.length + " copper layers · " + parts + " component" + (parts === 1 ? "" : "s") + " · " + holes + " drill hit" + (holes === 1 ? "" : "s") +
         (model.pours === "current" ? " · " + model.pourRegions + " pour regions" : model.pours === "pending" ? " · copper pours filling" : "");
-      const list = warnings(model);
-      warn.replaceChildren(...(list.length ? [K.notice({tone: "warning", text: list.join(" ")})] : []));
+      // The warnings: one notice holding a list, one item per warning.
+      const list = warnings(model), items = el("ul", null, "fab-warnings");
+      items.append(...list.map(text => el("li", text)));
+      warn.replaceChildren(...(list.length ? [K.notice({tone: "warning", text: items})] : []));
       renderGerber(); renderDrill(); renderAssembly();
       show(current);
       say(message);
@@ -2284,7 +2292,8 @@ globalThis.WaffleFabOutputs = (() => {
     function renderFiles() {
       let planned;
       try { planned = plan(model, options); } catch (e) { panel.files.replaceChildren(K.notice({tone: "danger", text: e.message})); return; }
-      panel.files.replaceChildren(K.list(planned.files.map(f => K.row({title: f.name, detail: f.title, role: "listitem",
+      // Export is each row's one action: it always shows and is a tab stop.
+      panel.files.replaceChildren(K.list(planned.files.map(f => K.row({title: f.name, detail: f.title, role: "listitem", reveal: false,
         actions: [K.button("Export", {size: "sm", title: "Export " + f.name, run: () => save(f)})]})), {role: "list", label: "Files"}));
     }
     async function translated(fileName) {
@@ -2342,9 +2351,9 @@ globalThis.WaffleFabOutputs = (() => {
       return false;
     }
     const step3d = globalThis.WaffleSTEP ? [{label: "Export 3D model…", run: () => { WaffleSTEP.open({...ctx, doc}); }}] : [];
-    d = globalThis.WaffleShell.dialog({title: "Fabrication outputs · " + doc.name, size: "large", height: 720, labelWidth: 160, className: "fab-dialog",
+    d = globalThis.WaffleShell.dialog({title: title(), size: "large", height: 720, labelWidth: 160, className: "fab-dialog",
       tabs: {items: [["gerber", "Gerber"], ["drill", "NC drill"], ["assembly", "Assembly"], ["files", "Files"]], value: current, onChange: show},
-      ...(boards.length > 1 ? {toolbar: [K.toolbarField("Board", boardSelect)]} : {}), body: [warn, panel[current]],
+      ...(boards.length > 1 ? {headActions: [K.toolbarField("Board", boardSelect)]} : {}), body: [warn, panel[current]],
       initialFocus: dialog => boards.length > 1 ? boardSelect : dialog.querySelector(".ui-tab[aria-selected=true]"),
       actions: [...step3d, {label: "Cancel", role: "dismiss"}, {label: "Export fab ZIP", role: "primary", default: false, run: exportAll}],
       onClose() { choice++; settling?.abort(); download.abort(); }});

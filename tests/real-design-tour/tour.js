@@ -154,7 +154,7 @@ globalThis.__uiProbes = {async run(only, input) {
       const {names, ...summary} = trace.timed("test-zip-crc", () => zipContents(bytes));
       const planned = [...dialog.querySelectorAll('[aria-label="Files"] .ui-row-title')].map(n => n.textContent);
       check(sameDesign(planned, names), "ZIP members match every planned filename and order");
-      const warnings = [...dialog.querySelectorAll(".ui-notice-text")].map(n => n.textContent);
+      const warnings = [...dialog.querySelectorAll(".fab-warnings li")].map(li => li.textContent);
       report.fabricationWarnings = input.private ? warnings.length : warnings;
       captured = summary; return true;
     };

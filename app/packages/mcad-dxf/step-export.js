@@ -1624,14 +1624,18 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (!doc) { ctx.info?.("Open a board layout first."); return; }
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     const o = {components: true, generated: true, copper: false, silk: false, vias: true, boardColor: "#0d5426", ...remembered};
-    const rows = [];
+    const rows = [], form = document.createElement("div"), title = () => "Export 3D model · " + doc.name;
     const check = (key, label, help) => {
+      // The checkbox in the value column; the row's caption names it (as a switch in a prop row is named).
       const box = K.checkbox("", {checked: !!o[key], onChange: on => { o[key] = on; sync(); }}), input = box.querySelector("input");
       input.setAttribute("aria-label", label);
-      rows.push(K.propRow(label, input, {help}));
+      rows.push(K.propRow(label, box, {help}));
       return input;
     };
-    if (boards.length > 1) rows.push(K.propRow("Board", K.select(boards.map(b => [b.id, b.name]), {value: doc.id, label: "Board", onChange: v => { doc = boards.find(b => b.id === v); syncFold(); }})));
+    if (boards.length > 1) rows.push(K.propRow("Board", K.select(boards.map(b => [b.id, b.name]), {value: doc.id, label: "Board", onChange: v => {
+      doc = boards.find(b => b.id === v); syncFold();
+      form.closest("dialog").querySelector(".ui-dialog-title").textContent = title(); // the builder's update() takes no title
+    }})));
     const fmt = K.select([["step", "STEP AP214 (.step)"], ["glb", "glTF binary (.glb)"]], {value: o.format === "glb" ? "glb" : "step", label: "Format", onChange: v => { o.format = v; }});
     rows.push(K.propRow("Format", fmt, {help: "STEP for MCAD; glTF for viewers and renderers."}));
     const variantList = globalThis.WaffleVariants?.list(project) || [];
@@ -1680,9 +1684,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       } catch (e) { if (!signal.aborted) d.update({status: K.statusLine(e.message, {tone: "danger"})}); }
       return false;
     }
-    const form = document.createElement("div");
     form.append(...rows);
-    return globalThis.WaffleShell.dialog({title: "Export 3D model · " + doc.name, labelWidth: 160, body: [form],
+    return globalThis.WaffleShell.dialog({title: title(), labelWidth: 160, body: [form],
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Export…", role: "primary", default: false, run: exportModel}]});
   }
 

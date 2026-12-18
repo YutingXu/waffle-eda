@@ -447,13 +447,6 @@ globalThis.WaffleFabPresets = (() => {
     thead.append(hr); t.append(thead, tb);
     return t;
   }
-  // A before → after pair. A value that was not set shows the after value alone (no struck "—"), one that goes away
-  // the before value alone.
-  function change(K, from, to) {
-    const d = K.diff(from ?? "", to ?? "");
-    for (const [gone, part] of [[from, ".ui-diff-before"], [to, ".ui-diff-after"]]) if (gone == null) d.querySelectorAll(part + ", .ui-diff-arrow").forEach(n => n.remove());
-    return d;
-  }
   // The twins Apply fab profile and Fab profiles (fab-profiles.js) share one manager: a side list of rows under their
   // group heads, and the selected item's detail scrolling beside it. A row is picked with a press, Enter or Space.
   function manager(K, {heading} = {}) {
@@ -500,11 +493,11 @@ globalThis.WaffleFabPresets = (() => {
       const outdated = up?.outdated && up.recorded.id === p.id ? " The " + p.vendor + " data was updated (" + up.recorded.dataVersion + " → " + p.dataVersion + "). The changes below adopt it." : "";
       main.replaceChildren(K.section(p.name, {quiet: true, note: p.summary || ""}, K.notice({tone: "warning", title: "Read from " + p.vendor + "'s pages on " + p.retrieved + ".",
         text: uv.length + " value" + (uv.length === 1 ? " is" : "s are") + " unverified and use conservative defaults (marked ⚠). Check " + p.vendor + "'s current capabilities before ordering." + outdated})));
-      try { pl = plan(ctx.project, doc, p, {defs: ctx.defs}); } catch (e) { main.append(K.statusLine(e.message, {tone: "danger"})); pl = null; applyAction.button.disabled = true; return; }
+      try { pl = plan(ctx.project, doc, p, {defs: ctx.defs}); } catch (e) { main.append(K.statusLine(e.message, {tone: "danger"})); pl = null; applyAction.button.disabled = true; d.update({status: null}); return; }
       // Rule changes: the kind as a badge, changed fields as before → after; the whole rule as the row's tooltip.
       const rules = table(["Rule", "Kind", "Change"], pl.rules.rows.map(r => {
         const what = r.kind !== "changed" ? r.text : el("span");
-        if (r.kind === "changed") r.diff.forEach((x, i) => what.append(i ? ", " : "", fieldName(x.field) + " ", change(K, x.from == null ? null : fmtMM(x.from), fmtMM(x.to))));
+        if (r.kind === "changed") r.diff.forEach((x, i) => what.append(i ? ", " : "", fieldName(x.field) + " ", K.diff(fmtMM(x.from), fmtMM(x.to))));
         return [r.name, K.badge(...KIND[r.kind]), what];
       }));
       pl.rules.rows.forEach((r, i) => { rules.tBodies[0].rows[i].title = r.text; });
@@ -514,8 +507,9 @@ globalThis.WaffleFabPresets = (() => {
         const stack = !pl.stack.ok ? pl.stack.problems.map(m => K.statusLine(m, {tone: "danger"})) : pl.stack.same ? [K.statusLine("Unchanged.")]
           : [table(["Layer", "Change"], pl.stack.changes.map(c => {
             const same = c.from && name({text: c.from}) === name(c);
-            return [name(c), c.kind === "changed" && c.from ? change(K, same ? rest(c.from) : c.from, same ? rest(c.text) : c.text)
-              : c.kind === "removed" ? change(K, rest(c.text) || c.text, null) : change(K, null, rest(c.text) || c.text)];
+            // A layer that is new or gone reads "—" on its missing side, as a rule field that was not set does.
+            return [name(c), c.kind === "changed" && c.from ? K.diff(same ? rest(c.from) : c.from, same ? rest(c.text) : c.text)
+              : c.kind === "removed" ? K.diff(rest(c.text) || c.text, "—") : K.diff("—", rest(c.text) || c.text)];
           }))];
         main.append(K.section("Layer stack" + (p.stackup?.name ? ": " + p.stackup.name : ""), {}, ...stack));
       }
