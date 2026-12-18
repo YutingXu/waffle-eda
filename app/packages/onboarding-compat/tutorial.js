@@ -98,7 +98,7 @@ globalThis.WaffleTutorial = (() => {
     "step.power.altium": "Power ports work as in Altium; Tab names any other net while one floats.",
     "step.power.kicad": "KiCad's power symbols (P). A power port is a global net name, like a KiCad power symbol.",
     "step.annotate.title": "Annotate",
-    "step.annotate.body": "Annotate numbers the designators in order. Open it, look at the proposed order and choose Update Changes List, then Accept Changes (Create ECO).",
+    "step.annotate.body": "Annotate numbers the designators in order. Open it, look at the proposed order and choose Update change list, then Annotate.",
     "step.annotate.wait": "Waiting for Annotate (every designator numbered, none repeated).",
     "step.annotate.altium": "Waffle numbers parts as you place them; Annotate re-orders them by position, like Altium's.",
     "step.annotate.kicad": "KiCad's Annotate Schematic.",

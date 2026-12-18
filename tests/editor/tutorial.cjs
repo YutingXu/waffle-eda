@@ -43,6 +43,12 @@ const run = async () => {
   assert.equal(T.STEPS.length, 15);
   for (const s of T.STEPS) for (const k of ["title", "body", "wait", "altium", "kicad"]) assert.ok(T.STRINGS["step." + s.id + "." + k], s.id + "." + k);
   assert.equal(T.t("card.step", {n: 3, total: 15}), "Step 3 of 15");
+  // The annotate step names the Annotate dialog's own buttons, as the dialog labels them.
+  const annotate = require("node:fs").readFileSync(require("../support/app-source-paths.cjs").appFile("annotate.js"), "utf8");
+  for (const label of ["Update change list", "Annotate"]) {
+    assert.ok(T.STRINGS["step.annotate.body"].includes(label), "the annotate step names " + label);
+    assert.ok(annotate.includes('quiet("' + label + '"') || annotate.includes('label:"' + label + '"'), "the Annotate dialog has a button " + label);
+  }
   globalThis.WaffleI18n = {t: k => k === "tutorial.title" ? "Ma première carte" : k};
   assert.equal(T.t("title"), "Ma première carte", "routes through WaffleI18n.t when present");
   assert.equal(T.t("intro.start"), "Start", "falls back to the table");
