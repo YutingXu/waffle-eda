@@ -382,7 +382,8 @@ function cases(page) {
       });
       await button(modal("Save changes in the other project files?"),"Save all").waitFor();
     }},
-    // The two hand-built dialogs left in these files: the launch recovery prompt and the import details sheet.
+    // The launch recovery prompt and the import details sheet (the two hand-built dialogs left in these files), and
+    // the clean case of replacing the project.
     {name:"Recover unsaved work at launch",async open() {
       await restoreDemo();
       await page.evaluate(async () => {
@@ -398,6 +399,12 @@ function cases(page) {
         (await WaffleLazy.need("WaffleEditorFiles")).report(["Imported 12 tracks and 3 pads."],"Import details");
       });
       await button(modal("Import details"),"Done").waitFor();
+    }},
+    {name:"Replace a clean project in this window",async open() {
+      await page.evaluate(async () => {
+        window.geometryReplace = (await WaffleLazy.need("WaffleEditorFiles")).confirmReplace({name:WaffleNavHost.project().name,dirty:false});
+      });
+      await button(modal("Replace current project?"),"Replace project").waitFor();
     }},
   ];
 }
