@@ -77,7 +77,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/fab-outputs/print-report.js | modal | 1 | Print and Export PDF for reports (BOM, Messages, comparison) |
 | app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work |
 | app/packages/library/related-parts.js | modal | 1 | Related components |
-| app/shell/project-io-staging/release-ui.js | modal | 1 | Release |
 | app/packages/review/review-annotate.js | popover | 1 | Add comment on canvas |
 | app/packages/review/revision-panel.js | modal | 1 | Change table |
 | app/packages/history-diff-merge/revisions-ui.js | modal | 1 | Project Revisions |
@@ -157,7 +156,8 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/packages/history-diff-merge/history-view.js | shell | 1 | Create Git branch at a commit |
 | app/shell/project-io-staging/import-save-view.js | shell | 1 | First Save for imported Altium, KiCad, EAGLE and EasyEDA designs |
 | app/shell/project-io-staging/native-member-ui.js | shell | 1 | Standalone library component details and editing |
-| app/shell/project-io-staging/editor-files.js | shell | 1 | Name prompt: New project, Add PCB layout, Add schematic sheet and Rename document |
+| app/shell/project-io-staging/editor-files.js | shell | 2 | Name prompt (New project, Add PCB layout, Add schematic sheet, Rename document) and Replace current project |
+| app/shell/project-io-staging/release-ui.js | shell | 1 | Release |
 | app/shell/project-io-staging/foreign-draft-ui.js | shell | 2 | Close an unsaved import and Recover imported projects |
 | app/shell/project-io-staging/project-archive-ui.js | shell | 2 | Archive and project file selection |
 | app/shell/project-io-staging/project-windows.js | shell | 1 | Project window location |

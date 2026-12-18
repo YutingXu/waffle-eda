@@ -149,7 +149,7 @@ function cases(page) {
       const file = page.locator('.menubar [data-menu="file"]');
       await file.locator(":scope > summary").click();
       await file.getByRole("menuitem", {name:"Release…", exact:true}).click();
-      const release = modal("Release");
+      const release = modal(/^Release · /);
       await release.getByRole("combobox", {name:"Job set"}).selectOption({label:"ODB++ fabrication"});
       const card = release.locator('article[data-kind="odb"]');
       await card.locator(".rel-state.is-ok, .rel-state.is-warn").waitFor({timeout:60000});

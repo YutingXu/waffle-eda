@@ -87,7 +87,7 @@ async function releaseProbe(browser) {
     // ODB++ is on by default since #321; a stored false hides its preset until it is turned back on.
     await page.evaluate(()=>WafflePrefs.set("butter.odb",false));
     const file = page.locator('.menubar [data-menu="file"]');
-    const release = page.getByRole("dialog",{name:"Release",exact:true});
+    const release = page.getByRole("dialog",{name:/^Release · /});
     const jobs = release.getByRole("combobox",{name:"Job set"});
     async function open() {
       await file.locator(":scope > summary").click();
@@ -102,23 +102,25 @@ async function releaseProbe(browser) {
     await jobs.selectOption({label:preset});
     const card = release.locator('article[data-kind="odb"]');
     await card.locator(".rel-state.is-ok").waitFor();
-    assert.match(await card.locator(".rel-files").innerText(),/\.tgz/);
+    assert.match(await card.locator(".rel-insp-files").innerText(),/\.tgz/);
     await release.getByRole("button",{name:"Run checks",exact:true}).click();
     await release.getByRole("tab",{name:/Pre-flight/}).click();
-    await release.locator(".rel-checks").waitFor();
+    await release.locator(".rel-check").first().waitFor();
     const failed = release.locator(".rel-check.is-fail");
-    const names = await failed.locator("strong").allTextContents();
+    const names = await failed.locator(".ui-row-title").allTextContents();
     assert.ok(names.every(name=>/DRC|ERC/.test(name)),names.join(", "));
     for (const name of names) {
       const check = failed.filter({hasText:name});
       await check.getByRole("button",{name:"Override…",exact:true}).click();
-      await check.getByRole("textbox",{name:`Reason for overriding ${name}`}).fill("Expected demo fixture findings.");
-      await check.getByRole("button",{name:"Override",exact:true}).click();
+      await release.getByRole("textbox",{name:`Reason for overriding ${name}`}).fill("Expected demo fixture findings.");
+      await release.getByRole("button",{name:"Override",exact:true}).click();
     }
-    await release.getByRole("button",{name:"Run pre-flight, then make the versioned release package"}).click();
+    await release.getByRole("button",{name:"Release",exact:true}).click();
     const published = release.getByRole("region",{name:"Released packages"});
     await published.getByText("Save single files (for upload forms)",{exact:true}).click();
     const download = page.waitForEvent("download");
+    // A file row shows its Save on hover, focus or selection (the library row rule).
+    await published.locator(".ui-row").filter({has:page.locator(".ui-row-title",{hasText:/\.tgz$/})}).last().hover();
     await published.getByRole("button",{name:/^Save .*\.tgz$/}).click();
     const output = await download;
     assert.match(output.suggestedFilename(),/\.tgz$/);

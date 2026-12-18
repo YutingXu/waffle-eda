@@ -17,8 +17,8 @@ async function jobSets(page) {
   const dialog = page.locator("dialog.rel-dialog[open]");
   // A release of the design as opened (pre-flight wants it saved), then its record removed.
   await step(page, "record a release", async () => {
-    await dialog.getByRole("button", {name: "Run pre-flight, then make the versioned release package"}).click();
-    await page.waitForFunction(() => WaffleNavHost.project().releases?.length === 1).catch(async e => { throw Error("No release was recorded: " + await dialog.locator(".rel-status").innerText() + " / " + e.message); });
+    await dialog.getByRole("button", {name: "Release", exact: true}).click();
+    await page.waitForFunction(() => WaffleNavHost.project().releases?.length === 1).catch(async e => { throw Error("No release was recorded: " + await dialog.locator(".ui-dialog-status").innerText() + " / " + e.message); });
   });
   await dialog.getByRole("tab", {name: /Releases/}).click();
   await dialog.getByRole("radio", {name: /^Compare to /}).check();

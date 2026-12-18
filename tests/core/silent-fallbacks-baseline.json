@@ -689,7 +689,7 @@
   "shell/project-io-staging/release-preview.js|catch": 2,
   "shell/project-io-staging/release-ui.js|.catch": 1,
   "shell/project-io-staging/release-ui.js|catch": 17,
-  "shell/project-io-staging/release-ui.js|dependency": 16,
+  "shell/project-io-staging/release-ui.js|dependency": 15,
   "shell/project-io-staging/release.js|catch": 15,
   "shell/project-io-staging/save-cache.js|dependency": 1,
   "shell/project-io-staging/window-commands-ui.js|catch": 1,
