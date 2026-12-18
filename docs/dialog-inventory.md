@@ -29,7 +29,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/history-diff-merge/diff-view.js | popover | 1 | Comparison display options |
 | app/packages/drawings/drawing.js | modal | 1 | New drawing, drawing view or table, and place or edit drawing text |
 | app/packages/drc/drc-fixes.js | popover | 1 | Suggested fixes |
-| app/packages/eco-netlist/eco.js | modal | 1 | Sync Settings |
 | app/shell/project-io-staging/editor-files.js | modal | 1 | Import report, text prompt and file compatibility confirmation |
 | app/shell/commands-keymap/editor-key-dialogs.js | modal | 1 | Grid picker |
 | app/packages/erc/erc.js | modal | 1 | Project options |
@@ -114,7 +113,7 @@ Ten tools open on the tool surface (`WaffleShell.openTool`) instead of a dialog.
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
-| app/packages/eco-netlist/eco.js | tool | 1 | Update PCB from Schematics and Update Schematics from PCB |
+| app/packages/eco-netlist/eco.js | tool | 1 | Update PCB from schematics and Update schematics from PCB |
 | app/packages/editor-tools/command-bar.js | tool | 1 | Coordinate entry |
 | app/packages/editor-tools/find-replace.js | tool | 1 | Find and replace text |
 | app/packages/panelize/panel-ui.js | tool | 2 | Panelize |
@@ -135,7 +134,8 @@ Ten tools open on the tool surface (`WaffleShell.openTool`) instead of a dialog.
 | app/packages/editor-tools/clip-history.js | shell | 1 | Clipboard history |
 | app/packages/editor-tools/find-similar-dialog.js | shell | 1 | Find similar objects on boards and schematics |
 | app/packages/editor-tools/paste-special.js | shell | 1 | Paste special and Paste array |
-| app/packages/editor-tools/variants.js | shell | 1 | Variant management |
+| app/packages/editor-tools/variants.js | shell | 2 | Variant management and a variant's description |
+| app/packages/eco-netlist/eco.js | shell | 1 | Sync settings (the change order in a dialog) |
 | app/packages/schematic-authoring/blocks.js | shell | 1 | Layout blocks |
 | app/packages/schematic-authoring/dynamic-symbol.js | shell | 1 | Dynamic connector pins |
 | app/packages/schematic-authoring/multichannel.js | shell | 1 | Multichannel |

@@ -43,18 +43,18 @@ require("../support/async-suite.cjs")(async () => {
     const execute = eco.locator(".ui-tool-foot button").last();
     // A comparison has finished when its "Comparing" status is gone.
     const compared = () => page.waitForFunction(() => {
-      const s = document.querySelector('[data-tool-surface="eco"] .eco-status');
+      const s = document.querySelector('[data-tool-surface="eco"] .ui-tool-foot .ui-status-text');
       return s && !/^Comparing/.test(s.textContent);
     });
     const choices = () => source.evaluate(s => [...s.options].map(o => [o.value, o.textContent]));
     // Execute, a second time when the validation shows notes. Returns the status line, or null when the
     // dialog closed to show the board (Preferences › After Update PCB).
-    const said = () => page.evaluate(() => document.querySelector('[data-tool-surface="eco"] .eco-status')?.textContent ?? null);
+    const said = () => page.evaluate(() => document.querySelector('[data-tool-surface="eco"] .ui-tool-foot .ui-status-text')?.textContent ?? null);
     async function run() {
       for (let k = 0; k < 2; k++) {
         await execute.click();
         await page.waitForFunction(() => {
-          const s = document.querySelector('[data-tool-surface="eco"] .eco-status');
+          const s = document.querySelector('[data-tool-surface="eco"] .ui-tool-foot .ui-status-text');
           return !s || /Undo reverts|Read the notes/.test(s.textContent);
         });
         const text = await said();

@@ -1,10 +1,10 @@
-/* Engineering change order (Update PCB / Update Schematics, Sync Settings).
-   Hosted on WaffleToolSurface (float / docked / torn-off window); Sync Settings keeps modal .eco-dialog.ui-dialog. */
-.eco-dialog.ui-dialog {
-  --ui-dialog-width:min(880px,var(--dialog-avail-w));
-  --ui-dialog-max-height:min(760px,var(--dialog-avail-h));
-}
-.eco-dialog .is-hidden {display:none}
+/* Engineering change order (Update PCB / Update schematics, Sync settings): one build, hosted on WaffleToolSurface
+   (float / docked / torn-off window) or in a medium banded dialog (Sync settings…). Its parts are bands that reach
+   the host's edges, so in the dialog they fill the body region as the tool's content does. */
+.eco-dialog > .ui-dialog-body:has(> .eco-host) {display:flex;flex-direction:column;overflow:hidden;padding:0}
+.eco-host {display:flex;flex-direction:column;flex:1 1 auto;min-block-size:0}
+/* A part the other page hides; doubled so it outranks a part's own display (.eco-table-wrap.is-empty). */
+.eco-dialog .is-hidden.is-hidden {display:none}
 .eco-sub {flex:0 1 auto;min-inline-size:0;max-inline-size:min(28ch,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .eco-gear {flex:none;display:inline-flex;align-items:center;gap:var(--s-6)}
 .eco-stale {margin:var(--s-8) var(--s-16) 0;flex:0 0 auto}
@@ -13,7 +13,7 @@
 /* Compact control strip */
 .eco-controls {display:flex;flex-direction:column;gap:var(--s-8);padding:var(--s-12) var(--s-16);border-bottom:1px solid var(--line);background:var(--soft);flex:0 0 auto}
 .eco-bar {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-8) var(--s-12)}
-.eco-route {display:flex;align-items:center;gap:var(--s-6);min-width:0;flex:1 1 auto}
+.eco-route {display:flex;align-items:center;gap:var(--s-6);min-width:0;flex:0 1 auto}
 .eco-bar select {min-width:0}
 .eco-route select {max-width:220px;flex:0 1 auto}
 .eco-arrow {color:var(--muted);font-size:var(--fs-12);user-select:none}
@@ -25,12 +25,10 @@
 .eco-tools > .ui-search {flex:1 1 220px;min-width:160px;max-width:340px}
 .eco-chips {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-4)}
 
-/* Component matches disclosure bar (flush hairline strip, never nested boxes) */
-.eco-matches {border-bottom:1px solid var(--line);background:var(--panel);font-size:var(--fs-12);flex:0 0 auto}
+/* Component matches: a collapsible section band (K.section), its table under the head */
+.eco-matches {padding:var(--s-8) var(--s-16) 0;border-bottom:1px solid var(--line);font-size:var(--fs-12);flex:0 0 auto}
 .eco-matches[hidden] {display:none}
-.eco-matches > summary {display:flex;align-items:center;gap:var(--s-8);padding:var(--s-8) var(--s-16);cursor:default;color:var(--ink);font-weight:var(--fw-medium);list-style:none}
-.eco-matches > summary::-webkit-details-marker {display:none}
-.eco-matches > div {max-height:26vh;overflow:auto;border-top:1px solid var(--line);background:var(--field)}
+.eco-matches > div {max-height:26vh;overflow:auto;background:var(--field)}
 .eco-matches td {overflow-wrap:anywhere}
 .eco-matches select {max-width:200px}
 .eco-matches th:last-child,.eco-matches td:last-child {width:1%;white-space:nowrap;overflow-wrap:normal}
@@ -97,29 +95,16 @@
 .eco-notes summary {color:var(--warn-ink);cursor:default}
 .eco-notes ul {margin:var(--s-4) 0 0;padding-left:var(--s-16);max-height:16vh;overflow:auto;color:var(--muted)}
 
-/* Single-row footer (layout from .ui-split-foot) */
-.eco-status {margin:0;font-size:var(--fs-11);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-
-/* Sync Settings page */
+/* Sync settings page */
 .eco-settings {flex:1 1 0;overflow:auto;padding:var(--s-16)}
 .eco-settings[hidden] {display:none}
-.eco-set {margin:0 0 var(--s-16);padding-bottom:var(--s-12);border-bottom:1px solid var(--line)}
-.eco-set:last-of-type {border-bottom:0;padding-bottom:0}
-.eco-set h3 {margin:0 0 var(--s-4);font-size:var(--fs-12);font-weight:var(--fw-semibold);text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
-.eco-set-help,.eco-set-empty {margin:0 0 var(--s-8);color:var(--muted);font-size:var(--fs-12);line-height:var(--lh)}
-.eco-set .eco-opt {display:flex;margin:var(--s-4) 0}
-.eco-set-actions {display:flex;align-items:center;gap:var(--s-8);margin-top:var(--s-8)}
-.eco-rules {margin:0;padding:0;list-style:none;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--field)}
-.eco-rules li {display:flex;align-items:center;gap:var(--s-8);padding:var(--s-6) var(--s-8);border-bottom:1px solid var(--line);font-size:var(--fs-12)}
-.eco-rules li:last-child {border-bottom:0}
-.eco-rules li span {flex:1;font-family:var(--mono);overflow-wrap:anywhere}
 
 @container ui-tool (max-width: 599px) {
   .eco-controls {padding:var(--s-8) var(--s-12);gap:var(--s-6)}
   .eco-route {flex-wrap:wrap}
   .eco-route select {max-width:100%;flex:1 1 110px}
   .eco-tools > .ui-search {flex:1 1 100%;min-width:0;max-width:none}
-  .eco-matches > summary {padding:var(--s-6) var(--s-12)}
+  .eco-matches {padding-inline:var(--s-12)}
   .eco-changes-table .eco-doc,.eco-changes-table th:nth-child(3),
   .eco-changes-table .eco-msg,.eco-changes-table th:nth-child(6),
   .eco-changes-table .eco-row-tools,.eco-changes-table th:last-child {display:none}
@@ -135,9 +120,8 @@
 
 @container ui-tool (max-width: 419px) {
   .eco-sub {max-inline-size:min(14ch,100%)}
-  .eco-gear span {display:none}
+  .eco-gear > .icon:not([hidden]) + span {display:none}
   .eco-bar {gap:var(--s-6)}
-  .eco-bar > select {flex:1 1 100%;min-width:0}
   .eco-changes-table {table-layout:fixed}
   .eco-changes-table th,.eco-changes-table td {padding:var(--s-4) var(--s-6)}
   .eco-changes-table .eco-enable {width:28px;padding-inline:var(--s-4)}

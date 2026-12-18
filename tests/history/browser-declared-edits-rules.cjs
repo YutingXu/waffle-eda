@@ -150,8 +150,8 @@ async function ruleRecords(browser) {
   } finally { await page.close(); }
 }
 
-// The change order: Execute (parts and nets arrive on an empty board), Never Sync, Sync Again and
-// Forget Sync History.
+// The change order: Execute (parts and nets arrive on an empty board), Never sync, Sync again and
+// Forget sync history.
 async function changeOrder(browser) {
   const page = await open(browser, {setup: () => { const h = WaffleNavHost; h.doc().items = []; WaffleUndoStore.record(h.project()); }});
   try {
@@ -159,13 +159,13 @@ async function changeOrder(browser) {
     await page.evaluate(() => WaffleNavHost.act("eco"));
     await page.locator(eco + " button", {hasText: "Execute"}).first().waitFor();
     const settings = async () => { await page.evaluate(() => document.querySelector("button.eco-gear").click()); await pause(page, 200); };
-    await step(page, "ECO: never sync a change", () => press(page, "Never Sync", eco));
+    await step(page, "ECO: never sync a change", () => press(page, "Never sync", eco));
     await settings();
-    await step(page, "ECO: sync a change again", () => press(page, "Sync Again", eco));
-    await press(page, "Back to Changes", eco);
+    await step(page, "ECO: sync a change again", () => press(page, "Sync again", eco));
+    await press(page, "Back to changes", eco);
     await press(page, "Re-compare", eco);
     await step(page, "ECO: execute the change order", async () => {
-      await press(page, "Validate Changes", eco);
+      await press(page, "Validate changes", eco);
       await press(page, "Execute", eco);
       // Notes on the changes ask for a second click.
       if (await page.evaluate(() => !WaffleNavHost.doc().items.length)) await press(page, "Execute", eco);
@@ -174,7 +174,7 @@ async function changeOrder(browser) {
     await page.evaluate(() => WaffleNavHost.act("eco"));
     await page.locator("button.eco-gear").waitFor();
     await settings();
-    await step(page, "ECO: forget the sync history", () => press(page, "Forget Sync History", eco));
+    await step(page, "ECO: forget the sync history", () => press(page, "Forget sync history", eco));
   } finally { await page.close(); }
 }
 

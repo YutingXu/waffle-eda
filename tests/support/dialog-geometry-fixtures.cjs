@@ -150,6 +150,21 @@ function cases(page) {
       },
     },
     {
+      name:"Describe an assembly variant",
+      async open() {
+        await page.evaluate(async () => {
+          await WaffleLazy.need("WaffleVariants");
+          const host = WaffleNavHost;
+          host.edit(() => WaffleVariants.create(host.project(), {name:"Low cost"}));
+          host.act("variants");
+        });
+        await dialog("Variant management").locator(".ui-manager-side .ui-row").filter({hasText:"Low cost"}).click({button:"right"});
+        await page.getByRole("menuitem", {name:"Edit description…", exact:true}).click();
+        await dialog("Description · Low cost").getByRole("textbox").waitFor();
+      },
+      finish:demo,
+    },
+    {
       name:"Smart paste of copied net labels",
       async open() {
         await select("schematic");

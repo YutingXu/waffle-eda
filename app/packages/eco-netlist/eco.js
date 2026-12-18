@@ -888,7 +888,7 @@ globalThis.WaffleECO = (() => {
   // board.sync.base: {<board part id>: [designator, comment, footprint]} as both sides last agreed
   // (written by execute). A difference is then traced to the side that changed: "schematic",
   // "board", or both (a conflict, never resolved silently). board.sync.ignore: "Never sync this"
-  // rules [{action, object, pin?, key?, label}], listed and removable in Sync Settings.
+  // rules [{action, object, pin?, key?, label}], listed and removable in Sync settings.
   const BASE_FIELDS=["ref","value","footprint"];
   const baseOf=b=>{const v=b?.sync?.base;return v&&typeof v==="object"&&!Array.isArray(v)?v:null;};
   const ignoresOf=b=>Array.isArray(b?.sync?.ignore)?b.sync.ignore.filter(r=>r&&typeof r.action==="string"):[];
@@ -914,7 +914,7 @@ globalThis.WaffleECO = (() => {
     if(scopeStored(board,scope))return false;
     putSync(board,{scope:scope==="*"?null:scope});return true;
   }
-  // What Never Sync, Sync Again and Forget Sync History write, as the undo journal's hint: the board's sync record.
+  // What Never sync, Sync again and Forget sync history write, as the undo journal's hint: the board's sync record.
   const syncHint=board=>[{doc:board,items:[],fields:["sync"]}];
   // Executing a change order rewrites parts, copper nets, rooms and sync records across the board and the
   // sheets, the library and the project's signals, rules and variants: every document is declared whole, with
@@ -1484,26 +1484,27 @@ globalThis.WaffleECO = (() => {
     return A.bounds(pts.length?pts:[[item.x,item.y]]);
   }
   let pendingOpen=null;
-  function open(ctx,o={}){
+  async function open(ctx,o={}){
     if(o.settings&&globalThis.WaffleProjectWindowClient?.isMirror?.()){
       const client=globalThis.WaffleProjectWindowClient;
       if(typeof client.forward==="function"){
         Promise.resolve(client.forward("tool-action",{action:"sync-settings",args:{docId:ctx?.doc?.id||null}})).catch(err=>{
-          ctx?.info?.(err?.message||"Open Sync Settings from the main project window.");
+          ctx?.info?.(err?.message||"Open Sync settings from the main project window.");
         });
-      }else ctx?.info?.("Open Sync Settings from the main project window.");
+      }else ctx?.info?.("Open Sync settings from the main project window.");
       return null;
     }
     const proj=()=>ctx.currentProject?.()||ctx.project;
     const project=proj(),sheets=project.documents.filter(d=>d.kind==="schematic"),boards=project.documents.filter(d=>d.kind==="pcb");
     if(!sheets.length||!boards.length){ctx.info("Add a schematic and a board to compare.");return null;}
     const directionInit=o.reverse||o.direction==="sch"?"sch":"pcb";
-    if(o.settings)return mountECO(ctx,o,null);
+    const K=await globalThis.WaffleLazy.need("WaffleUIKit");
+    if(o.settings)return mountECO(K,ctx,o,null);
     // A reopen hands its context to the live instance through onReuse; a build always uses its own.
     const handoff=pendingOpen={ctx,o};
     const opened=globalThis.WaffleShell.openTool({
       id:"eco",
-      title:directionInit==="sch"?"Update Schematics from PCB":"Update PCB from Schematics",
+      title:directionInit==="sch"?"Update schematics from PCB":"Update PCB from schematics",
       scope:"any",
       requiresWriter:true,
       action:directionInit==="sch"?"eco-reverse":"eco",
@@ -1517,7 +1518,7 @@ globalThis.WaffleECO = (() => {
       className:"ui-split-dialog eco-dialog",
       build(sctx){
         if(pendingOpen===handoff)pendingOpen=null;
-        return mountECO(ctx,o,sctx);
+        return mountECO(K,ctx,o,sctx);
       },
       onReuse(sctx,args){
         const cur=pendingOpen;
@@ -1534,7 +1535,9 @@ globalThis.WaffleECO = (() => {
     return opened;
   }
   let mountReuse=null,mountClose=null;
-  function mountECO(ctx,o={},sctx=null){
+  // One build for two hosts: the tool surface (sctx: Update PCB / Update schematics) or a medium banded dialog
+  // (Design › Sync settings…, which can dock to the side). Either shows the change list or the Sync settings page.
+  function mountECO(K,ctx,o={},sctx=null){
     const proj=()=>ctx.currentProject?.()||ctx.project;
     let project=proj(),sheets=project.documents.filter(d=>d.kind==="schematic"),boards=project.documents.filter(d=>d.kind==="pcb");
     if(!sheets.length||!boards.length){ctx.info("Add a schematic and a board to compare.");return sctx?sctx.doc().createDocumentFragment():null;}
@@ -1558,8 +1561,7 @@ globalThis.WaffleECO = (() => {
       return b;
     };
     const check=(label,value,title)=>{const l=node("label",null,"ui-checkbox-row eco-opt"),c=node("input",null,"ui-checkbox");c.type="checkbox";c.checked=value;l.append(c,node("span",label));if(title)l.title=title;return [l,c];};
-    const dialog=sctx?null:node("dialog",null,"work-dialog ui-dialog ui-split-dialog eco-dialog");
-    if(dialog){dialog.setAttribute("aria-label","Engineering change order");dialog.dataset.docked="true";}
+    let dialog=null;
     let direction=o.reverse||o.direction==="sch"?"sch":"pcb";
     // The Schematics choices: All schematics ("*", no stored scope), each sheet, and, when the board's stored
     // scope is several sheets, that scope itself (STORED), so executing keeps it.
@@ -1583,29 +1585,23 @@ globalThis.WaffleECO = (() => {
     let matchDecisions=[],planToken=0,closed=false,matchPage=0,planScope="";
     const isOpen=()=>sctx?!closed:!!dialog?.open;
     const sub=node("span","Comparing…","ui-badge eco-sub");
+    // Sync settings… opens the settings page; on that page the same head button goes back to the changes.
     const gear=button("",()=>{settings=!settings;render();},"Never-sync rules, defaults for new parts and the sync history","eco-gear","secondary");
-    gear.dataset.size="sm";gear.setAttribute("aria-label","Sync Settings");gear.append(icon("settings"),node("span","Sync Settings"));
-    let head=null,title=null;
+    const gearIcon=icon("settings"),gearLabel=node("span");
+    gear.dataset.size="sm";gear.append(gearIcon,gearLabel);
+    // Docking is an option of the dialog host: the icon button beside the head's command.
+    let dockBtn=null;
     if(sctx){
       sctx.setBadge(sub);
       sctx.setHeaderActions(gear);
     }else{
-      head=node("div",null,"ui-split-head");const headMain=node("div",null,"ui-split-head-main");title=node("h2",null,"ui-dialog-title");
-      headMain.append(title,sub);
-      const dockBtn=node("button",null,"ui-icon-button");dockBtn.type="button";dockBtn.setAttribute("aria-label","Float ECO dialog");dockBtn.setAttribute("aria-pressed","true");dockBtn.title="Float dialog";dockBtn.append(icon("right"));
-      dockBtn.onclick=()=>{
-        const docked=dialog.dataset.docked==="true";
-        if(docked)delete dialog.dataset.docked;else dialog.dataset.docked="true";
-        dockBtn.setAttribute("aria-pressed",docked?"false":"true");
-        dockBtn.title=docked?"Dock to side":"Float dialog";
-        dockBtn.setAttribute("aria-label",docked?"Dock ECO dialog to side":"Float ECO dialog");
-      };
-      const closeX=node("button","","ui-close");closeX.type="button";closeX.setAttribute("aria-label","Close Engineering Change Order");closeX.onclick=()=>dialog.close();
-      const headTools=node("div",null,"ui-split-head-actions");headTools.append(gear,dockBtn,closeX);
-      head.append(headMain,headTools);
+      dockBtn=K.iconButton("right","Dock to side",{size:"sm",pressed:false,run:()=>{
+        const docked=dialog.dataset.docked!=="true";
+        if(docked)dialog.dataset.docked="true";else delete dialog.dataset.docked;
+        dockBtn.setAttribute("aria-pressed",String(docked));
+        dockBtn.title=docked?"Float dialog":"Dock to side";dockBtn.setAttribute("aria-label",dockBtn.title);
+      }});
     }
-    const dir=node("select",null,"ui-field");dir.setAttribute("aria-label","Direction");
-    dir.add(opt("Update PCB from schematics","pcb"));dir.add(opt("Update schematics from PCB","sch"));dir.value=direction;
     const source=node("select",null,"ui-field"),target=node("select",null,"ui-field");source.setAttribute("aria-label","Schematics");target.setAttribute("aria-label","Board");
     const populateDocs=()=>{
       const p=proj();
@@ -1630,7 +1626,9 @@ globalThis.WaffleECO = (() => {
     if(!globalThis.WaffleArrange&&globalThis.WaffleLazy?.need)WaffleLazy.need("WaffleArrange").catch(()=>{});
     const bar=node("div",null,"eco-bar");
     const route=node("span",null,"eco-route");route.append(source,node("span","→","eco-arrow"),target);
-    bar.append(dir,route);
+    // The direction is the tool's title; Swap direction turns it round.
+    const swap=K.button("Swap direction",{variant:"quiet",size:"sm",run:()=>{direction=direction==="pcb"?"sch":"pcb";executed=false;compare();}});
+    bar.append(route,swap);
     const opts=node("div",null,"eco-opts");opts.append(removeLabel,roomsLabel,arrangeLabel);
     // Search and filters.
     const tools=node("div",null,"eco-tools"),search=node("input");search.type="search";search.placeholder="Search changes (R12, GND, footprint…)";search.setAttribute("aria-label","Search changes");
@@ -1655,24 +1653,21 @@ globalThis.WaffleECO = (() => {
     const emptyWrap=node("div",null,"eco-empty-wrap"),emptyBox=node("div",null,"ui-empty eco-empty");
     emptyBox.dataset.centred="";emptyWrap.append(emptyBox);emptyWrap.hidden=true;
     wrap.append(table,emptyWrap);
-    const matchBox=node("details",null,"eco-matches"),matchSummary=node("summary",null,"ui-disclosure-marker"),matchLabel=node("span"),matchCount=node("span",null,"ui-count"),matchBody=node("div");
-    matchSummary.append(matchLabel,matchCount);
-    matchBox.append(matchSummary,matchBody);
+    const matchCount=K.count(0),matchBody=node("div");
+    const matchBox=K.section("Component matches",{collapsible:true,open:false,actions:[matchCount]},matchBody),matchLabel=matchBox.querySelector(".ui-section-title");
+    matchBox.classList.add("eco-matches");
     const detail=node("aside",null,"eco-detail");detail.setAttribute("aria-live","polite");
     const page=node("div",null,"eco-settings");
     body.append(wrap,page);
     const warnBox=node("div",null,"ui-notice eco-warn"),reportBox=node("div",null,"ui-notice eco-report"),diffBox=node("details",null,"eco-diff");
     warnBox.dataset.tone="warning";reportBox.dataset.tone="success";diffBox.hidden=true;
     const notes=node("details",null,"eco-notes"),notesSum=node("summary"),notesList=node("ul");notes.append(notesSum,notesList);
-    const status=node("span",null,"eco-status");status.setAttribute("role","status");
-    const say=t=>{status.textContent=t;};
-    const footStart=node("div",null,"ui-split-foot-start");
-    const footEnd=node("div",null,"ui-split-foot-end work-actions");
+    const status=K.statusLine(""),say=t=>{status.querySelector(".ui-status-text").textContent=t;};
     const doOpenFile=async()=>{
       try{
         const f=await ctx.pickFile([".waffle-eco"],{doc:tDoc()});if(!f)return;
         const r=reopen(proj(),JSON.parse(await f.text()));
-        direction=r.plan.direction;boardId=r.plan.board;scope=choiceOf(r.plan.scope,boardId);dir.value=direction;populateDocs();
+        direction=r.plan.direction;boardId=r.plan.board;scope=choiceOf(r.plan.scope,boardId);populateDocs();
         planToken++;current=r.plan;matchDecisions=current.options.matchDecisions||[];planScope=JSON.stringify([scope,boardId,direction]);
         if(current.review?.pending)matchBox.open=true;
         result=checked=diff=warned=null;executed=false;stale=false;render();
@@ -1686,12 +1681,12 @@ globalThis.WaffleECO = (() => {
     const doReport=async()=>{
       try{const ok=await ctx.exportFile(proj().name.replace(/[\\/:*?"<>|]/g,"-")+"-ECO-report.txt",reportText(current,result||checked));if(ok)say("Report saved.");}catch(e){say(e.message);}
     };
-    const ecoFileBtn=button("ECO File…",null,"Open, export, or save a report of this change list",null,"secondary");
-    WaffleNavCommon.actionMenu(ecoFileBtn,()=>[
+    const ecoFileBtn=K.menuButton("ECO file",()=>[
       {label:"Open ECO…",run:doOpenFile},
       {label:"Export ECO…",enabled:!!(current?.changes||[]).some(c=>!c.ignored&&c.selected),run:doExportFile},
-      {label:"Report Changes…",enabled:!!current,run:doReport}
+      {label:"Report changes…",enabled:!!current,run:doReport}
     ]);
+    ecoFileBtn.title="Open, export, or save a report of this change list";
     const board=()=>proj().documents.find(d=>d.id===boardId);
     // ---- the diff engine's preview of the result (WaffleDiff, lazy)
     let diffToken=0;
@@ -1767,13 +1762,15 @@ globalThis.WaffleECO = (() => {
       previewResult(checked.result);
       return checked;
     }
-    const validate=button("Validate Changes",()=>{
+    // Validate and Execute: the tool's foot builds their buttons; the dialog's footer builds them as builder actions.
+    let validate=null,run2=null,footStart=null,footEnd=null;
+    const doValidate=()=>{
       try{runValidate();render();
         say(checked.error||(warned.length?warned.length+" thing"+(warned.length===1?"":"s")+" to know before Execute (above).":"All "+checked.applied+" ticked changes can be executed."));
       }catch(e){say(e.message);}
-    },"Check every ticked change without applying anything, and explain what to know first",null,"secondary");
+    };
     let confirmArmed=false;
-    const run2=button("Execute Changes",()=>{
+    const doExecute=()=>{
       try{
         if(!current||current.review?.pending||!current.changes.some(c=>c.selected)&&scopeStored(board(),current.scope))return;
         // The list was computed before the design changed: it would write the old values.
@@ -1808,14 +1805,28 @@ globalThis.WaffleECO = (() => {
         // Preferences › Schematic: after Update PCB, show the board fitted to the parts (default) or stay here.
         if(p.direction!=="sch"&&r.applied&&afterUpdate()!=="stay")showBoard(p.board,msg);
       }catch(e){say(e.message);}
-    },"Apply the ticked changes (one undo step)","is-primary","primary");
-    footStart.append(ecoFileBtn,status);
-    if(sctx)footEnd.append(validate,run2);
-    else footEnd.append(button("Close",()=>dialog.close(),null,null,"secondary"),validate,run2);
-    globalThis.WaffleUI?.orderActions?.(footEnd);
+    };
+    const VALIDATE_TIP="Check every ticked change without applying anything, and explain what to know first",EXECUTE_TIP="Apply the ticked changes (one undo step)";
+    if(sctx){
+      validate=button("Validate changes",doValidate,VALIDATE_TIP,null,"secondary");
+      run2=button("Execute changes",doExecute,EXECUTE_TIP,"is-primary","primary");run2.dataset.uiDefault="false";
+      footStart=node("div",null,"ui-split-foot-start");footEnd=node("div",null,"ui-split-foot-end work-actions");
+      footStart.append(ecoFileBtn,status);footEnd.append(validate,run2);
+    }
+    // The dialog's footer: a lone Close on the settings page, Close · Validate · Execute on the changes.
+    let footFor=null;
+    const dialogActions=()=>settings?[{label:"Close",role:"primary"}]:[{label:"Close",role:"dismiss"},
+      {label:"Validate changes",title:VALIDATE_TIP,run:()=>{doValidate();return false;}},
+      {label:"Execute changes",title:EXECUTE_TIP,role:"primary",default:false,run:()=>{doExecute();return false;}}];
+    const syncFooter=()=>{
+      if(sctx||!dialog||footFor===settings)return;
+      footFor=settings;
+      const list=dialogActions();dialog.update({actions:list});
+      validate=list[1]?.button||null;run2=list[2]?.button||null;
+    };
     const memo=()=>loadMemo(memoKey(boardId,direction)),saveMemoNow=()=>saveMemo(memoKey(boardId,direction),memo());
     async function compare(){
-      scope=source.value;boardId=target.value;direction=dir.value;
+      scope=source.value;boardId=target.value;
       stale=false;staleBox.hidden=true;
       const key=JSON.stringify([scope,boardId,direction]),token=++planToken;
       if(key!==planScope){matchDecisions=[];matchPage=0;planScope=key;}
@@ -1845,8 +1856,9 @@ globalThis.WaffleECO = (() => {
       const changes=(current?.changes||[]).filter(c=>!c.ignored),on=changes.filter(c=>c.selected).length;
       all.checked=on===changes.length&&on>0;all.indeterminate=on>0&&on<changes.length;all.disabled=executed||!changes.length;
       // A new scope is stored by executing, even with no change to make.
+      if(!run2)return; // the dialog's settings page has no Execute
       run2.disabled=executed||stale||!on&&(!current||scopeStored(board(),current.scope))||!!current?.review?.pending;validate.disabled=run2.disabled;
-      run2.textContent=executed?"Executed":confirmArmed?"Execute anyway":on?"Execute "+on+" Change"+(on===1?"":"s"):"Execute Changes";
+      run2.textContent=executed?"Executed":confirmArmed?"Execute anyway":on?"Execute "+on+" change"+(on===1?"":"s"):"Execute changes";
       run2.classList.toggle("is-armed",confirmArmed);
       run2.dataset.variant=confirmArmed?"danger":"primary";
     }
@@ -1917,10 +1929,10 @@ globalThis.WaffleECO = (() => {
       td.append(box);
     }
     function neverButton(c){
-      const never=button(c.ignored?"Sync Again":"Never Sync",e=>{e.stopPropagation();
+      const never=button(c.ignored?"Sync again":"Never sync",e=>{e.stopPropagation();
         const was=!!c.ignored;ctx.edit(()=>{if(was)syncAgain(board(),ruleOf(c));else neverSync(board(),c);},undefined,syncHint(board()));
-        compare();say(was?"“"+describe(c)+"” is back in the list.":"“"+describe(c)+"” will not be synced. Sync Settings lists it and can bring it back.");},
-        c.ignored?"Bring this change back into updates":"Leave this difference alone in every future update (listed in Sync Settings)","eco-never","quiet");
+        compare();say(was?"“"+describe(c)+"” is back in the list.":"“"+describe(c)+"” will not be synced. Sync settings lists it and can bring it back.");},
+        c.ignored?"Bring this change back into updates":"Leave this difference alone in every future update (listed in Sync settings)","eco-never","quiet");
       never.disabled=executed;
       return never;
     }
@@ -1935,33 +1947,33 @@ globalThis.WaffleECO = (() => {
       if(c.conflict)why.push("Both sides changed since the last sync (it was "+show(c.conflict.base)+"). Pick the value to keep; the other side is updated to match.");
       else if(c.use==="reverse")why.push("This was changed on the "+(direction==="pcb"?"board":"schematic")+" since the last sync, so the newer value is copied back instead of being overwritten. Untick to leave both sides as they are.");
       else if(c.origin)why.push(ORIGIN[c.origin]+" since the last sync.");
-      if(c.ignored)why.push("You chose never to sync this. Sync Settings lists it; Sync Again brings it back.");
+      if(c.ignored)why.push("You chose never to sync this. Sync settings lists it; Sync again brings it back.");
       detail.append(node("p",why.join(" "),"eco-why"));
-      // A narrow (docked) tool drops the Message and Never Sync columns: the focused change
+      // A narrow (docked) tool drops the Message and Never sync columns: the focused change
       // carries both here, where the stylesheet shows them only at that width.
       const row=(result||checked)?.rows?.find(x=>x.id===c.id),narrow=node("div",null,"eco-detail-narrow");
       if(row?.message)narrow.append(node("p",row.message,"eco-detail-msg"));
       narrow.append(neverButton(c));
       detail.append(narrow);
     }
+    // Sync settings: three sections, each command on its section's head; the options for new parts are settings rows
+    // whose switches save at once (their help is what the change-list checkboxes say as tooltips).
     function renderSettings(){
-      page.replaceChildren();
       const b=board(),rules=ignoresOf(b);
-      const sec=(t,help)=>{const s=node("section",null,"eco-set");s.append(node("h3",t));if(help)s.append(node("p",help,"eco-set-help"));page.append(s);return s;};
-      const s1=sec("Never sync","Changes you chose to keep different on the schematic and the board. They are left out of every update until you sync them again.");
-      if(!rules.length)s1.append(node("p","No rules. Use “Never sync” on a change to add one.","eco-set-empty"));
-      else{const ul=node("ul",null,"eco-rules");for(const r of rules){const li=node("li");li.append(node("span",r.label||(r.object+" · "+(ACTION_LABEL[r.action]||r.action))),
-        button("Sync Again",()=>{ctx.edit(()=>syncAgain(board(),r),undefined,syncHint(board()));compare();say("“"+(r.label||r.object)+"” is synced again.");},"Remove this rule",null,"secondary"));ul.append(li);}s1.append(ul);}
-      const s2=sec("New parts","How footprints arrive on the board the first time.");
-      const [rl,rb]=check("Create a room per sheet",roomsBox.checked);rb.disabled=!roomsAvailable;rb.onchange=()=>{roomsBox.checked=rb.checked;setPref("rooms",rb.checked);compare();};
-      const [al,ab]=check("Arrange new parts inside the board",arrangeBox.checked);ab.onchange=()=>{arrangeBox.checked=ab.checked;setPref("arrange",ab.checked);};
-      const hintWrap=node("div",null,"eco-set-actions");
-      hintWrap.append(button("Show the Grouping Hint Again",()=>{try{localStorage.removeItem("atrium.hint.ecoClusters");}catch{}say("The hint shows after the next update that adds parts.");},null,null,"secondary"));
-      s2.append(rl,al,hintWrap);
+      const quiet=(label,run,title)=>{const q=K.button(label,{variant:"quiet",size:"sm",run});if(title)q.title=title;return q;};
+      const s1=K.section("Never sync",{note:"Changes you chose to keep different on the schematic and the board. They are left out of every update until you sync them again."},
+        rules.length?K.list(rules.map(r=>K.row({title:r.label||(r.object+" · "+(ACTION_LABEL[r.action]||r.action)),actions:[K.button("Sync again",{size:"sm",title:"Remove this rule",
+          run:()=>{ctx.edit(()=>syncAgain(board(),r),undefined,syncHint(board()));compare();say("“"+(r.label||r.object)+"” is synced again.");}})]})),{label:"Never sync"})
+          :K.empty({text:"Use “Never sync” on a change to add one."}));
+      const option=(labelNode,box,onChange)=>K.settingRow(labelNode.textContent,K.switchRow(labelNode.textContent,{checked:box.checked,disabled:box.disabled,hideLabel:true,
+        onChange:on=>{box.checked=on;onChange(on);}}),{help:labelNode.title||labelNode.dataset.tooltip});
+      const s2=K.section("New parts",{note:"How footprints arrive on the board the first time.",actions:[quiet("Show the grouping hint again",()=>{
+        try{localStorage.removeItem("atrium.hint.ecoClusters");}catch{}say("The hint shows after the next update that adds parts.");})]},
+        option(roomsLabel,roomsBox,on=>{setPref("rooms",on);compare();}),option(arrangeLabel,arrangeBox,on=>setPref("arrange",on)));
       const base=baseOf(b),n=base?Object.keys(base).length:0;
-      const s3=sec("Sync history",n?"Waffle remembers the last values both sides agreed on for "+n+" part"+(n===1?"":"s")+". It uses them to tell schematic edits from board edits and to spot conflicts.":"Nothing yet. After the first Execute, Waffle remembers the values both sides agreed on, to tell schematic edits from board edits.");
-      if(n){const sw=node("div",null,"eco-set-actions");sw.append(button("Forget Sync History",()=>{ctx.edit(()=>forgetBase(board()),undefined,syncHint(board()));compare();say("Sync history cleared. Differences now follow the update direction.");},"Differences no longer show which side changed",null,"secondary"));s3.append(sw);}
-      page.append(button("Back to Changes",()=>{settings=false;render();},null,"eco-back","secondary"));
+      const s3=K.section("Sync history",{note:n?"Waffle remembers the last values both sides agreed on for "+n+" part"+(n===1?"":"s")+". It uses them to tell schematic edits from board edits and to spot conflicts.":"Nothing yet. After the first Execute, Waffle remembers the values both sides agreed on, to tell schematic edits from board edits.",
+        actions:n?[quiet("Forget sync history",()=>{ctx.edit(()=>forgetBase(board()),undefined,syncHint(board()));compare();say("Sync history cleared. Differences now follow the update direction.");},"Differences no longer show which side changed")]:[]});
+      page.replaceChildren(s1,s2,s3);
     }
     function chooseMatch(source,target,action){
       try{matchDecisions=decide(current,source,target,action);compare();}catch(e){say(e.message);}
@@ -2041,12 +2053,13 @@ globalThis.WaffleECO = (() => {
     matchBox.ontoggle=renderMatches;
     function render(){
       const b=boards.find(x=>x.id===boardId);
-      const nextTitle=settings?"Sync Settings":direction==="sch"?"Update Schematics from PCB":"Update PCB from Schematics";
+      const nextTitle=settings?"Sync settings":direction==="sch"?"Update schematics from PCB":"Update PCB from schematics";
       if(sctx){
         sctx.setTitle(nextTitle);
         sctx.setFooterHidden(settings);
-      }else if(title){
-        title.textContent=nextTitle;
+      }else if(dialog){
+        dialog.querySelector(".ui-dialog-title").textContent=nextTitle;
+        syncFooter();
       }
       const totalChanges=(current?.changes||[]).filter(c=>!c.ignored).length,conflicts=(current?.changes||[]).filter(c=>c.conflict).length,pending=current?.review?.pending||0;
       if(settings){sub.textContent=b?.name||"";delete sub.dataset.tone;}
@@ -2055,9 +2068,9 @@ globalThis.WaffleECO = (() => {
       else if(conflicts){sub.textContent=conflicts+" conflict"+(conflicts===1?"":"s");sub.dataset.tone="warning";}
       else if(!totalChanges){sub.textContent="In sync";sub.dataset.tone="success";}
       else {sub.textContent=totalChanges+" change"+(totalChanges===1?"":"s");sub.dataset.tone="accent";}
-      gear.setAttribute("aria-pressed",String(settings));
+      gearLabel.textContent=settings?"Back to changes":"Sync settings…";gear.setAttribute("aria-label",gearLabel.textContent);gearIcon.toggleAttribute("hidden",settings);gear.dataset.variant=settings?"quiet":"secondary";
       removeLabel.hidden=roomsLabel.hidden=arrangeLabel.hidden=direction==="sch";
-      for(const n of [controls,matchBox,wrap,notes,warnBox,diffBox,reportBox,validate,run2,ecoFileBtn])n.classList.toggle("is-hidden",settings);
+      for(const n of [controls,matchBox,wrap,notes,warnBox,diffBox,reportBox,validate,run2,ecoFileBtn])n?.classList.toggle("is-hidden",settings);
       staleBox.hidden=settings||!stale;
       page.hidden=!settings;
       if(settings){renderSettings();detail.hidden=true;return;}
@@ -2146,12 +2159,11 @@ globalThis.WaffleECO = (() => {
       if(globalThis.WaffleQueryFilter?.looksLikeQuery?.(query)) searchTimer=setTimeout(render,90);
       else render();
     };
-    dir.onchange=source.onchange=removeBox.onchange=compare;
+    source.onchange=removeBox.onchange=compare;
     // Another board opens on its own stored scope.
     target.onchange=()=>{boardId=target.value;scope=storedChoice(boardId);populateDocs();compare();};
     roomsBox.onchange=()=>{setPref("rooms",roomsBox.checked);compare();};
     arrangeBox.onchange=()=>setPref("arrange",arrangeBox.checked);
-    run2.dataset.uiDefault="false";
     let offChange=null,offDoc=null,offReplace=null;
     const cleanup=()=>{
       closed=true;planToken++;diffToken++;
@@ -2207,7 +2219,7 @@ globalThis.WaffleECO = (() => {
         let needCompare=false,needRender=false;
         if(args&&typeof args.reverse==="boolean"){
           const nextDir=args.reverse?"sch":"pcb";
-          if(nextDir!==direction){direction=nextDir;dir.value=direction;executed=false;needCompare=true;}
+          if(nextDir!==direction){direction=nextDir;executed=false;needCompare=true;}
         }
         if(args?.docId&&boards.some(b=>b.id===args.docId)&&args.docId!==boardId){
           boardId=args.docId;scope=storedChoice(boardId);populateDocs();executed=false;needCompare=true;
@@ -2229,13 +2241,17 @@ globalThis.WaffleECO = (() => {
       ensureRules();
       return {content,footer};
     }
-    const footer=node("footer",null,"ui-split-foot eco-actions");
-    footer.append(footStart,footEnd);
-    dialog.append(head,controls,staleBox,matchBox,body,detail,warnBox,diffBox,reportBox,notes,footer);
-    document.body.append(dialog);
-    dialog.onclose=()=>{cleanup();dialog.remove();};
-    globalThis.WaffleShell?.adoptDialog?.(dialog, {title, body, actions:footEnd, sheet:true, order:"provided", defaultAction:false});
-    dialog.showModal();compare();
+    // The dialog host: the same parts in one body, the board as a badge, Sync settings… (or Back to changes) and the
+    // dock toggle on the head; the footer follows the page (syncFooter).
+    const content=node("div",null,"eco-host");
+    content.append(controls,staleBox,matchBox,body,detail,warnBox,diffBox,reportBox,notes);
+    footFor=settings;
+    const first=dialogActions();
+    dialog=WaffleShell.dialog({title:settings?"Sync settings":direction==="sch"?"Update schematics from PCB":"Update PCB from schematics",
+      frame:"banded",size:"medium",height:560,className:"eco-dialog",badges:[sub],headActions:[gear,dockBtn],
+      body:[content],footStart:[ecoFileBtn],status,actions:first,onClose:cleanup});
+    validate=first[1]?.button||null;run2=first[2]?.button||null;
+    compare();
     // Net class and pair directives need the rules module, which the editor loads on demand.
     ensureRules();
     return dialog;
