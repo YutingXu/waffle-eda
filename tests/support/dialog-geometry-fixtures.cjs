@@ -546,6 +546,28 @@ function cases(page) {
       },
       finish:() => page.evaluate(() => document.querySelector(".ui-popover:has(> .ui-popover-head)")?.remove()),
     },
+    // The library's manager composition, which features migrate onto: a side list under its heading (K.section with +),
+    // a second side section with a note, and a main pane with its bar, a detail pane and a list. Library specimens
+    // must be in this suite's reach, so a layout rule fails here before it fails every dialog built on it.
+    {
+      name:"Manager frame with a side list",
+      async open() {
+        await page.evaluate(async () => {
+          const K = await WaffleLazy.need("WaffleUIKit");
+          const sideList = (noun, titles) => { const list = K.list(titles.map(title => K.row({title, meta:"7", actions:[K.iconButton("delete", "Delete " + title, {size:"sm"})]})), {label:noun});
+            list.classList.add("ui-manager-side-list"); return list; };
+          const side = K.el("div", "ui-manager-side"), main = K.el("div", "ui-manager-main"), bar = K.el("div", "ui-manager-bar"), detail = K.el("div");
+          side.append(K.section("Variants", {quiet:true, actions:[K.iconButton("plus", "New variant", {size:"sm"})]}, sideList("Variants", ["Base design", "Low cost"])),
+            K.section("Shared", {quiet:true, note:"Variants other boards use."}, sideList("Shared", ["Evaluation kit"])));
+          bar.append(K.el("span", null, "Low cost"), K.button("Duplicate", {size:"sm"}));
+          detail.append(K.section("Fitted", {}, K.propRow("Parts", "54 of 62")));
+          main.append(bar, detail, K.list([K.row({title:"R12", meta:"Not fitted"})], {label:"Changes"}));
+          const split = K.el("div", "ui-split-manager"); split.append(side, main);
+          WaffleShell.dialog({title:"Manager specimen", size:"large", frame:"banded", body:[split], actions:[{label:"Close", role:"dismiss"}]});
+        });
+        await dialog("Manager specimen").waitFor();
+      },
+    },
   ];
 }
 

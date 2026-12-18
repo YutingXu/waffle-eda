@@ -719,9 +719,15 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 }
 :is(.ui-manager-side-sep) {flex:none;block-size:1px;margin:var(--s-4) var(--s-6);background:var(--line)}
 /* The side list under its heading (K.section(noun, {quiet, actions:[+]}) around the list): the noun, muted as a sidebar's
-   group label, starts on the rows' text and the + sits at the end; the list scrolls under the heading. */
-.ui-manager-side > .ui-section {display:flex;flex-direction:column;flex:1 1 auto;min-block-size:0}
-.ui-manager-side > .ui-section > .ui-section-head {margin:0;padding:var(--s-8) var(--s-6) 0 calc(var(--s-6) + var(--s-8))}
+   group label, starts on the rows' text and the + sits at the end; the list scrolls under the heading. The side's 8 px
+   top inset is a margin, outside the head, so the head keeps the library head's own height. Several sections in one
+   side stand 12 px apart (the library's section rhythm), each as tall as its content; the last one takes the rest of
+   the side and its list scrolls. A section note starts on the rows' text. */
+.ui-manager-side > .ui-section {display:flex;flex-direction:column;flex:none;min-block-size:0}
+.ui-manager-side > .ui-section:nth-last-child(1 of .ui-section) {flex:1 1 auto}
+.ui-manager-side > .ui-section > .ui-section-head {margin:var(--s-8) 0 0;padding:0 var(--s-6) 0 calc(var(--s-6) + var(--s-8))}
+.ui-manager-side > .ui-section + .ui-section > .ui-section-head {margin-block-start:0}
+.ui-manager-side > .ui-section > .ui-section-note {margin:var(--s-4) calc(var(--s-6) + var(--s-8)) 0}
 /* A side list made of a K.list ends its heading's + on the rows' text edge too. */
 .ui-manager-side:has(> .ui-section > .ui-list[data-columns]) > .ui-section > .ui-section-head {padding-inline-end:calc(var(--s-6) + var(--s-8))}
 .ui-manager-side > .ui-section > .ui-section-head > .ui-section-title {color:var(--muted)}
@@ -732,6 +738,11 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-manager-side-foot) > :where(input.ui-field) {flex:1 1 auto;min-inline-size:0}
 :is(.ui-manager-side-foot) > :where(.ui-button) {min-block-size:var(--field-height);flex:none}
 :is(.ui-manager-main) {display:flex;flex-direction:column;min-inline-size:0;min-block-size:0;overflow:hidden;background:var(--surface)}
+/* What the main pane holds besides its bar and a flush table (a detail pane, a list) starts its text on the bar's
+   16 px edge, 12 px under the bar; a list's rows overhang that edge by their 8 px inset, as everywhere. */
+.ui-manager-main > :not(.ui-manager-bar,.ui-manager-table-wrap,.ui-table[data-flush],.ui-list) {margin:var(--s-12) var(--s-16) 0}
+.ui-manager-main > .ui-list {margin:var(--s-12) var(--s-8) 0}
+.ui-manager-main > :not(.ui-manager-bar,.ui-manager-table-wrap,.ui-table[data-flush]):last-child {margin-block-end:var(--s-12)}
 :is(.ui-manager-bar) {
   display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);flex-wrap:wrap;flex:none;
   padding:var(--s-8) var(--s-16);border-block-end:1px solid var(--line);

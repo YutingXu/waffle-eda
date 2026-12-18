@@ -693,6 +693,53 @@ async function alignmentScales(browser, touch) {
   }
 }
 
+// Manager layouts (a banded builder dialog holding a .ui-split-manager), measured as the dialog geometry suite measures
+// section heads: every head keeps at least the bare library head's height below its top border and padding
+// (tests/support/dialog-geometry.cjs, "head height lost under its top inset"). The side list's heading noun starts on
+// the rows' text and its + ends on their trailing edge (E1, E2); several sections in one side keep their own height and
+// stand 12 px apart; a section note in the side starts on the rows' text; the main pane's detail and list text start
+// on the bar's text edge (16 px), as a flush table's cells do.
+async function managerLayouts(page) {
+  await installCapProbe(page);
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), {inkEdges} = window.capProbe, out = [];
+    const box = n => n.getBoundingClientRect(), on = (label, value, target) => out.push([label, +(value - target).toFixed(2)]);
+    const bare = K.el("div", "ui-section-head"), bareTitle = K.el("h3", "ui-section-title", "Section");
+    bare.append(bareTitle); bare.style.cssText = "position:fixed;inset:0 auto auto -100000px"; document.body.append(bare);
+    const below = n => { const cs = getComputedStyle(n); return box(n).height - parseFloat(cs.borderTopWidth) - parseFloat(cs.paddingTop); };
+    const bareBelow = below(bare); bare.remove();
+    const sideList = (noun, titles) => { const list = K.list(titles.map((title, i) => K.row({title, meta:String(i + 3), actions:[K.iconButton("delete", "Delete " + title, {size:"sm"})]})), {label:noun});
+      list.classList.add("ui-manager-side-list"); return list; };
+    const side = K.el("div", "ui-manager-side");
+    side.append(K.section("Variants", {quiet:true, actions:[K.iconButton("plus", "New variant", {size:"sm"})]}, sideList("Variants", ["Base design", "Low cost"])),
+      K.section("Shared", {quiet:true, note:"Variants other boards use."}, sideList("Shared", ["Evaluation kit"])));
+    const main = K.el("div", "ui-manager-main"), bar = K.el("div", "ui-manager-bar"), detail = K.el("div");
+    bar.append(K.el("span", null, "Low cost"), K.button("Duplicate", {size:"sm"}));
+    detail.append(K.section("Fitted", {}, K.propRow("Parts", "54 of 62")));
+    main.append(bar, detail, K.list([K.row({title:"R12", meta:"Not fitted"})], {label:"Changes"}));
+    const split = K.el("div", "ui-split-manager"); split.append(side, main); split.style.blockSize = "420px"; // taller than its content, as a manager is
+    const dialog = WaffleShell.dialog({title:"Variants", size:"large", frame:"banded", body:[split], actions:[{label:"Close", role:"dismiss"}]});
+    const [first, second] = side.querySelectorAll(":scope > .ui-section");
+    for (const head of dialog.querySelectorAll(".ui-section-head")) on(`head height lost under its top inset (${head.textContent.trim()})`, Math.max(0, bareBelow - below(head)), 0);
+    const rowText = box(side.querySelector(".ui-row-title")).left, rowEnd = inkEdges(side.querySelector(".ui-row-actions > :last-child")).right;
+    const firstHead = first.querySelector(".ui-section-head");
+    on("side heading noun on the rows' text", inkEdges(firstHead.querySelector(".ui-section-title")).left, rowText);
+    on("side heading + ink on the rows' trailing edge", inkEdges(firstHead.querySelector(".ui-section-actions > :last-child")).right, rowEnd);
+    on("side heading 8 px under the side's top", box(firstHead).top - box(side).top, 8);
+    // Where a side section's content ends: its list's last row and the list's own bottom padding.
+    const listEnd = section => { const list = section.querySelector(".ui-list"); return box(list.lastElementChild).bottom + parseFloat(getComputedStyle(list).paddingBottom); };
+    on("side sections stand 12 px apart (the first is as tall as its content)", box(second).top - listEnd(first), 12);
+    on("a side note starts on the rows' text", inkEdges(second.querySelector(".ui-section-note")).left, rowText);
+    const edge = box(main).left + 16;
+    on("main bar text on the main's edge", box(bar.firstElementChild).left, edge);
+    on("main detail section title on the main's edge", inkEdges(detail.querySelector(".ui-section-title")).left, edge);
+    on("main detail caption on the main's edge", inkEdges(detail.querySelector(".ui-prop-row > span")).left, edge);
+    on("main list row title on the main's edge", box(main.querySelector(".ui-list .ui-row-title")).left, edge);
+    dialog.close();
+    return out;
+  });
+}
+
 // A manager's side list under its heading: + appends a row named in place (K.nameRow), the way a rename works.
 // The field's text sits on the title's x and baseline and the row keeps its height; Enter commits, a refused name
 // stays open and says why, Escape and an empty name drop the row and give the focus back to +.
@@ -899,6 +946,7 @@ async function libraryParts(browser, touch) {
       return out;
     });
     assert.deepEqual(heights, touch ? {sm:44, md:44, menu:44, plain:44} : {sm:20, md:24, menu:20, plain:20}, "L5: a button with an icon paints at its size");
+    for (const [check, off] of await managerLayouts(page)) assert.ok(Math.abs(off) <= .5, `manager layout: ${check} is ${off} px off (${touch ? "touch" : "desktop"})`);
     await sideList(page);
     await rowMenus(page);
     if (touch) { assert.deepEqual(errors, []); return; }
