@@ -112,8 +112,11 @@ function scratch(){
   assert.deepEqual(open.map(x=>[x.object,x.before,x.after,x.selected]),[[c.ref+"-2","GND","",true]]);
   assert.deepEqual(byAction(plan,"param").map(x=>[x.key,x.before,x.after,x.selected]),[["LCSC","C1525",null,true],["MPN","OLD","NEW",true]]);
   assert.match(E.describe(plan.changes.find(x=>x.key==="LCSC")),/LCSC C1525 → \(none\)/);
+  // A netlist import's own update keeps the board's parameters: the removal is listed but not ticked.
+  assert.deepEqual(byAction(E.plan(p,{board:pcb.id,keepParameters:true}),"param").map(x=>[x.key,x.selected]),[["LCSC",false],["MPN",true]]);
   const r=E.execute(p,plan);assert.equal(r.failed+r.skipped,0,JSON.stringify(r.rows.filter(x=>x.state!=="done")));
   assert.deepEqual(bC.parameters,{MPN:"NEW"});assert.ok(!bC.pinNets["2"]);
+  sC.parameters=null;E.update(p,{board:pcb.id});assert.ok(!("parameters" in bC),"no empty parameter object is left");
   assert.equal(E.plan(p,{board:pcb.id}).changes.length,0);
 }
 // 3. Designator, comment, parameter, footprint, rename and remove nets, extras and locks.
@@ -170,6 +173,12 @@ function scratch(){
   W.placePart(p,{def:"dual",x:0,y:20,designator:"U7",parameters:{MPN:"LM358DR",Tolerance:"1%"}});
   const g=W.placePart(p,{def:"dual",x:20.32,y:20,designator:"U7",parameters:{Tolerance:"5%"}});
   assert.deepEqual(sch.items.find(i=>i.id===g.id).parameters,{MPN:"LM358DR",Tolerance:"5%"});
+  // A parameter leaves the board part only when no gate has it: one gate's missing key is no removal.
+  E.update(p,{board:pcb.id});
+  const [ga,gb]=sch.items.filter(i=>i.ref==="U7"),mpn=()=>byAction(E.plan(p,{board:pcb.id}),"param").filter(x=>x.key==="MPN").map(x=>x.after);
+  assert.equal(parts(pcb).find(i=>i.ref==="U7").parameters.MPN,"LM358DR");
+  delete ga.parameters.MPN;assert.deepEqual(mpn(),[]);
+  delete gb.parameters.MPN;assert.deepEqual(mpn(),[null]);
 }
 // 5. Net class and differential pair directives act on the board live (signals.js); Update PCB copies
 //    nothing, and once the nets exist on the board the classes and the pair are there.

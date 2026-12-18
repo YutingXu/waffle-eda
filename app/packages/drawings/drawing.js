@@ -435,7 +435,7 @@ globalThis.WaffleDrawing = (() => {
   function applyTemplateToDrawing(project, doc, tplRaw, o = {}) {
     const DT = globalThis.WaffleDrawingTemplates;
     if (!DT) fail("Drawing templates module is not loaded.");
-    const tpl = DT.getTemplate(project, tplRaw) || fail("Unknown drawing template " + tplRaw + ".");
+    const tpl = DT.getTemplate(project, tplRaw ?? fail("A template needs its name or definition.")) || fail("Unknown drawing template " + tplRaw + ".");
     const D = doc.drawing;
     const sheet = o.sheet != null ? sheetRef(D, o.sheet) : D.sheets[0];
     const targetSize = (o.size && V()?.SIZES?.[o.size]) ? o.size : (V()?.SIZES?.[tpl.size] ? tpl.size : (sheet?.size || "A3"));
@@ -583,7 +583,7 @@ globalThis.WaffleDrawing = (() => {
       const done = (o = {}) => results.push({op: op.op, ...o});
       switch (op.op) {
         case "rename": doc.name = text(op.name, 120).trim() || doc.name; done({name: doc.name}); break;
-        case "set_board": { const b = boardsOf(project).find(d => d.id === op.board || d.name === op.board) || fail("The project has no PCB layout " + op.board + "."); D.board = b.id; done({board: b.id}); break; }
+        case "set_board": { const want = op.board ?? fail("set_board needs board: a PCB layout's ID or name."), b = boardsOf(project).find(d => d.id === want || d.name === want) || fail("The project has no PCB layout " + want + "."); D.board = b.id; done({board: b.id}); break; }
         case "set_parameters": {
           if (!plain(op.parameters)) fail("parameters must be an object of strings.");
           for (const [k, v] of Object.entries(op.parameters)) { if (!str(v) || !v.trim()) delete D.parameters[k]; else D.parameters[k] = v; }

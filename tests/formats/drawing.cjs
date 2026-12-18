@@ -144,6 +144,8 @@ if (owner) {
   assert.throws(() => DR.apply(p, d, [{op: "add_dimension", type: "linear", a: "corner:tl", b: "corner:tr"}]), /^Error: add_dimension needs view: the view's ID\.$/);
   assert.throws(() => DR.apply(p, d, [{op: "add_callout", x: 1, y: 1}]), /add_callout needs note/);
   assert.throws(() => DR.apply(p, d, [{op: "remove"}]), /remove needs id/);
+  assert.throws(() => DR.apply(p, d, [{op: "set_board"}]), /set_board needs board/);
+  assert.throws(() => DR.apply(p, d, [{op: "apply_template"}]), /A template needs its name or definition/);
   assert.throws(() => DR.apply(p, d, [{op: "set_note", id: 99, text: "x"}]), /The drawing has no note 99\./);
   assert.throws(() => DR.apply(p, d, [{op: "set_view", id: "nope"}]), /The drawing has no view nope\./);
   const tableView = d.drawing.views.find(v => v.type === "drill-table");

@@ -142,7 +142,7 @@ globalThis.WaffleECO = (() => {
   // =====================================================================================
   // ECO v2: "Update PCB Document" and "Update Schematic from PCB" (Altium-style change list).
   //
-  // plan(project,{board,scope,direction,removeExtras,rooms}) ->
+  // plan(project,{board,scope,direction,removeExtras,rooms,keepParameters}) ->
   //   {format:"atrium-eco",version:2,direction:"pcb"|"sch",scope,board,boardName,options,changes,issues}
   // scope: "*" (every sheet), a sheet or a list of sheets by ID or name (each with the sheets below it),
   // or none for the board's stored scope (Waffle.boardScope). The plan's scope is "*" or a list of sheet IDs.
@@ -592,9 +592,10 @@ globalThis.WaffleECO = (() => {
         const before=own(bpp,k)?String(bpp[k]):null,after=String(sp[k]);
         if(before!==after)add({...t,action:"param",id:changeId("param",bp.id,k),object:c.ref+" "+k,key:k,before,after});
       }
-      // A parameter the schematic part no longer has leaves the board part too (after null).
-      for(const k of Object.keys(bpp).sort(cmp))if(!own(sp,k))
-        add({...t,action:"param",id:changeId("param",bp.id,k),object:c.ref+" "+k,key:k,before:String(bpp[k]),after:null});
+      // A parameter no gate of the schematic part has leaves the board part too (after null). keepParameters leaves
+      // the row unticked: a netlist import's parts need not carry every parameter.
+      for(const k of Object.keys(bpp).sort(cmp))if(!c.gates.some(g=>own(g.p.parameters,k)))
+        add({...t,action:"param",id:changeId("param",bp.id,k),object:c.ref+" "+k,key:k,before:String(bpp[k]),after:null,selected:!opts.keepParameters});
       pads(c,bp,fp,null,bp.id,fpId);
     }
     // opts.layout false: the changes only (the status bar counts them); new parts get no positions or clusters.
@@ -967,7 +968,7 @@ globalThis.WaffleECO = (() => {
     r.changes.sort((a,b)=>g(a)-g(b)||cmp(a.component??a.object,b.component??b.object)||rank(a)-rank(b)||cmp(a.pin??a.key??"",b.pin??b.key??"")||(a.id<b.id?-1:a.id>b.id?1:0));
     if(opts.select)for(const c of r.changes)c.selected=opts.select.has?opts.select.has(c.id):!!opts.select[c.id];
     return {format:"atrium-eco",version:2,direction,scope:cx.scope,board:cx.board.id,boardName:cx.board.name,
-      options:{removeExtras:!!opts.removeExtras,rooms:!!opts.rooms,matchDecisions:opts.matchDecisions||[]},
+      options:{removeExtras:!!opts.removeExtras,rooms:!!opts.rooms,matchDecisions:opts.matchDecisions||[],...(opts.keepParameters?{keepParameters:true}:{})},
       matches:cx.matches,review:cx.review,changes:r.changes,clusters:r.clusters,issues:[...cx.issues].sort(cmp)};
   }
 
@@ -1095,7 +1096,7 @@ globalThis.WaffleECO = (() => {
       const bp=boardPart(env,c.targetId);
       expect((own(bp.parameters,c.key)?String(bp.parameters[c.key]):null)===c.before);
       bp.parameters={...(bp.parameters||{}),[c.key]:c.after};
-      if(c.after==null)delete bp.parameters[c.key];
+      if(c.after==null){delete bp.parameters[c.key];if(!Object.keys(bp.parameters).length)delete bp.parameters;}
     },
     channel(env,c){
       const bp=boardPart(env,c.targetId);

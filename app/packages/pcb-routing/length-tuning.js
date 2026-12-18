@@ -474,16 +474,15 @@ globalThis.WaffleLength = (() => {
         link(v, n, 0, 2, -1); attached[v] = 1;
       }
       for (let p = 0; p < pads.length; p++) {
-        for (const placed of pads[p].lands) {
-          if (!touches(placed, via.x, via.y, 1e-6)) continue;
-          // Via in pad: with no track on the pad's own layers, the barrel still runs from the pad's copper to the via's tracks.
-          const a = Math.max(lo, placed.lo), b = Math.min(hi, placed.hi), keys = [...byLayer.keys()];
-          if (keys.length && a <= b && !keys.some(l => l >= a && l <= b)) {
-            const gap = l => Math.min(...keys.map(k => Math.abs(stack.zOf(k) - stack.zOf(l)))), l = gap(a) <= gap(b) ? a : b;
-            byLayer.set(l, nx.length); nx.push(via.x); ny.push(via.y); nl.push(l); nk.push(2); nhw.push(0);
-          }
-          for (const [l, n] of byLayer) if (l >= placed.lo && l <= placed.hi) link(n, padNode[p], 0, 2, -1);
+        const lands = pads[p].lands.filter(placed => touches(placed, via.x, via.y, 1e-6));
+        // Via in pad: with no track on any of the pad's own layers, the barrel still runs from the pad's copper (its
+        // layer nearest the via's tracks) to those tracks.
+        const keys = [...byLayer.keys()], own = lands.flatMap(d => [Math.max(lo, d.lo), Math.min(hi, d.hi)].filter(l => l >= d.lo && l <= d.hi));
+        if (keys.length && own.length && !keys.some(l => lands.some(d => l >= d.lo && l <= d.hi))) {
+          const gap = l => Math.min(...keys.map(k => Math.abs(stack.zOf(k) - stack.zOf(l)))), l = own.reduce((a, b) => gap(b) < gap(a) ? b : a);
+          byLayer.set(l, nx.length); nx.push(via.x); ny.push(via.y); nl.push(l); nk.push(2); nhw.push(0);
         }
+        for (const placed of lands) for (const [l, n] of byLayer) if (l >= placed.lo && l <= placed.hi) link(n, padNode[p], 0, 2, -1);
       }
       if (byLayer.size) viaCount++;
       const chain = [...byLayer].sort((a, b) => stack.zOf(a[0]) - stack.zOf(b[0]));

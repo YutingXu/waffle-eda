@@ -784,6 +784,8 @@ class HeadlessToolTests(HeadlessFixture):
         net = stubs["items"][0]["net"]
         some = self.tool("via_stub_report", {"nets": [net]})
         self.assertEqual((some["counts"], some["matching_counts"]["vias"]), (stubs["counts"], some["total"]))
+        flagged = self.tool("via_stub_report", {"nets": [net], "only_flagged": True})
+        self.assertEqual((flagged["total"], flagged["matching_counts"]), (0, some["matching_counts"]), "counted before only_flagged")
         none = self.tool("via_stub_report", {"nets": ["no such net"]})
         self.assertEqual((none["total"], none["matching_counts"]), (0, dict.fromkeys(stubs["counts"], 0)))
         self.assertEqual(revision(self.path), self.digest)
@@ -2239,14 +2241,23 @@ class HeadlessToolTests(HeadlessFixture):
         decisions = [{"source": row["source"], "target": "second", "stamp": row["stamp"], "targetStamp": targets["second"]["stamp"]}]
         partial = self.tool("update_pcb", {"dry_run": True, "match_decisions": decisions})
         self.assertFalse(partial["valid"])
-        # A held update stops a pipeline: no later step checks the board the update was meant to change. A dry run is a read.
-        held = self.tool("pipeline", {"steps": [{"tool": "update_pcb", "args": {}}, {"tool": "run_drc", "args": {}}]}, error=True)
-        self.assertRegex(held, r"^Step 1 \(update_pcb\) failed .*not applied in full \(0 changes failed, \d+ held\): Review component matches")
-        self.assertIn("Nothing was changed.", held)
+        # A held update ends a pipeline: no later step checks the board the update was meant to change, and nothing is
+        # changed. Its result is the direct call's. Alone, or as a dry run, it is an ordinary step.
+        before = authored_files(self.dir)
+        edit = {"tool": "run_script", "args": {"code": "await api.transaction('Grid', tx => tx.setDocument(args, {grid: .375}));", "args": self.pcb}}
+        held = self.tool("pipeline", {"steps": [edit, {"tool": "update_pcb", "args": {}}, {"tool": "run_drc", "args": {}}], "mode": "write"})
+        self.assertEqual((held["executed"], held["changes"], held["verification"], [s["tool"] for s in held["steps"]]),
+                         (False, 0, {"ran": [], "passed": None}, ["run_script", "update_pcb"]))
+        self.assertEqual({k: held["failed_step"][k] for k in ("step", "tool", "skipped")}, {"step": 2, "tool": "update_pcb", "skipped": 1})
+        self.assertRegex(held["failed_step"]["reason"], r"not applied in full \(0 changes failed, \d+ held\)")
+        self.assertEqual((held["steps"][1]["result"]["valid"], authored_files(self.dir)), (False, before))
+        last = self.tool("pipeline", {"steps": [{"tool": "update_pcb", "args": {}}]})
+        self.assertEqual((last["executed"], last["failed_step"]["skipped"], last["steps"][0]["result"]["valid"]), (True, 0, False))
         read = self.tool("pipeline", {"steps": [{"tool": "update_pcb", "args": {"dry_run": True}}, {"tool": "run_drc", "args": {}}]})
-        self.assertEqual((read["steps"][0]["result"]["valid"], read["verification"]["ran"]), (False, ["run_drc"]))
-        threw = self.tool("pipeline", {"steps": [{"tool": "run_script", "args": {"code": "return api.parts.none()"}}, {"tool": "run_drc", "args": {}}]}, error=True)
-        self.assertRegex(threw, r"^Step 1 \(run_script\) failed .*the script threw: .*none")
+        self.assertEqual((read["steps"][0]["result"]["valid"], read["verification"]["ran"], "failed_step" in read), (False, ["run_drc"], False))
+        threw = self.tool("pipeline", {"steps": [{"tool": "run_script", "args": {"code": "console.log('a'); return api.parts.none()"}}, {"tool": "run_drc", "args": {}}]})
+        self.assertEqual((threw["executed"], threw["failed_step"]["tool"], threw["steps"][0]["result"]["log"], len(threw["steps"])), (False, "run_script", ["a"], 1))
+        self.assertIn("none", threw["steps"][0]["result"]["error"])
         decisions.append({"target": "first", "stamp": targets["first"]["stamp"], "action": "keep"})
         done = self.tool("update_pcb", {"mode": "write", "match_decisions": decisions})
         self.assertTrue(done["valid"])

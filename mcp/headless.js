@@ -1265,7 +1265,8 @@ globalThis.WaffleHeadless = (() => {
     const many = Array.isArray(a.scope), scope = a.scope == null || a.scope === "*" ? a.scope :
       (many ? a.scope : [a.scope]).map((id, k) => documentFor(p, id, "schematic", many ? "scope[" + k + "]" : "scope").id);
     const plan = E.plan(p, {board: a.document_id, scope, direction: a.direction === "schematic" ? "sch" : "pcb",
-      removeExtras: !!a.remove_extras, rooms: !!a.rooms, matchDecisions: a.match_decisions || []});
+      removeExtras: !!a.remove_extras, rooms: !!a.rooms, matchDecisions: a.match_decisions || [],
+      keepParameters: !!a.keep_parameters});  // import_netlist's own update, not a tool argument (as keep_scope below)
     // only/exclude name change IDs, actions or groups; an entry that matches nothing is an error.
     const keys = new Set(plan.changes.flatMap(c => [c.id, c.action, c.group])), known = new Set([...Object.keys(E.ACTIONS), ...E.GROUPS]);
     for (const k of [...(a.only || []), ...(a.exclude || [])]) if (!keys.has(k) && !known.has(k)) fail("update_pcb: " + JSON.stringify(k) + " is not a change ID, action or group of this ECO.");
