@@ -7,7 +7,7 @@ async function consoleLayout(browser) {
   const page = await browser.newPage({viewport:{width:1440,height:900}, reducedMotion:"reduce"});
   try {
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
-    await page.getByRole("button",{name:"Try the Demo",exact:true}).click();
+    await page.getByRole("button",{name:"Try the demo",exact:true}).click();
     await page.evaluate(() => WaffleNavHost.act("scripting-console"));
     const consolePanel = page.locator("#properties #script-console.dock-tabbed");
     await consolePanel.waitFor();

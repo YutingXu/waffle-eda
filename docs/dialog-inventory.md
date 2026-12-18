@@ -106,7 +106,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/editor-tools/variants.js | modal | 1 | Variants |
 | app/packages/pcb-stackup/via-stubs.js | modal | 1 | Via stub report |
 | app/packages/pcb-stackup/viastack.js | modal | 2 | Via stack and Via templates |
-| app/shell/navigation/view-config.js | popover | 1 | View Configuration |
+| app/shell/navigation/view-config.js | popover | 1 | View configuration |
 | app/packages/view3d/view3d.js | popover | 1 | 3D view options |
 | app/packages/onboarding-compat/vscode-keys.js | modal | 1 | Import VS Code keybindings |
 | app/packages/onboarding-compat/vscode-theme.js | modal | 1 | Import VS Code theme and Theme capabilities |

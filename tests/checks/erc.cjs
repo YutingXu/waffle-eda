@@ -279,7 +279,7 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
   assert.deepEqual(M.sort(all, "text", -1).map(m => m.text), ["Again", "=1+1", "<b>x</b>"]);
   const csv = M.toCSV(all).split("\r\n");
   assert.equal(csv[0], "Class,Document,Source,Message,Date,Time,No.");
-  assert.equal(csv[1], "Fatal Error,Board,DRC,\"'=1+1\",2026-11-18,09:05:07,1");
+  assert.equal(csv[1], "Fatal error,Board,DRC,\"'=1+1\",2026-11-18,09:05:07,1");
   const html = M.toHTML(all, {title:"Compile <x>"});
   assert.ok(html.includes("&lt;b&gt;x&lt;/b&gt;") && html.includes("<title>Compile &lt;x&gt;</title>") && !html.includes("<b>x</b>"));
   M.clear("DRC"); assert.deepEqual(M.messages().map(m => m.no), [1]);

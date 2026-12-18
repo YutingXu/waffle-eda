@@ -12,7 +12,7 @@ async function run(browser) {
   const url = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
   try {
     await page.goto(url);
-    const demo = page.getByRole("button", {name:"Try the Demo", exact:true});
+    const demo = page.getByRole("button", {name:"Try the demo", exact:true});
     await demo.waitFor();
     const timing = await page.evaluate(() => ({enabled:WafflePrefs.get("butter.macros"),
       registered:!!WaffleKeymap.command("butter.macros.record-start"),

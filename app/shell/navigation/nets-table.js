@@ -109,8 +109,10 @@ globalThis.WaffleNetsTable = (() => {
     const route = C.button("Route",()=>routeSelected(view[active]),"nets-small ui-button");
     toggleBtn.setAttribute("aria-label", "Net colour override");
     C.shortcutTitle(route, "Route selected net or differential pair", "R");
-    for (const b of [byClass, clear, toggleBtn, route]) b.dataset.size = "sm";
-    tools.append(find,clsPick,route,byClass,clear,toggleBtn);
+    // Quiet toolbar buttons. Override is a toggle, pressed while the board shows net colours; the library draws the
+    // pressed face only on a secondary button.
+    for (const b of [byClass, clear, toggleBtn, route]) { b.dataset.size = "sm"; b.dataset.variant = b === toggleBtn ? "secondary" : "quiet"; }
+    tools.append(route,byClass,clear,find,clsPick,toggleBtn);
     const scroller = C.el("div", null, "nets-scroll pane-scroll");
     const table = C.el("table", null, "ui-table nets-table"), thead = C.el("thead"), hr = C.el("tr"), tbody = C.el("tbody");
     table.tabIndex = 0; table.setAttribute("role", "grid"); table.setAttribute("aria-label", "Nets");
@@ -129,7 +131,7 @@ globalThis.WaffleNetsTable = (() => {
     panel.append(head, tools, help, scroller, picker);
     nav.append(panel);
     const grid = WaffleWindowedTable(scroller, tbody, () => hr.querySelectorAll("th:not([hidden])").length, paintRow, {rowHeight:22});
-    ui = {countNode, find, search, clsPick, scroller, table, tbody, grid, sorters, picker, toggleBtn, route};
+    ui = {countNode, find, search, clsPick, scroller, table, tbody, grid, sorters, picker, toggleBtn, route, clear};
     globalThis.WaffleKeymap?.onChange(overrideShortcut);
     tbody.addEventListener("click", e => {
       const tr = e.target.closest("tr[data-r]"); if (!tr) return;
@@ -181,14 +183,10 @@ globalThis.WaffleNetsTable = (() => {
         C.el("td", r.unrouted == null ? "—" : String(r.unrouted), "num" + (r.unrouted ? " is-warn" : "")));
     }
   }
+  // The key that toggles the override is in the button's tooltip; the label stays a word.
   function overrideShortcut() {
     if (panel.hidden) return;
-    const K = globalThis.WaffleKeymap, key = K?.hintKey("net-colours", host.doc().kind);
-    if (key) {
-      if (!ui.toggleBtn.firstElementChild) ui.toggleBtn.textContent = "";
-      C.shortcutBadge(ui.toggleBtn, key);
-    } else if (ui.toggleBtn.textContent !== "Override") ui.toggleBtn.textContent = "Override";
-    C.shortcutTitle(ui.toggleBtn, "Net colour override on the board", key);
+    C.shortcutTitle(ui.toggleBtn, "Net colour override", globalThis.WaffleKeymap?.hintKey("net-colours", host.doc().kind));
   }
   function paint() {
     if (!panel || panel.hidden) return;
@@ -211,6 +209,7 @@ globalThis.WaffleNetsTable = (() => {
     for (const [key] of COLS) ui.sorters[key].setAttribute("aria-sort", state.sort === key ? (state.dir > 0 ? "ascending" : "descending") : "none");
     for (const n of panel.querySelectorAll(".nets-col-length,.nets-col-unrouted,thead .nets-sw,.nets-small")) n.hidden = d.kind !== "pcb";
     ui.route.disabled=active<0;
+    ui.clear.disabled = !Object.keys(colors(d)).length;
     ui.toggleBtn.setAttribute("aria-pressed", String(N.override()));
     ui.table.setAttribute("aria-rowcount", String(view.length + 1));
     ui.grid.refresh(view);

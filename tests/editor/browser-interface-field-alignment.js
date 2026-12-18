@@ -97,10 +97,10 @@ async function surfaces(page, sample, profile) {
   await snap.waitFor({state:"hidden"});
 
   await openAction(page,"view-config");
-  const view = page.getByRole("dialog",{name:"View Configuration",exact:true});
-  await click(view.getByRole("tab",{name:"View Options"}));
-  await sample("PCB · View Configuration",view,["Tracks","Pads","Vias","Polygons"]);
-  await click(view.getByRole("button",{name:"Close View Configuration"}));
+  const view = page.getByRole("dialog",{name:"View configuration",exact:true});
+  await click(view.getByRole("tab",{name:"View options"}));
+  await sample("PCB · View configuration",view,["Tracks","Pads","Vias","Polygons"]);
+  await click(view.getByRole("button",{name:"Close View configuration"}));
   await view.waitFor({state:"hidden"});
 
   const appbar = page.locator(".appbar");
@@ -400,7 +400,7 @@ async function run(browser) {
             await caption.evaluate((node, value) => value === null ? node.removeAttribute("style") : node.setAttribute("style", value), original);
           }
         }
-        if (name === "light" && title === "PCB · View Configuration") {
+        if (name === "light" && title === "PCB · View configuration") {
           const control = scope.locator('output[aria-labelledby="vc-opacity-track"]');
           probes.push(...await geometry.assertFieldTextPerturbations(control,() => row("Tracks"),{move:"field"}));
         }

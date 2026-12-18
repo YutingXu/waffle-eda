@@ -182,7 +182,7 @@ module.exports=async function welcomeOpen(browser){
       await recentRows.first().focus();
       await recentRows.first().click();
       await recentRows.first().click({force: true});
-      // Competing Start page actions (e.g. Try the Demo) are ignored while a recent open is in flight.
+      // Competing Start page actions (e.g. Try the demo) are ignored while a recent open is in flight.
       await recentPage.locator('dialog.sp-dialog[open] [data-start-action="demo"]').click();
       const busyState = await recentPage.evaluate(() => {
         const [first, second] = document.querySelectorAll("dialog.sp-dialog[open] .sp-recent-item");

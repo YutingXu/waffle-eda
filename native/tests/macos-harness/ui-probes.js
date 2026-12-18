@@ -114,7 +114,7 @@ globalThis.__uiProbes = (() => {
       }
       const demo = sp.querySelector("[data-start-action=demo]");
       await clickEl(demo);
-      log(await until(3000, () => !sp.open && host().project().name === "Sensor interface" && !host().isDirty()), "Try the Demo opens the Sensor interface project");
+      log(await until(3000, () => !sp.open && host().project().name === "Sensor interface" && !host().isDirty()), "Try the demo opens the Sensor interface project");
     }
     await cleanup();
     const sup = {

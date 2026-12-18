@@ -39,7 +39,7 @@ async function open(browser, {viewport = {width:1440, height:900}, colorScheme =
 // The demo project: a schematic and a board.
 async function demo(page) {
   await page.waitForFunction(() => document.querySelector("dialog[open] [data-start-action=demo]") || globalThis.WaffleNavHost?.project?.()?.documents?.length > 1, null, {timeout:30000});
-  // The start page may still be wiring its buttons: press Try the Demo until the demo opens.
+  // The start page may still be wiring its buttons: press Try the demo until the demo opens.
   await page.waitForFunction(() => {
     if (globalThis.WaffleNavHost?.project?.()?.documents?.some(d => d.kind === "pcb") && !document.querySelector("dialog.sp-dialog[open]")) return true;
     const now = Date.now();

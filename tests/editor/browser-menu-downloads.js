@@ -33,7 +33,7 @@ module.exports = async function menuDownloads(browser, {
   page.setDefaultTimeout(10000);
   try {
     await page.goto(url);
-    await page.getByRole("button",{name:"Try the Demo",exact:true}).click();
+    await page.getByRole("button",{name:"Try the demo",exact:true}).click();
     await page.getByRole("tab",{name:"Sensor board",exact:true}).click();
     const board = await page.evaluate(() => {
       const {name,items,outline} = WaffleNavHost.doc();
@@ -112,7 +112,7 @@ module.exports = async function menuDownloads(browser, {
         blank.on("download", download => unexpected.push(download.suggestedFilename()));
         try {
           await blank.goto(url);
-          await blank.locator("dialog.sp-dialog[open]").getByRole("button",{name:"New Project…",exact:true}).click();
+          await blank.locator("dialog.sp-dialog[open]").getByRole("button",{name:"New project…",exact:true}).click();
           const dialog = blank.getByRole("dialog",{name:"New project",exact:true});
           const name = "Blank mechanical board";
           await dialog.getByRole("textbox",{name:"New project",exact:true}).fill(name);

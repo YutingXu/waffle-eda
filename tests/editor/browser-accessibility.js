@@ -120,7 +120,7 @@ async function screenshot(page, directory, name) {
   await page.screenshot({path:path.join(directory, name + ".png"), animations:"disabled"});
 }
 
-const commandSearch = page => page.getByRole("dialog",{name:"Quick Search",exact:true})
+const commandSearch = page => page.getByRole("dialog",{name:"Quick search",exact:true})
   .getByRole("combobox");
 
 async function preferences(page, audit, detailed) {
@@ -350,7 +350,7 @@ module.exports = async function accessibility(browser, {screenshotDir} = {}) {
   }
   try {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
-    const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the Demo", exact:true});
+    const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the demo", exact:true});
     await demo.waitFor();
     await page.addScriptTag({path:axe});
     await audit("Demo choices");

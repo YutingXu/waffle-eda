@@ -27,7 +27,7 @@ Choose **File → Open…** to select a native 2.0 project folder or its `.waffl
 By default, Welcome opens when you start Waffle with an empty editor. On first run, **Coming from** lets you choose a keyboard and mouse preset alongside the starter templates. When you return, use the **Filter** on **Recent projects** to find a project, or start from a featured template. **All templates…** opens the full catalogue.
 
 - **New project…** opens the project naming dialog. **Open…** opens a saved project. Use **Import from Altium or KiCad…** to start with a source design.
-- **Try the Demo** opens the example sensor design. **Recover Unsaved Work…** opens the local recovery list when available.
+- **Try the demo** opens the example sensor design. **Recover unsaved work…** opens the local recovery list when available.
 - **Customise Waffle…** opens the setup walkthrough. **Continue to editor** closes Welcome. Reopen it from **Help → Start page**. To change when it opens, use **Preferences → General → Show the start page**.
 
 ## 2. Schematic

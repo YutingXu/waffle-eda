@@ -435,8 +435,15 @@ globalThis.WaffleStartPage = (() => {
       renderCustomise(W.progress());
     }).catch(e => { if (dialog.open && version === originRequest) status(e.message, true); });
   }
+  // A launcher region's head: the library section head (title, hairline, its quiet actions at the end).
+  function sectionHead(title, ...actions) {
+    const head = el("div", "ui-section-head"), heading = el("h2", "ui-section-title", title);
+    head.append(heading);
+    if (actions.length) { const box = el("div", "ui-section-actions"); box.append(...actions); head.append(box); }
+    return {head, heading};
+  }
   function buildOrigins() {
-    const section = el("section", "sp-coming"), heading = el("h2", null, "Coming from");
+    const section = el("section", "ui-section sp-coming"), {head, heading} = sectionHead("Coming from");
     const choices = el("div", "sp-origins");
     heading.id = "sp-origins";
     choices.setAttribute("role", "radiogroup");
@@ -449,7 +456,7 @@ globalThis.WaffleStartPage = (() => {
       label.append(input, el("strong", null, name), el("span", null, detail));
       choices.append(label);
     }
-    section.append(heading, choices, el("p", "sp-hint", "Sets keys and mouse. Change them any time in Preferences."));
+    section.append(head, choices, el("p", "sp-hint", "Sets keys and mouse. Change them any time in Preferences."));
     return section;
   }
   function renderHeading() {
@@ -468,17 +475,17 @@ globalThis.WaffleStartPage = (() => {
       name:release?.CODENAME ?? "Butter", version:release?.VERSION ?? "0.8.6",
     })));
     const actions = el("nav", "sp-actions"); actions.setAttribute("aria-label", "Start");
-    const fresh = startAction("new", "New Project…", "plus", () => pend(h => h?.act?.("new")));
+    const fresh = startAction("new", "New project…", "plus", () => pend(h => h?.act?.("new")));
     const openProject = startAction("open", "Open…", "open", () => pend(h => h?.openFilePicker?.()));
     const imports = startAction("import", "Import from Altium or KiCad…", "import", () => pend(h => h?.openFilePicker?.(FOREIGN_EXTS)));
-    const gerber = startAction("gerber-viewer", "Gerber Viewer", "layers", () => {
+    const gerber = startAction("gerber-viewer", "Gerber viewer", "layers", () => {
       if (openingRecent) return;
       close();
       host()?.act?.("gerber-viewer");
     });
-    const recover = startAction("recover", "Recover Unsaved Work…", "undo", () => run("recover"));
+    const recover = startAction("recover", "Recover unsaved work…", "undo", () => run("recover"));
     recover.hidden = !globalThis.WaffleAutosave?.openBrowser;
-    const demo = startAction("demo", "Try the Demo", "play", loadDemo);
+    const demo = startAction("demo", "Try the demo", "play", loadDemo);
     actions.append(fresh, openProject, imports, gerber, recover, demo);
     const customise = startAction("customise", "Customise Waffle…", "settings", () => { if (!openingRecent) setWelcome(true, true); });
     customise.classList.add("sp-customise");
@@ -495,18 +502,18 @@ globalThis.WaffleStartPage = (() => {
     rightHead.append(title, filterWrap);
     const coming = buildOrigins(), recentSection = el("section", "sp-recent-section"), recentList = el("ul", "sp-recent");
     recentList.setAttribute("aria-label", "Recent projects");
-    recentSection.append(recentList);
+    const recentEmpty = el("div", "ui-empty sp-recent-empty");
+    recentSection.append(recentList, recentEmpty);
 
-    const templates = el("section", "sp-template-section"), templateHead = el("header", "sp-template-head");
     const all = button("All templates…", () => {
       expanded = !expanded;
       renderTemplates();
       if (expanded) ui.grid.querySelector(".sp-card")?.focus();
-    }, "sp-link sp-all", "quiet");
+    }, "sp-all", "quiet", "sm");
+    const templates = el("section", "ui-section sp-template-section"), templateHead = sectionHead("Start from a template", all).head;
     const label = el("label", "sp-name ui-field-row"), name = el("input", "ui-field");
     name.value = globalThis.WaffleProjectSession.untitledName(); name.spellcheck = false;
     label.append(el("span", null, "Project name"), name);
-    templateHead.append(el("h2", null, "Start from a template"), all);
     const grid = el("div", "sp-templates"); grid.setAttribute("role", "list");
     grid.addEventListener("keydown", e => {
       const cards = [...grid.querySelectorAll(".sp-card")], i = cards.indexOf(doc.activeElement);
@@ -517,21 +524,18 @@ globalThis.WaffleStartPage = (() => {
     });
     templates.append(templateHead, label, grid);
     const learn = el("nav", "sp-docs"); learn.setAttribute("aria-label", "Learn");
-    const tutorial = button("Your first board · 10 min", () => run("tutorial"), "sp-link", "quiet");
-    learn.append(el("span", "sp-learn-label", "Learn"), tutorial,
-      button("Getting started", openGuide, "sp-link", "quiet"),
-      button("Keyboard shortcuts", () => run("shortcuts"), "sp-link", "quiet"),
-      button("What’s new", () => run("whats-new"), "sp-link", "quiet"));
+    const link = (text, fn) => button(text, fn, null, "quiet", "sm");
+    const tutorial = link("Your first board · 10 min", () => run("tutorial"));
+    learn.append(el("span", "sp-learn-label", "Learn"), tutorial, link("Getting started", openGuide),
+      link("Keyboard shortcuts", () => run("shortcuts")), link("What’s new", () => run("whats-new")));
     const welcome = el("div", "sp-welcome");
     const st = el("p", "sp-status"); st.setAttribute("role", "status"); st.setAttribute("aria-live", "polite");
     right.append(rightHead, coming, recentSection, templates, learn, welcome, st);
     body.append(left, right);
 
-    const skip = button(null, continueToEditor, "sp-skip", "quiet");
+    const skip = WaffleUI.closeButton(continueToEditor, "Continue to editor");
     skip.dataset.startAction = "close";
-    skip.setAttribute("aria-label", "Continue to editor");
     skip.setAttribute("aria-keyshortcuts", "Escape");
-    skip.append(icon("close"));
     globalThis.WaffleNavCommon?.shortcutTitle(skip, "Continue to editor", "Escape");
     rightHead.append(skip);
     d.append(body);
@@ -545,10 +549,13 @@ globalThis.WaffleStartPage = (() => {
       shortcuts.set(b.dataset.startAction, {b, cap});
     }
     const updateShortcuts = () => {
-      for (const [id, {cap}] of shortcuts) {
+      for (const [id, {b, cap}] of shortcuts) {
         const key = keymap?.hintKey?.(id, host()?.doc?.()?.kind) || "";
-        // The Welcome page accepts single-chord file commands while a modal is open.
-        WaffleShortcut.render(key && keymap.parse(key).length === 1 ? key : "", {variant:"keycap", node:cap});
+        // The Welcome page accepts single-chord file commands while a modal is open. A chord of more than three keys
+        // would wrap the label, so it shows in the row's tooltip instead.
+        const chord = key && keymap.parse(key).length === 1 ? key : "", shown = chord && keymap.displayKeys(chord)[0].length <= 3;
+        WaffleShortcut.render(shown ? chord : "", {variant:"keycap", node:cap});
+        globalThis.WaffleNavCommon?.shortcutTitle(b, b.querySelector(".sp-action-label").textContent, shown ? "" : chord);
       }
     };
     keymap?.onChange?.(updateShortcuts);
@@ -593,7 +600,7 @@ globalThis.WaffleStartPage = (() => {
     globalThis.WaffleNavCommon?.ready?.(h => h.on?.("replace", arrived));
     doc.body.append(d);
     dialog = d;
-    ui = {name, nameRow:label, all, body, right, title, filter, filterWrap, coming, recentSection, grid, recentList,
+    ui = {name, nameRow:label, all, body, right, title, filter, filterWrap, coming, recentSection, grid, recentList, recentEmpty,
       status:st, welcome, tutorial, customise, customiseDetail, updateShortcuts};
   }
   let firstRun = false, expanded = false, originRequest = 0, recentItems = [];
@@ -721,10 +728,11 @@ globalThis.WaffleStartPage = (() => {
     const query = filter.value.trim().toLocaleLowerCase();
     const items = query ? recentItems.filter(r => [r.name, r.path, r.badge].some(v => (v || "").toLocaleLowerCase().includes(query))) : recentItems;
     list.replaceChildren();
-    if (!items.length) {
-      list.append(el("li", "ui-empty sp-empty", recentItems.length ? "No matching projects" : "No recent projects yet"));
-      return;
-    }
+    // No rows: the empty state stands on the page, not in the list's card.
+    list.hidden = !items.length;
+    ui.recentEmpty.hidden = !!items.length;
+    ui.recentEmpty.replaceChildren(el("p", "ui-empty-title", recentItems.length ? "No matching projects" : "No recent projects yet"));
+    if (!items.length) return;
     for (const r of items) {
       const key = recentKey(r);
       const li = el("li"), time = el("time", "sp-recent-time", formatRecentTime(r.when));

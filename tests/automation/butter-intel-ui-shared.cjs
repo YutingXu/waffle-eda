@@ -48,7 +48,7 @@ async function openDemo(browser, profile, flags = []) {
   });
   await page.goto(pathToFileURL(path.join(ROOT, "app/index.html")).href);
   await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, profile.theme);
-  await page.getByRole("button", {name:"Try the Demo", exact:true}).click();
+  await page.getByRole("button", {name:"Try the demo", exact:true}).click();
   await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
   await page.evaluate(async flags => {
     for (const flag of flags) WafflePrefs.set("butter." + flag, true);

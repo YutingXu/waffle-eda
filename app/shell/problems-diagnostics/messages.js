@@ -23,7 +23,7 @@ globalThis.WaffleMessages = (() => {
     "messages.net_pair.hide_label": "Collapse findings for {pair}"
   });
   const CLASSES = ["Fatal", "Error", "Warning", "Info"];
-  const LABEL = {Fatal:"Fatal Error", Error:"Error", Warning:"Warning", Info:"Info"};
+  const LABEL = {Fatal:"Fatal error", Error:"Error", Warning:"Warning", Info:"Info"};
   const PLURAL = {Fatal:"fatal errors", Error:"errors", Warning:"warnings", Info:"info"};
   const RANK = {Fatal:0, Error:1, Warning:2, Info:3};
   const COLUMNS = [["class", "Class"], ["document", "Document"], ["source", "Source"], ["text", "Message"], ["time", "Time"], ["no", "No."]];
@@ -692,7 +692,7 @@ globalThis.WaffleMessages = (() => {
     if (motion) motion.layout(ui.tbody, ":scope > tr[data-motion-key]", row => row.dataset.motionKey, paint, {viewport:ui.grid});
     else paint();
     const shown = visible.length === list.length ? "" : " · " + visible.length + " shown";
-    ui.summary.textContent = status || all.text + shown;
+    ui.summary.textContent = status || (list.length ? all.text + shown : "");
     syncActions();
     const sig = [state.view, ui.context.textContent, ui.rerun.hidden, ui.rerun.textContent, ui.options.hidden, ui.extra.textContent, ui.clearButton.hidden,
       ...CLASSES.map(c => all.counts[c])].join("\u0001");
@@ -724,7 +724,8 @@ globalThis.WaffleMessages = (() => {
     tr.dataset.motionKey = motionKey(m); tr.setAttribute("aria-selected", String(m.no === state.selected)); tr.tabIndex = -1;
     if (m.objectId || m.activate) tr.classList.add("msg-locatable");
     const severity = m.netGroup ? "hint" : m.problem?.severity;
-    const cls = el("td", null, "msg-col-class"); cls.append(iconFor(m.class), el("span", "[" + (severity === "hint" ? "Hint" : LABEL[m.class]) + "]"));
+    // The severity's word is plain text, the first item of the row's detail line; its mark carries the colour.
+    const cls = el("td", null, "msg-col-class"); cls.append(iconFor(m.class), el("span", severity === "hint" ? "Hint" : LABEL[m.class]));
     if (severity) tr.dataset.sev = severity;
     const text = el("td", m.text, "msg-col-text"); // no title: no hover pop-ups (the full text is in the row)
     if (m.netGroup) {
@@ -757,8 +758,10 @@ globalThis.WaffleMessages = (() => {
     const focusedPair = ui.tbody.contains(active) && active?.dataset.pair;
     const focusedRow = !focusedPair && ui.tbody.contains(active) && active.matches?.("tr[data-no]");
     if (!list.length) {
-      const none = state.view === "problems" ? "No problems." : "No messages.";
-      const tr = el("tr", null, "msg-empty"), td = el("td"), box = el("div", ui.drcStatus || (ui.counted?.length ? "No messages match the filter." : none), "ui-empty");
+      // One empty state: a status or a filter that matched nothing is its line; an empty list is its title.
+      const line = ui.drcStatus || (ui.counted?.length ? "No messages match the filter." : null);
+      const tr = el("tr", null, "msg-empty"), td = el("td"), box = el("div", null, "ui-empty");
+      box.append(line ? el("p", line) : el("p", state.view === "problems" ? "No problems" : "No messages", "ui-empty-title"));
       td.colSpan = shownColumns().length; td.append(box); tr.append(td);
       ui.tbody.replaceChildren(tr); ui.win = null; if (focusedPair) focusPair(focusedPair); else if (focusedRow) ui.grid.focus({preventScroll:true}); return;
     }

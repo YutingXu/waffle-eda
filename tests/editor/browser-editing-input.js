@@ -768,7 +768,7 @@ async function fitDocument(page) {
   assert.deepEqual(await read(), expected);
   await reset();
   await page.evaluate(() => WaffleNavHost.act("command-palette"));
-  const palette = page.getByRole("dialog", {name: "Quick Search"});
+  const palette = page.getByRole("dialog", {name: "Quick search"});
   await palette.getByRole("combobox").fill("Fit document");
   await palette.getByRole("option").filter({hasText: "Fit document"}).click();
   await palette.waitFor({state: "hidden"});

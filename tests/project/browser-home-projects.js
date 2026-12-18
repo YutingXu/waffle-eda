@@ -96,7 +96,7 @@ module.exports = async function homeProjects(browser) {
     await welcome.waitFor();
     assert.deepEqual(await page.evaluate(() => [WaffleTheme.get().followSystem,document.documentElement.dataset.theme]),[true,"dark"]);
     await checkWelcomeGeometry(home);
-    const newProject = home.getByRole("button",{name:"New Project…",exact:true});
+    const newProject = home.getByRole("button",{name:"New project…",exact:true});
     assert.ok(await home.evaluate(d => d === document.activeElement && getComputedStyle(d).outlineStyle === "none"));
     assert.equal(await newProject.evaluate(b => b.matches(":focus-visible")),false);
     await page.keyboard.press("Tab");
@@ -202,7 +202,7 @@ module.exports = async function homeProjects(browser) {
     await chooser.setFiles([]);
     // A cancelled chooser leaves Home exactly as it was (browser-welcome-open.js covers Import too).
     assert.equal(await page.evaluate(()=>WaffleStartPage.isOpen()),true,"cancelling Open from Home keeps Home");
-    await page.getByRole("button", {name: "Try the Demo", exact: true}).click();
+    await page.getByRole("button", {name: "Try the demo", exact: true}).click();
     await page.waitForFunction(() => WaffleNavHost.project().name === "Sensor interface" && !WaffleStartPage.isOpen());
     await page.evaluate(async()=>{
       const host=WaffleNavHost;

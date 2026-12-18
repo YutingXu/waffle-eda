@@ -112,11 +112,10 @@ dialog [hidden] + .palette-insert-launch {display:none}
 .panel-nets[hidden] {display:none}
 .nets-close {margin-left:auto}
 .nets-tools {display:flex;flex-wrap:wrap;gap:4px;padding:4px 6px;border-bottom:1px solid var(--line)}
-.nets-search {--ui-search-height:calc(20px + var(--d-row));flex:1 1 100%}
+.nets-search {--ui-search-height:calc(20px + var(--d-row));flex:1 1 140px}
 .nets-tools select {flex:1 1 auto;min-width:0;height:20px}
 .nets-tools select[hidden],.nets-tools button[hidden] {display:none}
 .nets-small {white-space:nowrap}
-.nets-override[aria-pressed=true] {border-color:var(--accent);color:var(--accent-text)}
 .nets-table:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:-2px}
 .nets-table {width:100%;border-collapse:collapse;font-size:var(--fs-11);table-layout:fixed}
 .nets-table thead th {position:sticky;top:0;z-index:1;background:var(--panel-head);text-align:left;font-weight:500;color:var(--muted);padding:0}
@@ -128,9 +127,11 @@ dialog [hidden] + .palette-insert-launch {display:none}
 .nets-table .num {text-align:right;font-variant-numeric:tabular-nums}
 .nets-table .nets-sw {width:22px}
 .nets-table .nets-col-name {width:auto}
-.nets-table th.nets-col-cls {width:17%}
-.nets-table th.nets-col-nodes,.nets-table th.nets-col-unrouted {width:13%}
-.nets-table th.nets-col-length {width:17%}
+/* Number columns as wide as their headers with the sort mark, so Nodes and Unrouted are never cut. */
+.nets-table th.nets-col-cls {width:15%}
+.nets-table th.nets-col-nodes {width:52px}
+.nets-table th.nets-col-length {width:58px}
+.nets-table th.nets-col-unrouted {width:68px}
 .nets-table tbody tr:hover td {background:var(--hover)}
 .nets-table tbody tr[aria-selected=true] td {background:var(--selection);color:var(--selection-ink)}
 .nets-table tbody tr.is-lit td.nets-col-name {font-weight:600;color:var(--accent-text)}
@@ -138,7 +139,8 @@ dialog [hidden] + .palette-insert-launch {display:none}
 .nets-table .is-bad {color:var(--error-ink)}
 .nets-table .is-warn {color:var(--warn-ink)}
 .nets-swatch {display:inline-block;width:12px;height:12px;border-radius:var(--r-sm);border:1px solid var(--swatch-edge);vertical-align:middle;cursor:default}
-.nets-swatch.is-empty {background:repeating-linear-gradient(45deg,transparent 0 2px,var(--line) 2px 3px)}
+/* No colour: an empty swatch with a dashed edge (as the colour well's data-empty), not a hatch that reads as a checkbox. */
+.nets-swatch.is-empty {border:1px dashed var(--muted)}
 .nets-picker {position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 .nav-spacer td {padding:0!important;border:0!important}
 

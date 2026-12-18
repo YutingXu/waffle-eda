@@ -466,7 +466,9 @@ async function shortcuts(page, session, profile, report) {
       WaffleKeymap.setBindings("new", [chord]);
     }, profile.chord);
     const home = page.locator(".sp-dialog[open] [data-start-action=new]");
-    samples.push(await renderedShortcut(home.locator(shortcut), "Start page"));
+    // A chord of more than three keys would wrap the start action's label: it moves to the row's tooltip (b7-25).
+    if (await page.evaluate(chord => WaffleKeymap.displayKeys(chord)[0].length, profile.chord) <= 3) samples.push(await renderedShortcut(home.locator(shortcut), "Start page"));
+    else assert.ok(await home.getAttribute("data-tooltip-shortcut") && !await home.locator(".ui-shortcut-cap").count(), "a chord of more than three keys is in the New project tooltip, not on the row");
     await auditDialogs(page, session, report, "Start page", "shortcuts", new Set());
     if (profile.touch) {
       report.touchWelcome = await page.locator(".sp-dialog[open] :is([data-start-action=new],[data-start-action=open])").evaluateAll(buttons =>
