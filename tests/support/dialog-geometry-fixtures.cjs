@@ -95,7 +95,7 @@ function cases(page) {
   const reportPrint = {
     name:"Print a Bill of Materials using the shared report dialog",
     async open() {
-      const bom = await openFor("pcb",null,"bom",/^Bill of Materials/);
+      const bom = await openFor("pcb",null,"bom",/^Bill of materials/);
       await button(bom,"Print…").click();
       const target = page.locator("dialog.print-report-dialog[open]");
       await target.getByRole("combobox",{name:"Paper",exact:true}).waitFor();
@@ -412,7 +412,7 @@ function cases(page) {
           extensions.setSafeMode(true);
           WaffleNavHost.act("simulate");
         });
-        await dialog("Simulate").getByRole("button", {name:"Resume Extensions", exact:true}).waitFor();
+        await dialog("Resume extensions to simulate?").getByRole("button", {name:"Resume extensions", exact:true}).waitFor();
       },
     },
     {
@@ -523,7 +523,7 @@ function cases(page) {
     {
       name:"Report print dialog from the Bill of Materials",
       async open() {
-        const bom = await openFor("schematic", null, "bom", "Bill of Materials");
+        const bom = await openFor("schematic", null, "bom", /^Bill of materials/);
         await button(bom, "Print…").click();
         await dialog("Print").locator(".print-pages").waitFor({state:"attached"});
       },

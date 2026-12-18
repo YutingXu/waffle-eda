@@ -246,9 +246,10 @@ const CLIPPED_FIELDS = [
   ["AI integration", "Saved project"],
   ["AI integration", "Workspace root folder"],
   ["Add New Drawing", "Contents"],
-  ["Bill of Materials", "Filter Line #"],
-  ["Bill of Materials", "Manufacturer part number"],
-  ["Bill of Materials", "Supplier part number"],
+  ["Bill of materials · Reference", "Filter Line #"],
+  ["Bill of materials · Sensor interface", "Filter Line #"],
+  ["Bill of materials · Sensor interface", "Manufacturer part number"],
+  ["Bill of materials · Sensor interface", "Supplier part number"],
   ["Connector / Header Generator", "Numbering"],
   ["Constraint Manager", "Filter Status"],
   ["Edit Connector J3", "Numbering"],
@@ -256,7 +257,6 @@ const CLIPPED_FIELDS = [
   ["HDI Via Setup", "Build-up"],
   ["IPC-7351B Footprint Wizard", "Package family"],
   ["Layer Stack Manager", "Copper roughness model"],
-  ["PDN Analyzer", "Upstream rail"],
   ["Panelize", "Check against"],
 ];
 const clipKey = (surface, label) => JSON.stringify([surface, label]);

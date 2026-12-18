@@ -21,7 +21,6 @@ globalThis.WaffleSpiceImportUI = (() => {
     sel.onchange = onChange;
     return sel;
   };
-  const propRow = (label, ctrl) => { const row = el("label", null, "ui-prop-row"); row.append(el("span", label), ctrl); return row; };
 
   // Pure DOM-free apply helper: attaches normalized vendor model onto `def` and optionally embeds in project.
   function applyImport(project, def, plan, touched) {
@@ -89,8 +88,6 @@ globalThis.WaffleSpiceImportUI = (() => {
     const allowEmbed = ctx.allowEmbed !== false;
 
     doc.querySelector("dialog.spice-import-dialog[open]")?.close();
-    const d = el("dialog", null, "ui-dialog spice-import-dialog", {"aria-label": "Import vendor SPICE model"});
-    const heading = el("h2", "Import vendor SPICE model", "ui-dialog-title"), body = el("div", null, "spice-import-body");
     const state = {
       def: ctx.def || defs.find(x => x.id === selectedItem?.def) || defs[0],
       file: "", rawText: "", parsed: null, kind: "subckt", selectedModel: "",
@@ -143,7 +140,6 @@ globalThis.WaffleSpiceImportUI = (() => {
     };
 
     const K = globalThis.WaffleUIKit;
-    const makeBtn = (label, run, variant = "secondary") => K.button(label, {variant, run});
     const makeNotice = (tone, text, actions = []) => K.notice({tone, text, actions, doc});
     const badge = (text, tone) => { const b = el("span", text, "ui-badge"); if (tone) b.dataset.tone = tone; return b; };
 
@@ -160,18 +156,19 @@ globalThis.WaffleSpiceImportUI = (() => {
       state.file = f.name; state.rawText = await f.text(); textarea.value = state.rawText;
       await parseCurrent(true); render();
     };
-    const fileNameSpan = el("span", "No file loaded", "spice-import-hint");
-    const loadRow = el("div", null, "spice-import-row");
-    loadRow.append(makeBtn("Choose SPICE file…", () => fileInput.click()), makeBtn("Auto-map pins", async () => { await autoMapNow(); render(); }), fileNameSpan, fileInput);
     const textarea = el("textarea", null, "ui-field spice-import-source", {
-      placeholder: "Paste .SUBCKT or .MODEL vendor SPICE text, or choose a .lib / .mod / .sub / .ckt file…",
-      spellcheck: "false", "aria-label": "Vendor SPICE model text"
+      placeholder: "Paste .SUBCKT or .MODEL vendor SPICE text, or open a .lib / .mod / .sub / .ckt file",
+      spellcheck: "false", "aria-label": "Vendor SPICE model text", rows: "6"
     });
     textarea.onchange = async () => { state.rawText = textarea.value; await parseCurrent(true); render(); };
+    const quiet = (label, run) => K.button(label, {variant: "quiet", size: "sm", run});
+    const source = K.section("Source", {quiet: true, actions: [quiet("Open file…", () => fileInput.click()), quiet("Auto-map pins", async () => { await autoMapNow(); render(); }), fileInput]}, textarea);
 
     const reportArea = el("div", null, "spice-import-body"), mapperArea = el("div", null, "spice-import-body"), storageArea = el("div", null, "spice-import-body");
-    const status = el("p", "", "spice-import-status", {role: "status", "aria-live": "polite"}), foot = el("div", null, "work-actions");
-    const applyBtn = makeBtn("Save SPICE model", () => {
+    // The footer's status: a save that failed, else the file the model came from.
+    let failure = "";
+    const say = text => { failure = text; statusText.textContent = failure || state.file || (state.rawText.trim() ? "Pasted text" : "No file loaded"); };
+    const save = {label: "Save SPICE model", role: "primary", disabled: true, run: () => {
       try {
         const touched = [];
         const doSave = () => applyImport(project, state.def, {
@@ -183,22 +180,23 @@ globalThis.WaffleSpiceImportUI = (() => {
         if (edit) edit(doSave, "Import vendor SPICE model", () => touched); else doSave();
         ctx.onSaved?.(state.def);
         (ctx.info || host?.info)?.("Saved SPICE model " + state.selectedModel + " to " + (state.def.name || state.def.id) + ".");
-        d.close();
-      } catch (e) { status.textContent = e.message || String(e); }
-    }, "primary");
-    foot.append(makeBtn("Cancel", () => d.close()), applyBtn);
+      } catch (e) { say(e.message || String(e)); return false; }
+    }};
+    const d = WaffleShell.dialog({title: "Import vendor SPICE model", size: "large", frame: "banded", labelWidth: 120, className: "spice-import-dialog", doc,
+      body: [K.propRow("Component", compSel), source, reportArea, K.section("Pin mapping", {quiet: true}, mapperArea), storageArea], status: "No file loaded",
+      actions: [{label: "Cancel", role: "dismiss"}, save]});
+    const statusText = d.querySelector(".ui-dialog-status .ui-status-text"), applyBtn = save.button;
 
     function render(focusKey) {
       const restoreKey = focusKey || doc.activeElement?.dataset?.focusKey || null;
       const prevScrollTop = mapperArea.querySelector?.(".spice-import-map-wrap")?.scrollTop || 0;
-      status.textContent = "";
-      fileNameSpan.textContent = state.file || (state.rawText.trim() ? "Pasted text" : "No file loaded");
+      say("");
       reportArea.replaceChildren(); mapperArea.replaceChildren(); storageArea.replaceChildren();
       applyBtn.disabled = true;
 
-      if (!state.parsed) { mapperArea.append(el("p", "Choose or paste a vendor SPICE file to detect its dialect, ports, and pin mapping.", "ui-empty")); return; }
+      if (!state.parsed) { mapperArea.append(K.empty({text: "Open or paste a vendor SPICE file to detect its dialect, ports, and pin mapping."})); return; }
       if (state.parsed.encrypted) {
-        reportArea.append(makeNotice("warning", state.parsed.error, [makeBtn("Open generic model wizard…", () => { d.close(); globalThis.WaffleExtensions?.execute?.("spice.modelWizard", selectedItem?.ref || null); })]));
+        reportArea.append(makeNotice("warning", state.parsed.error, [K.button("Open generic model wizard…", {run: () => { d.close(); globalThis.WaffleExtensions?.execute?.("spice.modelWizard", selectedItem?.ref || null); }})]));
         return;
       }
       if (!state.parsed.ok) { reportArea.append(makeNotice("danger", state.parsed.error)); return; }
@@ -222,7 +220,7 @@ globalThis.WaffleSpiceImportUI = (() => {
         const [k, ...rest] = modSel.value.split(":"); state.kind = k; state.selectedModel = rest.join(":");
         await autoMapNow(); render("model");
       });
-      reportArea.append(propRow("Model", modSel));
+      reportArea.append(K.propRow("Model", modSel));
 
       const pins = uniqueSymbolPins(state.def), ports = activePorts(), hints = state.kind === "subckt" ? (activeSubckt()?.commentHints || {}) : {};
       const mappedPinSet = new Set(Object.keys(state.pinMap));
@@ -253,7 +251,7 @@ globalThis.WaffleSpiceImportUI = (() => {
           if (tieSel.value) state.pinTies[key] = tieSel.value; else delete state.pinTies[key];
           render(fKey);
         });
-        mapWrap.append(propRow(label, tieSel));
+        mapWrap.append(K.propRow(label, tieSel));
       };
       for (const port of ports.filter(p => !pinForPort(p))) addTieRow(port, "Port " + port + " tie", "Unmapped SPICE port " + port + " tie", "tie:" + port, "Unmapped (required)");
       if (ports.length) for (const mp of pins.filter(p => mappedPinSet.has(p.number) && !p.noConnect && state.pinTies[p.number]))
@@ -283,9 +281,6 @@ globalThis.WaffleSpiceImportUI = (() => {
       if (restoreKey) for (const node of d.querySelectorAll?.("[data-focus-key]") || []) if (node.dataset?.focusKey === restoreKey) { node.focus?.(); break; }
     }
 
-    body.append(propRow("Component", compSel), loadRow, textarea, reportArea, mapperArea, storageArea, status);
-    d.append(heading, body, foot);
-    WaffleShell.openDialog(d, {title: heading, body: [body], actions: foot});
     loadFromDef(state.def).then(() => { textarea.value = state.rawText; render(); });
     return d;
   }

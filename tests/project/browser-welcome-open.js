@@ -88,8 +88,7 @@ module.exports=async function welcomeOpen(browser){
     await help.locator("summary").click();
     await help.getByRole("menuitem", {name:"Customise Waffle",exact:true}).click();
     const setup = page.getByRole("dialog", {name:"Customise Waffle",exact:true});
-    const finish = setup.getByRole("button", {name:"Finish setup",exact:true});
-    await finish.waitFor();
+    await setup.getByRole("button", {name:"Next",exact:true}).waitFor();
     assert.equal(await setup.getByRole("navigation", {name:"Start",exact:true}).count(), 0,
       "Help opens setup without project navigation");
     // Count the settings listeners the walkthrough registers, so closing it can be checked to
@@ -124,21 +123,21 @@ module.exports=async function welcomeOpen(browser){
     await closed();
     assert.equal(await welcome(), false, "opening Customise Waffle from Help closes Start page");
     assert.equal(await page.locator("dialog[open]").count(), 1, "only the Help walkthrough dialog stays open");
-    assert.equal(await page.locator(".wl-panel").count(), 1, "only one walkthrough panel stays mounted");
-    assert.equal(await setup.locator(".wl-head:focus").count(), 1, "focus moves to the Help walkthrough after Start closes");
+    assert.equal(await page.locator(".wl-panel").count() + await page.locator(".wl-main").count(), 1, "only one walkthrough stays mounted");
+    assert.equal(await setup.locator(".ui-row:focus").count(), 1, "focus moves to the Help walkthrough's step after Start closes");
     assert.equal(await page.evaluate(() => __walkthroughListeners.size), 1, "only the Help walkthrough keeps a settings listener");
 
     // Overlap order 3: Help walkthrough already open -> Help / native menu bar Customise Waffle again.
-    await setup.getByRole("button", {name:"Finish setup",exact:true}).focus();
+    await setup.getByRole("button", {name:"Next",exact:true}).focus();
     await setup.evaluate(d => { globalThis.__helpDialog = d; d.addEventListener("close", () => { d.__closedAgain = true; }, {once:true}); });
     await page.evaluate(() => WaffleNavHost.act("customise-waffle"));
     await dialogsSettled();
     assert.equal(await page.evaluate(() => __helpDialog.open && !__helpDialog.__closedAgain), true, "re-invoking Customise Waffle reuses the open dialog");
     assert.equal(await page.locator("dialog[open]").count(), 1, "re-invoking Customise Waffle keeps a single open dialog");
-    assert.equal(await page.locator(".wl-panel").count(), 1, "re-invoking Customise Waffle keeps a single mounted panel");
-    assert.equal(await setup.locator(".wl-head:focus").count(), 1, "re-invoking Customise Waffle returns focus to the step heading");
+    assert.equal(await page.locator(".wl-main").count(), 1, "re-invoking Customise Waffle keeps a single mounted walkthrough");
+    assert.equal(await setup.locator(".ui-row:focus").count(), 1, "re-invoking Customise Waffle returns focus to the open step");
     await armClose(setup);
-    await setup.getByRole("button", {name:"Finish setup",exact:true}).click();
+    await setup.getByRole("button", {name:"Close",exact:true}).click();
     await closed();
     assert.equal(await page.evaluate(() => WaffleWelcome.isMounted()), false, "closing the Help walkthrough cleans up its panel");
     assert.equal(await page.evaluate(() => __walkthroughListeners.size), 0, "closing the walkthrough releases its settings listeners");

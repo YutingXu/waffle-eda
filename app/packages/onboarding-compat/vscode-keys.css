@@ -33,7 +33,6 @@
 .kcs-body {flex:1;min-height:0;overflow:auto;padding:var(--s-12) var(--s-16);columns:300px;column-gap:var(--s-24)}
 .kcs-group {break-inside:avoid-column;margin:0 0 var(--s-16)}
 .kcs-group[hidden],.kcs-row[hidden] {display:none}
-.kcs-group h3 {margin:0 0 var(--s-6);font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 .kcs-group.is-pending {padding:var(--s-8);border-radius:var(--r-md);background:var(--tint-accent)}
 .kcs-group dl {margin:0}
 .kcs-row {display:flex;align-items:baseline;justify-content:space-between;gap:var(--s-8);padding:var(--s-2) 0;font-size:var(--fs-12);break-inside:avoid}
