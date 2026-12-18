@@ -197,7 +197,9 @@ globalThis.WaffleNativeMemberUI = (() => {
       : standalone?.readOnly ? [{label:"Save original copy…",run:() => standalone.copyOriginal()},close] : [close];
     // Focus starts where it did when the editors were footer buttons: on Edit footprint…, when there is one.
     dialog = WaffleShell.dialog({title:definition.name,labelWidth:120,body,actions,initialFocus:editors.pcb || undefined});
-    requestAnimationFrame(() => { for (const [canvas,kind] of drawings) try { globalThis.WaffleCanvas?.preview?.(canvas,definition,kind); } catch {} });
+    requestAnimationFrame(() => {
+      for (const [canvas,kind] of drawings) try { WaffleCanvas.preview(canvas,definition,kind); } catch (error) { host.info(error.message); }
+    });
     return true;
   }
   function uniqueName(name, existing) {

@@ -34,7 +34,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/drc/drc-fixes.js | popover | 1 | Suggested fixes |
 | app/packages/schematic-authoring/dynamic-symbol.js | modal | 1 | Dynamic Connector Pins |
 | app/packages/eco-netlist/eco.js | modal | 1 | Sync Settings |
-| app/shell/project-io-staging/editor-files.js | modal | 1 | Import report, text prompt and file compatibility confirmation |
+| app/shell/project-io-staging/editor-files.js | modal | 1 | Import report and file compatibility confirmation |
 | app/shell/commands-keymap/editor-key-dialogs.js | modal | 1 | Grid picker |
 | app/packages/erc/erc.js | modal | 1 | Project options |
 | app/shell/extension-host/extension-dev.js | modal | 1 | Set up an extension development server |
@@ -47,7 +47,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/fab-outputs/fab-profiles.js | modal | 1 | Fab profiles |
 | app/packages/pcb-autorouter/fanout.js | modal | 1 | Fanout |
 | app/packages/editor-tools/find-replace.js | modeless | 1 | Find and Replace Text |
-| app/shell/project-io-staging/foreign-draft-ui.js | modal | 1 | Close or restore a foreign project draft |
 | app/packages/history-diff-merge/git-picker.js | modal | 1 | Choose a revision |
 | app/packages/pcb-stackup/hdi.js | modal | 1 | HDI Via Setup |
 | app/packages/translator-worker/import-worker-client.js | modal | 1 | Choose design files |
@@ -76,9 +75,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
 | app/packages/fab-outputs/print.js | modal | 1 | Print and Export PDF |
 | app/packages/fab-outputs/print-report.js | modal | 1 | Print and Export PDF for reports (BOM, Messages, comparison) |
-| app/shell/project-io-staging/project-archive-ui.js | modal | 2 | Archive and project file selection |
-| app/shell/project-io-staging/project-windows.js | modal | 1 | Project window location |
-| app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work, Recover and Crash Diagnostics |
+| app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work |
 | app/packages/library/related-parts.js | modal | 1 | Related components |
 | app/shell/project-io-staging/release-ui.js | modal | 1 | Release |
 | app/packages/review/review-annotate.js | popover | 1 | Add comment on canvas |
@@ -160,6 +157,11 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/packages/history-diff-merge/history-view.js | shell | 1 | Create Git branch at a commit |
 | app/shell/project-io-staging/import-save-view.js | shell | 1 | First Save for imported Altium, KiCad, EAGLE and EasyEDA designs |
 | app/shell/project-io-staging/native-member-ui.js | shell | 1 | Standalone library component details and editing |
+| app/shell/project-io-staging/editor-files.js | shell | 1 | Name prompt: New project, Add PCB layout, Add schematic sheet and Rename document |
+| app/shell/project-io-staging/foreign-draft-ui.js | shell | 2 | Close an unsaved import and Recover imported projects |
+| app/shell/project-io-staging/project-archive-ui.js | shell | 2 | Archive and project file selection |
+| app/shell/project-io-staging/project-windows.js | shell | 1 | Project window location |
+| app/shell/project-io-staging/recover.js | shell | 2 | Recover and Crash diagnostics |
 | app/shell/prefs-theme-i18n/prefs-controls.js | shell | 2 | Confirm Restore Defaults and enable selected settings from imports |
 | app/shell/prefs-theme-i18n/prefs-storage.js | shell | 1 | Confirm Reset all settings |
 | app/shell/navigation/project-connections.js | shell | 1 | Project connections |
