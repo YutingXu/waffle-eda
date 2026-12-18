@@ -560,7 +560,10 @@ globalThis.WaffleStartPage = (() => {
         // would wrap the label, so it shows in the row's tooltip instead.
         const chord = key && keymap.parse(key).length === 1 ? key : "", shown = chord && keymap.displayKeys(chord)[0].length <= 3;
         WaffleShortcut.render(shown ? chord : "", {variant:"keycap", node:cap});
-        WaffleNavCommon.shortcutTitle(b, b.querySelector(".sp-action-label").textContent, shown ? "" : chord);
+        // Only such a row has a tooltip: one on every row would repeat its label, and the row that takes focus when
+        // the page opens would load the tooltip module at startup.
+        if (chord && !shown) WaffleNavCommon.shortcutTitle(b, b.querySelector(".sp-action-label").textContent, chord);
+        else for (const name of ["title", "data-tooltip-label", "data-tooltip-shortcut", "data-tooltip-shortcut-suffix"]) b.removeAttribute(name);
       }
     };
     keymap?.onChange?.(updateShortcuts);
