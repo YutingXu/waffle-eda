@@ -331,7 +331,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `focus-part-prev` | Focus previous part | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `focus-projects` | Focus the projects panel | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `footprint-editor` | New / edit footprint… | design | `create_footprint` |
-| `footprint-wizard` | IPC footprint wizard… | design, toolbar | `create_footprint` |
+| `footprint-wizard` | IPC footprint wizard… | design | `create_footprint` |
 | `frame-monitor` | Frame monitor | help | interactive only: Measures animation callbacks and canvas draws in the active editor window. |
 | `gate-swap` | Pin/part swapping → Interactive gate swap | edit | interactive only: interactive two-click gate picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates gate swaps. |
 | `generic-bind` | Bind to manufacturer part… | design | `edit_generic_part` |
@@ -701,7 +701,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `swap-variant-back` | Cycle footprint variant backwards | shell/commands-keymap/keymap.js | `run_command` `swap_footprint` |
 | `swap-variant-pick` | Change footprint… | edit | `run_command` `swap_footprint` |
 | `symbol-editor` | New / edit symbol… | design | `create_symbol` |
-| `symbol-wizard` | Symbol wizard… | design, toolbar | `create_symbol_from_table` |
+| `symbol-wizard` | Symbol wizard… | design | `create_symbol_from_table` |
 | `symbols` | Symbol preferences… | project | interactive only: per-user editor preference stored in the browser; no design change. |
 | `sync-settings` | Sync settings… | design | `update_pcb` |
 | `teardrops` | Teardrops… | tools | `run_command` `teardrops` |
