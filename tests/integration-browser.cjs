@@ -604,6 +604,7 @@ async function main(){
     if(process.argv.includes("--links-only")){await require("./schematic/browser-part-links.js")(browser);return;}
     if(process.argv.includes("--notebook-only")){await require("./notebook/browser-notebook-integration.js")(browser);return;}
     if(process.argv.includes("--bom-only")){await require("./formats/browser-bom-ui.js")(browser);return;}
+    if(process.argv.includes("--analysis-dialogs-only")){await require("./analysis/browser-analysis-dialogs.cjs")(browser);return;}
     if(process.argv.includes("--print-only")){await require("./formats/browser-print-unify.js")(browser);return;}
     if(process.argv.includes("--accessibility-only")){await accessibility(browser, snapshot);return;}
     if(process.argv.includes("--extensions-only")){await extensionPackages(browser);return;}
@@ -969,6 +970,7 @@ async function main(){
     await require("./editor/browser-inspector-layout.js")(browser);
     await require("./checks/browser-class-filter.js")(browser);
     await require("./formats/browser-bom-ui.js")(browser);
+    await require("./analysis/browser-analysis-dialogs.cjs")(browser);
     await require("./formats/browser-gerber-tools.js")(browser);
     await require("./editor/browser-interface-field-alignment.js")(browser);
     await require("./editor/browser-workbench-tree.js")(browser);
