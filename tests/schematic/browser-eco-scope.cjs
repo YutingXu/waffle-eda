@@ -48,7 +48,7 @@ require("../support/async-suite.cjs")(async () => {
     });
     const choices = () => source.evaluate(s => [...s.options].map(o => [o.value, o.textContent]));
     // Execute, a second time when the validation shows notes. Returns the status line, or null when the
-    // dialog closed to show the board (Preferences › After Update PCB).
+    // dialog closed to show the board (Preferences › After update PCB).
     const said = () => page.evaluate(() => document.querySelector('[data-tool-surface="eco"] .ui-tool-foot .ui-status-text')?.textContent ?? null);
     async function run() {
       for (let k = 0; k < 2; k++) {

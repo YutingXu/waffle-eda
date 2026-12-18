@@ -83,13 +83,13 @@ function checkUnits(rows, profile) {
 
 async function checkGeneralRows(page, pane) {
   const rows = await pane.evaluate(node => {
-    const cards = [...node.querySelectorAll(":scope > .prf-page-body > .prf-group > .prf-card")];
+    const cards = [...node.querySelectorAll(":scope > .prf-page-body > .ui-settings-group")];
     const rect = node => node.getBoundingClientRect();
     const padding = cards.map(card => {
       const style = getComputedStyle(card);
       return [parseFloat(style.paddingBlockStart),parseFloat(style.paddingBlockEnd),style.borderTopStyle,style.backgroundColor];
     });
-    const rows = cards.flatMap(card => [...card.querySelectorAll(".prf-row")]).filter(row => row.querySelector(".prf-label,[role=switch]"));
+    const rows = cards.flatMap(card => [...card.querySelectorAll(".prf-row")]).filter(row => row.querySelector("input,select"));
     return {padding, rows:rows.map(row => {
       const toggle = row.querySelector("[role=switch]"), field = row.querySelector(".prf-control");
       const caption = row.querySelector(".prf-label") || toggle.closest("label").querySelector("span");
@@ -108,10 +108,10 @@ async function checkGeneralRows(page, pane) {
   assert.equal(rows.rows.length,7);
   for (const {id,integral,height,before,after,helpGap,center,toggle,knob,knobShadow} of rows.rows) {
     assert.ok(integral,id + " visible row, field and button edges are whole pixels");
-    assert.equal(height,helpGap === null ? 44 : 56,id + " row height");
+    assert.equal(height,helpGap === null ? 44 : 52,id + " row height");
     if (helpGap !== null) {
-      assert.equal(before,10,id + " top padding");
-      assert.equal(after,10,id + " bottom padding");
+      assert.equal(before,8,id + " top padding");
+      assert.equal(after,8,id + " bottom padding");
       assert.equal(helpGap,4,id + " caption to help");
     }
     assert.ok(Math.abs(center) <= .5,id + " whole-row control center " + center);
@@ -148,7 +148,8 @@ async function checkPageLayout(pane, title, narrow) {
     const rows = [...node.querySelectorAll(".prf-row,.prf-appearance :is(.thp-field,.thp-check)")].filter(shown);
     for (const row of rows) {
       const bounds = rect(row), middle = bounds.top + bounds.height / 2, name = (row.querySelector("label,.prf-button") || row).textContent.trim().slice(0, 40);
-      const controls = [...row.querySelectorAll(":scope > .prf-control > *:not(.prf-unit), :scope > label > [role=switch], :scope > [role=switch]," +
+      // A stacked control (a field over its button) centres as one block.
+      const controls = [...row.querySelectorAll(":scope > .prf-control:not([data-stack]) > *:not(.prf-unit), :scope > .prf-control[data-stack], :scope > label > [role=switch], :scope > [role=switch]," +
         " :scope.prf-link > .prf-button:only-of-type, :scope.thp-field > :not(.thp-label,.thp-hint)")].filter(shown);
       if (!narrow) for (const control of controls) {
         const box = rect(control), offset = box.top + box.height / 2 - middle;
@@ -398,8 +399,8 @@ module.exports = async function preferencesLayout(browser) {
       await show("General");
       const geometry = await dialog.evaluate(el => {
         const rect = node => node.getBoundingClientRect();
-        const [first,second] = el.querySelectorAll(".prf-group");
-        const title = el.querySelector(".prf-page-title"), card = first.querySelector(".prf-card"), heading = first.querySelector(".prf-heading");
+        const [first,second] = el.querySelectorAll(".ui-settings-group");
+        const title = el.querySelector(".prf-page-title"), card = first, heading = first.querySelector(".ui-settings-group-title");
         const [row,next] = card.querySelectorAll(".prf-row");
         const number = el.querySelector("#prf-general-autosaveMinutes"), stepper = number.closest(".prf-stepper");
         const select = el.querySelector("#prf-general-language"), label = el.querySelector('label[for="prf-general-language"]');
@@ -454,10 +455,10 @@ module.exports = async function preferencesLayout(browser) {
       await replaceNumber(page, number, 121, {commit:true}); await number.press("ArrowUp"); assert.equal(await interval(), 120);
       const toggle = dialog.getByRole("switch", {name:"Autosave recovery snapshots while editing",exact:true});
       if (touch) {
-        const row = toggle.locator("xpath=../..");
+        const row = toggle.locator("xpath=ancestor::*[contains(@class,'prf-row')][1]");
         await row.scrollIntoViewIfNeeded();
         const hit = await row.boundingBox();
-        assert.ok(hit.height >= 56, "a helped switch keeps the whole row tappable");
+        assert.ok(hit.height >= 52, "a helped switch keeps the whole row tappable");
         await page.touchscreen.tap(hit.x+8,hit.y+hit.height-3); assert.equal(await toggle.isChecked(),false);
         await page.touchscreen.tap(hit.x+8,hit.y+hit.height-3); assert.equal(await toggle.isChecked(),true);
       }
@@ -468,13 +469,13 @@ module.exports = async function preferencesLayout(browser) {
         "pcb.snapObjects":false, "general.efficiency":"always",
         "clipboard.historySize":45, "clipboard.keepHistory":true, "history.undoBudgetMB":128
       }));
-      await dialog.getByRole("button", {name:"Restore Defaults…",exact:true}).click();
+      await dialog.getByRole("button", {name:"Restore defaults…",exact:true}).click();
       let confirmation = page.getByRole("dialog", {name:"Restore defaults for General?",exact:true});
       await confirmation.getByRole("button", {name:"Cancel",exact:true}).click();
       await confirmation.waitFor({state:"hidden"}); assert.equal(await interval(), 120);
-      await dialog.getByRole("button", {name:"Restore Defaults…",exact:true}).click();
+      await dialog.getByRole("button", {name:"Restore defaults…",exact:true}).click();
       confirmation = page.getByRole("dialog", {name:"Restore defaults for General?",exact:true});
-      await confirmation.getByRole("button", {name:"Restore Defaults",exact:true}).click();
+      await confirmation.getByRole("button", {name:"Restore defaults",exact:true}).click();
       await page.waitForFunction(() => WafflePrefs.get("general.autosaveMinutes") === 5);
       assert.equal(await toggle.isChecked(), true);
       assert.equal(await page.evaluate(() => WafflePrefs.get("pcb.snapObjects")), false);
@@ -501,7 +502,7 @@ module.exports = async function preferencesLayout(browser) {
         return row.getBoundingClientRect().right - pick.getBoundingClientRect().right;
       });
       closeEnough(keyboardEdge,0,"Keyboard right control edge");
-      for (const name of ["Keyboard shortcuts…", "Import VS Code keybindings…"]) {
+      for (const name of ["Open Keyboard shortcuts", "Import…"]) {
         const edge = await dialog.getByRole("button", {name,exact:true}).evaluate(action => {
           const row = action.closest(".prf-row");
           return row.getBoundingClientRect().right - action.getBoundingClientRect().right;
@@ -510,8 +511,8 @@ module.exports = async function preferencesLayout(browser) {
       }
       await show("Routing");
       const routeGap = await dialog.locator('[data-prf-section="route-suggestions"]').evaluate(section => {
-        const preceding = section.previousElementSibling.querySelector(".prf-card");
-        return section.querySelector(".prf-heading").getBoundingClientRect().top - preceding.getBoundingClientRect().bottom;
+        const preceding = section.previousElementSibling;
+        return section.querySelector(".ui-settings-group-title").getBoundingClientRect().top - preceding.getBoundingClientRect().bottom;
       });
       closeEnough(routeGap,32,"Route Suggestions section gap");
       const search = dialog.getByRole("searchbox", {name:"Search preferences"});
@@ -542,7 +543,7 @@ module.exports = async function preferencesLayout(browser) {
       await dialog.waitFor({state:"hidden"});
       assert.equal(await page.evaluate(() => document.activeElement === WaffleNavHost.canvas()), true);
       if (!touch) {
-        const appearance = dialog.getByRole("radiogroup", {name:"Color theme",exact:true});
+        const appearance = dialog.getByRole("radiogroup", {name:"Colour theme",exact:true});
         for (const action of ["theme-preferences", "theme-gallery"]) {
           await page.evaluate(action => {
             const item = document.querySelector(`[data-action="${action}"]`);
@@ -569,13 +570,13 @@ module.exports = async function preferencesLayout(browser) {
         assert.equal(await theme(), preview);
         assert.equal(JSON.parse(await stored()).preset, preview);
         await page.evaluate(() => WaffleNavHost.act("theme-picker"));
-        await picker.getByRole("button", {name:"Appearance Settings…",exact:true}).click();
+        await picker.getByRole("button", {name:"Appearance settings…",exact:true}).click();
         await picker.waitFor({state:"hidden"});
         await appearance.waitFor();
         await close.click();
         await page.evaluate(() => WaffleNavHost.act("theme-editor"));
         const editor = page.locator("dialog.the-dialog[open]");
-        await editor.getByRole("heading", {name:"Customize Theme",exact:true}).waitFor();
+        await editor.getByRole("heading", {name:"Customise theme",exact:true}).waitFor();
         await page.keyboard.press("Escape");
         await editor.waitFor({state:"hidden"});
         await page.evaluate(async () => {

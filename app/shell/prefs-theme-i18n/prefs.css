@@ -122,6 +122,9 @@
 .prf-status {margin:0;padding:var(--s-6) var(--s-16) 0}
 .prf-status:empty {display:none}
 
+/* A switch row is one pointer target, as a hand-built row's label is: its caption covers the row, the Reset above it. */
+.prf-row:has(> .ui-settings-control > .ui-switch-row) > label.ui-settings-label::before {content:"";position:absolute;inset:0}
+.prf-row > .ui-settings-reset {position:relative;z-index:1}
 /* Rows other modules still build by hand: a switch row's label holds its switch at the row's end, and covers the whole
    row so the row is the pointer target; a button row puts a lone button in the control column. */
 .prf-row.prf-check,.prf-row.prf-link {grid-template-columns:minmax(0,1fr)}
@@ -146,13 +149,13 @@
   .prf-nav {inline-size:174px}
   .prf-page {padding-inline:18px}
 }
-/* A narrow window stacks a caption, its help and its control (the settings row has no stacked form). */
+/* A narrow window stacks a caption, its help, its control and its Reset (the settings row has no stacked form). */
 @container (max-width:620px) {
-  .prf-row:not([data-fit],.prf-check,.prf-link),.prf-appearance .thp-field {grid-template-columns:minmax(0,1fr) auto}
-  .prf-row:not([data-fit],.prf-check,.prf-link) > .ui-settings-help {grid-column:1 / -1}
-  .prf-row:not([data-fit],.prf-check,.prf-link) > .ui-settings-control {grid-area:auto / 1 / auto / -1;justify-content:flex-start}
-  .prf-row:not([data-fit],.prf-check,.prf-link) > .ui-settings-reset {grid-area:1 / 2}
-  .prf-appearance .thp-field > :not(.thp-label,.thp-hint) {grid-area:3 / 1 / auto / -1}
+  .prf-page .prf-row:not([data-fit],.prf-check,.prf-link),.prf-appearance .thp-field {grid-template-columns:minmax(0,1fr)}
+  .prf-page .prf-row:not([data-fit],.prf-check,.prf-link) > :is(.ui-settings-control,.ui-settings-reset) {grid-area:auto / 1}
+  .prf-page .prf-row:not([data-fit],.prf-check,.prf-link) > .ui-settings-control {justify-content:flex-start}
+  .prf-page .prf-row:not([data-fit],.prf-check,.prf-link) > .ui-settings-reset {justify-self:end}
+  .prf-appearance .thp-field > :not(.thp-label,.thp-hint) {grid-area:3 / 1}
 }
 @container (max-width:460px) {
   .prf-body {flex-direction:column}

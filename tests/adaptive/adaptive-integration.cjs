@@ -357,17 +357,18 @@ try {
   prefsDlg.append(prefsContainer, prefsStatus);
   doc.body.append(prefsDlg);
 
-  const disposePrefs = AdaptivePrefs.renderPage(prefsContainer, Prefs);
+  const disposePrefs = AdaptivePrefs.renderPage(prefsContainer, Prefs, require("./support/fake-prefs-api.cjs")(prefsContainer, Prefs));
   const renderedLines = prefsContainer.querySelector("ul").querySelectorAll("li").map(li => li.textContent);
   assert.ok(renderedLines.some(l => /drag\.pause/.test(l)), "Rendered summary includes real timing line");
   assert.ok(renderedLines.some(l => /contextual search item/.test(l)), "Rendered summary includes real frecency line");
   assert.ok(renderedLines.some(l => /^Routing habits: Learned from 1 route/.test(l)), "Rendered summary includes real WaffleRouteHabits domain");
 
-  // Clearing all learned data (including domains) produces a clean SINGLE empty state
+  // Clearing all learned data (including domains) leaves one empty state in the list's place
   Adaptive.clear("all", {includeDomains: true});
   const emptyLines = prefsContainer.querySelector("ul").querySelectorAll("li").map(li => li.textContent);
-  assert.equal(emptyLines.length, 1, "Empty state renders a single clean list item, got: " + JSON.stringify(emptyLines));
-  assert.match(emptyLines[0], /^Nothing learned yet\./, "Empty state shows unified Nothing learned yet message");
+  assert.deepEqual(emptyLines, [], "No learned lines remain, got: " + JSON.stringify(emptyLines));
+  assert.equal(prefsContainer.querySelector("ul").hidden, true, "The emptied list gives way to the empty state");
+  assert.match(prefsContainer.querySelector(".ui-empty").textContent, /^Nothing learned yet/, "Empty state shows unified Nothing learned yet message");
   assert.equal(RouteHabits.load().routes, 0, "clear(all, {includeDomains: true}) reset real WaffleRouteHabits");
   disposePrefs();
 

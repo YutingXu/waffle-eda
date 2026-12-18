@@ -187,13 +187,13 @@ async function preferences(page, session, profile, report, save) {
       const title = scope.locator(".prf-page-title:visible");
       assert.equal(await title.count(), 1, "The selected Preferences page has one visible title.");
       assert.equal(await title.textContent(), entry.title);
-      const restore = scope.getByRole("button", {name:"Restore Defaults…", exact:true});
+      const restore = scope.getByRole("button", {name:"Restore defaults…", exact:true});
       const quiet = await restore.evaluate(node => {
         const style = getComputedStyle(node);
         return node.dataset.variant === "quiet" && style.backgroundColor === "rgba(0, 0, 0, 0)" &&
           (parseFloat(style.borderLeftWidth) === 0 || style.borderLeftColor === "rgba(0, 0, 0, 0)");
       });
-      assert.ok(quiet, "Restore Defaults is a quiet action.");
+      assert.ok(quiet, "Restore defaults… is a quiet action.");
       const renderProblems = await scope.getByText(/^This page failed to load:/).allTextContents();
       if (renderProblems.length) report.errors.push(...renderProblems.map(problem => `${entry.title}: ${problem}`));
       const items = await G.fields(page, session, scope), geometry = await G.preferenceGeometry(page);
@@ -253,8 +253,8 @@ async function preferenceMutationControls(page, session, dialog, scope, report) 
   const firstSelect = rows.nth(0).locator(".prf-control select"), secondSelect = rows.nth(1).locator(".prf-control select");
   const firstControl = rows.nth(0).locator(".prf-control"), secondControl = rows.nth(1).locator(".prf-control");
   const helpRow = scope.locator(".prf-row:has(.prf-help):has(.prf-label)").first(), help = helpRow.locator(".prf-help");
-  const secondGroup = scope.locator(".prf-group").nth(1), heading = secondGroup.locator(".prf-heading");
-  const list = secondGroup.locator(".prf-card"), secondRow = secondGroup.locator(".prf-row").nth(1);
+  const secondGroup = scope.locator(".ui-settings-group").nth(1), heading = secondGroup.locator(".ui-settings-group-title");
+  const list = secondGroup.locator(".prf-row").first(), secondRow = secondGroup.locator(".prf-row").nth(1);
   const measure = (kind, label) => async () => (await G.preferenceGeometry(page)).result.find(metric => metric.kind === kind && metric.label === label)?.actual;
   const helpLabel = (await helpRow.locator(".prf-label").textContent()).trim();
   const groupName = (await heading.textContent()).trim();
@@ -311,16 +311,16 @@ async function preferenceMutationControls(page, session, dialog, scope, report) 
   await number.press("Enter");
   assert.equal(await page.evaluate(() => WafflePrefs.get("general.autosaveMinutes")), original + 2);
   const before = new Set((await snapshotSurfaces(page)).map(surface => surface.id));
-  await scope.getByRole("button", {name:"Restore Defaults…", exact:true}).click();
+  await scope.getByRole("button", {name:"Restore defaults…", exact:true}).click();
   const warning = page.getByRole("dialog", {name:"Restore defaults for General?", exact:true});
   await warning.waitFor();
   await auditDialogs(page, session, report, "Restore Preferences defaults", "preferences", before);
   await warning.getByRole("button", {name:"Cancel", exact:true}).click();
-  assert.equal(Number(await number.inputValue()), original + 2, "Cancelling Restore Defaults preserves the edited value.");
-  await scope.getByRole("button", {name:"Restore Defaults…", exact:true}).click();
-  await warning.getByRole("button", {name:"Restore Defaults", exact:true}).click();
+  assert.equal(Number(await number.inputValue()), original + 2, "Cancelling Restore defaults preserves the edited value.");
+  await scope.getByRole("button", {name:"Restore defaults…", exact:true}).click();
+  await warning.getByRole("button", {name:"Restore defaults", exact:true}).click();
   await page.waitForFunction(expected => WafflePrefs.get("general.autosaveMinutes") === expected, original);
-  assert.equal(Number(await number.inputValue()), original, "Confirming Restore Defaults restores the page's value.");
+  assert.equal(Number(await number.inputValue()), original, "Confirming Restore defaults restores the page's value.");
   const beforeReset = new Set((await snapshotSurfaces(page)).map(surface => surface.id));
   await scope.getByRole("button", {name:"Reset all settings…", exact:true}).click();
   const resetWarning = page.getByRole("dialog", {name:"Reset all settings?", exact:true});

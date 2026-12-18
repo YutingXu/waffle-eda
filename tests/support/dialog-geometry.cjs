@@ -317,7 +317,8 @@ async function preferenceGeometry(page, {narrow = false} = {}) {
       const labelBoxes = visible(label) ? textRects(label) : [];
       const helpBoxes = visible(help) ? textRects(help) : [];
       if (controlBox) {
-        if (!narrow && control.matches(".prf-control")) result.push(metric("preference control column width", caption, controlBox.width, 240));
+        // A lone switch, button or badge fits its column (data-fit); every other control fills the 240 px column.
+        if (!narrow && control.matches(".prf-control") && !row.matches("[data-fit]")) result.push(metric("preference control column width", caption, controlBox.width, 240));
         result.push(metric("preference control trailing edge", caption, controlBox.right, right));
         if (labelBoxes.length && !narrow) result.push(metric("preference label left of control", caption,
           Number(labelBoxes.every(rect => rect.right <= controlBox.left - .5)), 1));
@@ -369,19 +370,20 @@ async function preferenceGeometry(page, {narrow = false} = {}) {
       }
     }
     if (page.dataset.shown === "keyboard") {
-      const actions = [...page.querySelectorAll(".prf-link > .prf-button:only-of-type")].filter(visible);
+      const actions = [...page.querySelectorAll(".prf-row[data-fit] > .prf-control > .ui-button:only-child")].filter(visible);
       result.push(metric("preference keyboard actions", name, Number(actions.length >= 3), 1));
       for (const action of actions) {
-        const caption = action.textContent.trim(), help = action.parentElement.querySelector(".prf-help");
+        const caption = action.textContent.trim(), help = action.closest(".prf-row").querySelector(".prf-help");
         result.push(metric("preference keyboard action trailing edge", caption, box(action).right, right));
         if (visible(help)) result.push(metric("preference keyboard help left of action", caption,
           Number(box(help).right <= box(action).left - .5), 1));
       }
     }
-    const groups = [...page.querySelectorAll(".prf-group,.thp-group")].filter(visible);
+    const groups = [...page.querySelectorAll(".ui-settings-group,.thp-group")].filter(visible);
     for (const group of groups) {
-      const heading = group.querySelector(":scope > .prf-heading,:scope > .thp-heading,:scope > legend");
-      const bodyRows = rows.filter(row => row.closest(".prf-group") === group);
+      // A heading with actions sits in its head row, which stands for it.
+      const heading = group.querySelector(":scope > .ui-settings-group-head,:scope > .ui-settings-group-title,:scope > .thp-heading,:scope > legend");
+      const bodyRows = rows.filter(row => row.closest(".ui-settings-group,.thp-group") === group);
       const title = heading?.textContent.trim() || name;
       // No cards or rules between sections: the space above a heading separates it from the previous list.
       let previous = group.previousElementSibling;
@@ -389,7 +391,7 @@ async function preferenceGeometry(page, {narrow = false} = {}) {
       if (visible(heading) && previous && !previous.matches(".prf-content-head")) {
         result.push(metric("preference section gap", title, box(heading).top - box(previous).bottom, 32));
       }
-      // The first list under the heading; a toolbar on the heading's own line (Color theme) sits beside it, not below.
+      // The first list under the heading; a toolbar on the heading's own line (Colour theme) sits beside it, not below.
       const beside = node => visible(heading) && box(node).left >= box(heading).right - .5;
       const content = [...group.children].find(node => node !== heading && visible(node) && !node.matches("hr,.prf-divider") && !beside(node));
       if (visible(heading) && content) result.push(metric("preference heading to list", title, box(content).top - box(heading).bottom, 8));
