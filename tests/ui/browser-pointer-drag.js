@@ -9,7 +9,7 @@
 // leave what it drives as it was: before the fix a handle kept following every hover, or (the notebook
 // table grip) applied a stale resize on the next release over it. The handles: the UI kit splitter, a
 // dock sash, the split-pane sash, a floating window's title bar, the Messages column and height grips,
-// the BOM Columns panel edge and column grips, the Constraint Manager column grips and height grip, the
+// the BOM Columns panel edge and column grips, the Constraint manager column grips, the
 // view configuration title bar, the visual comparison's change-list sash and swipe divider, the
 // scripting console sash, the PCB List grip, the minimap and the notebook table column grip.
 //
@@ -219,10 +219,10 @@ async function pointerDrag(browser) {
 
     // The Constraint Manager: a column grip and the panel's height grip.
     await page.evaluate(() => WaffleNavHost.act("constraints"));
-    await page.waitForFunction(() => !!document.querySelector("dialog.cm-dialog[open] thead .ui-sheet-resize")?.getClientRects().length);
-    done(await stolen(page, "Constraint Manager column grip", "dialog.cm-dialog[open] thead .ui-sheet-resize", [40, 0]));
-    done(await stolen(page, "Constraint Manager height grip", "dialog.cm-dialog[open] .cm-grip", [0, -30], {where:"() => document.querySelector('dialog.cm-dialog[open]').style.height"}));
-    await page.evaluate(() => document.querySelector("dialog.cm-dialog[open]").close());
+    await page.waitForFunction(() => !!document.querySelector(".cm-tool thead .ui-sheet-resize")?.getClientRects().length);
+    done(await stolen(page, "Constraint manager column grip", ".cm-tool thead .ui-sheet-resize", [40, 0]));
+    // Its height is the bottom dock's: the dock sash (above) resizes it.
+    await page.evaluate(() => document.querySelector(".cm-tool").close());
 
     // The visual comparison: the change-list sash and, in Swipe, the divider.
     await openCompare(page);

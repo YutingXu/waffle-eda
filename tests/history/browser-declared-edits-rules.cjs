@@ -132,11 +132,11 @@ async function ruleRecords(browser) {
     await closeDialogs(page);
     // A constraint cell is a rule: the edit stores the board's rules.
     await page.evaluate(() => WaffleNavHost.act("constraints"));
-    const cell = page.locator('dialog.cm-dialog[open] tr[data-key="A1"] td.editable[data-c="widthMax"]');
+    const cell = page.locator('.cm-tool tr[data-key="A1"] td.editable[data-c="widthMax"]');
     await cell.waitFor();
     await step(page, "constraints: set a cell", async () => {
       await cell.evaluate(td => td.dispatchEvent(new MouseEvent("dblclick", {bubbles: true})));
-      await page.locator("dialog.cm-dialog[open] input[data-grid-editing]").fill("0.5");
+      await page.locator(".cm-tool input[data-grid-editing]").fill("0.5");
       await page.keyboard.press("Enter");
     });
     await closeDialogs(page);

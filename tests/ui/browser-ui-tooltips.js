@@ -339,7 +339,7 @@ module.exports = async function tooltips(browser) {
     assert.equal(await holdSite(libraryRow, false), false, "a hold on a Library row that fits shows nothing");
     await site.locator("#held-library").evaluate(n => n.remove());
     await site.evaluate(() => WaffleNavHost.act("constraints"));
-    const manager = site.locator("dialog[open]:has(.cm-search)");
+    const manager = site.locator(".cm-tool:has(.cm-search)");
     await manager.waitFor();
     // The grid repaints its rows, so the cell is found again by row key and column after the column narrows.
     const at = await manager.evaluate(d => {

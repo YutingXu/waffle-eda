@@ -17,9 +17,9 @@
 .msg-filters {display:flex;gap:1px;margin-left:6px}
 /* The severity counters are library chips (a status dot, or Fatal's octagon, and the count), 4 px apart. */
 .msg-filters:has(> .ui-chip) {gap:var(--s-4)}
-.msg-filter:not(.ui-chip) {display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border-radius:var(--r-sm);color:var(--muted);font:var(--fs-11) var(--font-ui);font-variant-numeric:tabular-nums}
-.msg-filter:not(.ui-chip)[aria-pressed=true] {background:var(--soft);color:var(--ink)}
-.msg-filter[aria-pressed=false] .msg-icon {opacity:.35}
+.msg-filter {display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border-radius:var(--r-sm);color:var(--muted);font:var(--fs-11) var(--font-ui);font-variant-numeric:tabular-nums}
+.msg-filter[aria-pressed=true] {background:var(--soft);color:var(--ink)}
+.msg-counter[aria-pressed=false] .msg-icon {opacity:.35}
 .msg-search {flex:none;width:150px;min-width:80px}
 .msg-extra {display:flex;align-items:center;gap:6px}
 .msg-extra:empty {display:none}

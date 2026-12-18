@@ -2125,7 +2125,7 @@
   "insights.pref.restore_help": "Dismissals are saved with the open project, so collaborators share them. Undo reverts this.",
   "insights.pref.schematic": "Schematic checks",
   "insights.pref.sensitivity": "Sensitivity",
-  "insights.pref.show_again": "Show again",
+  "insights.pref.show_again": "Show dismissed insights again",
   "insights.pref.title": "Design insights",
   "insights.railconflict.fix": "Use {to} for {from}",
   "insights.railconflict.ground": "This net is both the rail {a} and the ground {b}, by their names.",

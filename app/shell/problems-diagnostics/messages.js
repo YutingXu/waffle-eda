@@ -344,7 +344,7 @@ globalThis.WaffleMessages = (() => {
       const b = button("", () => {
         if (state.classes.has(c)) state.classes.delete(c); else state.classes.add(c);
         render();
-      }, "msg-filter ui-chip", "Show " + PLURAL[c]);
+      }, "msg-counter ui-chip", "Show " + PLURAL[c]);
       // A severity chip: its mark and its count. Fatal keeps its octagon; the others take the library's status dot.
       const mark = c === "Fatal" ? icon(c) : el("span", null, "ui-dot");
       if (c !== "Fatal") { mark.dataset.tone = TONE[c]; mark.setAttribute("aria-hidden", "true"); }

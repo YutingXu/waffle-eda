@@ -15,7 +15,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part |
 | app/packages/calculations/calculation-sheet.js | shell | 1 | Place calculation and Edit calculation |
 | app/packages/schematic-authoring/channels.js | popover | 1 | Channel group card |
-| app/packages/drc/constraints.js | modeless | 1 | Constraint Manager |
 | app/shell/project-io-staging/editor-files.js | modal | 1 | Import report and file compatibility confirmation |
 | app/packages/erc/erc.js | shell | 1 | Project options |
 | app/shell/extension-host/extension-dev.js | modeless | 1 | Extension console |
@@ -54,6 +53,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
 | app/packages/eco-netlist/eco.js | tool | 1 | Update PCB from schematics and Update schematics from PCB |
+| app/packages/drc/constraints.js | tool | 1 | Constraint manager |
 | app/packages/editor-tools/command-bar.js | tool | 1 | Coordinate entry |
 | app/packages/editor-tools/find-replace.js | tool | 1 | Find and replace text |
 | app/packages/panelize/panel-ui.js | tool | 2 | Panelize |

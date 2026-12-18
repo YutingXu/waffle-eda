@@ -181,10 +181,13 @@ function cases(page) {
     },
     {
       // The summary follows the tab: a matrix tab has no rows to count, and kept the last row tab's count.
-      name:"Constraint Manager summary on the DFA matrix",
+      name:"Constraint manager summary on the DFA matrix",
       async open() {
-        const target = await open("constraints", "Constraint Manager");
-        const summary = target.locator(".cm-summary");
+        // A bottom-dock tool: its summary is the tool footer's first status line.
+        await open("constraints", null).catch(() => {});
+        const target = page.locator(".ui-tool-surface:has(.cm-tool)");
+        await target.waitFor();
+        const summary = target.locator(".ui-tool-foot .ui-status-line:not(.cm-status) .ui-status-text");
         await target.getByRole("tab", {name:"Creepage", exact:true}).click();
         await page.waitForFunction(node => /· Creepage: /.test(node.textContent), await summary.elementHandle());
         for (const tab of ["DFA", "Spacing"]) {

@@ -137,10 +137,10 @@ globalThis.WaffleConstraints = (() => {
       eCol("mainsInsulation", "Mains insulation", "choice", "creepage", "mainsInsulation"), eCol("threshold", "Check from (V)", "num", "creepage", "threshold")]
   };
   const TABS = [
-    ["nets", "Nets"], ["signals", "Signals"], ["classes", "Net Classes"], ["tags", "Tags"],
-    ["pairs", "Differential Pairs"], ["groups", "Matched Groups"], ["xsignals", "xSignals"],
+    ["nets", "Nets"], ["signals", "Signals"], ["classes", "Net classes"], ["tags", "Tags"],
+    ["pairs", "Differential pairs"], ["groups", "Matched groups"], ["xsignals", "xSignals"],
     ["physical", "Physical"], ["spacing", "Spacing"],
-    ["mask", "Mask"], ["plane", "Plane"], ["manufacturing", "Manufacturing"], ["returnPath", "Return Path"], ["creepage", "Creepage"],
+    ["mask", "Mask"], ["plane", "Plane"], ["manufacturing", "Manufacturing"], ["returnPath", "Return path"], ["creepage", "Creepage"],
     ["dfa", "DFA"]
   ];
 
@@ -1028,7 +1028,7 @@ globalThis.WaffleConstraints = (() => {
   let openDialog = null;
   function open(ctx) {
     const host = globalThis.WaffleNavHost;
-    if (openDialog?.isConnected) { openDialog.querySelector(".cm-search")?.focus(); return openDialog; }
+    if (openDialog?.isConnected) { openDialog.reveal?.(); openDialog.querySelector(".cm-search")?.focus(); return openDialog; }
     const project = () => host?.project?.() || ctx.project;
     const board0 = ctx.doc?.kind === "pcb" ? ctx.doc : project().documents.find(d => d.kind === "pcb") || null;
     if (!board0 && !project().documents.some(d => d.kind === "schematic")) { ctx.info?.("Open a schematic or board layout first."); return null; }
@@ -1046,23 +1046,24 @@ globalThis.WaffleConstraints = (() => {
     let M = null, mRev = -1;
     const getModel = () => { const r = revision(); if (!M || mRev !== r || M.doc !== board()) { M = model(project(), board(), defs(), {revision: r}); mRev = r; } return M; };
 
-    const d = el("dialog", null, "ui-dialog ui-sheet work-dialog cm-dialog"); d.dataset.grid = ""; d.setAttribute("aria-label", "Constraint Manager");
-    const grip = el("div", null, "cm-grip"); grip.title = "Drag to resize";
-    const head = el("div", null, "cm-head"), titles = el("div"), summary = el("p", null, "cm-summary"); summary.setAttribute("role", "status");
-    titles.append(el("h2", "Constraint Manager", "ui-dialog-title ui-sheet-title"), summary);
+    // A tool in the bottom dock (modeless, over the board): the dock tab is its title and closes it, the failing count is
+    // the tab's badge, and the sheet's summary and messages are the footer's status. d is the tool's content.
+    let kit = null; globalThis.WaffleLazy?.need?.("WaffleUIKit").then(k => { kit = k; }, () => {});
+    const d = el("div", null, "cm-tool"); d.dataset.grid = "";
+    const summaryLine = WaffleUI.statusLine(""), summary = summaryLine.querySelector(".ui-status-text");
     const tabs = el("div", null, "cm-tabs ui-tabs"); tabs.dataset.strip = ""; tabs.setAttribute("role", "tablist");
     for (const [k, label] of TABS) { const b = button(label, () => switchTab(k), "cm-tab ui-tab"); b.setAttribute("role", "tab"); b.dataset.tab = k; tabs.append(b); }
-    const close = button("×", () => d.close(), "ui-close cm-close", "Close"); close.setAttribute("aria-label", "Close");
-    head.append(titles, close);
     const tools = el("div", null, "ui-sheet-toolbar");
     const search = el("input", null, "cm-search ui-field"); search.type = "search"; search.placeholder = "Filter rows"; search.setAttribute("aria-label", "Filter rows");
     const failing = button("Failing only", () => { state.failing = !state.failing; failing.setAttribute("aria-pressed", String(state.failing)); repaint(); }, "cm-toggle", "Show only rows that fail a constraint");
-    failing.setAttribute("aria-pressed", "false"); failing.dataset.variant = "secondary"; // the library's pressed toggle face
+    failing.setAttribute("aria-pressed", "false"); // a quiet toggle: the library's pressed face
     const colsBtn = button("Columns", () => toggleColumns(), null, "Show, hide and reorder columns");
     const tplBtn = button("Templates", () => toggleTemplates(), null, "ECSet-style templates: create from the selected net or pair, apply to the selected rows");
-    const csvBtn = button("Export CSV", () => exportCsv(), null, "Export this sheet as CSV");
+    const csvBtn = button("Export CSV…", () => exportCsv(), null, "Export this sheet as CSV");
     const runBtn = button("Check clearance", () => runClearance(), null, "Run the clearance check and count violations per class pair");
-    tools.append(WaffleUI.searchField(search, {cls: "cm-find", type: true}), failing, colsBtn, tplBtn, runBtn, csvBtn);
+    for (const b of [failing, colsBtn, tplBtn, csvBtn, runBtn]) b.dataset.variant = "quiet";
+    tools.setAttribute("role", "toolbar"); tools.setAttribute("aria-label", "Constraint manager");
+    tools.append(WaffleUI.searchField(search, {cls: "cm-find", type: true}), failing, colsBtn, tplBtn, runBtn, el("span", null, "ui-toolbar-spacer"), csvBtn);
     const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "nets", project, doc: board, onReady: () => repaint(), onAccept: () => { state.query = search.value; repaint(); }});
     const body = el("div", null, "ui-sheet-body ui-dialog-body"), wrap = el("div", null, "ui-sheet-wrap"); wrap.tabIndex = 0;
     const table = el("table", null, "ui-sheet-grid"), colgroup = el("colgroup"), thead = el("thead"), tbody = el("tbody");
@@ -1070,10 +1071,17 @@ globalThis.WaffleConstraints = (() => {
     const side = el("div", null, "cm-side"); side.hidden = true;
     const matrix = el("div", null, "ui-sheet-wrap cm-matrix"); matrix.hidden = true;
     body.append(wrap, matrix, side);
-    const status = el("p", null, "cm-status"); status.setAttribute("aria-live", "polite");
-    d.append(grip, head, tabs, tools, body, status);
-    d.addEventListener("close", () => { clearTimeout(ft); clearTimeout(bgTimer); disposeQF?.(); remember(); grid.dispose(); off.forEach(f => f?.()); openDialog = null; d.remove(); }, {once: true});
-    const say = (t, bad) => { status.textContent = t; status.classList.toggle("bad", !!bad); };
+    // The footer: the sheet's summary, then the last message (an export, an edit, an error).
+    const status = WaffleUI.statusLine(""), statusText = status.querySelector(".ui-status-text");
+    status.classList.add("cm-status"); status.setAttribute("aria-live", "polite");
+    const foot = el("div", null, "ui-split-foot-start"); foot.append(summaryLine, status);
+    d.append(tabs, tools, body);
+    let handle = null, closed = false;
+    const cleanup = () => { if (closed) return; closed = true; clearTimeout(ft); clearTimeout(bgTimer); disposeQF?.(); remember(); grid.dispose(); off.forEach(f => f?.()); if (openDialog === d) openDialog = null; };
+    // Closing from code (a project switch, a deleted board, Escape) closes the tool, as the dock tab's × does.
+    d.close = () => { if (handle) handle.close(); else { cleanup(); d.remove(); } };
+    d.reveal = () => handle?.reveal?.();
+    const say = (t, bad) => { statusText.textContent = status.title = t; if (bad) status.dataset.tone = "danger"; else delete status.dataset.tone; };
 
     // -------- writing
     // One declared edit per commit (including multi-cell edits and range paste).
@@ -1109,6 +1117,7 @@ globalThis.WaffleConstraints = (() => {
     const visibleCols = () => { const p = per(state.tab), all = COLUMNS[state.tab]; const order = [...p.order.filter(k => all.some(c => c.key === k)), ...all.map(c => c.key).filter(k => !p.order.includes(k))]; return order.map(k => all.find(c => c.key === k)).filter(c => !p.hidden.has(c.key)); };
     let cols = [], rows = [];
     const widthOf = c => per(state.tab).widths[c.key] || (c.key === "name" ? 160 : c.kind === "text" ? 120 : c.key === "status" ? 70 : Math.max(84, Math.round((c.label.length + unitLabel(c).length) * 6.4 + 22)));
+    const cellUnit = c => c.kind === "len" || c.key === "widthActual" ? "\u00a0" + (unit() === "mil" ? "mil" : "mm") : c.kind === "ps" ? "\u00a0ps" : c.kind === "ohm" ? "\u00a0Ω" : "";
     const unitLabel = c => c.kind === "len" ? " (" + (unit() === "mil" ? "mil" : "mm") + ")" : c.kind === "ps" ? " (ps)" : c.kind === "ohm" ? " (Ω)" : "";
     function paintHead() {
       colgroup.replaceChildren(); let total = 0;
@@ -1120,13 +1129,13 @@ globalThis.WaffleConstraints = (() => {
         if (isNumCol(c)) th.classList.add("num");
         if (c.edit) th.classList.add("editable"); if (c.actual) th.classList.add("actual");
         th.setAttribute("aria-sort", p.sort.key === c.key ? (p.sort.dir < 0 ? "descending" : "ascending") : "none");
-        const b = el("button", c.label + unitLabel(c), "ui-sheet-sort"); b.type = "button"; b.dataset.key = c.key; b.tabIndex = -1;
-        // The tooltip shows while the name is cut short: the name first, then what the column holds.
-        b.title = c.label + unitLabel(c) + ". " + (c.edit ? "Constraint (" + R().types[c.edit[0]].title + "). Double-click a cell to edit. " : c.actual ? "Actual value from the board. " : "") + "Click to sort · drag to move";
+        // A header is a caption: the unit is in the cells; the tooltip names it, and a constraint column its family.
+        const b = el("button", c.label, "ui-sheet-sort"); b.type = "button"; b.dataset.key = c.key; b.tabIndex = -1;
+        b.title = (c.edit ? "Column family: constraints. " : "") + c.label + unitLabel(c) + ". " + (c.edit ? "Constraint (" + R().types[c.edit[0]].title + "). Double-click a cell to edit. " : c.actual ? "Actual value from the board. " : "") + "Click to sort · drag to move";
         if (p.sort.key === c.key) b.dataset.dir = p.sort.dir < 0 ? "▼" : "▲";
         const rs = el("span", null, "ui-sheet-resize"); rs.dataset.key = c.key;
         th.append(b, rs); tr.append(th);
-        const fth = el("th"), input = el("input", null, "ui-sheet-filter ui-field"); input.dataset.key = c.key; input.value = p.filters[c.key] || ""; input.placeholder = c.key === "status" ? "fail / pass" : "Filter";
+        const fth = el("th"), input = el("input", null, "ui-sheet-filter ui-field"); input.dataset.key = c.key; input.value = p.filters[c.key] || ""; input.placeholder = c.key === "status" ? "Fail / pass" : "Filter";
         input.setAttribute("aria-label", "Filter " + c.label); fth.append(input); fr.append(fth);
       }
       thead.replaceChildren(tr, fr);
@@ -1219,7 +1228,7 @@ globalThis.WaffleConstraints = (() => {
         const v = value(row, m, c), td = el("td");
         td.dataset.c = c.key; td.dataset.cutTooltipHold = ""; // a hold shows a cut value (tooltip.js)
         if (c.key === "status") { const s = el("span", m.status === "fail" ? "Fail" : m.status === "pass" ? "Pass" : "—", "ui-badge cm-badge"); if (m.status === "fail" || m.status === "pass") s.dataset.tone = m.status === "fail" ? "danger" : "success"; td.append(s); }
-        else td.textContent = fmt(c, v);
+        else { const t = fmt(c, v); td.textContent = /\d$/.test(t) ? t + cellUnit(c) : t; }
         if (isNumCol(c)) td.classList.add("num");
         if (c.edit) { td.classList.add("editable"); if (m.cells.inherited?.[c.key]) td.classList.add("inherited"); }
         if (m.fails.has(c.key)) td.classList.add("bad");
@@ -1234,12 +1243,15 @@ globalThis.WaffleConstraints = (() => {
     function paintSummary() {
       const b = board(), name = TABS.find(([k]) => k === state.tab)[1];
       const scopeName = b ? b.name : (project().name || "Project") + " (Schematic)", source = project().rules ? "project rules" : "default rules";
-      if (matrixTab()) { summary.textContent = scopeName + " · " + name + " · " + source; return; }
+      // The failing count is the tab's badge (none on a matrix sheet or without a board); the rest is the footer status.
+      const show = (text, badge) => { summary.textContent = summaryLine.title = text; handle?.setBadge?.(badge); };
+      if (matrixTab()) { show(scopeName + " · " + name + " · " + source, null); return; }
       const Mo = getModel(), all = Mo.rows(state.tab);
       let fails = 0, known = 0;
       for (const r of all) { const m = Mo.cached(state.tab, r); if (m) { known++; if (m.status === "fail") fails++; } }
-      summary.textContent = scopeName + " · " + name + ": " + all.length + " row" + (all.length === 1 ? "" : "s") + (rows.length !== all.length ? " (" + rows.length + " shown)" : "") +
-        (b && known ? " · " + fails + " failing" + (known < all.length ? " of " + known + " checked" : "") : !b ? " · schematic constraints (no PCB yet)" : "") + " · " + source;
+      show(scopeName + " · " + name + ": " + all.length + " row" + (all.length === 1 ? "" : "s") + (rows.length !== all.length ? " (" + rows.length + " shown)" : "") +
+        (b && known && known < all.length ? " · " + known + " checked" : !b ? " · schematic constraints (no PCB yet)" : "") + " · " + source,
+        b && known ? WaffleUI.badge(fails + " failing", fails ? "danger" : "success") : null);
     }
     // Background: measure rows in chunks so the summary counts every failing row without blocking.
     let bgTimer = 0;
@@ -1724,9 +1736,10 @@ globalThis.WaffleConstraints = (() => {
       const head2 = el("div", null, "cm-dfa-head");
       if (!D) { matrix.replaceChildren(el("p", "The DFA module (dfa.js) is not loaded.", "cm-hint")); return; }
       if (!r) {
-        head2.append(el("p", "This board has no DFA spacing rule. Add one with the starter package matrix (0402–0402 0.2 mm, BGA–any 1.0 mm …).", "cm-hint"),
-          button("Add DFA rule", () => { if (commit("", set => { dfaRule(set, true); return "DFA spacing rule added with the starter matrix."; })) repaint(); }, "primary"));
-        matrix.replaceChildren(head2); return;
+        // No rule yet: the library's empty state; Add DFA rule is secondary (a live-editing tool has no primary).
+        const add = button("Add DFA rule", () => { if (commit("", set => { dfaRule(set, true); return "DFA spacing rule added with the starter matrix."; })) repaint(); });
+        const text = "Add one with the starter package matrix (0402–0402 0.2\u00a0mm, BGA–any 1.0\u00a0mm …).";
+        matrix.replaceChildren(kit ? kit.empty({title: "No DFA spacing rule", text, actions: [add]}) : el("p", "No DFA spacing rule. " + text, "cm-hint")); return;
       }
       const en = el("input"); en.type = "checkbox"; en.checked = r.enabled; en.onchange = () => commit("", set => setDfa(set, {enabled: en.checked}));
       const mSel = el("select"); for (const [k, v] of [["body", "Body to body"], ["courtyard", "Courtyard to courtyard"]]) mSel.add(new Option(v, k)); mSel.value = r.measure;
@@ -1787,11 +1800,6 @@ globalThis.WaffleConstraints = (() => {
         say("Exported " + name);
       } catch (e) { say(e.message, true); }
     }
-    // -------- resizing the docked panel
-    grip.onpointerdown = e => {
-      e.preventDefault(); const y0 = e.clientY, h0 = d.getBoundingClientRect().height;
-      globalThis.WafflePointerDrag.follow(grip, e, {move: ev => { d.style.height = Math.max(200, Math.min(innerHeight - 60, h0 - (ev.clientY - y0))) + "px"; grid.refresh(); }});
-    };
     d.addEventListener("keydown", e => { if (e.key === "Escape" && !hasEditor()) { e.preventDefault(); d.close(); } });
     // -------- live updates: edits, undo, other tools
     // The manager belongs to the project it was opened on: it closes when another project is shown (leaving the
@@ -1804,9 +1812,17 @@ globalThis.WaffleConstraints = (() => {
       globalThis.WaffleLeaveProject?.register?.("constraint-manager", {order: "input", ask(t) { if (!t.sameProject && !t.inactive && hasEditor()) editor.leave?.(); return true; }})];
     document.body.append(d);
     openDialog = d;
-    globalThis.WaffleShell?.adoptDialog?.(d, {initialFocus: search}); d.show();
     switchTab(state.tab);
-    search.focus();
+    // Hosted by the tool surface in the bottom dock where there is one; without it (a headless page) the content stands alone.
+    const shell = globalThis.WaffleShell;
+    if (shell?.openTool) shell.openTool({id: "constraints", title: "Constraint manager", scope: "any", defaultHost: "bottom", preferredDockArea: "bottom",
+      defaultSize: {w: 1000, h: 380}, minSize: {w: 420, h: 200}, rememberPosition: true, tearable: false, className: "cm-dialog",
+      build(ctx) { handle = ctx; return {content: d, footer: foot}; }, onClose: cleanup}).then(h => {
+        if (!h) { cleanup(); return; }
+        const tool = handle; handle = {setBadge: n => tool.setBadge(n), close: () => h.close(), reveal: () => h.reveal()};
+        paintSummary(); search.focus();
+      }, e => { cleanup(); ctx.info?.(e.message); });
+    else { document.body.append(d, foot); search.focus(); }
     return d;
   }
 

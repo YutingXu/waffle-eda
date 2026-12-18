@@ -638,7 +638,9 @@ function cases(page) {
       // The Spacing tab's hand-built per-net section head sits under its own rule line (#528).
       name:"Per-net spacing rules on the Constraint Manager's Spacing tab",
       async open() {
-        const manager = await openFor("pcb", null, "constraints", "Constraint Manager");
+        await select("pcb"); await runLoaded("constraints");
+        const manager = page.locator(".ui-tool-surface:has(.cm-tool)");
+        await manager.waitFor();
         await manager.getByRole("tab", {name:"Spacing", exact:true}).first().click();
         await manager.locator(".cm-spacing-sec .ui-section-title").waitFor();
       },

@@ -105,7 +105,7 @@ module.exports = async function showInMessages(browser) {
       const panel = document.querySelector(".msg-panel"), search = panel.querySelector("input[type=search]");
       search.value = "no message says this"; search.dispatchEvent(new Event("input", {bubbles: true}));
       const cls = WaffleMessages.problems().find(r => r.drc === globalThis.__wanted)?.class || "Error";
-      [...panel.querySelectorAll(".msg-filter")].find(b => (b.getAttribute("aria-label") || "").toLowerCase().includes(cls === "Error" ? "errors" : cls === "Warning" ? "warnings" : cls.toLowerCase()))?.click();
+      [...panel.querySelectorAll(".msg-counter")].find(b => (b.getAttribute("aria-label") || "").toLowerCase().includes(cls === "Error" ? "errors" : cls === "Warning" ? "warnings" : cls.toLowerCase()))?.click();
       [...panel.querySelectorAll(".msg-chip")].find(b => b.textContent === "Schematic").click();
     });
     await page.evaluate(() => WaffleNavHost.canvas().focus());
