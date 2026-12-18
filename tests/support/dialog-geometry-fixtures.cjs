@@ -232,11 +232,11 @@ function cases(page) {
         await select("pcb");
         await page.evaluate(() => {
           const parts = WaffleNavHost.doc().items.filter(item => item.kind === "part").slice(0,2);
-          if (parts.length !== 2) throw Error("Align Objects needs two placed PCB parts.");
+          if (parts.length !== 2) throw Error("Align objects needs two placed PCB parts.");
           WaffleNavHost.select(parts.map(part => part.id));
           WaffleNavHost.act("align-dialog");
         });
-        await dialog("Align Objects").getByRole("textbox", {name:/Horizontal spacing/}).waitFor();
+        await dialog("Align objects").getByRole("textbox", {name:/Horizontal spacing/}).waitFor();
       },
     },
     {
