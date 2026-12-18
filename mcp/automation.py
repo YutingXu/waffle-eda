@@ -135,11 +135,11 @@ CHECK_ERRORS = {"run_drc": lambda r: sum(r["by_check"].values()), "run_erc": lam
 # no later step checks or exports a design the step was meant to change. The step's result is the direct call's.
 STEP_FAILURES = {
     "run_script": lambda a, r: r["error"] and "The script threw; its result has the error and the log.",
-    "update_pcb": lambda a, r: not a.get("dry_run") and not r["valid"] and (
-        "The update was not applied in full (%d changes failed, %d held); its result has the rows and component_review." % (r["failed"], r["held"])),
-    "import_netlist": lambda a, r: r["eco"] is not None and not r["eco"]["valid"] and (
-        "The board update after the import was not applied in full (%d changes failed); its result has the issues." % r["eco"]["failed"]),
+    "update_pcb": lambda a, r: not a.get("dry_run") and not r["valid"] and "The update was not applied in full; its result has the error, the rows and component_review.",
+    "import_netlist": lambda a, r: r["eco"] is not None and not r["eco"]["valid"] and "The board update after the import was not applied in full; its eco result has the counts and issues.",
     "edit_generic_part": lambda a, r: r.get("refused") and "The edit was refused; its result says why.",
+    "pour_polygons": lambda a, r: r.get("failed") and "Some polygons were not poured; its result lists them under failed.",
+    "create_footprint": lambda a, r: "batch" in r and r["failed"] and "Some footprints of the batch were not created; its result has each row.",
 }
 SHEET = {"type": "string", "maxLength": 256, "description": "Schematic sheet ID or name. Defaults to the first sheet."}
 PIN = {"type": ["string", "integer"], "maxLength": 64, "description": "Pin number (or pin name)."}
@@ -1352,9 +1352,9 @@ class Automation:
                                "id": {"type": "string", "maxLength": 32, "description": "A name later steps can use in {\"$ref\": \"<id>.result.path\"}."}}}
         tool("pipeline", "Run several tools in one engine session on one copy of the project, e.g. annotate, pour_polygons, run_drc, generate_fabrication. "
              "Later steps see earlier edits. All edits finish as one proposal (or one write). Stops at the first step that raises an error without changing anything. "
-             "A step that reports its own failure (a script that throws, an update_pcb or import_netlist board update not applied in full, a refused edit_generic_part) "
-             "keeps its result and is named in failed_step {step, tool, reason, skipped}; "
-             "when steps were skipped after it, executed is false and nothing was changed. "
+             "A step that reports its own failure (a script that throws, an update_pcb or import_netlist board update not applied in full, a refused edit_generic_part, "
+             "failed pours or batch footprints) ends the pipeline too: it keeps its result and is named in failed_step {step, tool, reason, skipped}, "
+             "executed is false and nothing was changed. A pipeline of that one step ends as the direct call does. "
              "A check that finds problems is no error: verification {ran, passed, errors, by_check} gives the last run_drc, run_erc, dfm_check and check, "
              "with run_drc's introduced and resolved findings against the saved project (or a comparison note why there are none); "
              "passed null means no check ran, or (stale true) an edit followed the last check. "
@@ -3367,8 +3367,8 @@ class Automation:
                     break
             edits = list(self.pipeline)
             self.pipeline = None
-            # Steps left unrun: the pipeline is abandoned and nothing is changed. A failed last step ends as its direct call does.
-            stopped = bool(failed and failed["skipped"])
+            # A failed step abandons the pipeline: nothing is changed. Alone, the step ends as its direct call does.
+            stopped = bool(failed) and len(steps) > 1
             final = self.finish("pipeline", a, {"steps": [r["tool"] for r in results], "edits": edits}) if edits and not stopped else {"changes": 0}
             out_dict = dict(final, executed=not stopped, **({"failed_step": failed} if failed else {}),
                             verification=verification(() if stopped else results, last_edit), steps=results, ms=round((time.perf_counter() - started) * 1000))

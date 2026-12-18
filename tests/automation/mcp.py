@@ -2249,7 +2249,11 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual((held["executed"], held["changes"], held["verification"], [s["tool"] for s in held["steps"]]),
                          (False, 0, {"ran": [], "passed": None}, ["run_script", "update_pcb"]))
         self.assertEqual({k: held["failed_step"][k] for k in ("step", "tool", "skipped")}, {"step": 2, "tool": "update_pcb", "skipped": 1})
-        self.assertRegex(held["failed_step"]["reason"], r"not applied in full \(0 changes failed, \d+ held\)")
+        self.assertIn("not applied in full", held["failed_step"]["reason"])
+        self.assertIn("Review component matches", held["steps"][1]["result"]["error"])
+        # The failed step need not have steps after it: an earlier edit is abandoned with it.
+        ends = self.tool("pipeline", {"steps": [edit, {"tool": "update_pcb", "args": {}}], "mode": "write"})
+        self.assertEqual((ends["executed"], ends["changes"], ends["failed_step"]["skipped"], authored_files(self.dir)), (False, 0, 0, before))
         self.assertEqual((held["steps"][1]["result"]["valid"], authored_files(self.dir)), (False, before))
         last = self.tool("pipeline", {"steps": [{"tool": "update_pcb", "args": {}}]})
         self.assertEqual((last["executed"], last["failed_step"]["skipped"], last["steps"][0]["result"]["valid"]), (True, 0, False))

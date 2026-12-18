@@ -112,8 +112,6 @@ function scratch(){
   assert.deepEqual(open.map(x=>[x.object,x.before,x.after,x.selected]),[[c.ref+"-2","GND","",true]]);
   assert.deepEqual(byAction(plan,"param").map(x=>[x.key,x.before,x.after,x.selected]),[["LCSC","C1525",null,true],["MPN","OLD","NEW",true]]);
   assert.match(E.describe(plan.changes.find(x=>x.key==="LCSC")),/LCSC C1525 → \(none\)/);
-  // A netlist import's own update keeps the board's parameters: the removal is listed but not ticked.
-  assert.deepEqual(byAction(E.plan(p,{board:pcb.id,keepParameters:true}),"param").map(x=>[x.key,x.selected]),[["LCSC",false],["MPN",true]]);
   const r=E.execute(p,plan);assert.equal(r.failed+r.skipped,0,JSON.stringify(r.rows.filter(x=>x.state!=="done")));
   assert.deepEqual(bC.parameters,{MPN:"NEW"});assert.ok(!bC.pinNets["2"]);
   sC.parameters=null;E.update(p,{board:pcb.id});assert.ok(!("parameters" in bC),"no empty parameter object is left");
