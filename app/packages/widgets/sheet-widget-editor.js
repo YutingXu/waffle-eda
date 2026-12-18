@@ -14,8 +14,18 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
     if(numeric)G.WaffleLazy?.numericField?.(e,numeric);
     e.value=value ?? "";e.onchange=()=>fn(e.value,e);l.append(e);parent.append(l);return e;
   }
+  // A control alone, named by its aria-label: the to-do list's detail rows and the simple table's cells place it themselves.
+  function control(label,value,fn,{type="text",options,max=2048}={}) {
+    const e=el(options?"select":"input",null,"ui-field");e.setAttribute("aria-label",label);
+    if (options) for (const [v,t] of options) e.append(new Option(t,v));
+    else {e.type=type;e.maxLength=max;}
+    e.value=value ?? "";e.onchange=()=>fn(e.value,e);return e;
+  }
   const find=(h,docId,itemId)=>h.project().documents.find(d=>d.id===docId)?.items.find(i=>i.id===itemId);
-  function open(itemId,h=G.WaffleNavHost) {
+  // The widget editors (docs/ui-library.md › Dialogs): the to-do list is a side list beside the selected item, the simple
+  // table one table with its commands in the toolbar, the other widgets their rows. Edits apply as they are made, so the
+  // footer holds a lone Close, which Enter never presses; focus starts on it, as Done's did.
+  async function open(itemId,h=G.WaffleNavHost) {
     let project=h.project(),doc=h.doc();const found=find(h,doc.id,itemId);
     if (!W.isWidget(found)) return false;
     session?.close();
@@ -25,20 +35,24 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
       if(G.WaffleTableEditor)enter(G.WaffleTableEditor);else G.WaffleLazy.need("WaffleTableEditor").then(enter);
       return true;
     }
-    const dlg=el("dialog",null,"work-dialog sw-editor"),body=el("div",null,"sw-body"),status=el("p",null,"sw-status");
-    const head=el("header"), actions=el("div"), done=button("Done",async()=>{const ui=G.WaffleNumericFields;if(!ui?.pending(dlg) || await ui.flush(dlg))dlg.close();});
-    done.classList.add("is-primary");actions.append(done);head.append(el("h2",W.types[found.widget.type] || found.text),actions);
-    dlg.setAttribute("aria-label",head.firstChild.textContent);status.setAttribute("role","status");dlg.append(head,body,status);document.body.append(dlg);
+    const K=await G.WaffleLazy.need("WaffleUIKit");
+    if(h.project()!==project || !find(h,doc.id,itemId))return false;
+    const widgetType=found.widget.type,status=K.statusLine("");
+    const say=text=>{status.querySelector(".ui-status-text").textContent=text||"";};
+    // The dialog's one body node: the to-do split, the table's wrapper or the rows of any other widget.
+    const side=el("div",null,"ui-manager-side"),detail=el("div",null,"ui-manager-main sw-detail");
+    const content=widgetType==="todo"?el("div",null,"ui-split-manager"):el("div",null,widgetType==="table"?null:"sw-body");
+    if(widgetType==="todo")content.append(side,detail);
     const get=()=>h.project()===project && find(h,doc.id,itemId);
-    let detached=false, frame=0, authored=false, selfWriting=0, mentionCleanups=[];
+    let detached=false, frame=0, authored=false, selfWriting=0, mentionCleanups=[], selectedRow=null, dlg=null;
     const clearMentions=()=>{while(mentionCleanups.length)try{mentionCleanups.pop()();}catch{}};
     const schedule=(force=false)=>{
       if(selfWriting && force!==true)return;
       authored ||= force===true;
       if(!detached && !frame)frame=requestAnimationFrame(()=>{
         frame=0;const active=document.activeElement;
-        const editing=body.contains(active) && (active?.waffleNumeric || active?.tagName==="INPUT" || active?.tagName==="TEXTAREA");
-        if(!detached && !G.WaffleNumericFields?.pending(body) && (authored || !editing))render();
+        const editing=content.contains(active) && (active?.waffleNumeric || active?.tagName==="INPUT" || active?.tagName==="TEXTAREA");
+        if(!detached && !G.WaffleNumericFields?.pending(content) && (authored || !editing))render();
         authored=false;
       });
     };
@@ -51,16 +65,10 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
         if(!rebuild)selfWriting++;
         try{h.edit(()=>{const live=get();if(!live)throw Error("Widget unavailable.");live.widget.state=next;} ,label,[item]);}
         finally{if(!rebuild)selfWriting--;}
-        status.textContent="";if(rebuild)schedule(true);
-      } catch(e){status.textContent=e.message;}
+        say("");if(rebuild)schedule(true);
+      } catch(e){say(e.message);}
     };
-    function linked(row) {
-      if(!row.link)return;
-      const target=find(h,row.link.docId,row.link.itemId);
-      body.append(button(target?"Open linked object":"Linked object unavailable",()=>{
-        if(!target)return;dlg.close();h.selectDocument?.(row.link.docId);h.select?.([row.link.itemId]);}));
-    }
-    function links(form,current,fn) {
+    function links(current,fn) {
       const choices=[["","No link"]];
       for(const d of project.documents)for(const i of d.items) {
         if(i.id===itemId)continue;
@@ -68,119 +76,166 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
         choices.push([JSON.stringify([d.id,i.id]),d.name+" · "+(i.ref || i.name || i.text || i.kind)+" · "+i.id]);
       }
       if(current&&!choices.some(c=>c[0]===JSON.stringify([current.docId,current.itemId]))) choices.push([JSON.stringify([current.docId,current.itemId]),"Unavailable object"]);
-      return input(form,"Linked object",current?JSON.stringify([current.docId,current.itemId]):"",v=>{const pair=v?JSON.parse(v):null;fn(pair?{docId:pair[0],itemId:pair[1]}:null);},{options:choices});
+      return control("Linked object",current?JSON.stringify([current.docId,current.itemId]):"",v=>{const pair=v?JSON.parse(v):null;fn(pair?{docId:pair[0],itemId:pair[1]}:null);},{options:choices});
     }
-    function cell(form,data,replace) {
+    // A cell's source and value. In the simple table each cell is a field with its source select at its end; a
+    // calculation adds its block and instance under it. The power budget keeps its captioned rows (rows: true).
+    function cell(form,data,replace,{rows=true}={}) {
       const v=data || {kind:"literal",text:""}, choices=[["literal","Text or quantity"],["field","Design field"],["calculation","Calculation"]];
-      input(form,"Cell source",v.kind,k=>replace(k==="literal"?{kind:k,text:""}:k==="field"?{kind:k,expression:"{sheet.Title}"}:{kind:k,documentId:doc.id,blockId:"unbound"},true),{options:choices});
-      if(v.kind==="literal")input(form,"Text",v.text,t=>replace({kind:"literal",text:t}));
+      const at=(label,value,fn,options)=>rows?input(form,label,value,fn,options):control(label,value,fn,options);
+      const source=at("Cell source",v.kind,k=>replace(k==="literal"?{kind:k,text:""}:k==="field"?{kind:k,expression:"{sheet.Title}"}:{kind:k,documentId:doc.id,blockId:"unbound"},true),{options:choices});
+      let first=null;
+      if(v.kind==="literal")first=at("Text",v.text,t=>replace({kind:"literal",text:t}));
       if(v.kind==="field") {
-        const field=input(form,"Field",v.expression,expression=>{
+        const field=first=at("Field",v.expression,expression=>{
           const f=G.WaffleNoteFields?.resolve(project,doc,expression);replace({kind:"field",expression,...(f?.binding?{binding:f.binding}:{})});
         });
         const list=el("datalist");list.id="sw-complete-"+id();field.setAttribute("list",list.id);form.append(list);
         field.oninput=()=>{list.replaceChildren();for(const c of (G.WaffleNoteFields?.complete(project,doc,field.value)||[]).slice(0,24))list.append(new Option(c.label,c.expression));};
       }
+      const rest=[];
       if(v.kind==="calculation"){
-        input(form,"Calculation sheet",v.documentId,documentId=>replace({...v,documentId},true),{options:project.documents.filter(d=>d.kind==="schematic").map(d=>[d.id,d.name])});
+        first=at("Calculation sheet",v.documentId,documentId=>replace({...v,documentId},true),{options:project.documents.filter(d=>d.kind==="schematic").map(d=>[d.id,d.name])});
         const target=project.documents.find(d=>d.id===v.documentId), blocks=target?.items.filter(i=>i.calculation || i.kind==="calculation" || i.calc) || [];
-        if(blocks.length) input(form,"Calculation",v.blockId,blockId=>replace({...v,blockId}),{options:[["unbound","Choose a calculation"],...blocks.map(i=>[i.id,i.text || i.name || i.id])]});
-        else input(form,"Calculation block ID",v.blockId==="unbound"?"":v.blockId,blockId=>replace({...v,blockId:blockId || "unbound"}));
-        input(form,"Instance (optional)",v.instanceId || "",instanceId=>{const n={...v};if(instanceId)n.instanceId=instanceId;else delete n.instanceId;replace(n);});
+        if(blocks.length) rest.push(at("Calculation",v.blockId,blockId=>replace({...v,blockId}),{options:[["unbound","Choose a calculation"],...blocks.map(i=>[i.id,i.text || i.name || i.id])]}));
+        else rest.push(at("Calculation block ID",v.blockId==="unbound"?"":v.blockId,blockId=>replace({...v,blockId:blockId || "unbound"})));
+        rest.push(at("Instance (optional)",v.instanceId || "",instanceId=>{const n={...v};if(instanceId)n.instanceId=instanceId;else delete n.instanceId;replace(n);}));
       }
+      if(!rows)form.prepend(K.fieldWith(first,source),...rest);
+    }
+    // The to-do list: the items in the side list (done box, title, assignee · due), the selected item's fields beside it.
+    let items=null;
+    const dueText=due=>{const d=due&&new Date(due+"T00:00:00Z");return d&&!isNaN(d)?d.toLocaleDateString(undefined,{timeZone:"UTC"}):"";};
+    const rowDetail=r=>[r.assignee || "No assignee",dueText(r.due)].filter(Boolean).join(" · ");
+    const removeRow=r=>write("Remove checklist row",n=>{n.rows=n.rows.filter(x=>x.id!==r.id);},true);
+    function choose(rowId,focus=false){selectedRow=rowId;render();if(focus)items?.querySelector(`[data-row-id="${rowId}"]`)?.focus();}
+    function addItem(add){
+      // A new item is named in place: Enter adds it, Escape or an empty name drops it.
+      const row=K.row({title:"New item"});items.append(row);
+      K.nameRow(row,{value:"New item",label:"Item"}).then(name=>{
+        row.remove();
+        if(!name){add.focus();return;}
+        const rowId=id();selectedRow=rowId;
+        write("Add checklist row",n=>n.rows.push({id:rowId,text:name,done:false}),true);
+      });
     }
     function todo(item,s) {
-      for(const r of s.rows) {
-        const box=el("fieldset"),check=el("input",null,"ui-checkbox");check.type="checkbox";check.checked=W.checked(project,r)===true;check.disabled=W.checked(project,r)===null;
-        const label=el("label",null,"sw-check"), rowTitle=el("span",r.text);label.append(check,rowTitle);box.append(label);
-        check.onchange=()=>{const live=get();try{h.edit(()=>W.setDone(project,live,r.id,check.checked),"Check to-do",r.threadId?[{fields:["review"]}]:[live]);}catch(e){status.textContent=e.message;}};
-        const prop=(k,v)=>write("Edit checklist row",n=>{const live=n.rows.find(x=>x.id===r.id);if(v==null||v===""&&k!=="text")delete live[k];else live[k]=v;if(k==="text")rowTitle.textContent=v;});
-        const itemInput=input(box,"Item",r.text,v=>prop("text",v));
-        const assigneeInput=input(box,"Assignee",r.assignee,v=>prop("assignee",v),{max:128});
-        input(box,"Due",r.due,v=>prop("due",v),{type:"date"});
-        const linkSelect=links(box,r.link,v=>prop("link",v));
-        const detachItem=G.WaffleMentions?.attachInput?.(itemInput,{host:h,project:()=>project,doc:()=>doc,onPick:picked=>{
-          const refTarget=picked?.target || picked?.binding || picked;
-          const nextLink=refTarget?.docId && refTarget?.itemId ? {docId:refTarget.docId,itemId:refTarget.itemId} : null;
-          write("Edit checklist row",n=>{
-            const live=n.rows.find(x=>x.id===r.id);
-            live.text=itemInput.value;rowTitle.textContent=itemInput.value;
-            if(nextLink)live.link=nextLink;
-          });
-          if(nextLink){
-            const val=JSON.stringify([nextLink.docId,nextLink.itemId]);
-            if(![...linkSelect.options].some(o=>o.value===val))linkSelect.append(new Option(picked.label || nextLink.itemId,val));
-            linkSelect.value=val;
-          }
-        }});
-        if(detachItem)mentionCleanups.push(detachItem);
-        const detachAssignee=G.WaffleMentions?.attachInput?.(assigneeInput,{host:h,project:()=>project,doc:()=>doc,kinds:["person"],onPick:()=>prop("assignee",assigneeInput.value)});
-        if(detachAssignee)mentionCleanups.push(detachAssignee);
-        G.WaffleReviewNotes?.links(box,{project,doc,item,row:r,input,closeDialog:close,refresh:schedule,edit(fn){
+      if(!s.rows.some(r=>r.id===selectedRow))selectedRow=s.rows[0]?.id ?? null;
+      const add=K.iconButton("plus","Add item",{size:"sm",run:()=>addItem(add)});
+      items=K.list(s.rows.map((r,idx)=>{
+        const check=el("input",null,"ui-checkbox");check.type="checkbox";check.checked=W.checked(project,r)===true;check.disabled=W.checked(project,r)===null;
+        check.setAttribute("aria-label",r.text);check.onclick=e=>e.stopPropagation();
+        check.onchange=()=>{const live=get();try{h.edit(()=>W.setDone(project,live,r.id,check.checked),"Check to-do",r.threadId?[{fields:["review"]}]:[live]);}catch(e){say(e.message);}};
+        const row=K.row({icon:check,title:r.text,detail:rowDetail(r),selected:r.id===selectedRow,menu:[{label:"Remove item",run:()=>removeRow(r)}]});
+        row.dataset.rowId=r.id;row.tabIndex=r.id===selectedRow?0:-1;
+        row.addEventListener("click",()=>{if(r.id!==selectedRow)choose(r.id);});
+        row.addEventListener("keydown",e=>{
+          if(e.target!==row)return;
+          const to={ArrowDown:s.rows[idx+1],ArrowUp:s.rows[idx-1],Home:s.rows[0],End:s.rows.at(-1)}[e.key];
+          if(to){e.preventDefault();choose(to.id,true);}
+          else if(e.key===" "&&!check.disabled){e.preventDefault();check.click();}
+        });
+        return row;
+      }),{label:"Items"});
+      side.replaceChildren(K.section("Items",{quiet:true,actions:[add]},items));
+      const r=s.rows.find(x=>x.id===selectedRow);
+      if(!r){detail.replaceChildren();return;}
+      const title=()=>[items.querySelector(`[data-row-id="${r.id}"] .ui-row-title`),section.querySelector(".ui-section-title")];
+      const prop=(k,v)=>write("Edit checklist row",n=>{const live=n.rows.find(x=>x.id===r.id);if(v==null||v===""&&k!=="text")delete live[k];else live[k]=v;if(k==="text")for(const t of title())if(t)t.textContent=v;});
+      const itemInput=control("Item",r.text,v=>prop("text",v));
+      const assigneeInput=control("Assignee",r.assignee,v=>prop("assignee",v),{max:128});
+      const linkSelect=links(r.link,v=>prop("link",v));
+      const rows=[K.propRow("Item",itemInput),K.propRow("Assignee",assigneeInput),K.propRow("Due",control("Due",r.due,v=>prop("due",v),{type:"date"})),K.propRow("Linked object",linkSelect)];
+      const detachItem=G.WaffleMentions?.attachInput?.(itemInput,{host:h,project:()=>project,doc:()=>doc,onPick:picked=>{
+        const refTarget=picked?.target || picked?.binding || picked;
+        const nextLink=refTarget?.docId && refTarget?.itemId ? {docId:refTarget.docId,itemId:refTarget.itemId} : null;
+        write("Edit checklist row",n=>{
+          const live=n.rows.find(x=>x.id===r.id);
+          live.text=itemInput.value;for(const t of title())if(t)t.textContent=itemInput.value;
+          if(nextLink)live.link=nextLink;
+        });
+        if(nextLink){
+          const val=JSON.stringify([nextLink.docId,nextLink.itemId]);
+          if(![...linkSelect.options].some(o=>o.value===val))linkSelect.append(new Option(picked.label || nextLink.itemId,val));
+          linkSelect.value=val;
+        }
+      }});
+      if(detachItem)mentionCleanups.push(detachItem);
+      const detachAssignee=G.WaffleMentions?.attachInput?.(assigneeInput,{host:h,project:()=>project,doc:()=>doc,kinds:["person"],onPick:()=>prop("assignee",assigneeInput.value)});
+      if(detachAssignee)mentionCleanups.push(detachAssignee);
+      // The Review thread row comes from the review package; its Open in Comments (or Create Review thread) button
+      // moves to the item's heading with the other item commands.
+      const thread=el("div"),actions=[];
+      G.WaffleReviewNotes?.links(thread,{project,doc,item,row:r,closeDialog:close,refresh:schedule,
+        input:(parent,label,value,fn,options)=>{const c=control(label,value,fn,options);parent.append(K.propRow(label,c));return c;},
+        edit(fn){
           const live=get(),target=live?.widget.state.rows.find(v=>v.id===r.id);
           if(!target)throw Error("Checklist row unavailable.");
           // The row takes or drops its thread; a thread made here is a new record of project.review.
           h.edit(()=>fn(target),"Link Review thread",[{doc,items:[live]},{fields:["review"]}]);
         }});
-        box.append(button("Remove item",()=>write("Remove checklist row",n=>{n.rows=n.rows.filter(x=>x.id!==r.id);},true)));body.append(box);linked(r);
+      for(const b of thread.querySelectorAll("button")){
+        b.remove();
+        actions.push(b.textContent==="Open in Comments"?K.iconButton("comment","Open in Comments",{size:"sm",run:()=>b.click()}):K.button(b.textContent,{variant:"quiet",size:"sm",run:()=>b.click()}));
       }
-      body.append(button("Add item",()=>write("Add checklist row",n=>n.rows.push({id:id(),text:"New item",done:false}),true)));
+      if(r.link){
+        const target=find(h,r.link.docId,r.link.itemId);
+        actions.push(K.iconButton("link",target?"Open linked object":"Linked object unavailable",{size:"sm",disabled:!target,run:()=>{
+          dlg.close();h.selectDocument?.(r.link.docId);h.select?.([r.link.itemId]);}}));
+      }
+      actions.push(K.iconButton("delete","Remove item",{size:"sm",run:()=>removeRow(r)}));
+      const section=K.section(r.text,{actions},...rows,...thread.childNodes);
+      detail.replaceChildren(section);
     }
+    // The simple table: the column titles head the columns; a row's remove glyph shows on hover, focus and touch.
     function table(s) {
-      const tbl=el("div",null,"sw-table");
-      for(const c of s.columns)input(tbl,"Column title",c.title,v=>write("Rename table column",n=>{n.columns.find(x=>x.id===c.id).title=v;}));
+      const t=el("table",null,"ui-table sw-table"),head=el("tr"),body=el("tbody"),thead=el("thead");
+      for(const c of s.columns){const th=el("th");th.append(control("Column title",c.title,v=>write("Rename table column",n=>{n.columns.find(x=>x.id===c.id).title=v;})));head.append(th);}
+      head.append(el("th"));thead.append(head);
       for(const [idx,r] of s.rows.entries()) {
-        const section=el("fieldset");section.append(el("legend","Row "+(idx+1)));
-        for(const c of s.columns){const box=el("fieldset");box.append(el("legend",c.title));cell(box,r[W.keyFor(c.id)],(v,refresh)=>write("Edit table cell",n=>{n.rows.find(x=>x.id===r.id)[W.keyFor(c.id)]=v;},refresh));section.append(box);}
-        section.append(button("Remove row",()=>write("Remove table row",n=>{n.rows=n.rows.filter(x=>x.id!==r.id);},true)));tbl.append(section);
+        const tr=el("tr");
+        for(const c of s.columns){const td=el("td");cell(td,r[W.keyFor(c.id)],(v,refresh)=>write("Edit table cell",n=>{n.rows.find(x=>x.id===r.id)[W.keyFor(c.id)]=v;},refresh),{rows:false});tr.append(td);}
+        const td=el("td"),reveal=el("span",null,"ui-row-actions");reveal.dataset.reveal="";
+        reveal.append(K.iconButton("delete","Remove row "+(idx+1),{size:"sm",run:()=>write("Remove table row",n=>{n.rows=n.rows.filter(x=>x.id!==r.id);},true)}));
+        td.append(reveal);tr.append(td);body.append(tr);
       }
-      body.append(tbl,button("Add row",()=>write("Add table row",n=>n.rows.push({id:id()}),true)),button("Add column",()=>write("Add table column",n=>n.columns.push({id:"c"+id().replace(/-/g,"").slice(0,32),title:"Column "+(n.columns.length+1)}),true)));
+      t.append(thead,body);content.append(t);
     }
     function budget(s) {
-      body.append(el("p","Parts with Power rail and Supply current or Output current rating parameters contribute automatically."));
+      content.append(el("p","Parts with Power rail and Supply current or Output current rating parameters contribute automatically."));
       for(const r of s.sources) {
         const b=el("fieldset"),put=(k,v,repaint)=>write("Edit power budget",n=>{n.sources.find(x=>x.id===r.id)[k]=v;},repaint);
         input(b,"Rail",r.rail,v=>put("rail",v));input(b,"Current",r.use,v=>put("use",v),{options:[["load","Load"],["rating","Regulator rating"]]});
-        cell(b,r.input,(v,refresh)=>put("input",v,refresh));b.append(button("Remove source",()=>write("Remove power source",n=>{n.sources=n.sources.filter(x=>x.id!==r.id);},true)));body.append(b);
+        cell(b,r.input,(v,refresh)=>put("input",v,refresh));b.append(button("Remove source",()=>write("Remove power source",n=>{n.sources=n.sources.filter(x=>x.id!==r.id);},true)));content.append(b);
       }
-      body.append(button("Add source",()=>write("Add power source",n=>n.sources.push({id:id(),rail:"VDD",use:"load",input:{kind:"literal",text:"0 mA"}}),true)));
+      content.append(button("Add source",()=>write("Add power source",n=>n.sources.push({id:id(),rail:"VDD",use:"load",input:{kind:"literal",text:"0 mA"}}),true)));
     }
     function render() {
       const item=get();if(!item){dlg.close();return;}
       if(item.widget.type==="table" && item.widget.state.tableVersion===1){open(itemId,h);return;}
-      clearMentions();const {type,state:s}=item.widget;body.replaceChildren();
+      clearMentions();const {type,state:s}=item.widget;
+      if(type==="todo"){todo(item,s);return;}
+      content.replaceChildren();
       const put=(k,v,r=false)=>write("Edit "+(W.types[type] || "widget"),n=>{n[k]=v;},r);
-      if(type==="todo")todo(item,s);
-      else if(type==="table"){
-        if(tablesEnabled())body.append(button("Upgrade to full table",async()=>{
-          try{
-            const live=get();
-            if(!tablesEnabled() || !live || h.doc().id!==doc.id || h.folderProject?.()?.canEdit?.(doc.id)===false)return;
-            await G.WaffleLazy.need("WaffleButterEditor");
-            // The full table opens in the table editor when it is shown here (render): at once, or in a secondary
-            // window with the refresh that brings the owner's upgrade.
-            await G.WaffleButterEditor.apply("butter.tables.upgrade",{documentId:doc.id,itemId});
-          }catch(error){status.textContent=error.message;}
-        }));table(s);
-      }
+      if(type==="table")table(s);
       else if(type==="power-budget")budget(s);
       else if(type==="pin-map"){
         const choices=[["","Choose a part"]];for(const d of project.documents.filter(d=>d.kind==="schematic"))for(const i of d.items.filter(i=>i.kind==="part"))choices.push([JSON.stringify([d.id,i.id]),d.name+" · "+i.ref]);
-        input(body,"Part",s.part?JSON.stringify([s.part.docId,s.part.itemId]):"",v=>{const ref=v?JSON.parse(v):null;put("part",ref?{docId:ref[0],itemId:ref[1]}:null,true);},{options:choices});
+        input(content,"Part",s.part?JSON.stringify([s.part.docId,s.part.itemId]):"",v=>{const ref=v?JSON.parse(v):null;put("part",ref?{docId:ref[0],itemId:ref[1]}:null,true);},{options:choices});
       } else if(type==="calculator"){
         const presets=G.WaffleWidgetCatalogue.calculatorPresets;
-        input(body,"Calculator",s.calculator,v=>write("Change calculator",n=>{Object.keys(n).forEach(k=>delete n[k]);n.calculator=v;},true),{options:presets});
+        input(content,"Calculator",s.calculator,v=>write("Change calculator",n=>{Object.keys(n).forEach(k=>delete n[k]);n.calculator=v;},true),{options:presets});
         const spec=G.WaffleCalc?.list().find(c=>c.id===s.calculator);
-        for(const f of spec?.inputs || []){if(f.key==="l")continue;input(body,f.label+(f.unit?" ("+f.unit+")":""),s[f.key] ?? f.default,v=>put(f.key,+v,true),{type:"number",numeric:{unit:f.unit || "",min:f.min,max:f.max,host:h,project,
+        for(const f of spec?.inputs || []){if(f.key==="l")continue;input(content,f.label+(f.unit?" ("+f.unit+")":""),s[f.key] ?? f.default,v=>put(f.key,+v,true),{type:"number",numeric:{unit:f.unit || "",min:f.min,max:f.max,host:h,project,
             target:{scope:"item",documentId:doc.id,itemId,path:["widget","state",f.key]}}});}
       } else if(type==="bode"){
-        input(body,"SPICE bench",s.bench,v=>put("bench",v,true),{options:[["","Active circuit"],...(project.simulation?.benches || []).map(b=>[b.id,b.name || b.id])]});
-        input(body,"Probe net",s.probe,v=>put("probe",v,true));input(body,"Vertical axis",s.channel,v=>put("channel",v,true),{options:[["both","Magnitude and phase"],["db","Magnitude (dB)"],["phase","Phase (°)"]]});
+        input(content,"SPICE bench",s.bench,v=>put("bench",v,true),{options:[["","Active circuit"],...(project.simulation?.benches || []).map(b=>[b.id,b.name || b.id])]});
+        input(content,"Probe net",s.probe,v=>put("probe",v,true));input(content,"Vertical axis",s.channel,v=>put("channel",v,true),{options:[["both","Magnitude and phase"],["db","Magnitude (dB)"],["phase","Phase (°)"]]});
       } else if(type==="link"){
-        input(body,"Caption",s.caption,v=>put("caption",v));input(body,"Datasheet or URL",s.url,v=>put("url",v,true),{type:"url"});
-        const go=button("Open link",async()=>{try{await W.openURL(get().widget.state.url);}catch(e){status.textContent=e.message;}});go.disabled=!W.safeURL(s.url);body.append(go);
+        input(content,"Caption",s.caption,v=>put("caption",v));input(content,"Datasheet or URL",s.url,v=>put("url",v,true),{type:"url"});
+        const go=button("Open link",async()=>{try{await W.openURL(get().widget.state.url);}catch(e){say(e.message);}});go.disabled=!W.safeURL(s.url);content.append(go);
       }
-      const result=el("div",null,"sw-result");result.setAttribute("aria-live","polite");body.append(result);
+      const result=el("div",null,"sw-result");result.setAttribute("aria-live","polite");content.append(result);
       const revision=h.revision(),ctx={host:h,revision,defs:h.defs(),dark:document.documentElement.dataset.theme==="dark"},runtime=G.WaffleSheetWidgetRuntime;
       const prepared=type.startsWith("ext.") && runtime.preparedView(project,doc,item,revision);
       Promise.resolve(prepared || runtime.prepare(project,doc,item,ctx)).then(view=>{
@@ -190,24 +245,40 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
           const label=r.cells.map(c=>c.text).join(" · ");if(!r.action){result.append(el("p",label));continue;}
           const send=async(event,action)=>{
             try{const live=get();if(live && h.revision()===revision && await runtime.interact(h,doc,live,{type:event.type,action,key:event.key}))schedule();
-            }catch(e){status.textContent=e.message;}
+            }catch(e){say(e.message);}
           };
           let pointer="",key="";
           const b=button(label,ev=>{const kind=ev.detail===0?"key":["touch","pen"].includes(pointer)?"touch":"activate";
             send({type:kind,key:kind==="key"?key || "Enter":undefined},r.action);pointer="";key="";});
           b.onpointerdown=ev=>{pointer=ev.pointerType;};b.onkeydown=ev=>{if(ev.key==="Enter" || ev.key===" ")key=ev.key;};
           b.onfocus=()=>send({type:"focus"},r.action);result.append(b);
-        }else if(type!=="todo" && type!=="link") {const out=el("pre",view.fallback.text);result.append(out);}
-      }).catch(e=>{if(result.isConnected)status.textContent=e.message;});
+        }else if(type!=="link") {const out=el("pre",view.fallback.text);result.append(out);}
+      }).catch(e=>{if(result.isConnected)say(e.message);});
     }
-    function close(){if(dlg.open)dlg.close();else cleanup();}
+    function close(){if(dlg?.open)dlg.close();else cleanup();}
     const offChange=h.on?.("change",schedule);
     const off=h.on?.("document",()=>{if(h.project()!==project || h.doc().id!==doc.id)close();});
     // The same project shown again (a secondary window's refresh after each edit) keeps the dialog on it; another closes it.
     const offProject=h.on?.("replace",detail=>{if(detail?.sameProject && h.doc()?.id===doc.id){project=h.project();doc=h.doc();}else close();});
-    function cleanup(){detached=true;cancelAnimationFrame(frame);clearMentions();offChange?.();off?.();offProject?.();dlg.remove();if(session?.dialog===dlg)session=null;}
-    globalThis.WaffleShell?.adoptDialog?.(dlg, {title:head.firstElementChild, body:[body,status], actions, defaultAction:false});
-    dlg.addEventListener("close",cleanup,{once:true});session={dialog:dlg,close};dlg.showModal();render();
+    function cleanup(){detached=true;cancelAnimationFrame(frame);clearMentions();offChange?.();off?.();offProject?.();if(session?.dialog===dlg)session=null;}
+    // A body that can grow (a list, a table, sources, an extension's rows) takes the banded frame; the others are plain.
+    const grows=["todo","table","power-budget"].includes(widgetType)||widgetType.startsWith("ext."),isTable=widgetType==="table";
+    const toolbar=isTable?[K.button("Add row",{variant:"quiet",run:()=>write("Add table row",n=>n.rows.push({id:id()}),true)}),
+      K.button("Add column",{variant:"quiet",run:()=>write("Add table column",n=>n.columns.push({id:"c"+id().replace(/-/g,"").slice(0,32),title:"Column "+(n.columns.length+1)}),true)}),
+      "->",...(tablesEnabled()?[K.button("Upgrade to full table",{variant:"quiet",run:async()=>{
+        try{
+          const live=get();
+          if(!tablesEnabled() || !live || h.doc().id!==doc.id || h.folderProject?.()?.canEdit?.(doc.id)===false)return;
+          await G.WaffleLazy.need("WaffleButterEditor");
+          // The full table opens in the table editor when it is shown here (render): at once, or in a secondary
+          // window with the refresh that brings the owner's upgrade.
+          await G.WaffleButterEditor.apply("butter.tables.upgrade",{documentId:doc.id,itemId});
+        }catch(error){say(error.message);}
+      }})]:[])]:undefined;
+    dlg=G.WaffleShell.dialog({title:isTable?"Edit table":W.types[widgetType] || found.text,className:"sw-editor",frame:grows?"banded":"plain",size:isTable?"large":"medium",
+      labelWidth:widgetType==="todo"?96:undefined,toolbar,body:[content],status,onClose:cleanup,
+      actions:[{label:"Close",role:"primary",default:false,focus:true,run:async()=>{const ui=G.WaffleNumericFields;if(ui?.pending(dlg) && !await ui.flush(dlg))return false;}}]});
+    session={dialog:dlg,close};render();
     Promise.all(["WaffleCalc","WaffleNoteFields","WaffleReviewComments","WaffleReviewNotes","WaffleMentions"].filter(n=>G.WaffleLazy.modules().includes(n) && !G[n] &&
       (found.widget.type==="calculator"?n==="WaffleCalc":found.widget.type==="todo"?["WaffleReviewComments","WaffleReviewNotes","WaffleMentions"].includes(n):n==="WaffleNoteFields")).map(n=>G.WaffleLazy.need(n))).then(schedule);
     return true;

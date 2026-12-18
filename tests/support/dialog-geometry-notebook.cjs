@@ -100,8 +100,9 @@ function cases(page) {
     }},
     {name:"Edit a saved linked checklist", async open() {
       const dialog = await itemEditor("review-todo", "Edit checklist", "To-do list");
-      const row = dialog.getByRole("group").filter({has:page.getByRole("checkbox", {name:"Confirm the rail", exact:true})});
-      assert.equal(await row.getByRole("textbox", {name:"Assignee", exact:true}).inputValue(), "Reviewer");
+      // The first item is selected in the side list; its fields show beside it.
+      await dialog.getByRole("option", {name:/^Confirm the rail/, selected:true}).waitFor();
+      assert.equal(await dialog.getByRole("textbox", {name:"Assignee", exact:true}).inputValue(), "Reviewer");
       await libraryButtons(dialog);
     }},
     {name:"Edit an image attachment and its crop", async open() {

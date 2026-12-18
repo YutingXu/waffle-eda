@@ -58,7 +58,7 @@ async function clippedMergedImage(page) {
   const rowIndices = await grid.getByRole("row").evaluateAll(rows => rows.filter(row => row.hasAttribute("aria-rowindex"))
     .map(row => Number(row.getAttribute("aria-rowindex"))));
   assert.deepEqual(rowIndices, rowIndices.slice().sort((a,b) => a-b), "offscreen anchors precede later rows in the accessibility tree");
-  await page.getByRole("dialog", {name: "Edit table"}).getByRole("button", {name: "Done", exact: true}).click();
+  await page.getByRole("dialog", {name: "Edit table"}).getByRole("button", {name: "Close", exact: true}).click();
 }
 
 async function checkGuardedConfigure(page) {
@@ -109,7 +109,7 @@ async function optedOutCold(browser){
       const editor=await WaffleLazy.need("WaffleSheetWidgetEditor");
       h.select([legacy.id],legacy.id);editor.open(legacy.id,h);
     });
-    await page.getByRole("dialog").last().getByRole("button",{name:"Done",exact:true}).waitFor();
+    await page.getByRole("dialog").last().getByRole("button",{name:"Close",exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>WaffleNavHost.doc().items.filter(i=>i.widget?.type==="table" && !i.widget.state?.tableVersion).length),1);
     assert.equal(await page.getByRole("button",{name:"Upgrade to full table"}).count(),0);
     assert.deepEqual(tableRequests,[]);
@@ -191,7 +191,7 @@ module.exports=async function(browser){
     });
     assert.equal(await page.evaluate(()=>WaffleNavHost.doc().items.filter(i=>i.widget?.type==="table" && !i.widget.state?.tableVersion).length),1);
     assert.equal(await page.getByRole("button",{name:"Upgrade to full table"}).count(),0);
-    await page.getByRole("dialog").last().getByRole("button",{name:"Done",exact:true}).click();
+    await page.getByRole("dialog").last().getByRole("button",{name:"Close",exact:true}).click();
     await page.evaluate(async()=>{
       const h=WaffleNavHost, item=h.doc().items.find(entry=>entry.widget?.type==="table" && !entry.widget.state?.tableVersion);
       await WafflePrefs.set("butter.tables",true);
@@ -200,7 +200,7 @@ module.exports=async function(browser){
     await page.getByRole("button",{name:"Upgrade to full table"}).click();
     const dialog=page.getByRole("dialog",{name:"Edit table",exact:true}),grid=dialog.getByRole("grid");
     await grid.waitFor();
-    await dialog.getByRole("button",{name:"Done",exact:true}).click();
+    await dialog.getByRole("button",{name:"Close",exact:true}).click();
     await checkGuardedConfigure(page);
     await page.evaluate(() => {
       const host = WaffleNavHost, item = host.doc().items.find(i => i.widget?.state?.tableVersion === 1);
@@ -239,12 +239,12 @@ module.exports=async function(browser){
     assert(authored.blocks[0].runs.some(r=>r.bold));assert(authored.blocks[0].runs.some(r=>r.type==="field"&&r.expression==="sheet.Title"));
     await grid.getByRole("gridcell",{name:/Gain/}).click();await grid.press("F2");
     assert.equal(await formula.inputValue(),richSource+"\nSecond line");await formula.press("Enter");assert.deepEqual(await body(),authored);
-    await grid.getByRole("gridcell",{name:/Gain/}).click();await dialog.locator("summary").click();
-    await dialog.getByRole("combobox",{name:"Border edge",exact:true}).selectOption("left");
-    await dialog.getByLabel("Custom border colour",{exact:true}).fill("#b46081");
+    await grid.getByRole("gridcell",{name:/Gain/}).click();
+    await dialog.getByRole("combobox",{name:"Edge",exact:true}).selectOption("left");
+    await dialog.getByLabel("Custom colour",{exact:true}).fill("#b46081");
     await dialog.getByRole("button",{name:"Apply border",exact:true}).click();
-    await dialog.getByRole("combobox",{name:"Border edge",exact:true}).selectOption("top");
-    await dialog.getByRole("combobox",{name:"Border colour",exact:true}).selectOption("accent");
+    await dialog.getByRole("combobox",{name:"Edge",exact:true}).selectOption("top");
+    await dialog.getByRole("combobox",{name:"Colour",exact:true}).selectOption("accent");
     await dialog.getByRole("button",{name:"Apply border",exact:true}).click();
     const borders=()=>page.evaluate(()=>{const s=WaffleNavHost.doc().items.find(i=>i.widget?.state?.tableVersion===1).widget.state;
       return WaffleTableData.get(s,s.rows[1].id,s.columns[1].id).style.borders;});
@@ -254,7 +254,7 @@ module.exports=async function(browser){
     await order.selectOption("1");await filter.fill("Gain");await filter.press("Tab");
     const column=()=>page.evaluate(()=>WaffleNavHost.doc().items.find(i=>i.widget?.state?.tableVersion===1).widget.state.columns[1]);
     assert.equal((await column()).sortDirection,"asc");assert.equal((await column()).filter,"Gain");
-    await filter.fill("");await filter.press("Tab");await order.selectOption("");await dialog.locator("summary").click();
+    await filter.fill("");await filter.press("Tab");await order.selectOption("");
     const art=await page.evaluate(async()=>{
       const h=WaffleNavHost,d=h.doc(),item=d.items.find(i=>i.widget?.state?.tableVersion===1);
       const foreign=await WaffleLazy.need("WaffleNotebookForeign");
@@ -287,7 +287,6 @@ module.exports=async function(browser){
     assert((await grid.getByRole("gridcell").count())<220);
     await grid.evaluate(el=>{el.scrollTop=0;el.scrollLeft=0;});
     assert.equal(await page.evaluate(()=>!!globalThis.WaffleTableQuery),false);
-    await dialog.locator("summary").click();
     const requested=await page.evaluate(()=>{
       const h=WaffleNavHost,d=h.doc(),id="butter-query-probe";
       h.edit(()=>{d.items.push({kind:"part",id,ref:"RTEST53",value:"8 kΩ",pins:[],x:5,y:8});},"Place query subject",[]);
@@ -327,11 +326,12 @@ module.exports=async function(browser){
     assert.deepEqual(await history(),{undo:before.undo+1,redo:0,stored:false});
     await dialog.getByRole("button",{name:"Clear removed rows"}).tap();
     await page.waitForFunction(()=>!WaffleNavHost.doc().items.find(i=>i.widget?.state?.query)?.widget.state.rows.some(r=>r.object?.itemId==="butter-query-probe"));
-    await dialog.getByRole("button",{name:"Add row",exact:true}).tap();
+    await dialog.getByRole("button",{name:"Rows and columns"}).tap();await page.getByRole("menuitem",{name:"Add row",exact:true}).tap();
+    await page.getByRole("menuitem",{name:"Add row",exact:true}).waitFor({state:"detached"});
     await grid.press("ArrowDown");
     await dialog.getByRole("button",{name:"Edit cell",exact:true}).tap();await formula.fill("Touch keyboard");await formula.press("Enter");
     await grid.getByRole("gridcell",{name:"Touch keyboard",exact:true}).waitFor();
-    await dialog.getByRole("button",{name:"Done",exact:true}).click();
+    await dialog.getByRole("button",{name:"Close",exact:true}).click();
     await verifySavedBindings(page);
     await verifyGridUpdates(page);
     await clippedMergedImage(page);
@@ -419,7 +419,6 @@ async function verifyGridUpdates(page){
   await reset();await page.evaluate(()=>WaffleNavHost.act("redo"));
   await check({builds:1,undo:undo+2,row:"3",value:"Keep entered"});
 
-  await dialog.locator("summary").click();
   const filter=dialog.getByRole("searchbox",{name:"Column filter",exact:true});
   await filter.fill("Keep");await reset();await filter.press("Tab");
   await check({builds:1,rows:2,row:"2"});

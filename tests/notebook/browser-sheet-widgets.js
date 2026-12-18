@@ -19,10 +19,12 @@ module.exports=async function(browser){
       await page.getByRole("button",{name:"Edit widget",exact:true}).click();
       const editor=page.locator("dialog.sw-editor");
       await editor.getByRole("checkbox").check();await editor.getByLabel("Assignee").fill("Mira");await editor.getByLabel("Assignee").press("Tab");
-      await editor.getByRole("button",{name:"Add item",exact:true}).tap();await page.waitForFunction(()=>document.querySelectorAll(".sw-editor input[type=checkbox]").length===2);
-      assert(await editor.getByRole("button",{name:"Done",exact:true}).evaluate(b=>b.getBoundingClientRect().height>=44));
+      // Add item names the new item in place; Enter keeps its name.
+      await editor.getByRole("button",{name:"Add item",exact:true}).tap();await editor.locator(".ui-row[data-editing] input").press("Enter");
+      await page.waitForFunction(()=>document.querySelectorAll(".sw-editor input[type=checkbox]").length===2);
+      assert(await editor.getByRole("button",{name:"Close",exact:true}).evaluate(b=>b.getBoundingClientRect().height>=44));
       if(process.env.WIDGET_SCREENSHOTS) await page.screenshot({path:path.join(process.env.WIDGET_SCREENSHOTS,"sheet-widget-"+theme+".png")});
-      await editor.getByRole("button",{name:"Done",exact:true}).tap();
+      await editor.getByRole("button",{name:"Close",exact:true}).tap();
       const selected=await page.evaluate(()=>{const h=WaffleNavHost,i=h.doc().items.find(i=>i.widget);return {i:i.widget.state.rows,select:h.selection()};});
       assert.deepEqual(selected.select,[initial.id]);assert.equal(selected.i[0].assignee,"Mira");assert.equal(selected.i[0].done,true);assert.equal(selected.i.length,2);
       await page.evaluate(()=>WaffleNavHost.act("undo"));await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.widget).widget.state.rows.length===1);
@@ -33,13 +35,13 @@ module.exports=async function(browser){
       });
       assert.equal(results.length,1);assert.equal(results[0],selected.i[1].id);
       await page.evaluate(()=>WaffleNavHost.canvas().focus());await page.keyboard.press("Enter");await editor.waitFor();
-      await editor.getByRole("button",{name:"Done",exact:true}).click();
+      await editor.getByRole("button",{name:"Close",exact:true}).click();
       await page.evaluate(()=>{const h=WaffleNavHost;h.canvas().focus();});await page.keyboard.press("/");await field.fill("Pin-map table");
       const pin=page.getByRole("option",{name:/pin-map table/i}).first();await pin.waitFor();await pin.click();
       await page.waitForFunction(()=>WaffleNavHost.doc().items.some(i=>i.widget?.type==="pin-map"));
       await page.getByRole("button",{name:"Edit widget",exact:true}).click();const part=editor.getByLabel("Part",{exact:true});
       await part.selectOption({index:1});await page.waitForFunction(()=>document.querySelector(".sw-result pre")?.textContent.includes("Electrical type"));
-      await editor.getByRole("button",{name:"Done",exact:true}).click();
+      await editor.getByRole("button",{name:"Close",exact:true}).click();
       const paths=await page.evaluate(async ()=>{
         const h=WaffleNavHost,d=h.doc(),i=d.items.find(i=>i.widget?.type==="todo");
         const v=await WaffleSheetWidgetRuntime.prepare(h.project(),d,i,{host:h,revision:h.revision()});
@@ -64,7 +66,7 @@ module.exports=async function(browser){
           i.widget.state.rows[0].threadId=thread.id;},"Connect Review to checklist");h.select([i.id]);return thread.id;
       });
       await page.getByRole("button",{name:"Edit checklist",exact:true}).click();
-      await editor.getByRole("checkbox").first().check();await editor.getByRole("button",{name:"Done",exact:true}).click();
+      await editor.getByRole("checkbox").first().check();await editor.getByRole("button",{name:"Close",exact:true}).click();
       assert.equal(await page.evaluate(id=>WaffleReviewComments.thread(WaffleNavHost.project(),id).status,threadId),"resolved");
       await page.evaluate(()=>WaffleNavHost.act("undo"));await page.waitForFunction(id=>WaffleReviewComments.thread(WaffleNavHost.project(),id).status==="open",threadId);
       const checkbox=await page.evaluate(()=>{
@@ -86,7 +88,7 @@ module.exports=async function(browser){
         await page.getByRole("button",{name:"Edit widget",exact:true}).click();
         const action=editor.getByRole("button",{name:"Record inspection",exact:true});await action.focus();await action.press("Enter");
         await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.widget?.type==="ext.example.inspection.counter")?.widget.state.count===1);
-        await editor.getByRole("button",{name:"Done",exact:true}).click();
+        await editor.getByRole("button",{name:"Close",exact:true}).click();
         const widgetId=await page.evaluate(()=>{const h=WaffleNavHost,i=h.doc().items.find(i=>i.widget?.type==="ext.example.inspection.counter");
           h.edit(()=>{i.x=225;i.y=135;},"Move inspection counter",[i]);h.view().restoreCamera({...h.view().camera(),cx:i.x+24,cy:i.y+13,scale:8});h.redraw();return i.id;});
         const point=await page.waitForFunction(id=>{
