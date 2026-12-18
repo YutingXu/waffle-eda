@@ -4422,7 +4422,10 @@ globalThis.WaffleRules = (() => {
     d.append(head,body,footer);
     d.addEventListener("close",()=>{
       disposeScopes();
+      // Closed from its tab (no button inside it took the focus): the keyboard goes back to the canvas, not the page.
+      const focused=d.contains(document.activeElement);
       d.remove();
+      if(focused)globalThis.WaffleNavHost?.canvas?.()?.focus({preventScroll:true});
       if(openEditor!==d)return;
       openEditor=null;
       if(tabbed)V.close("rules");
