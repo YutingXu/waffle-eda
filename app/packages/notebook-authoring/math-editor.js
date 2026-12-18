@@ -51,7 +51,7 @@ globalThis.WaffleMathEditor = (() => {
     parsed.setAttribute("aria-label", l.plain);
     container.replaceChildren(document.importNode(parsed, true));
   }
-  function open(request) {
+  async function open(request) {
     const context = request?.context || {},
       host = context.host,
       original = host?.doc?.(),
@@ -80,28 +80,18 @@ globalThis.WaffleMathEditor = (() => {
       !project.documents.includes(original) ||
       (!!existing &&
         (!original.items.includes(existing) || existing.text !== initial || existing.size !== initialSize));
+    const K = await G.WaffleLazy.need("WaffleUIKit");
+    if (stale()) return;
     active?.close();
     return new Promise(resolve => {
-      const id = "math-source-" + ++nextId,
-        dialog = el("dialog", "math-editor"),
-        form = el("form"),
-        title = el("h2", "", existing ? "Edit equation" : "Insert equation");
-      dialog.setAttribute("aria-labelledby", id + "-title");
-      title.id = id + "-title";
-      dialog.setAttribute("data-math-editor", "");
-      const header = el("header");
-      header.append(title);
-      form.append(header);
-      const content = el("div", "math-editor-columns"),
-        sourceSide = el("section", "math-edit-source"),
-        sourceLabel = el("label", "", "TeX source");
-      sourceLabel.htmlFor = id;
+      const id = "math-source-" + ++nextId;
       const area = el("div", "math-source-area"),
         back = el("pre", "math-source-mark"),
         source = el("textarea");
       back.setAttribute("aria-hidden", "true");
       source.id = id;
       source.spellcheck = false;
+      source.setAttribute("aria-label", "TeX source");
       const rememberTex=()=>{if(!G.WaffleLabs?.butterEnabled("visualHistory"))return;const tex=source.value.slice(source.selectionStart,source.selectionEnd);if(tex)G.WaffleLazy?.need("WaffleClipHistory").then(h=>h.recordText(tex,{math:true,source:original.name}),()=>{});};
       source.addEventListener("copy",rememberTex);source.addEventListener("cut",rememberTex);
       source.autocapitalize = "off";
@@ -122,37 +112,23 @@ globalThis.WaffleMathEditor = (() => {
       const problem = el("div", "math-source-problem");
       problem.id = id + "-problem";
       problem.setAttribute("role", "status");
-      sourceSide.append(sourceLabel, area, options, problem);
-      const targetSide = el("section", "math-edit-target"),
-        caption = el("span", "", "Preview"),
-        paper = el("div", "math-live-preview");
-      targetSide.append(caption, paper);
-      content.append(sourceSide, targetSide);
-      form.append(content);
+      // The live preview is drawn on the paper face, as on the sheet.
+      const well = el("div", "ui-cad-well"), paper = el("div", "math-live-preview");
+      well.dataset.face = "paper";
+      well.append(paper);
+      // Two columns, each its own block, so the second section takes no space above it as a following section would.
+      const content = el("div", "math-editor-columns"), sourceSide = el("div", "math-edit-source"), previewSide = el("div");
+      sourceSide.append(K.section("TeX source", {quiet: true}, area, options, problem));
+      previewSide.append(K.section("Preview", {quiet: true}, well));
+      content.append(sourceSide, previewSide);
       const keyboard = el("div", "math-symbols");
       keyboard.setAttribute("role", "group");
       keyboard.setAttribute("aria-label", "Math symbols");
-      const sizeLabel = el("label", "math-size"),
-        sizeCaption = el("span", "", "Size"),
-        sizeField = el("span", "ui-field-measure"),
-        sizeInput = el("input", "ui-field"),
-        sizeUnit = el("span", "ui-field-unit", "mm");
-      sizeInput.type = "number";
+      const sizeBox = K.field({type: "number", value: size, unit: "mm", label: "Size"}),
+        sizeInput = sizeBox.querySelector("input");
       sizeInput.min = "0";
       sizeInput.step = "any";
-      sizeInput.value = String(size);
-      sizeInput.setAttribute("aria-label", "Size (mm)");
-      sizeUnit.setAttribute("aria-hidden", "true");
-      sizeField.append(sizeInput, sizeUnit);
-      sizeLabel.append(sizeCaption, sizeField);
-      const foot = el("footer"),
-        cancel = button("Cancel", () => finish(null)),
-        save = el("button", "math-apply is-primary", existing ? "Save equation" : "Insert equation");
-      save.type = "submit";
-      foot.append(sizeLabel, cancel, save);
-      form.append(keyboard, foot);
-      dialog.append(form);
-      document.body.append(dialog);
+      const save = {label: existing ? "Save equation" : "Insert equation", role: "primary", run: () => commit()};
       let result = null,
         closed = false,
         chosen = 0,
@@ -174,13 +150,11 @@ globalThis.WaffleMathEditor = (() => {
         paint();
       }
       for (const [label, name, token] of symbols) {
-        const b = button(label, () => {
+        const b = K.button(label, {variant: "quiet", size: "sm", title: name, run: () => {
           const [v, p] = typeof token === "string" ? templates[token] : token;
           replace(v, p);
-        });
-        b.classList.add("ui-button"); b.dataset.size = "sm";
+        }});
         b.setAttribute("aria-label", name);
-        b.title = name;
         b.onpointerdown = e => e.preventDefault();
         keyboard.append(b);
       }
@@ -243,7 +217,7 @@ globalThis.WaffleMathEditor = (() => {
         back.scrollLeft = source.scrollLeft;
         preview(paper, { tex });
         paintOptions();
-        save.disabled =
+        save.button.disabled =
           !!e ||
           !tex.trim() ||
           !sizeInput.validity.valid ||
@@ -252,21 +226,13 @@ globalThis.WaffleMathEditor = (() => {
       function queuePaint() {
         if (!paintId) paintId = requestAnimationFrame(paint);
       }
-      function finish(value) {
-        if (closed) return;
-        closed = true;
-        result = value;
-        cancelAnimationFrame(paintId);
-        dialog.close();
-        clean();
-      }
+      // Closing (Cancel, Escape, Save, another editor opening) resolves the promise; the canvas takes the focus back.
       function clean() {
-        if (!dialog.isConnected) return;
         closed = true;
+        cancelAnimationFrame(paintId);
         active = null;
         vv?.removeEventListener("resize", sized);
         vv?.removeEventListener("scroll", sized);
-        dialog.remove();
         if (!document.querySelector("dialog[open]")) {
           const c = typeof host.canvas === "function" ? host.canvas() : host.canvas;
           c?.focus?.({ preventScroll: true });
@@ -299,7 +265,7 @@ globalThis.WaffleMathEditor = (() => {
         if (e.isComposing || composing) return;
         if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
           e.preventDefault();
-          form.requestSubmit();
+          save.button.click();
           return;
         }
         if (!choices.length) return;
@@ -318,18 +284,11 @@ globalThis.WaffleMathEditor = (() => {
         }
       });
       sizeInput.addEventListener("input", queuePaint);
-      dialog.addEventListener("cancel", e => {
-        e.preventDefault();
-        finish(null);
-      });
-      dialog.addEventListener("close", clean);
-      form.onsubmit = e => {
-        e.preventDefault();
+      function commit() {
         paint();
-        if (save.disabled) return;
+        if (save.button.disabled) return false;
         if (stale()) {
           host.info?.("The sheet or equation changed. Reopen the equation on its sheet.");
-          finish(null);
           return;
         }
         const tex = source.value,
@@ -352,8 +311,12 @@ globalThis.WaffleMathEditor = (() => {
           if (typeof host.select === "function") host.select([item.id]);
           else host.choose?.(item.id, false);
         }
-        finish(item || null);
-      };
+        result = item || null;
+      }
+      const dialog = G.WaffleShell.dialog({title: existing ? "Edit equation" : "Insert equation", className: "math-editor", labelWidth: 120,
+        body: [content, keyboard, K.propRow("Size", sizeBox)], actions: [{label: "Cancel", role: "dismiss"}, save], initialFocus: source, onClose: clean});
+      dialog.dataset.mathEditor = "";
+      // On a phone the sheet docks above the on-screen keyboard (math-editor.css).
       const vv = G.visualViewport;
       function sized() {
         if (vv) {
@@ -364,10 +327,7 @@ globalThis.WaffleMathEditor = (() => {
       sized();
       vv?.addEventListener("resize", sized);
       vv?.addEventListener("scroll", sized);
-      active = { close: () => finish(null) };
-      globalThis.WaffleShell?.adoptDialog?.(dialog, {title, body:[content,keyboard], actions:foot, initialFocus:source});
-      dialog.showModal();
-      source.focus({ preventScroll: true });
+      active = { close: () => dialog.close() };
       source.setSelectionRange(source.value.length, source.value.length);
       paint();
     });

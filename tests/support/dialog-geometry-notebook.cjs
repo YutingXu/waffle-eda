@@ -107,7 +107,7 @@ function cases(page) {
     {name:"Edit an image attachment and its crop", async open() {
       const dialog = await itemEditor("photo", "Edit image…", "Edit image");
       assert.equal(await dialog.getByRole("textbox", {name:"Caption", exact:true}).inputValue(), "Reference photograph");
-      assert.equal(await dialog.getByRole("spinbutton", {name:"Right %", exact:true}).inputValue(), "95");
+      assert.equal(await dialog.getByRole("spinbutton", {name:"Right", exact:true}).inputValue(), "95");
       await libraryButtons(dialog);
       await page.waitForFunction(() => {
         const canvas = document.querySelector(".notebook-image-dialog[open] .notebook-image-preview canvas");
@@ -129,8 +129,8 @@ function cases(page) {
       try {
         await source.click();
         const dialog = page.getByRole("dialog", {name:"Datasheet.pdf", exact:true});
-        await dialog.locator("button:enabled").filter({hasText:/^Done$/}).waitFor();
-        assert.equal(await dialog.getByRole("spinbutton", {name:"Page", exact:true}).inputValue(), "1");
+        await dialog.locator("button:enabled").filter({hasText:/^Close$/}).waitFor();
+        assert.equal(await dialog.getByRole("spinbutton", {name:"Page number", exact:true}).inputValue(), "1");
       } finally {
         // The handler has read the preference by now; the fixtures that follow use the reader.
         await page.evaluate(value => WafflePrefs.set("butter.datasheets", value), datasheets);

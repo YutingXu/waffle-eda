@@ -6,52 +6,45 @@ globalThis.WaffleNotebookImageUI = (() => {
   const types=["image/heic","image/jpeg","image/png","image/webp","image/svg+xml","application/pdf"];
   const fromName=name=>({heic:"image/heic",heif:"image/heic",jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",svg:"image/svg+xml",pdf:"application/pdf"})[name?.split(".").pop().toLowerCase()];
   const element=(tag,text,cls)=>WaffleNavCommon.el(tag, text, cls);
-  const button=(name,fn)=>{const b=element("button",name,"ui-button");b.type="button";b.onclick=fn;return b;};
   const nameOf=s=>String(s||"Image").split(/[\\/]/).pop().replace(/[\x00-\x1f]/g,"").slice(0,255)||"Image";
   function current(host,doc,session) {
     if(!session || session.readOnly || session.canEdit?.(doc.id)===false || host.folderProject()!==session || host.doc()!==doc || doc.kind!=="schematic")
       throw Error("Choose an editable schematic in a folder project.");
   }
-  function field(parent,title,typ,value) {
-    const l=element("label"), input=element("input",null,"ui-field");
-    input.type=typ;input.value=String(value??"");l.append(element("span",title),input);parent.append(l);return input;
+  // A number field with its unit inside (docs/ui-library.md › Property rows); returns the input, its box as .box.
+  function number(K,label,value,unit){
+    const box=K.field({type:"number",value,unit,label}),input=box.querySelector("input");
+    input.box=box;return input;
   }
-  function form(title,accept) {
-    const d=element("dialog",null,"notebook-image-dialog"),f=element("form"),head=element("h2",title),
-      body=element("div",null,"notebook-image-body"), msg=element("p",null,"notebook-image-status"), actions=element("div",null,"notebook-image-actions");
-    const cancel=button("Cancel",()=>d.close()),submit=element("button",accept,"is-primary");
-    submit.type="submit";msg.setAttribute("role","status");actions.append(cancel,submit);f.append(head,body,msg,actions);d.append(f);document.body.append(d);
-    let resolve;
-    const result=new Promise(r=>{resolve=r;});
-    globalThis.WaffleShell?.adoptDialog?.(d, {title:head, body:[body,msg], actions});
-    d.addEventListener("close",()=>{resolve(null);d.remove();},{once:true});
-    f.onsubmit=e=>{e.preventDefault();};
-    return {d,body,msg,submit,result,open:()=>d.showModal(),finish:v=>{resolve(v);d.close();},onSubmit(fn){
-      f.onsubmit=async e=>{e.preventDefault();if(submit.disabled)return;submit.disabled=true;
-        try {await fn();} catch(err){msg.textContent=err.message||String(err);}
-        finally {submit.disabled=false;}
-      };
-    }};
+  // Both the image and the datasheet page editors are dialogs on the builder that resolve with their result, or null.
+  function open(K,options){
+    let result=null;
+    const d=G.WaffleShell.dialog({className:"notebook-image-dialog",labelWidth:120,...options,onClose:()=>resolve(result)});
+    let resolve;const done=new Promise(r=>{resolve=r;});
+    return {d,done,finish(value){result=value;},say:text=>d.update({status:text?K.statusLine(text,{tone:"danger"}):null})};
   }
   const bounded=n=>Math.max(0,Math.min(1000000,Math.round(n)));
   function regionBetween(a,b) {return [Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];}
   // Pointer, tap-tap and numeric inputs all use the displayed oriented page. The
   // full image is shown while editing, independent of the sheet's current crop.
-  function regionEditor(parent,initial,marks,tool,text) {
-    const view=element("div",null,"notebook-image-preview"),canvas=element("canvas"), overlay=element("canvas"), fields=element("div",null,"notebook-image-grid");
+  // The editor draws the image in a paper well; the region is two prop rows, "Left, top" and "Right, bottom", in %.
+  function regionEditor(K,initial,marks,tool,text) {
+    const view=element("div",null,"notebook-image-preview"),canvas=element("canvas"), overlay=element("canvas"), well=element("div",null,"ui-cad-well notebook-image-well");
     overlay.className="notebook-image-overlay";overlay.setAttribute("aria-label","Drag a region or tap two corners");
-    view.append(canvas,overlay);parent.append(view,fields);
-    const inputs=["Left %","Top %","Right %","Bottom %"].map((k,n)=>{
-      const v=field(fields,k,"number",initial[n]/10000);v.min="0";v.max="100";v.step=".0001";
+    well.dataset.face="paper";view.append(canvas,overlay);well.append(view);
+    const inputs=["Left","Top","Right","Bottom"].map((k,n)=>{
+      const v=number(K,k,initial[n]/10000,"%");v.min="0";v.max="100";v.step=".0001";
       v.oninput=()=>{if(cropping())crop=values();paint();};return v;
     });
+    const pair=(caption,a,b)=>{const both=element("div",null,"notebook-image-pair");both.append(a.box,b.box);return K.propRow(caption,both);};
+    const rows=[pair("Left, top",inputs[0],inputs[1]),pair("Right, bottom",inputs[2],inputs[3])];
     let crop=initial.slice(),start=null,last=null,dragId=null,firstTap=null,context=null;
     const cropping=()=>!tool||tool.value==="crop";
     const values=()=>inputs.map(n=>bounded(Number(n.value)*10000));
     function showValues(r){r.forEach((v,n)=>{inputs[n].value=String(v/10000);});paint();}
     function set(r){crop=r.slice();if(cropping())showValues(crop);else paint();}
-    const add=tool&&button("Add mark",()=>{const [x,y,u,v]=values();save([x,y],[u,v]);});
-    if(add){add.hidden=true;fields.append(add);}
+    const add=tool&&K.button("Add mark",{variant:"quiet",size:"sm",run:()=>{const [x,y,u,v]=values();save([x,y],[u,v]);}});
+    if(add)add.hidden=true;
     function modeChanged(){
       start=last=firstTap=null;dragId=null;
       if(add)add.hidden=cropping();
@@ -91,9 +84,10 @@ globalThis.WaffleNotebookImageUI = (() => {
     };
     overlay.onpointercancel=()=>{dragId=null;start=last=firstTap=null;paint();};
     overlay.onlostpointercapture=e=>{if(e.pointerId===dragId)overlay.onpointercancel();};
-    return {canvas,region:()=>crop.slice(),set,paint,modeChanged,setOwner:id=>{context=id;},fit(w,h){
-      const k=Math.min(1,850/w,460/h);canvas.width=overlay.width=Math.max(1,Math.round(w*k));
-      canvas.height=overlay.height=Math.max(1,Math.round(h*k));view.style.aspectRatio=w+"/"+h;paint();
+    // The canvases take the image's shape at up to 850 × 460 px, a small image scaled up, so the well shows it at its height.
+    return {well,rows,add,canvas,region:()=>crop.slice(),set,paint,modeChanged,setOwner:id=>{context=id;},fit(w,h){
+      const k=Math.min(850/w,460/h);canvas.width=overlay.width=Math.max(1,Math.round(w*k));
+      canvas.height=overlay.height=Math.max(1,Math.round(h*k));paint();
     }};
   }
   async function renderPNG(canvas,png) {
@@ -101,29 +95,34 @@ globalThis.WaffleNotebookImageUI = (() => {
     try {const img=new Image();img.src=url;await img.decode();canvas.getContext("2d").drawImage(img,0,0,canvas.width,canvas.height);}
     finally {URL.revokeObjectURL(url);}
   }
+  // A datasheet page and a region on it (banded medium: the pager in the toolbar). Read-only, it shows a clip's page.
   async function pickerPDF(bytes,name,signal,initial,readOnly=false) {
-    const pdf=await Media.pdf(bytes,{signal}), f=form(name,readOnly?"Done":"Use region");
-    const pages=element("div",null,"notebook-image-pages");f.body.append(pages);
-    const page=field(pages,"Page","number",initial?.page||1);page.min="1";page.max=pdf.pages;page.step="1";
-    pages.append(element("span","of "+pdf.pages));
-    const tool=regionEditor(f.body,initial?.region||Images.FULL);
-    let generation=0,ready=0;
-    const cancel=()=>{if(f.d.isConnected)f.d.close();};signal?.addEventListener("abort",cancel,{once:true});
+    const K=await G.WaffleLazy.need("WaffleUIKit"),pdf=await Media.pdf(bytes,{signal});
+    const tool=regionEditor(K,initial?.region||Images.FULL);
+    let generation=0,ready=0,index=initial?.page||1;
+    const hint=readOnly?null:"Drag a region, tap two corners, or enter percentages.";
+    const pager=K.pager({index:index-1,count:pdf.pages,unit:"page",editable:true,onStep:delta=>go(index+(Math.abs(delta)===Infinity?Math.sign(delta)*pdf.pages:delta)),onJump:i=>go(i+1)});
+    const use={label:"Use region",role:"primary",disabled:true,run:()=>{
+      const region=tool.region();
+      if(!ready||!Images.regionOK(region)){f.say("Choose a nonempty region.");return false;}
+      f.finish({page:ready,region});
+    }};
+    const f=open(K,{title:name,frame:"banded",toolbar:[K.toolbarField("Page",pager)],body:[tool.well,...tool.rows],status:hint,initialFocus:pager.input,
+      actions:readOnly?[{label:"Close",role:"primary"}]:[{label:"Cancel",role:"dismiss"},use]});
+    const go=n=>{index=Math.max(1,Math.min(pdf.pages,n));show();};
+    const cancel=()=>{if(f.d.open)f.d.close();};signal?.addEventListener("abort",cancel,{once:true});
     async function show(){
-      const stamp=++generation,index=Number(page.value);ready=0;f.submit.disabled=true;
-      if(!Number.isInteger(index)||index<1||index>pdf.pages){f.msg.textContent="Choose a page in this datasheet.";return;}
+      const stamp=++generation;ready=0;if(use.button)use.button.disabled=true;
+      pager.set(index-1,pdf.pages);
       try {
         const image=await pdf.render(index,Images.FULL,900);
         if(stamp!==generation||!f.d.isConnected)return;
         tool.fit(image.width,image.height);await renderPNG(tool.canvas,image.png);tool.paint();
         if(stamp!==generation||!f.d.isConnected)return;
-        ready=index;f.submit.disabled=false;f.msg.textContent=readOnly?"":"Drag a region, tap two corners, or enter percentages.";
-      } catch(e){if(stamp===generation)f.msg.textContent=e.message||String(e);}
+        ready=index;if(use.button)use.button.disabled=false;f.d.update({status:hint});
+      } catch(e){if(stamp===generation)f.say(e.message||String(e));}
     }
-    page.onchange=show;
-    for(const [label,delta] of [["Previous page",-1],["Next page",1]])pages.append(button(label,()=>{page.value=String(Math.max(1,Math.min(pdf.pages,Number(page.value)+delta)));show();}));
-    f.onSubmit(()=>{const region=tool.region();if(!ready||!Images.regionOK(region))throw Error("Choose a nonempty region.");f.finish({page:ready,region});});
-    try {f.open();show();return await f.result;}finally {++generation;pdf.close();signal?.removeEventListener("abort",cancel);}
+    try {show();return await f.done;}finally {++generation;pdf.close();signal?.removeEventListener("abort",cancel);}
   }
   function cameraFile(){
     return new Promise(resolve=>{
@@ -235,56 +234,62 @@ globalThis.WaffleNotebookImageUI = (() => {
   }
   async function editOnSheet(row,host=G.WaffleNavHost) {
     const doc=host.doc(),session=host.folderProject?.();current(host,doc,session);
+    const K=await G.WaffleLazy.need("WaffleUIKit");
     const original=Images.marksFor(doc,row.id),marks=JSON.parse(JSON.stringify(original));
-    const f=form("Edit image","Apply"),fields=element("div",null,"notebook-image-grid");f.body.append(fields);
-    const caption=field(fields,"Caption","text",row.caption),alt=field(fields,"Alt text","text",row.alt),angle=field(fields,"Rotation °","number",row.angle||0);
+    const caption=K.field({value:row.caption??"",label:"Caption"}),alt=K.field({value:row.alt??"",label:"Alt text"}),angle=number(K,"Rotation",row.angle||0,"°");
     angle.step="any";caption.maxLength=alt.maxLength=4096;
-    const label=element("label"),mode=element("select",null,"ui-field");label.append(element("span","Tool"),mode);fields.append(label);
-    for(const [value,title] of [["crop","Crop"],["arrow","Arrow"],["ellipse","Circle / ellipse"],["box","Box"],["highlight","Highlight"],["text","Text"]])mode.add(new Option(title,value));
-    const text=field(fields,"Markup text","text","");text.maxLength=4096;text.parentElement.hidden=true;
-    const region=regionEditor(f.body,row.crop||Images.FULL,marks,mode,text);region.setOwner(row.id);
-    mode.onchange=()=>{text.parentElement.hidden=mode.value!=="text";region.modeChanged();};
-    const controls=element("div",null,"notebook-image-actions");f.body.append(controls);
-    controls.append(button("Reset crop",()=>region.set(Images.FULL)),button("Remove last mark",()=>{marks.pop();region.paint();}));
-    if(row.clip)controls.append(button("Open source page "+row.clip.page,async()=>{
+    const mode=K.select([["crop","Crop"],["arrow","Arrow"],["ellipse","Circle / ellipse"],["box","Box"],["highlight","Highlight"],["text","Text"]],{label:"Tool"});
+    const text=K.field({label:"Markup text"});text.maxLength=4096;
+    const textRow=K.propRow("Markup text",text);textRow.hidden=true;
+    const region=regionEditor(K,row.crop||Images.FULL,marks,mode,text);region.setOwner(row.id);
+    mode.onchange=()=>{textRow.hidden=mode.value!=="text";region.modeChanged();};
+    const fields=element("div");fields.append(K.propRow("Caption",caption),K.propRow("Alt text",alt),K.propRow("Rotation",angle.box));
+    const body=[region.well,fields,
+      K.section("Crop",{actions:[K.button("Reset crop",{variant:"quiet",size:"sm",run:()=>region.set(Images.FULL)})]},...region.rows),
+      K.section("Markup",{actions:[region.add,K.button("Remove last mark",{variant:"quiet",size:"sm",run:()=>{marks.pop();region.paint();}})]},K.propRow("Tool",mode),textRow)];
+    // A clipped image opens its datasheet page: in the Datasheet reader, or read-only here when Datasheets is off.
+    const source=row.clip&&{label:"Open source page "+row.clip.page,role:"utility",run:async()=>{
       try {
         const src=await session.readAsset({ownerId:doc.id,assetRef:row.clip.source,purpose:"source-page"});
         if(G.WafflePrefs?.get("butter.datasheets")===true){
           const reader=await G.WaffleLazy.need("WaffleDatasheetReader");
-          f.finish(null);
+          f.d.close();
           await reader.openSourceClip({source:{...row.clip.source},name:row.clip.name,page:row.clip.page,region:row.clip.region?.slice(),bytes:new Uint8Array(src.bytes)});
           return;
         }
         await pickerPDF(src.bytes,row.clip.name,null,row.clip,true);
       }
-      catch(e){f.msg.textContent="Source datasheet unavailable. "+e.message;}
-    }));
+      catch(e){f.say("Source datasheet unavailable. "+e.message);}
+      return false;
+    }};
+    const f=open(K,{title:"Edit image",body,actions:[...(source?[source]:[]),{label:"Cancel",role:"dismiss"},{label:"Save image",role:"primary",run:()=>{
+      try {
+        current(host,doc,session);
+        if(!doc.items.includes(row))throw Error("This image has changed.");
+        const crop=region.region(),rotation=Number(angle.value);if(!Images.regionOK(crop)||!Number.isFinite(rotation))throw Error("Enter a rotation and a nonempty crop.");
+        host.edit(()=>{
+          if(crop.every((v,n)=>v===Images.FULL[n]))delete row.crop;else row.crop=crop;
+          row.angle=((rotation%360)+360)%360;row.caption=caption.value;row.alt=alt.value;
+          if(!row.angle)delete row.angle;if(!row.caption)delete row.caption;if(!row.alt)delete row.alt;
+          const ids=new Set(marks.map(m=>m.id));
+          for(let n=doc.items.length-1;n>=0;n--)if(original.some(m=>m.id===doc.items[n].id)&&!ids.has(doc.items[n].id))doc.items.splice(n,1);
+          const kept=new Set(original.map(m=>m.id));doc.items.push(...marks.filter(m=>!kept.has(m.id)));
+        },"Edit image and markup",()=>[row,...original,...marks]);
+        f.finish(true);
+      } catch(e){f.say(e.message||String(e));return false;}
+    }}]});
     let preview;
     const abort=new AbortController();
-    f.onSubmit(()=>{
-      current(host,doc,session);
-      if(!doc.items.includes(row))throw Error("This image has changed.");
-      const crop=region.region(),rotation=Number(angle.value);if(!Images.regionOK(crop)||!Number.isFinite(rotation))throw Error("Enter a rotation and a nonempty crop.");
-      host.edit(()=>{
-        if(crop.every((v,n)=>v===Images.FULL[n]))delete row.crop;else row.crop=crop;
-        row.angle=((rotation%360)+360)%360;row.caption=caption.value;row.alt=alt.value;
-        if(!row.angle)delete row.angle;if(!row.caption)delete row.caption;if(!row.alt)delete row.alt;
-        const ids=new Set(marks.map(m=>m.id));
-        for(let n=doc.items.length-1;n>=0;n--)if(original.some(m=>m.id===doc.items[n].id)&&!ids.has(doc.items[n].id))doc.items.splice(n,1);
-        const kept=new Set(original.map(m=>m.id));doc.items.push(...marks.filter(m=>!kept.has(m.id)));
-      },"Edit image and markup",()=>[row,...original,...marks]);
-      f.finish(true);
-    });
     try {
-      f.open();if(row.extent)region.fit(...row.extent);
+      if(row.extent)region.fit(...row.extent);
       const task=(async()=>{
         const read=await session.readAsset({ownerId:doc.id,assetRef:row.asset,purpose:"preview",signal:abort.signal});
         preview=await Media.decode(read.bytes,row.asset,{pixels:900,signal:abort.signal});
         if(!f.d.isConnected)return;
         if(!row.extent)region.fit(preview.width,preview.height);
         region.canvas.getContext("2d").drawImage(preview.bitmap,0,0,region.canvas.width,region.canvas.height);region.paint();
-      })().catch(e=>{if(!abort.signal.aborted)f.msg.textContent="Image preview unavailable. "+e.message;});
-      const result=await f.result;abort.abort();await task;return result;
+      })().catch(e=>{if(!abort.signal.aborted)f.say("Image preview unavailable. "+e.message);});
+      const result=await f.done;abort.abort();await task;return result;
     } finally {abort.abort();preview?.close();}
   }
   let pending=0;
