@@ -27,9 +27,8 @@
 .ui-dock-empty[hidden],.clip-note[hidden] {display:none}
 .clip-note {margin:var(--s-4) var(--s-8);color:var(--warning);font-size:var(--fs-11);line-height:var(--lh)}
 
-/* Mod+Alt+V picker (a builder dialog): it opens at the pointer (place()), and its rows' icon is the thumbnail. */
+/* Mod+Alt+V picker (a builder dialog): it opens at the pointer (place()). */
 .clip-picker {margin:0;inset:auto}
-.clip-picker .clip-frame.ui-row-icon {inline-size:auto;block-size:auto}
 
 .clip-search {display:flex;gap:var(--s-4);padding:var(--s-4) var(--s-8)}
 .clip-search[hidden] {display:none}

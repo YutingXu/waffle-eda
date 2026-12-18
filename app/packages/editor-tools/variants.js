@@ -654,7 +654,9 @@ globalThis.WaffleVariants = (() => {
     let d = null, message = "";
 
     // Assembly: the side list under its heading, and the selected variant's detail.
-    const sideList = K.list([], {label: "Variants"});
+    // The side list chooses the variant the detail shows: a radio group, so the arrows, Home and End choose (the
+    // library's keys), as on main.
+    const sideList = K.list([], {label: "Variants", role: "radiogroup"});
     sideList.classList.add("ui-manager-side-list");
     const plus = K.iconButton("plus", "New variant", {size: "sm", run: () => addVariant()});
     const side = el("div", null, "ui-manager-side");
@@ -708,7 +710,7 @@ globalThis.WaffleVariants = (() => {
         if (!state.compareB) state.compareB = v.id;
         return "Added " + v.name + ".";
       });
-      sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true});
+      sideList.querySelector('[aria-checked="true"]')?.focus({preventScroll: true});
     }
     async function renameVariant(v) {
       const row = sideList.querySelector('[data-id="' + CSS.escape(v.id) + '"]');
@@ -894,9 +896,8 @@ globalThis.WaffleVariants = (() => {
     function sideRow(v, active, fitted) {
       const id = v?.id ?? null, selected = state.selectedId === id;
       const isActive = (active?.id ?? null) === id;
-      const row = K.row({title: v ? v.name : "Base design", meta: isActive ? K.badge("Active") : fitted + " fitted", selected, menu: v || !isActive ? () => menuOf(id) : null});
+      const row = K.row({title: v ? v.name : "Base design", meta: isActive ? K.badge("Active") : fitted + " fitted", checked: selected, menu: v || !isActive ? () => menuOf(id) : null});
       if (v) row.dataset.id = v.id;
-      row.tabIndex = selected ? 0 : -1;
       row.addEventListener("click", () => {
         if (row.dataset.editing != null) return;
         state.selectedId = id; state.selRows.clear(); if (!id) state.modOnly = false; message = ""; paint_();
@@ -916,7 +917,7 @@ globalThis.WaffleVariants = (() => {
         const hadSideFocus = sideList.contains(document.activeElement);
         sideList.replaceChildren(sideRow(null, active, model.rows.length - variantStats(null).dnp),
           ...model.variants.map(v => sideRow(v, active, model.rows.length - variantStats(v).dnp)));
-        if (hadSideFocus) sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true});
+        if (hadSideFocus) sideList.querySelector('[aria-checked="true"]')?.focus({preventScroll: true});
       }
 
       // The detail's bar
@@ -1086,21 +1087,6 @@ globalThis.WaffleVariants = (() => {
       else if (k === "a") { e.preventDefault(); showPanel("alternate"); }
       else if (k === "p") { e.preventDefault(); showPanel("params"); }
       else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); bulk({reset: true}, "reset to base design"); }
-    });
-    // The side list's keys: arrows, Home and End choose the variant.
-    sideList.addEventListener("keydown", e => {
-      if (state.naming) return;
-      const ids = [null, ...model.variants.map(v => v.id)];
-      const step = {ArrowDown: 1, ArrowUp: -1}[e.key];
-      const edge = e.key === "Home" ? 0 : e.key === "End" ? ids.length - 1 : -1;
-      if (!step && edge < 0) return;
-      e.preventDefault();
-      const idx = ids.indexOf(state.selectedId);
-      state.selectedId = ids[edge >= 0 ? edge : Math.max(0, Math.min(ids.length - 1, idx + step))];
-      if (state.selectedId === null) state.modOnly = false;
-      state.selRows.clear(); message = "";
-      paint_();
-      sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true});
     });
     // Escape with a form open in the detail closes that form, not the dialog.
     d.addEventListener("cancel", e => { if (state.panel) { e.preventDefault(); panel.hidden = true; panel.replaceChildren(); state.panel = null; } });

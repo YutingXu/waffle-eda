@@ -10,9 +10,9 @@
 
 /* Logo creator (packages/editor-tools/logo-creator.js): the preview well fills the stage and holds the canvas and the
    empty state over each other; .logo-stage is also the native drop bridge's hook. The rest is the library's. */
-.logo-stage {position:relative;flex:1 1 auto;min-block-size:260px}
+.logo-stage {flex:1 1 auto;min-block-size:260px}
 .logo-stage.logo-drop {outline:2px dashed var(--accent);outline-offset:-6px}
 .logo-preview {display:block;position:absolute;inset:0}
-.logo-empty {position:absolute;inset:0;margin:0;pointer-events:none}
+.logo-empty {position:absolute;inset:0;pointer-events:none}
 .logo-pick {display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-6) var(--s-12);min-width:0}
 .logo-swatch {display:inline-block;width:12px;height:12px;border-radius:var(--r-sm);vertical-align:-2px;box-shadow:inset 0 0 0 1px var(--shadow-md)}

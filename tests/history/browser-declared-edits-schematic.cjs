@@ -250,6 +250,17 @@ async function commands(page) {
   assert.deepEqual(await view(), was, "Select keeps the view");
   await findSimilar("Select and zoom");
   await page.waitForFunction(was => JSON.stringify(WaffleNavHost.view().worldToScreen([0, 0]).map(v => Math.round(v))) !== JSON.stringify(was), was);
+  // Paste array was a form on main: one Enter after typing the spacing applies it and runs Place array.
+  await select(page, ["R1"]);
+  await act(page, "copy");
+  await act(page, "paste-array");
+  const array = page.getByRole("dialog", {name: "Paste array", exact: true});
+  const spacing = array.locator(".ui-prop-row").filter({hasText: "X spacing"}).locator("input");
+  await spacing.fill("5mm");
+  await spacing.press("Enter");
+  await array.waitFor({state: "detached", timeout: 3000});
+  await page.keyboard.press("Escape");
+  await act(page, "select");
   // Sheet templates: Apply template sets the sheet the template names; Cancel sets nothing.
   await select(page, []);
   const sheet = () => page.evaluate(() => { const s = WaffleNavHost.doc().sheet || {}; return [s.size, s.titleBlock]; });

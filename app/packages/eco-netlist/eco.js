@@ -1590,7 +1590,7 @@ globalThis.WaffleECO = (() => {
     const gearIcon=icon("settings"),gearLabel=node("span");
     gear.dataset.size="sm";gear.append(gearIcon,gearLabel);
     // Docking is an option of the dialog host: the icon button beside the head's command.
-    let dockBtn=null;const ECO_DIALOG_HEIGHT=560;
+    let dockBtn=null;
     if(sctx){
       sctx.setBadge(sub);
       sctx.setHeaderActions(gear);
@@ -1598,8 +1598,6 @@ globalThis.WaffleECO = (() => {
       dockBtn=K.iconButton("right","Dock to side",{size:"sm",pressed:false,run:()=>{
         const docked=dialog.dataset.docked!=="true";
         if(docked)dialog.dataset.docked="true";else delete dialog.dataset.docked;
-        // The fixed height is the floating dialog's; docked, the side's height wins (the builder sets it inline).
-        dialog.style.blockSize=docked?"":ECO_DIALOG_HEIGHT+"px";
         dockBtn.setAttribute("aria-pressed",String(docked));
         dockBtn.title=docked?"Float dialog":"Dock to side";dockBtn.setAttribute("aria-label",dockBtn.title);
       }});
@@ -2250,7 +2248,7 @@ globalThis.WaffleECO = (() => {
     footFor=settings;
     const first=dialogActions();
     dialog=WaffleShell.dialog({title:settings?"Sync settings":direction==="sch"?"Update schematics from PCB":"Update PCB from schematics",
-      frame:"banded",size:"medium",height:ECO_DIALOG_HEIGHT,className:"eco-dialog",badges:[sub],headActions:[gear,dockBtn],
+      frame:"banded",size:"medium",height:560,className:"eco-dialog",badges:[sub],headActions:[gear,dockBtn],
       body:[content],footStart:[ecoFileBtn],status,actions:first,onClose:cleanup});
     validate=first[1]?.button||null;run2=first[2]?.button||null;
     compare();

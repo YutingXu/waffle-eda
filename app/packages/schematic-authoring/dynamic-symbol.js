@@ -306,13 +306,8 @@ globalThis.WaffleDynamicSymbol = (() => {
         name.placeholder = p.name;
         name.onchange = edit(cur, (project, id) => rename(project, id, p.number, name.value));
         moves.dataset.reveal = "";
-        moves.append(K.iconButton("chevron", "Move up pin " + p.number, {size: "sm", run: edit(cur, (project, id) => move(project, id, p.number, -1))}),
-          K.iconButton("chevron", "Move down pin " + p.number, {size: "sm", run: edit(cur, (project, id) => move(project, id, p.number, 1))}));
-        // The bank has one chevron (pointing to the inline end); turned about its centre it points up and down.
-        for (const [b, turn] of [[moves.firstChild, -90], [moves.lastChild, 90]]) {
-          const use = b.querySelector("use");
-          use.setAttribute("transform", "rotate(" + turn + ")"); use.setAttribute("transform-origin", "center");
-        }
+        moves.append(K.iconButton("chevron-up", "Move up pin " + p.number, {size: "sm", run: edit(cur, (project, id) => move(project, id, p.number, -1))}),
+          K.iconButton("chevron-down", "Move down pin " + p.number, {size: "sm", run: edit(cur, (project, id) => move(project, id, p.number, 1))}));
         const cells = [el("td", p.number, "is-number"), el("td"), el("td", p.orientation[0].toUpperCase() + p.orientation.slice(1)), el("td")];
         cells[1].append(name); cells[3].append(moves); tr.append(...cells);
         return tr;

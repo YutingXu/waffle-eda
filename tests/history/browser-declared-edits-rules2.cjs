@@ -200,6 +200,18 @@ async function records(browser) {
       await name.fill("Lite"); await name.press("Enter");
     });
     await step(page, "variants: not fitted in a variant", async () => { await page.locator(vr + ' input[aria-label="Select R2"]').check(); await press(page, "Not fitted", vr); });
+    // The side list chooses with the keys, as on main: one tab stop, ↑/↓, Home and End move the choice.
+    const side = page.locator(vr + " .ui-manager-side [role=radiogroup]");
+    const chosen = () => page.evaluate(sel => { const d = document.querySelector(sel); return [d.querySelector(".ui-manager-bar .ui-section-title").textContent,
+      document.activeElement?.closest?.("[role=radio]")?.querySelector(".ui-row-title")?.textContent, d.querySelectorAll(".ui-manager-side [role=radio][tabindex='0']").length]; }, vr);
+    await side.locator("[role=radio]").first().click();
+    assert.deepEqual(await chosen(), ["Base design", "Base design", 1]);
+    await page.keyboard.press("ArrowDown");
+    assert.deepEqual(await chosen(), ["Lite", "Lite", 1], "↓ chooses the next variant");
+    await page.keyboard.press("Home");
+    assert.deepEqual(await chosen(), ["Base design", "Base design", 1], "Home chooses the first");
+    await page.keyboard.press("End");
+    assert.deepEqual(await chosen(), ["Lite", "Lite", 1], "End chooses the last");
     // A variant's description: its own small dialog, from the row's context menu and from the Actions menu. Set,
     // changed, then cleared by saving it empty; the dialog shows the stored value each time it opens.
     const describe = async (open, value, before) => {

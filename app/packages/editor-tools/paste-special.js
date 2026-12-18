@@ -137,7 +137,7 @@ globalThis.WafflePasteSpecial = (() => {
       last = {...last, ...o};
       queueMicrotask(() => start(o));
     };
-    const d = WaffleShell.dialog({title:array ? "Paste array" : "Paste special", size:"small", labelWidth:120, body, initialFocus:des,
+    const d = WaffleShell.dialog({title:array ? "Paste array" : "Paste special", size:"small", labelWidth:120, form:true, body, initialFocus:des,
       actions:[{label:"Cancel", role:"dismiss"}, {label:array ? "Place array" : "Paste", role:"primary", run:place}]});
     return d;
   }

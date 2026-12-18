@@ -6,9 +6,7 @@
 .sp-pop.sp-docked {position:static;z-index:auto;width:auto;padding-inline:0;border-width:0 0 1px;border-radius:0;background:transparent;box-shadow:none}
 .sp-presets {display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
 
-/* Find and replace text, a tool: the caption column of a dialog, two columns of checkboxes on the value column, and
-   the match in each result. */
-.fr-tool {--ui-prop-label:120px}
+/* Find and replace text, a tool: two columns of checkboxes on the value column, and the match in each result. */
 .fr-checks {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-4) var(--s-8)}
 .fr-tool mark {background:var(--accent);color:var(--on-accent);border-radius:var(--r-sm)}
 

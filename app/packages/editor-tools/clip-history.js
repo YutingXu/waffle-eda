@@ -760,11 +760,11 @@ globalThis.WaffleClipHistory = (() => {
 
   // ------------------------------------------------------------------ picker (Mod+Alt+V)
   let picker = null, pickUi = null, pickSel = null, pointerAt = null;
-  // A picker row: the thumbnail as its icon, the name and its Current badge, the counts, source and time as its
+  // A picker row: the thumbnail leading it at its own size, the name and its Current badge, the counts, source and time as its
   // detail, and Pinned as its meta.
   function pickRow(K, e, o) {
     const {frame, thumb} = thumbFrame(e);
-    const r = K.row({title:nameOf(e), icon:frame, meta:e.pinned ? "Pinned" : null,
+    const r = K.row({title:nameOf(e), lead:frame, meta:e.pinned ? "Pinned" : null,
       detail:[butter() && e.media, describe(e.counts), e.source, ago(e.time)].filter(Boolean).join(" · ")});
     r.classList.add("clip-item");
     if (e.id === currentId) r.querySelector(".ui-row-title").append(" ", K.badge("Current", "success"));
