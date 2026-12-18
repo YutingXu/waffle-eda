@@ -412,6 +412,25 @@ function cases(page) {
       },
     },
     {
+      // Apply calculation to a part: the calculation editor moved to the builder, so this form has its own site.
+      name:"Apply a calculation to a resistor's value",
+      async open() {
+        await select("schematic");
+        await page.evaluate(() => {
+          const host = WaffleNavHost, part = host.doc().items.find(item => item.kind === "part" && /^R\d/.test(item.ref || ""));
+          if (!part) throw Error("The fixture needs a resistor on its schematic.");
+          host.select([part.id], part.id);
+        });
+        await page.locator('.work-menu[data-menu="view"] > summary').click();
+        await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
+        const input = page.locator("dialog[open] [role=combobox]").first();
+        await input.fill("3.3V/10mA");
+        await page.getByRole("option", {name:/330/}).first().waitFor();
+        await input.press("Shift+Enter");
+        await dialog(/^Apply calculation to R\d/).getByRole("button", {name:"Apply value", exact:true}).waitFor();
+      },
+    },
+    {
       name:"Simulate while extensions are paused",
       async open() {
         await select("schematic");
