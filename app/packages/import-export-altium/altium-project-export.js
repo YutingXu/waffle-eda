@@ -4,91 +4,87 @@
 // the editor only presents the review and packages their original encoded bytes.
 globalThis.WaffleAltiumProjectExport = (() => {
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
+  // A file's counts read as words: "1 arc", "3 classes", "2 sheet symbols" (the worker's keys are plural nouns).
+  const words = key => key.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+  const one = many => many.replace(/(ss|sh|ch|x)es$/, "$1").replace(/ies$/, "y").replace(/s$/, "");
+  const counted = (n, key) => { const many = words(key); return globalThis.WaffleI18n?.plural?.(n, one(many), many) ?? n + " " + (n === 1 ? one(many) : many); };
   async function open(host = globalThis.WaffleNavHost) {
     const project = host.project(), rev = host.revision?.();
-    const d = el("dialog", null, "work-dialog ui-dialog");
-    d.setAttribute("aria-label", "Export Altium Project (ASCII)");
-    const title = el("h2", "Export Altium Project (ASCII) ");
-    title.append(el("span", "Preview", "preview-badge"));
-    const list = el("ul"), guidance = el("p"), details = el("details"), notes = el("ul");
-    const summary = el("summary", "Export details"); details.append(summary, notes); guidance.hidden = true;
-    const status = el("p", "Preparing project files…"); status.setAttribute("role", "status");
-    const foot = el("div", null, "work-actions ui-dialog-actions"), close = el("button", "Cancel", "ui-button"), go = el("button", "Export…", "ui-button");
-    go.dataset.variant = "primary";
-    close.type = go.type = "button"; close.onclick = () => d.close(); go.disabled = true;
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit");
+    const files = K.list([], {role: "list", label: "Files"}), guidance = el("p"), notes = K.section("Export details", {collapsible: true, open: false});
+    guidance.hidden = true;
+    const changed = "The project changed. Open Export Altium Project again.";
+    const say = text => d.update({status: text});
     let result;
-    go.onclick = async () => {
-      go.disabled = true;
+    const go = {label: "Export…", role: "primary", disabled: true, run: async () => {
       try {
-        if (host.project() !== project || host.revision?.() !== rev) throw Error("The project changed. Open Export Altium Project again.");
+        if (host.project() !== project || host.revision?.() !== rev) throw Error(changed);
         const prefix = result.details.archivePrefix?.replace(/\/$/, "") || "";
         const bytes = WaffleZip.create(result.files.map(f => ({name: prefix ? prefix + "/" + f.name : f.name, data: f.bytes ?? f.text})));
-        if (await (host.exportFile || WaffleIO.exportFile)(result.details.name, bytes)) {
-          host.info?.("Exported " + result.details.name + " (preview)"); d.close();
-        }
-      } catch (error) {status.textContent = error.message;} finally {go.disabled = false;}
-    };
-    const native = el("button", "Export Altium source copy…", "ui-button");
-    native.type = "button"; native.hidden = true;
-    native.onclick = () => {
+        if (await (host.exportFile || WaffleIO.exportFile)(result.details.name, bytes)) { host.info?.("Exported " + result.details.name + " (preview)"); return; }
+      } catch (error) { say(error.message); }
+      return false;
+    }};
+    const native = {label: "Export Altium source copy…", role: "utility", run: () => {
       const originals = project.documents.filter(doc => {
         const source = globalThis.WaffleImportReports?.sourceDocument(doc) || doc;
         return doc.kind === "pcb" && source.sourceEncoding !== "ascii" && /\.pcbdoc$/i.test(source.sourceName || "");
       });
       const chosen = originals.find(b => b.id === host.currentId()) || originals[0];
-      if (!chosen || host.project() !== project || host.revision?.() !== rev) {status.textContent = "The project changed. Open Export Altium Project again."; return;}
-      d.close(); host.selectDocument(chosen.id); host.act("export");
-    };
-    const split = el("button","One sheet per frame", "ui-button");
-    split.type="button"; split.hidden=true;
-    foot.append(native, close, split, go);
-    const body = el("div");
-    body.append(el("p", "Extract the ZIP into one folder, then open the .PrjPcb in Altium Designer. It includes an ASCII SchDoc for each sheet and PcbDoc for each board."), list, guidance, details, status);
-    d.append(title, body, foot);
-    const request=new AbortController(), session=host.folderProject?.();
-    globalThis.WaffleShell.openDialog(d, {title, body, actions: foot, initialFocus: close, beforeRemove() { request.abort(); }});
+      if (!chosen || host.project() !== project || host.revision?.() !== rev) { say(changed); return false; }
+      host.selectDocument(chosen.id); host.act("export");
+    }};
+    const split = {label: "One sheet per frame", role: "utility", run: async () => {
+      await review("frames");
+      if (result?.files.length) split.button.hidden = true;
+      return false;
+    }};
+    const cancel = {label: "Cancel", role: "dismiss", focus: true}, request = new AbortController(), session = host.folderProject?.();
+    const d = globalThis.WaffleShell.dialog({title: "Export Altium project (ASCII)", badges: [["Preview"]], status: "Preparing project files…",
+      body: [el("p", "Extract the ZIP into one folder, then open the .PrjPcb in Altium Designer. It includes an ASCII SchDoc for each sheet and PcbDoc for each board."), files, guidance, notes],
+      actions: [native, split, cancel, go], onClose() { request.abort(); }});
+    native.button.hidden = split.button.hidden = true;
     async function review(pageMode) {
       try {
-      result = await WaffleTranslatorClient.export("altium", project, {scope: "project", pageMode, provenance: globalThis.WaffleImportReports?.provenance() || []});
-      if (!d.open) return;
-      const files = result.details.outputs || result.files;
-      let models = 0;
-      for (const file of files) {
-        if (WaffleTranslatorRegistry.forName(file.name)?.id === "step") {models++; continue;}
-        const counts = Object.entries(file.counts || {}).filter(([,value]) => value).map(([k,v]) => v + " " + k);
-        list.append(el("li", [file.name, counts.join(", ")].filter(Boolean).join(" · ")));
-      }
-      if (models) list.append(el("li", models + " STEP companion " + (models === 1 ? "file" : "files")));
-      const step = result.report.notes.find(note => /choose Embed Model/i.test(note));
-      const source = result.report.notes.find(note => /export design.*Altium source copy/i.test(note));
-      if (step || source) {
-        guidance.textContent = [step,source].filter(Boolean).join(" ");
-        guidance.hidden = false; native.hidden = !source;
-      }
-      for (const note of result.report.notes) notes.append(el("li", note));
-      summary.textContent = "Export details (" + notes.childElementCount + ")";
-      go.disabled = !result.files.length; status.textContent = "";
-      } catch (error) {if (d.open) status.textContent = error.message;}
+        result = await WaffleTranslatorClient.export("altium", project, {scope: "project", pageMode, provenance: globalThis.WaffleImportReports?.provenance() || []});
+        if (!d.open) return;
+        const outputs = result.details.outputs || result.files;
+        let models = 0;
+        const rows = [];
+        for (const file of outputs) {
+          if (WaffleTranslatorRegistry.forName(file.name)?.id === "step") { models++; continue; }
+          const counts = Object.entries(file.counts || {}).filter(([, value]) => value).map(([k, v]) => counted(v, k));
+          rows.push(K.row({title: file.name, detail: counts.join(", ") || null, role: "listitem"}));
+        }
+        if (models) rows.push(K.row({title: models + " STEP companion " + (models === 1 ? "file" : "files"), role: "listitem"}));
+        files.replaceChildren(...rows);
+        const step = result.report.notes.find(note => /choose Embed Model/i.test(note));
+        const source = result.report.notes.find(note => /export design.*Altium source copy/i.test(note));
+        if (step || source) {
+          guidance.textContent = [step, source].filter(Boolean).join(" ");
+          guidance.hidden = false; native.button.hidden = !source;
+        }
+        const head = notes.querySelector(".ui-section-title");
+        notes.replaceChildren(notes.firstChild, ...result.report.notes.map(note => el("p", note, "ui-section-note")));
+        head.replaceChildren("Export details ", K.count(result.report.notes.length));
+        go.button.disabled = !result.files.length; say("");
+        // The focus starts on Cancel while the files are prepared and moves to Export… once they are ready.
+        if (!go.button.disabled && document.activeElement === cancel.button) go.button.focus();
+      } catch (error) { if (d.open) say(error.message); }
     }
-    split.onclick=async()=>{
-      split.disabled=true;
-      await review("frames");
-      if (result?.files.length) split.hidden=true;
-      split.disabled=false;
-    };
     try {
       if (session?.completeFor("export") === false) {
-        await session.requireClosure({purpose:"export",signal:request.signal});
+        await session.requireClosure({purpose: "export", signal: request.signal});
       }
       await session?.ensureImportReports?.();
       if (!d.open) return d;
-      if (host.project()!==project || host.revision?.()!==rev) throw Error("The project changed. Open Export Altium Project again.");
-      const large=globalThis.WaffleSchematicOutput?.oversized(project,"altium") || [];
+      if (host.project() !== project || host.revision?.() !== rev) throw Error(changed);
+      const large = globalThis.WaffleSchematicOutput?.oversized(project, "altium") || [];
       if (large.length) {
-        split.hidden=large.some(d=>!d.items.some(i=>i.kind==="textframe"&&i.role==="frame"));
-        status.textContent=large.map(d=>d.name).join(", ")+" exceeds Altium’s 1651 mm page limit. "+(split.hidden?"Add named frames to divide the drawing.":"Export a parent sheet and one child per frame.");
+        split.button.hidden = large.some(doc => !doc.items.some(i => i.kind === "textframe" && i.role === "frame"));
+        say(large.map(doc => doc.name).join(", ") + " exceeds Altium’s 1651 mm page limit. " + (split.button.hidden ? "Add named frames to divide the drawing." : "Export a parent sheet and one child per frame."));
       } else await review();
-    } catch(error) {if(d.open)status.textContent=error.message;}
+    } catch (error) { if (d.open) say(error.message); }
     return d;
   }
   async function exportLibrary(host = globalThis.WaffleNavHost, scope = "schlib") {

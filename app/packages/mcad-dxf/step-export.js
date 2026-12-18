@@ -1618,43 +1618,32 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
 
   // Dialog: File → Export → 3D model…
   const remembered = {};
-  function open(ctx) {
+  async function open(ctx) {
     const project = ctx.project, boards = project.documents.filter(d => d.kind === "pcb");
     let doc = ctx.doc?.kind === "pcb" ? ctx.doc : boards[0];
     if (!doc) { ctx.info?.("Open a board layout first."); return; }
-    const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
-    const d = el("dialog", null, "work-dialog ui-dialog fab-dialog step-dialog"); d.setAttribute("aria-label", "Export 3D model");
-    const controller = new AbortController();
-    d.onclose = () => { controller.abort(); d.remove(); };
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     const o = {components: true, generated: true, copper: false, silk: false, vias: true, boardColor: "#0d5426", ...remembered};
-    const rows = el("div");
-    const check = (key, label, hint) => {
-      const l = el("label", null, "work-row fab-row"), i = el("input", null, "ui-checkbox"); i.type = "checkbox"; i.checked = !!o[key];
-      i.onchange = () => { o[key] = i.checked; sync(); };
-      l.append(el("span", label), i); if (hint) l.append(el("small", hint)); rows.append(l); return i;
+    const rows = [];
+    const check = (key, label, help) => {
+      const box = K.checkbox("", {checked: !!o[key], onChange: on => { o[key] = on; sync(); }}), input = box.querySelector("input");
+      input.setAttribute("aria-label", label);
+      rows.push(K.propRow(label, input, {help}));
+      return input;
     };
-    if (boards.length > 1) {
-      const s = el("select", null, "ui-field"); s.setAttribute("aria-label", "Board");
-      for (const b of boards) s.add(new Option(b.name, b.id));
-      s.value = doc.id; s.onchange = () => { doc = boards.find(b => b.id === s.value); syncFold?.(); };
-      const l = el("label", null, "work-row fab-row"); l.append(el("span", "Board"), s); rows.append(l);
-    }
-    const fmt = el("select", null, "ui-field"); fmt.setAttribute("aria-label", "Format");
-    fmt.add(new Option("STEP AP214 (.step)", "step")); fmt.add(new Option("glTF binary (.glb)", "glb"));
-    fmt.value = o.format === "glb" ? "glb" : "step"; fmt.onchange = () => { o.format = fmt.value; };
-    { const l = el("label", null, "work-row fab-row"); l.append(el("span", "Format"), fmt, el("small", "STEP for MCAD; glTF for viewers and renderers")); rows.append(l); }
+    if (boards.length > 1) rows.push(K.propRow("Board", K.select(boards.map(b => [b.id, b.name]), {value: doc.id, label: "Board", onChange: v => { doc = boards.find(b => b.id === v); syncFold(); }})));
+    const fmt = K.select([["step", "STEP AP214 (.step)"], ["glb", "glTF binary (.glb)"]], {value: o.format === "glb" ? "glb" : "step", label: "Format", onChange: v => { o.format = v; }});
+    rows.push(K.propRow("Format", fmt, {help: "STEP for MCAD; glTF for viewers and renderers."}));
     const variantList = globalThis.WaffleVariants?.list(project) || [];
     if (variantList.length) {
-      const s = el("select", null, "ui-field"); s.setAttribute("aria-label", "Assembly variant");
-      s.add(new Option("Base design", "")); for (const v of variantList) s.add(new Option(v.name, v.id));
       const act = WaffleVariants.find(project, project.activeVariant);
-      s.value = act ? act.id : "";
-      o.variant = s.value; s.onchange = () => { o.variant = s.value; };
-      const l = el("label", null, "work-row fab-row"); l.append(el("span", "Variant"), s, el("small", "Not-fitted parts are left out")); rows.append(l);
+      o.variant = act ? act.id : "";
+      rows.push(K.propRow("Variant", K.select([["", "Base design"], ...variantList.map(v => [v.id, v.name])], {value: o.variant, label: "Assembly variant", onChange: v => { o.variant = v; }}),
+        {help: "Not-fitted parts are left out."}));
     }
     // Rigid-flex: the fold state (flat, folded, or the 3D view's fold slider).
-    const foldRow = el("label", null, "work-row fab-row"), foldSel = el("select", null, "ui-field"); foldSel.setAttribute("aria-label", "Fold state");
-    const foldHint = el("small", "Bend zones become planar-faced segments; components ride the fold");
+    const foldSel = K.select([], {label: "Fold state", onChange: v => { o.fold = +v; }});
+    const foldRow = K.propRow("Fold", foldSel, {help: "Bend zones become planar-faced segments; components ride the fold."});
     function syncFold() {
       const has = !!globalThis.WaffleFlexFold?.hasBends?.(doc), keep = foldSel.value;
       foldRow.hidden = !has; foldSel.replaceChildren(new Option("Flat", "0"), new Option("Folded", "1"));
@@ -1663,49 +1652,38 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       foldSel.value = [...foldSel.options].some(x => x.value === keep) ? keep : t > 0 ? String(t) : "0";
       o.fold = has ? +foldSel.value : 0;
     }
-    foldSel.onchange = () => { o.fold = +foldSel.value; };
-    foldRow.append(el("span", "Fold"), foldSel, foldHint); rows.append(foldRow); syncFold();
-    const comp = check("components", "Components", "One product per designator");
-    const gen = check("generated", "Generated bodies", "Extruded from the body or courtyard outline where a part has no 3D model");
-    check("vias", "Via holes", "Drill vias through the board body (larger files)");
-    check("copper", "Copper", "Top and bottom copper at their layer stack thickness (large files)");
-    check("silk", "Silkscreen", "Silkscreen as thin solids");
-    const colour = el("input", null, "ui-color-well"); colour.type = "color"; colour.value = o.boardColor; colour.setAttribute("aria-label", "Board colour");
-    colour.oninput = () => { o.boardColor = colour.value; };
-    { const l = el("label", null, "work-row fab-row"); l.append(el("span", "Board colour"), colour); rows.append(l); }
-    const status = el("p", null, "fab-status"); status.setAttribute("role", "status");
+    rows.push(foldRow); syncFold();
+    const comp = check("components", "Components", "One product per designator.");
+    const gen = check("generated", "Generated bodies", "Extruded from the body or courtyard outline where a part has no 3D model.");
+    check("vias", "Via holes", "Drill vias through the board body (larger files).");
+    check("copper", "Copper", "Top and bottom copper at their layer stack thickness (large files).");
+    check("silk", "Silkscreen", "Silkscreen as thin solids.");
+    rows.push(K.propRow("Board colour", K.colorWell({value: o.boardColor, label: "Board colour", onInput: v => { o.boardColor = v; }})));
     function sync() { gen.disabled = !comp.checked; }
     sync();
-    const foot = el("div", null, "work-actions ui-dialog-actions");
-    const btn = (t, f) => { const b = el("button", t, "ui-button"); b.type = "button"; b.onclick = f; return b; };
-    let busy = false;
-    const go = btn("Export…", async () => {
-      if (busy) return; busy = true; go.disabled = true; status.textContent = "Generating…";
+    // Export… makes the model in the worker; the dialog closes once the file is saved.
+    async function exportModel(d, signal) {
+      d.update({status: "Generating…"});
       try {
         Object.assign(remembered, o);
         const client = await globalThis.WaffleLazy.need("WaffleTranslatorClient");
         const {files, details} = await client.export(o.format === "glb" ? "glb" : "step", project,
-          {...o, documentId:doc.id, signal:controller.signal, provenance:globalThis.WaffleImportReports?.provenance()});
-        if (controller.signal.aborted) return;
+          {...o, documentId:doc.id, signal, provenance:globalThis.WaffleImportReports?.provenance()});
+        if (signal.aborted) return false;
         const r = {...details, name:files[0].name, data:files[0].text ?? files[0].bytes};
-        status.textContent = "";
-        if (r.notes.length) status.textContent = r.notes.join(" ");
+        d.update({status: r.notes.length ? r.notes.join(" ") : ""});
         if (await ctx.exportFile(r.name, r.data)) {
           ctx.info?.("Exported " + r.name + " · " + r.stats.parts + " component" + (r.stats.parts === 1 ? "" : "s") + " · " + (r.data.length / 1048576).toFixed(1) + " MB" +
             (r.notes.length ? " · " + r.notes.length + " note" + (r.notes.length === 1 ? "" : "s") + ": " + r.notes[0] : ""));
-          d.close();
+          return;
         }
-      } catch (e) { status.textContent = e.message; }
-      finally { busy = false; go.disabled = false; }
-    });
-    go.dataset.variant = "primary";
-    foot.append(btn("Cancel", () => d.close()), go);
-    const title = el("h2", "Export 3D STEP");
-    d.append(title, el("p", "The board with its holes and cutouts, and the components, as a 3D model for MCAD enclosure work.", "fab-hint"), rows, status, foot);
-    globalThis.WaffleShell.adoptDialog(d, {title, body: rows, actions: foot, defaultAction: false});
-    document.body.append(d);
-    d.showModal();
-    return d;
+      } catch (e) { if (!signal.aborted) d.update({status: K.statusLine(e.message, {tone: "danger"})}); }
+      return false;
+    }
+    const form = document.createElement("div");
+    form.append(...rows);
+    return globalThis.WaffleShell.dialog({title: "Export 3D model · " + doc.name, labelWidth: 160, body: [form],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Export…", role: "primary", default: false, run: exportModel}]});
   }
 
   return Object.freeze({VERSION, DEFAULTS, COLORS, model, layersFor, layerStepsFor, mesh, step, glb, export: exportSTEP, build, buildModel, buildAsync, resolveBodyGeometry, open, parse, parseBody, readModel, extentOf, triangulate,
