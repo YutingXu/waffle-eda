@@ -99,7 +99,7 @@ globalThis.WaffleExternalTools = (() => {
     P.registerPage({id: "external-tools", title: "External Tools", order: 5.4, keywords: "external tools programs ltspice ngspice simulator path executable connector run",
       render(c, api) {
         const g = api.group(c, "Programs extensions may run");
-        if (!available()) { const row = api.el("div", "prf-row"); row.dataset.search = "external tools desktop"; row.append(api.el("small", "prf-help", UNAVAILABLE)); g.append(row); return; }
+        if (!available()) { api.setting(g, "External programs", globalThis.WaffleUI.badge("Desktop app only"), {help: UNAVAILABLE, fit: true, search: "external tools programs desktop app only"}); return; }
         const note = api.el("small", "prf-help", "Choose programs and approve their commands before they run.");
         note.title = "You choose each executable. New extension versions and undeclared arguments ask again.";
         const intro = api.el("div", "prf-row prf-link"); intro.dataset.search = "external tools approve command"; intro.append(note); g.append(intro);

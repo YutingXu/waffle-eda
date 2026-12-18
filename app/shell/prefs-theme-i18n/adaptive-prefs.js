@@ -1,8 +1,8 @@
 "use strict";
 // WaffleAdaptivePrefs: Preferences › Adaptive page (self-registered, lazy-loaded).
 // Controls the 6 adaptive.* switches, renders the plain-language local learning summary,
-// and exposes Clear / Export habits / Import habits actions using only standard UI library
-// (.prf-* / .ui-*) controls with zero custom CSS and zero idle CPU.
+// and exposes Clear / Export habits / Import habits actions through the Preferences page api (the
+// library's settings groups and rows), with zero custom CSS and zero idle CPU.
 globalThis.WaffleAdaptivePrefs = (() => {
   const MASTER_KEY = "adaptive.enabled";
   const ROWS = Object.freeze([
@@ -39,8 +39,8 @@ globalThis.WaffleAdaptivePrefs = (() => {
     }),
     Object.freeze({
       key: "adaptive.contextualSearch",
-      label: "Context-aware Quick Search ranking",
-      help: "Rank Quick Search results using your recent choices per document type and selection.",
+      label: "Context-aware quick search ranking",
+      help: "Rank quick search results using your recent choices per document type and selection.",
       keywords: "quick search palette ranking contextual"
     })
   ]);
@@ -56,7 +56,6 @@ globalThis.WaffleAdaptivePrefs = (() => {
   const PAGE_KEYWORDS = "adaptive personalisation preemptive speculative timing dwell hover habits naming search privacy reset clear";
   const PRIVACY_NOTE = "Local timing stays strictly on this device and is never exported. Design rules and project or group conventions always take precedence, and zero work runs while Waffle is idle.";
   const containerDisposers = new WeakMap();
-  let groupSeq = 0;
 
   function summaryLines(adaptive) {
     if (!adaptive || typeof adaptive.describe !== "function") {
@@ -107,10 +106,10 @@ globalThis.WaffleAdaptivePrefs = (() => {
     } else if (typeof raw === "string") {
       pushItem(raw);
     }
-    return out.length ? out : ["Nothing learned yet. Local timing and workflow habits appear here as you work."];
+    return out;
   }
 
-  function renderPage(container, prefs, api = {}) {
+  function renderPage(container, prefs, api) {
     const P = prefs || globalThis.WafflePrefs;
     const d = container?.ownerDocument || globalThis.document;
     if (!container || !d) return () => {};
@@ -118,33 +117,7 @@ globalThis.WaffleAdaptivePrefs = (() => {
     const prevDispose = containerDisposers.get(container);
     if (prevDispose) try { prevDispose(); } catch {}
 
-    const el = (tag, cls, text) => {
-      if (typeof api?.el === "function") return api.el(tag, cls, text);
-      const node = d.createElement(tag);
-      if (cls) node.className = cls;
-      if (text != null) node.textContent = String(text);
-      return node;
-    };
-    const makeGroup = (parent, title) => {
-      if (typeof api?.group === "function") return api.group(parent, title);
-      const sec = el("section", "prf-group ui-settings-group");
-      const heading = el("h3", "prf-heading ui-settings-group-title", title);
-      heading.id = "prf-adaptive-group-" + ++groupSeq;
-      sec.setAttribute("aria-labelledby", heading.id);
-      const card = el("div", "prf-card");
-      sec.append(heading, card);
-      parent.append(sec);
-      return card;
-    };
-    const makeButton = (text, fn, title) => {
-      if (typeof api?.button === "function") return api.button(text, fn, null, title);
-      const b = el("button", "ui-button", text);
-      b.type = "button";
-      b.onclick = fn;
-      if (title) b.title = title;
-      return b;
-    };
-
+    const {el} = api;
     const findDialog = () => container.closest?.("dialog") || null;
     const dialogStatus = () => {
       const dlg = findDialog();
@@ -157,17 +130,17 @@ globalThis.WaffleAdaptivePrefs = (() => {
     };
     let disposed = false;
     let fallbackStatus = null;
-    let actionsRow = null;
+    let learnedGroup = null;
     const status = (msg, bad) => {
       if (disposed) return;
       let target = dialogStatus();
       if (!target) {
         if (findDialog()) return;
         if (!msg && !fallbackStatus) return;
-        if (!fallbackStatus && actionsRow) {
+        if (!fallbackStatus && learnedGroup) {
           fallbackStatus = el("p", "ui-status-line prf-status");
           fallbackStatus.setAttribute("role", "status");
-          actionsRow.append(fallbackStatus);
+          learnedGroup.append(fallbackStatus);
         }
         target = fallbackStatus;
       }
@@ -182,187 +155,129 @@ globalThis.WaffleAdaptivePrefs = (() => {
       return v === undefined ? DEFAULTS[key] !== false : v !== false;
     };
 
-    // Group 1: Adaptive & preemptive processing
-    const switchesGroup = makeGroup(container, "Adaptive & preemptive processing");
+    const switchesGroup = api.group(container, "Adaptive and preemptive processing");
     const inputs = new Map();
 
     const syncSwitches = () => {
       const masterOn = prefOn(MASTER_KEY);
       for (const [key, input] of inputs) {
-        const on = prefOn(key);
-        input.checked = on;
+        input.checked = prefOn(key);
         if (key !== MASTER_KEY) input.disabled = !masterOn;
-        const rowEl = input.closest?.(".prf-row");
-        const restore = rowEl?.querySelector?.(".prf-reset");
-        if (restore) {
-          const modified = on !== (DEFAULTS[key] !== false);
-          restore.hidden = !modified;
-          rowEl.toggleAttribute?.("data-modified", modified);
-        }
+        // A reset from outside the row (Restore defaults, another window) hides the row's own Reset.
+        input.closest?.(".ui-settings-row")?.setModified?.(input.checked !== (DEFAULTS[key] !== false));
       }
     };
 
     for (const spec of ROWS) {
-      let input;
-      if (typeof api?.row === "function") {
-        input = api.row(switchesGroup, spec.key, spec.label, spec.help, {keywords: spec.keywords + " adaptive"});
-        input.dataset.prefKey = spec.key;
-        input.addEventListener?.("change", syncSwitches);
-      } else {
-        const id = "prf-" + spec.key.replace(/\W/g, "-");
-        const wrap = el("div", "prf-row prf-check");
-        wrap.dataset.search = (spec.label + " " + spec.help + " " + spec.key + " " + spec.keywords + " adaptive").toLowerCase();
-
-        input = el("input", "ui-switch");
-        input.type = "checkbox";
-        input.setAttribute("role", "switch");
-        input.id = id;
-        input.dataset.prefKey = spec.key;
-        input.checked = prefOn(spec.key);
-        input.onchange = () => {
-          try {
-            P?.set?.(spec.key, !!input.checked);
-            status("");
-          } catch (e) {
-            status(e.message, true);
-          }
-          syncSwitches();
-        };
-
-        const label = el("label", "ui-switch-row");
-        label.htmlFor = id;
-        label.append(input, el("span", null, spec.label));
-
-        const help = el("small", "prf-help", spec.help);
-        help.id = id + "-help";
-        input.setAttribute("aria-describedby", help.id);
-
-        wrap.append(label, help);
-        switchesGroup.append(wrap);
-      }
+      const input = api.row(switchesGroup, spec.key, spec.label, spec.help, {keywords: spec.keywords + " adaptive"});
+      input.dataset.prefKey = spec.key;
+      input.addEventListener?.("change", syncSwitches);
       inputs.set(spec.key, input);
     }
     syncSwitches();
 
-    // Group 2: Learned locally
-    const learnedGroup = makeGroup(container, "Learned locally");
+    // An action needs the adaptive module; each one reports what it did in the window's status line.
+    const active = need => {
+      const A = globalThis.WaffleAdaptive;
+      if (A && typeof A[need] === "function") return A;
+      status("Adaptive processing is not active yet.", true);
+      return null;
+    };
+    const exportHabits = async () => {
+      const A = active("exportHabits");
+      if (!A) return;
+      try {
+        const raw = A.exportHabits();
+        const text = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2);
+        const exportFile = globalThis.WaffleIO?.exportFile;
+        if (typeof exportFile !== "function") {
+          status("File export is not available.", true);
+          return;
+        }
+        const saved = await exportFile("waffle-adaptive-habits.json", text);
+        if (disposed) return;
+        if (saved === false) return;
+        status("Adaptive habits exported.");
+      } catch (e) {
+        if (disposed) return;
+        status(e.message, true);
+      }
+    };
+    const importHabits = async () => {
+      const A = active("importHabits");
+      if (!A) return;
+      try {
+        const file = await globalThis.WaffleIO?.pickFile?.([".json"], {doc: d});
+        if (disposed) return;
+        const text = file?.text ? await file.text() : typeof file === "string" ? file : null;
+        if (disposed) return;
+        if (!text) return;
+        A.importHabits(text);
+        refresh();
+        status("Adaptive habits imported.");
+      } catch (e) {
+        if (disposed) return;
+        status(e.message, true);
+      }
+    };
+    learnedGroup = api.group(container, "Learned locally", {note: PRIVACY_NOTE, actions: [
+      api.headAction("Export habits…", exportHabits, "Save learned workflow habits as JSON. Device-local timing is never exported."),
+      api.headAction("Import habits…", importHabits, "Load a previously exported adaptive habits JSON file.")]});
+    learnedGroup.dataset.search = "learned locally timing hit rate transitions suppression naming priors routing habits summary export import habits privacy";
 
-    const summaryRow = el("div", "prf-row prf-link");
-    summaryRow.dataset.search = "learned locally timing hit rate transitions suppression naming priors routing habits summary";
+    // What has been learned, or the empty state in its place.
     const list = el("ul", "ui-list");
     list.dataset.layout = "stacked";
     list.setAttribute("role", "list");
-    summaryRow.append(list);
-    learnedGroup.append(summaryRow);
+    const none = globalThis.WaffleUIKit.empty({title: "Nothing learned yet", text: "Local timing and workflow habits appear here as you work."});
+    learnedGroup.append(list, none);
 
     const refresh = () => {
       if (disposed) return;
       const lines = summaryLines(globalThis.WaffleAdaptive);
-      if (typeof list.replaceChildren === "function") {
-        list.replaceChildren(...lines.map(line => el("li", null, line)));
-      } else {
-        list.textContent = "";
-        for (const line of lines) list.append(el("li", null, line));
-      }
+      list.replaceChildren(...lines.map(line => el("li", null, line)));
+      list.hidden = !lines.length;
+      none.hidden = !!lines.length;
     };
     refresh();
 
-    actionsRow = el("div", "prf-row prf-link");
-    actionsRow.dataset.search = "clear timing learned data export import habits privacy reset";
-    const bar = el("div", "prf-inline-actions");
-
-    bar.append(
-      makeButton("Clear timing data", () => {
-        const A = globalThis.WaffleAdaptive;
-        if (!A || typeof A.clear !== "function") {
-          status("Adaptive processing is not active yet.", true);
-          return;
-        }
-        try {
-          A.clear("timing");
-          refresh();
-          status("Local timing data cleared.");
-        } catch (e) {
-          status(e.message, true);
-        }
-      }, "Clear locally measured drag and hover timing without forgetting workflow habits."),
-      makeButton("Clear all learned data…", async () => {
-        const A = globalThis.WaffleAdaptive;
-        if (!A || typeof A.clear !== "function") {
-          status("Adaptive processing is not active yet.", true);
-          return;
-        }
-        try {
-          if (globalThis.WaffleShell?.dialog) {
-            const accept = "Clear All Learned Data";
-            const warning = globalThis.WaffleShell.dialog({
-              title: "Clear all learned data?",
-              body: [el("p", null, "Clear all locally measured timing, workflow habits, naming priors, and registered adaptive domains? Your preferences and projects are kept.")],
-              actions: [
-                {label: "Cancel", default: false},
-                {label: accept, variant: "danger", default: false}
-              ]
-            });
-            const choice = await warning.done;
-            if (disposed) return;
-            if (choice !== accept) return;
-          }
-          A.clear("all", {includeDomains: true});
-          refresh();
-          status("All locally learned adaptive data cleared.");
-        } catch (e) {
+    api.actionRow(learnedGroup, "Timing data", "Clear timing data", () => {
+      const A = active("clear");
+      if (!A) return;
+      try {
+        A.clear("timing");
+        refresh();
+        status("Local timing data cleared.");
+      } catch (e) {
+        status(e.message, true);
+      }
+    }, {help: "Clear locally measured drag and hover timing without forgetting workflow habits.", search: "clear timing data"});
+    api.actionRow(learnedGroup, "All learned data", "Clear all learned data…", async () => {
+      const A = active("clear");
+      if (!A) return;
+      try {
+        if (globalThis.WaffleShell?.dialog) {
+          const accept = "Clear all learned data";
+          const warning = globalThis.WaffleShell.dialog({
+            title: "Clear all learned data?",
+            body: [el("p", null, "Clear all locally measured timing, workflow habits, naming priors, and registered adaptive domains? Your preferences and projects are kept.")],
+            actions: [
+              {label: "Cancel", default: false},
+              {label: accept, variant: "danger", default: false}
+            ]
+          });
+          const choice = await warning.done;
           if (disposed) return;
-          status(e.message, true);
+          if (choice !== accept) return;
         }
-      }, "Clear all locally learned timing, workflow habits, and registered adaptive domains."),
-      makeButton("Export habits…", async () => {
-        const A = globalThis.WaffleAdaptive;
-        if (!A || typeof A.exportHabits !== "function") {
-          status("Adaptive processing is not active yet.", true);
-          return;
-        }
-        try {
-          const raw = A.exportHabits();
-          const text = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2);
-          const exportFile = globalThis.WaffleIO?.exportFile;
-          if (typeof exportFile !== "function") {
-            status("File export is not available.", true);
-            return;
-          }
-          const saved = await exportFile("waffle-adaptive-habits.json", text);
-          if (disposed) return;
-          if (saved === false) return;
-          status("Adaptive habits exported.");
-        } catch (e) {
-          if (disposed) return;
-          status(e.message, true);
-        }
-      }, "Save learned workflow habits as JSON. Device-local timing is never exported."),
-      makeButton("Import habits…", async () => {
-        const A = globalThis.WaffleAdaptive;
-        if (!A || typeof A.importHabits !== "function") {
-          status("Adaptive processing is not active yet.", true);
-          return;
-        }
-        try {
-          const file = await globalThis.WaffleIO?.pickFile?.([".json"], {doc: d});
-          if (disposed) return;
-          const text = file?.text ? await file.text() : typeof file === "string" ? file : null;
-          if (disposed) return;
-          if (!text) return;
-          A.importHabits(text);
-          refresh();
-          status("Adaptive habits imported.");
-        } catch (e) {
-          if (disposed) return;
-          status(e.message, true);
-        }
-      }, "Load a previously exported adaptive habits JSON file.")
-    );
-
-    const note = el("p", "prf-note", PRIVACY_NOTE);
-    actionsRow.append(bar, note);
-    learnedGroup.append(actionsRow);
+        A.clear("all", {includeDomains: true});
+        refresh();
+        status("All locally learned adaptive data cleared.");
+      } catch (e) {
+        if (disposed) return;
+        status(e.message, true);
+      }
+    }, {help: "Clear all locally learned timing, workflow habits, and registered adaptive domains.", search: "clear all learned data reset"});
 
     // Zero-leak reactive subscriptions: unsubscribe on disconnect, dialog close, or discarded search probe.
     let stopAdaptive = null;

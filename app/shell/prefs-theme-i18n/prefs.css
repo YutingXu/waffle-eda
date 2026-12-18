@@ -3,17 +3,11 @@
   --prf-content:color-mix(in srgb,var(--panel) 70%,var(--app));
   --prf-window-width:960px;
   --prf-window-height:640px;
-  --prf-control-width:240px;
-  --prf-row-height:44px;
-  --prf-help-row-height:56px;
   --prf-caption-line:max(18px,calc(18px * var(--fs-scale)));
   --prf-help-line:max(14px,calc(14px * var(--fs-scale)));
-  --prf-help-pad:10px;
   --prf-section-gap:32px;
   --prf-stepper-width:max(132px,calc(132px * var(--fs-scale)));
-  --ui-settings-control-width:var(--prf-control-width);
   --ui-settings-gap:var(--prf-section-gap);
-  --ui-settings-title-size:var(--fs-13);
   box-sizing:border-box;
   container-type:inline-size;
   inline-size:min(var(--prf-window-width),var(--dialog-avail-w));
@@ -70,71 +64,42 @@
 .work-dialog .prf-nav .prf-nav-item[aria-current=page] {--ui-button-fill:var(--selection);--ui-button-ink:var(--selection-ink)}
 .prf-nav-item[aria-current=page] .icon {color:inherit}
 .prf-page {flex:1;min-width:0;overflow:auto;background:var(--prf-content);padding:28px 32px 32px}
-/* No cards: headings and hairlines group the rows on the page background. Every heading,
-   row and help line starts at the page title's inline edge; trailing controls share one column. */
+/* No cards: the library's settings groups and rows (K.settingGroup, K.settingRow) sit on the page background, on the
+   page title's inline edge, their controls in one column. */
 .prf-page-body {max-inline-size:600px;margin-inline:auto}
-.prf-page-body,.prf-page-section,.prf-group,.prf-card,.prf-links {display:grid;grid-template-columns:minmax(0,1fr)}
+.prf-page-body,.prf-page-section {display:grid;grid-template-columns:minmax(0,1fr)}
 :is(.prf-page-body,.prf-page-section) > :not(:first-child) {margin-block-start:var(--prf-section-gap)}
 .prf-page-body > .prf-content-head + * {margin-block-start:var(--s-24)}
-/* A page's tab strip (Toolbars) keeps its view right under it, with no heading between. */
-:is(.prf-page-body,.prf-page-section) > .ui-tabs[data-strip] + * {margin-block-start:var(--s-16)}
-.prf-page-body > .prf-content-head + :not(.prf-group,.prf-page-section,.prf-appearance) {margin-block-start:var(--s-16)}
-/* Rows that follow a list without a heading continue that list. */
-:is(.prf-group,.prf-links,.prf-row) + :is(.prf-links,.prf-row) {margin-block-start:0}
-.prf-page-section[hidden] {display:none}
-/* The title row: the page title, and its quiet small Restore Defaults… at the end. Group titles are a step below it. */
+.prf-page-body > .prf-content-head + :not(.ui-settings-group,.prf-page-section,.prf-appearance) {margin-block-start:var(--s-16)}
+.prf-page-section[hidden],.prf-page-body [hidden] {display:none}
+/* The title row: the page title, and its quiet small Restore defaults… at the end. */
 .prf-content-head {display:flex;align-items:center;justify-content:space-between;gap:var(--s-12)}
 .prf-dialog .prf-page-title {margin:0;font:600 var(--fs-16)/22px var(--font-ui)}
-.work-dialog .prf-restore-link {flex:none}
-.prf-dialog :is(.prf-heading,.prf-appearance .thp-group > .thp-heading) {
-  margin:0 0 var(--s-8);padding:0;font:600 var(--fs-13)/18px var(--font-ui);
-}
-.prf-row {
-  min-block-size:var(--prf-row-height);padding-block:0;
-}
-.prf-row:not(.prf-link):has(> .prf-help) {
-  min-block-size:var(--prf-help-row-height);padding-block:var(--prf-help-pad);
-}
-.prf-row.prf-link {padding-block:var(--s-8)}
-/* One hairline above every Appearance row; .ui-settings-row already draws the hairline on .prf-row. */
-.prf-appearance .thp-card > :is(.thp-field,.thp-check,.thp-swatches)::before,.prf-appearance .thp-follow > .thp-field::before {
-  content:"";position:absolute;inset-block-start:0;inset-inline:0;block-size:1px;background:var(--line);pointer-events:none;
-}
-.prf-row.prf-check,.prf-row.prf-link {grid-template-columns:minmax(0,1fr)}
-.prf-link:has(> .prf-button:only-of-type) {grid-template-columns:minmax(0,1fr) minmax(0,min(240px,55%))}
-.prf-link > .prf-button:only-of-type {grid-area:1 / 2;justify-self:end;max-inline-size:100%;white-space:normal}
-.prf-link:has(> .prf-button:only-of-type) > .prf-help {grid-area:1 / 1}
-.prf-control {grid-column:2}
-.prf-row:has(> .prf-reset:not([hidden])) {grid-template-columns:minmax(0,1fr) var(--prf-control-width)}
-.prf-row:has(> .prf-reset:not([hidden])).prf-check {grid-template-columns:minmax(0,1fr)}
-.prf-row:has(> .prf-help) > .prf-control {grid-row:1 / span 2}
-.prf-row:has(> .prf-help ~ .prf-help) > .prf-control {grid-row:1 / span 3}
-/* Values share the caption's system type and line box, including at larger UI sizes. */
-.prf-control :is(select,input[type=number],input[data-numeric-native]) {font-size:var(--fs-13);line-height:var(--prf-caption-line)}
-.prf-control > :is(select,input) {inline-size:100%;min-inline-size:0}
-.prf-control > input:is([type=number],[data-numeric-native]) {inline-size:var(--prf-stepper-width)}
-.prf-dialog .prf-help,.prf-appearance .thp-hint {
-  grid-column:1 / -1;color:var(--muted);font-size:calc((var(--fs-11) + var(--fs-12)) / 2);line-height:var(--prf-help-line);
-  min-inline-size:0;overflow-wrap:anywhere;
-}
+/* Group titles keep the caption's whole-pixel line (the library's 1.35 puts every row under it on a fractional pixel). */
+.prf-dialog .ui-settings-group-title {line-height:var(--prf-caption-line)}
+.prf-dialog .prf-appearance .thp-group > .thp-heading {margin:0 0 var(--s-8);padding:0;font:600 var(--fs-13)/18px var(--font-ui)}
+/* A live status line (the renderer in use, whether Efficiency is in effect) stacks under the help. */
+.prf-row > .ui-settings-help ~ .ui-settings-help {grid-area:3 / 1;margin-block-start:calc(-1 * var(--s-2))}
+.prf-row > .ui-settings-help:empty {display:none}
+.prf-row:has(> .ui-settings-help ~ .ui-settings-help:not(:empty)) > .ui-settings-control {grid-row:1 / span 3}
 /* Leave room for the painted keycap around the 14px help line. */
 .prf-help .ui-shortcut[data-variant=inline-keycap] {
   margin-block:calc(-1 * var(--s-2)) calc(-1 * var(--s-2) / 2);
 }
-.prf-row:not(.prf-check,.prf-link) > .prf-help {grid-area:2 / 1}
-/* A live status line (the renderer in use, whether Efficiency is in effect) stacks under the help. */
-.prf-row:not(.prf-check,.prf-link) > .prf-help ~ .prf-help {grid-area:3 / 1;margin-block-start:calc(-1 * var(--s-2))}
-/* A row of help alone (a note in a group) is one ordinary line. */
-.prf-row:not(.prf-link):has(> .prf-help:only-child) {min-block-size:var(--prf-row-height);padding-block:var(--s-8)}
-.prf-row:not(.prf-link) > .prf-help:only-child {grid-area:1 / 1 / auto / -1}
-.prf-check > .prf-help {grid-area:2 / 1;margin-inline-end:calc(var(--ui-switch-w) + var(--s-8))}
 .prf-stepper {--ui-stepper-width:var(--prf-stepper-width)}
 .prf-step-value .prf-unit {line-height:var(--prf-help-line)}
-.prf-button {justify-self:start}
 .prf-note {color:var(--muted);margin:0}
 .prf-inline-actions {display:flex;gap:8px;flex-wrap:wrap}
 .prf-page-body > .prf-appearance + .prf-inline-actions {margin-block-start:var(--s-24)}
 .prf-page-body > .prf-inline-actions + .prf-inline-actions {margin-block-start:var(--s-8)}
+/* Appearance (theme-picker.js) keeps its own rows: one hairline above each, the caption and control on the settings rows' lines. */
+.prf-appearance .thp-card > :is(.thp-field,.thp-check,.thp-swatches)::before,.prf-appearance .thp-follow > .thp-field::before {
+  content:"";position:absolute;inset-block-start:0;inset-inline:0;block-size:1px;background:var(--line);pointer-events:none;
+}
+.prf-appearance .thp-hint {
+  grid-column:1 / -1;color:var(--muted);font-size:calc((var(--fs-11) + var(--fs-12)) / 2);line-height:var(--prf-help-line);
+  min-inline-size:0;overflow-wrap:anywhere;
+}
 .prf-dialog .prf-appearance {padding:0;overflow:visible}
 .prf-appearance .thp-group ~ .thp-group {border:0;margin-block-start:var(--prf-section-gap);padding:0}
 .prf-appearance :is(.thp-group,.thp-card) {row-gap:0}
@@ -143,10 +108,10 @@
 .prf-appearance .thg-group > .thg-tools {padding-inline-end:0;margin-block-end:var(--s-8)}
 /* The heading spans its toolbar's line and centres its text there, so the gallery starts 8 px under both. */
 .prf-appearance .thg-group > .thp-heading {align-self:stretch;display:flex;align-items:center}
-.prf-appearance .thp-card > :is(.thp-field,.thp-check,.thp-swatches),.prf-appearance .thp-follow > .thp-field {position:relative;min-block-size:var(--prf-row-height);align-content:center}
+.prf-appearance .thp-card > :is(.thp-field,.thp-check,.thp-swatches),.prf-appearance .thp-follow > .thp-field {position:relative;min-block-size:44px;align-content:center}
 .prf-appearance .thp-swatches {padding-block:var(--s-8) var(--s-4)}
 .prf-appearance .thp-derived {margin:0;padding-block-end:var(--s-8)}
-.prf-appearance .thp-field:has(> .thp-hint) {padding-block:var(--prf-help-pad)}
+.prf-appearance .thp-field:has(> .thp-hint) {padding-block:var(--s-8)}
 .prf-appearance .thp-field > .thp-label {grid-area:1 / 1;align-self:center}
 .prf-appearance :is(.thp-field > .thp-label,.thp-check) {color:var(--ink);font:var(--fs-13)/var(--prf-caption-line) var(--font-ui)}
 .prf-appearance .thp-field > .thp-hint {grid-area:2 / 1}
@@ -155,9 +120,16 @@
 .prf-appearance .thp-field > select {inline-size:100%;font-size:var(--fs-13);line-height:var(--prf-caption-line)}
 .prf-appearance .thp-status:empty {display:none}
 .prf-status {margin:0;padding:var(--s-6) var(--s-16) 0}
-.prf-row[hidden],.prf-group[hidden],.prf-reset[hidden],.prf-page-body [data-search][hidden],.prf-card [hidden] {display:none}
 .prf-status:empty {display:none}
 
+/* Rows other modules still build by hand: a switch row's label holds its switch at the row's end, and covers the whole
+   row so the row is the pointer target; a button row puts a lone button in the control column. */
+.prf-row.prf-check,.prf-row.prf-link {grid-template-columns:minmax(0,1fr)}
+.prf-check > .prf-help {grid-area:2 / 1;margin-inline-end:calc(var(--ui-switch-w) + var(--s-8))}
+.prf-link:has(> .prf-button:only-of-type) {grid-template-columns:minmax(0,1fr) minmax(0,min(240px,55%))}
+.prf-link > .prf-button:only-of-type {grid-area:1 / 2;justify-self:end;max-inline-size:100%;white-space:normal}
+.prf-link:has(> .prf-button:only-of-type) > .prf-help {grid-area:1 / 1}
+.prf-button {justify-self:start}
 /* Switches use the shared component (shell/ui/controls.css). The caption's label covers the complete
    row so the whole row is the pointer target, and the switch centres on the row, not the caption. */
 .prf-dialog .prf-check > label.ui-switch-row {
@@ -166,28 +138,21 @@
 .prf-dialog .prf-check > label.ui-switch-row > span {display:block}
 .prf-dialog .prf-check > label.ui-switch-row::before {content:"";position:absolute;inset:0}
 
-.prf-row[data-modified] :is(.prf-label, label > span) {padding-inline-end:52px}
-.work-dialog .prf-reset {
-  position:absolute;inset-inline-end:calc(var(--prf-control-width) + 12px);inset-block-start:50%;transform:translateY(-50%);
-  padding-inline:var(--s-4);color:var(--accent-text);
-}
-.work-dialog .prf-check .prf-reset {z-index:1;inset-inline-end:calc(var(--ui-switch-w) + var(--s-8))}
 .prf-dialog .prf-page-body.prf-enter {animation:atrium-fade var(--motion-fast) var(--ease-decelerate)}
 @media (hover:hover) and (pointer:fine) {
   .work-dialog .prf-nav .prf-nav-item:not([aria-current=page]) {--ui-button-hover:var(--hover)}
-  .prf-reset {opacity:0;pointer-events:none;transition:opacity var(--motion-instant) var(--ease-decelerate)}
-  .prf-row:is(:hover,:focus-within) .prf-reset {opacity:1;pointer-events:auto}
 }
 @container (max-width:700px) {
   .prf-nav {inline-size:174px}
   .prf-page {padding-inline:18px}
 }
+/* A narrow window stacks a caption, its help and its control (the settings row has no stacked form). */
 @container (max-width:620px) {
-  :is(.prf-row:not(.prf-link),.prf-row:not(.prf-link):has(> .prf-reset:not([hidden])),.prf-appearance .thp-field) {grid-template-columns:minmax(0,1fr)}
-  :is(.prf-row:has(> .prf-help),.prf-row:has(> .prf-help ~ .prf-help)) > .prf-control {grid-row:auto}
-  .prf-appearance .thp-field > :not(.thp-label,.thp-hint) {grid-area:3 / 1}
-  .prf-control {grid-area:3 / 1}
-  .work-dialog .prf-row:not(.prf-check) .prf-reset {inset-inline-end:0;inset-block-start:0;transform:none}
+  .prf-row:not([data-fit],.prf-check,.prf-link),.prf-appearance .thp-field {grid-template-columns:minmax(0,1fr) auto}
+  .prf-row:not([data-fit],.prf-check,.prf-link) > .ui-settings-help {grid-column:1 / -1}
+  .prf-row:not([data-fit],.prf-check,.prf-link) > .ui-settings-control {grid-area:auto / 1 / auto / -1;justify-content:flex-start}
+  .prf-row:not([data-fit],.prf-check,.prf-link) > .ui-settings-reset {grid-area:1 / 2}
+  .prf-appearance .thp-field > :not(.thp-label,.thp-hint) {grid-area:3 / 1 / auto / -1}
 }
 @container (max-width:460px) {
   .prf-body {flex-direction:column}

@@ -13,15 +13,14 @@ globalThis.WaffleThemeEditor = (() => {
     "themes.not_a_hex_colour": "{v} is not a hex colour like #3794ff.",
     "themes.pair_needs_min": "{token} on {on}: {r}:1 (needs {min}:1)", "themes.failing_pair": "{token} on {on} {r}:1 ({min}:1)",
     "themes.n_pairs_below_minimum": "{n} pair(s) below the minimum:", "themes.closest_pair": "Closest pair {a} / {b}: ΔE {d}",
-    "themes.closest_pair_deuteranopia": "With deuteranopia: ΔE {d} {pair}", "themes.saved_name": "Saved {name}.",
+    "themes.closest_pair_deuteranopia": "With deuteranopia: ΔE {d} {pair}",
     "themes.theme_saved_name": "Theme saved: {name}", "themes.exported_file": "Exported {file}.",
     "themes.imported_name_save_to_keep": "Imported {name}; save to keep your changes on top of it.",
     "themes.import_failed_why": "Import failed: {why}"});
   // Rendered text in these roots is matched against the catalogue, so a live language switch updates it.
   globalThis.WaffleI18n?.scope?.(".the-dialog", ["themes"]);
-  function el(tag, cls, text) { return WaffleNavCommon.classedElement(doc, tag, cls, text); }
-  function button(text, fn, cls, title) { const b = el("button", cls, text); b.type = "button"; b.onclick = fn; if (title) b.title = title; return b; }
-  const host = () => globalThis.WaffleNavHost;
+  const host = () => globalThis.WaffleNavHost, K = () => globalThis.WaffleUIKit;
+  const el = (tag, cls, text) => K().el(tag, cls, text);
 
   // Token groups, in the order a designer works through them. Anything not listed is under "Other".
   const GROUPS = [
@@ -53,60 +52,58 @@ globalThis.WaffleThemeEditor = (() => {
 
   function open(id = T.effectivePreset()) {
     if (!doc?.body) return null;
-    if (!ui) build();
-    if (!ui.d.open) state = {snapshot: T.get(), ...startFrom(id === Lib().PREVIEW_ID ? "dark" : id), dirty: false};
-    render(); preview();
-    ui.d.showModal?.(); ui.name.focus();
+    if (ui?.d.open) { render(); preview(); return ui.d; }
+    state = {snapshot: T.get(), ...startFrom(id === Lib().PREVIEW_ID ? "dark" : id), dirty: false};
+    build(); render(); preview();
     return ui.d;
   }
+  // A banded large dialog: name, base and filter in the toolbar band, the colours beside their contrast report.
   function build() {
-    const d = el("dialog", "work-dialog the-dialog"); d.setAttribute("aria-labelledby", "the-title");
-    const head = el("header", "thp-head"), h = el("h2", null, t("Customize Theme")); h.id = "the-title"; head.append(h);
-    const meta = el("div", "the-meta");
-    const name = el("input", "ui-field"); name.type = "text"; name.maxLength = 80; name.setAttribute("aria-label", t("Theme name"));
-    const base = el("select", "ui-field"); base.setAttribute("aria-label", t("Base theme"));
-    const search = el("input", "ui-field"); search.type = "search"; search.placeholder = t("Filter colours"); search.setAttribute("aria-label", t("Filter colours"));
-    const lab = (text, c) => { const l = el("label", "thp-inline"); l.append(el("span", null, text), c); return l; };
-    const searchWrap = WaffleUI.searchField(search);
-    meta.append(lab(t("Name"), name), lab(t("Based on"), base), searchWrap);
-    const body = el("div", "the-body"), list = el("div", "the-list"), side = el("aside", "the-side");
+    const k = K(), name = k.field({label: t("Theme name")}), base = k.select([], {label: t("Base theme")});
+    name.maxLength = 80;
+    const searchWrap = k.search({placeholder: t("Filter colours")}), search = searchWrap.input;
+    const list = el("div", "the-list"), side = el("aside", "the-side"), body = el("div", "ui-split");
     side.setAttribute("aria-label", t("Contrast"));
-    body.append(list, side);
-    const st = el("p", "ui-status-line thp-status"); st.setAttribute("role", "status");
-    const actions = el("div", "work-actions the-actions"), saveButton = button(t("Save"), save);
-    saveButton.dataset.variant = "primary"; saveButton.dataset.uiDefault = "false";
-    const tools = el("div", "the-tools");
-    tools.append(button(t("Import theme…"), importTheme, "ui-button", t("Waffle or VS Code theme JSON")),
-      button(t("Export theme…"), exportTheme, "ui-button", t("A self-contained Waffle theme JSON file")),
-      button(t("Reset all"), () => { const keep = state.doc; state.doc = {...startFrom(keep.extends || "dark").doc, name: keep.name}; state.dirty = true; render(); preview(); }, "ui-button", t("Drop every customised colour")));
-    actions.append(tools, el("span", "thp-spacer"), button(t("Cancel"), cancel), saveButton);
-    d.append(head, meta, body, st, actions);
-    WaffleShell.adoptDialog(d, {title:h, body:[meta, body, st], actions});
+    let width = 280;
+    body.append(list, k.splitter({label: t("Resize the contrast pane"), onResize: dx => {
+      width = Math.max(200, Math.min(480, width - dx)); body.style.setProperty("--ui-split-list", "calc(100% - " + (width + 1) + "px)");
+    }}), side);
+    const d = WaffleShell.dialog({title: t("Customise theme"), size: "large", height: 640, labelWidth: 160, className: "the-dialog",
+      toolbar: [k.toolbarField(t("Name"), name), k.toolbarField(t("Based on"), base), "->", searchWrap], body: [body],
+      initialFocus: () => name,
+      actions: [
+        {label: t("Import theme…"), role: "utility", title: t("Waffle or VS Code theme JSON"), run: () => { importTheme(); return false; }},
+        {label: t("Export theme…"), role: "utility", title: t("A self-contained Waffle theme JSON file"), run: () => { exportTheme(); return false; }},
+        {label: t("Restore defaults"), role: "utility", title: t("Drop every customised colour"), run: () => {
+          const keep = state.doc; state.doc = {...startFrom(keep.extends || "dark").doc, name: keep.name}; state.dirty = true; render(); preview(); return false;
+        }},
+        {label: t("Cancel"), role: "dismiss", run: cancel},
+        {label: t("Save"), role: "primary", default: false, run: save}]});
     name.addEventListener("input", () => { state.doc.name = name.value || t("Untitled theme"); state.dirty = true; });
     base.addEventListener("change", () => { const keep = state.doc; state.doc = {...keep, extends: base.value, type: Lib().get(base.value).doc.type}; state.dirty = true; render(); preview(); });
     search.addEventListener("input", () => filter(search.value));
-    d.addEventListener("cancel", e => { e.preventDefault(); cancel(); });
-    doc.body.append(d);
-    ui = {d, name, base, search, searchWrap, list, side, status: st};
+    ui = {d, name, base, search, searchWrap, list, side};
   }
-  const status = (text, error) => { ui.status.textContent = text || ""; ui.status.classList.toggle("is-error", !!error); if (error) ui.status.dataset.tone = "danger"; else delete ui.status.dataset.tone; };
-  // One row: a colour well, its hex, a reset and (for text tokens) the worst contrast it has.
+  const status = (text, error) => ui.d.update({status: text ? K().statusLine(text, {tone: error ? "danger" : undefined}) : ""});
+  // One row: the colour's name, its well and hex, the worst contrast it has (text tokens) and a reset when customised.
   function row(label, key, get, set, def, sub) {
-    const r = el("div", "the-row"); r.dataset.search = (label + " " + key + " " + (sub || "")).toLowerCase(); r.dataset.key = key;
-    const well = el("input", "ui-color-well"); well.type = "color"; well.setAttribute("aria-label", label);
-    const text = el("input", "the-hex ui-field"); text.type = "text"; text.maxLength = 9; text.spellcheck = false; text.setAttribute("aria-label", label + " " + t("themes.hex"));
-    const reset = button("", () => { set(null); changed(); }, "the-reset", t("Use the base theme's colour")); reset.setAttribute("aria-label", t("themes.reset_what", {what: label}));
-    const badge = el("span", "the-badge");
-    const name = el("span", "the-name"); name.append(el("span", null, label)); if (sub) name.append(el("small", null, sub));
-    r.append(name, well, text, badge, reset);
-    const show = () => { const own = get(), v = own || def(); well.value = C.hex(v) || "#000000"; if (doc.activeElement !== text) text.value = v || ""; reset.disabled = !own; r.classList.toggle("is-own", !!own); };
+    const k = K(), well = k.colorWell({label}), text = k.field({label: label + " " + t("themes.hex")}), badge = k.badge("");
+    text.maxLength = 9; text.spellcheck = false;
+    const reset = k.iconButton("undo", t("themes.reset_what", {what: label}), {size: "sm", run: () => { set(null); changed(); }});
+    reset.title = t("Use the base theme's colour"); reset.classList.add("the-reset");
+    const value = el("span", "the-value");
+    value.append(well, text, badge, reset);
+    const r = k.propRow(label, value);
+    if (sub) r.firstElementChild.append(el("small", "the-sub", sub));
+    r.dataset.search = (label + " " + key + " " + (sub || "")).toLowerCase(); r.dataset.key = key;
+    const show = () => { const own = get(), v = own || def(); well.value = C.hex(v) || "#000000"; if (doc.activeElement !== text) text.value = v || ""; reset.disabled = !own; r.toggleAttribute("data-own", !!own); };
     const changed = () => { state.dirty = true; show(); preview(); };
     well.addEventListener("input", () => { set(well.value); changed(); });
     text.addEventListener("change", () => { const v = text.value.trim(); if (!v) { set(null); changed(); return; } if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v)) { status(t("themes.not_a_hex_colour", {v}), true); show(); return; } set(v.toLowerCase()); changed(); });
     r._show = show; r._badge = badge;
     return r;
   }
-  function section(title, rows) { const s = el("section", "the-group"); s.append(el("h3", null, t(title)), ...rows); return s; }
+  const section = (title, rows) => K().section(t(title), {}, ...rows);
   function render() {
     const d = state.doc, L = Lib();
     ui.name.value = d.name;
@@ -128,19 +125,20 @@ globalThis.WaffleThemeEditor = (() => {
     sections.push(section("Schematic canvas", ["workspace", "paper", "grid"].map(k => row(t({workspace: "Workspace", paper: "Sheet", grid: "Sheet grid"}[k]), "sch." + k, () => d.canvas.sch[k], v => { if (v) d.canvas.sch[k] = v; else delete d.canvas.sch[k]; }, () => baseR().canvas.sch[k]))));
     sections.push(section("Scripting console syntax", L.SYNTAX.map(k => row(k, "syntax." + k, () => d.syntax[k], v => { if (v) d.syntax[k] = v; else delete d.syntax[k]; }, () => baseR().syntax[k]))));
     ui.list.replaceChildren(...sections);
-    for (const r of ui.list.querySelectorAll(".the-row")) r._show();
+    for (const r of ui.list.querySelectorAll("[data-key]")) r._show();
     filter(ui.search.value);
   }
   function filter(q) {
     q = String(q || "").trim().toLowerCase();
-    for (const r of ui.list.querySelectorAll(".the-row")) r.hidden = !!q && !r.dataset.search.includes(q);
-    for (const s of ui.list.querySelectorAll(".the-group")) s.hidden = ![...s.querySelectorAll(".the-row")].some(r => !r.hidden);
-    ui.searchWrap.setCount?.(q ? ui.list.querySelectorAll(".the-row:not([hidden])").length : null);
+    for (const r of ui.list.querySelectorAll("[data-key]")) r.hidden = !!q && !r.dataset.search.includes(q);
+    for (const s of ui.list.querySelectorAll(".ui-section")) s.hidden = ![...s.querySelectorAll("[data-key]")].some(r => !r.hidden);
+    ui.searchWrap.setCount?.(q ? ui.list.querySelectorAll("[data-key]:not([hidden])").length : null);
   }
   let timer = 0;
   function preview() {
     clearTimeout(timer);
     timer = setTimeout(() => {
+      if (!ui?.d.open) return;
       try {
         const r = Lib().preview(tidy(state.doc));
         contrastReport(r); status("");
@@ -150,42 +148,43 @@ globalThis.WaffleThemeEditor = (() => {
   }
   // Text pairs below their minimum, worst first; each row shows its own worst pair.
   function contrastReport(r) {
-    const worst = new Map();
+    const k = K(), worst = new Map();
     for (const c of r.report.contrast) { const w = worst.get(c.token); if (!w || c.ratio / c.min < w.ratio / w.min) worst.set(c.token, c); }
     const onLabel = c => c.tint ? "--" + c.tint + " / --" + c.on : "--" + c.on;
-    for (const row of ui.list.querySelectorAll(".the-row")) {
-      const c = worst.get(row.dataset.key); row._badge.textContent = c ? c.ratio.toFixed(1) + ":1" : "";
-      row._badge.classList.toggle("is-bad", !!c && c.ratio < c.min); row._badge.title = c ? t("themes.pair_needs_min", {token: "--" + c.token, on: onLabel(c), r: c.ratio, min: c.min}) : "";
+    for (const row of ui.list.querySelectorAll("[data-key]")) {
+      const c = worst.get(row.dataset.key), badge = row._badge;
+      badge.textContent = c ? c.ratio.toFixed(1) + ":1" : ""; badge.hidden = !c;
+      if (c && c.ratio < c.min) badge.dataset.tone = "danger"; else delete badge.dataset.tone;
+      badge.title = c ? t("themes.pair_needs_min", {token: "--" + c.token, on: onLabel(c), r: c.ratio, min: c.min}) : "";
     }
     const bad = r.report.contrast.filter(c => c.ratio < c.min).sort((a, b) => a.ratio / a.min - b.ratio / b.min);
-    const L = r.report.layers;
-    ui.side.replaceChildren(el("h3", null, t("Contrast")));
-    if (!bad.length) ui.side.append(el("p", "the-ok", t("Every text pair meets WCAG AA (4.5:1; 3:1 for focus rings and markers).")));
+    const L = r.report.layers, contrast = [];
+    if (!bad.length) contrast.push(k.notice({tone: "success", text: t("Every text pair meets WCAG AA (4.5:1; 3:1 for focus rings and markers).")}));
     else {
-      ui.side.append(el("p", "the-warn", t("themes.n_pairs_below_minimum", {n: bad.length})));
-      const ul = el("ul", "the-pairs");
-      for (const c of bad) {
-        const li = el("li"), a = el("i"), b = el("i"); a.style.setProperty("--swatch", C.hex(r.tokens[c.token])); b.style.setProperty("--swatch", c.fill || C.hex(r.tokens[c.on]));
-        li.append(a, b, el("span", null, t("themes.failing_pair", {token: "--" + c.token, on: onLabel(c), r: c.ratio.toFixed(2), min: c.min})));
-        li.tabIndex = 0; li.onclick = () => { const row = ui.list.querySelector('[data-key="' + c.token + '"]'); row?.scrollIntoView({block: "center"}); row?.querySelector("input")?.focus(); };
-        ul.append(li);
-      }
-      ui.side.append(ul);
+      contrast.push(k.notice({tone: "warning", text: t("themes.n_pairs_below_minimum", {n: bad.length})}));
+      contrast.push(k.list(bad.map(c => {
+        const pair = el("span", "the-pair"), a = el("i"), b = el("i");
+        a.style.setProperty("--swatch", C.hex(r.tokens[c.token])); b.style.setProperty("--swatch", c.fill || C.hex(r.tokens[c.on]));
+        pair.append(a, b);
+        return k.row({title: t("themes.failing_pair", {token: "--" + c.token, on: onLabel(c), r: c.ratio.toFixed(2), min: c.min}), icon: pair, run: () => {
+          const row = ui.list.querySelector('[data-key="' + c.token + '"]'); row?.scrollIntoView({block: "center"}); row?.querySelector("input")?.focus();
+        }});
+      }), {role: "list", label: t("Contrast")}));
     }
-    ui.side.append(el("h3", null, t("Copper layers")),
-      el("p", L.minDeltaE < 25 ? "the-warn" : "the-ok", t("themes.closest_pair", {a: L.closest.a, b: L.closest.b, d: L.minDeltaE})),
-      el("p", "thp-hint", t("themes.closest_pair_deuteranopia", {d: L.minDeltaEDeuteranopia, pair: "(" + L.closestDeuteranopia.a + " / " + L.closestDeuteranopia.b + ")"})));
+    const closest = el("p", null, t("themes.closest_pair", {a: L.closest.a, b: L.closest.b, d: L.minDeltaE}));
+    if (L.minDeltaE < 25) closest.dataset.tone = "warning";
+    ui.side.replaceChildren(section("Contrast", contrast), section("Copper layers", [closest,
+      el("p", "the-muted", t("themes.closest_pair_deuteranopia", {d: L.minDeltaEDeuteranopia, pair: "(" + L.closestDeuteranopia.a + " / " + L.closestDeuteranopia.b + ")"}))]));
   }
   function save() {
     try {
       const L = Lib(), id = L.saveUser(tidy(state.doc), state.id || undefined);
       state.id = id; state.dirty = false; L.select(id);
       globalThis.WaffleThemePicker?.forget?.(id); globalThis.WaffleThemePicker?.refresh?.();
-      status(t("themes.saved_name", {name: state.doc.name})); ui.d.close();
       try { host()?.info?.(t("themes.theme_saved_name", {name: state.doc.name})); } catch {}
-    } catch (e) { status(e.message, true); }
+    } catch (e) { status(e.message, true); return false; }
   }
-  function cancel() { try { T.set(state.snapshot, {reason: "revert"}); } catch {} ui.d.close(); }
+  function cancel() { try { T.set(state.snapshot, {reason: "revert"}); } catch {} }
   function exportTheme() {
     try {
       const text = JSON.stringify(Lib().flatten(tidy(state.doc)), null, 2) + "\n", name = (state.doc.name || "theme").toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".waffle-theme.json";
