@@ -457,7 +457,7 @@ async function firstUseDialogs(browser){
         // (Properties follows the undo in its frame; flushChrome() brings it at once.)
         await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});assert.equal(await net.inputValue(),via.net);
         await page.evaluate(()=>WaffleNavHost.act("find-similar"));
-        await page.getByRole("dialog",{name:"Find Similar Objects"}).getByRole("button",{name:"Cancel",exact:true}).click();
+        await page.getByRole("dialog",{name:"Find similar objects"}).getByRole("button",{name:"Cancel",exact:true}).click();
       }
       const sheet=page.locator("#documents button").filter({hasText:"Analog front end"});
       await sheet.click();

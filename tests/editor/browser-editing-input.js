@@ -879,7 +879,7 @@ async function findSimilarProjection(page) {
     await host.replaceProject(project, {force: true, dirty: false});
     host.selectDocument(board.id);
   });
-  const dialog = page.getByRole("dialog", {name: "Find Similar Objects"});
+  const dialog = page.getByRole("dialog", {name: "Find similar objects"});
   async function open(id) {
     await page.evaluate(id => { WaffleNavHost.select([id]); WaffleNavHost.act("find-similar"); }, id);
     await dialog.waitFor();

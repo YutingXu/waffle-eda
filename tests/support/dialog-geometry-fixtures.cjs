@@ -125,14 +125,14 @@ function cases(page) {
     {
       name:"PCB Find Similar with a selected track",
       async open() {
-        const target = await openFor("pcb", "track", "find-similar", "Find Similar Objects");
+        const target = await openFor("pcb", "track", "find-similar", "Find similar objects");
         await target.locator("select").first().waitFor();
       },
     },
     {
       name:"Schematic Find Similar with a selected component",
       async open() {
-        const target = await openFor("schematic", "part", "find-similar", "Find Similar Objects");
+        const target = await openFor("schematic", "part", "find-similar", "Find similar objects");
         await target.locator("select").first().waitFor();
       },
     },
