@@ -114,7 +114,7 @@ function cases(page) {
       // Developer mode adds Load unpacked… to the Install menu.
       await (await installItem(target, "Load unpacked…")).waitFor();
       await page.keyboard.press("Escape");
-      await button(target, /Silkscreen Label Generator/).click();
+      await target.getByRole("option", {name:/Silkscreen Label Generator/}).click();
       await target.getByRole("textbox", {name:/Label text/}).waitFor();
       assert.equal(await target.getByRole("spinbutton").count(), 2);
     }},

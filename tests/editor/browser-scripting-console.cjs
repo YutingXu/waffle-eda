@@ -14,7 +14,7 @@ async function consoleLayout(browser) {
     const layout = await consolePanel.evaluate(panel => {
       const toolbar = panel.querySelector(".script-bar");
       const input = panel.querySelector(".script-editor").getBoundingClientRect();
-      const output = panel.querySelector(".script-output").getBoundingClientRect();
+      const output = panel.querySelector(".script-output-section").getBoundingClientRect();
       return {overflow: toolbar.scrollWidth - toolbar.clientWidth, stacked: output.top >= input.bottom};
     });
     assert.deepEqual(layout,{overflow:0,stacked:true},"the side dock keeps every control reachable and stacks the editor and output");
