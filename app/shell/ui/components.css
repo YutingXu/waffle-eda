@@ -256,6 +256,9 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 /* ---- Section header: a heading with its actions on the same row and a hairline under it ---------- */
 :is(.ui-section) {min-inline-size:0}
 :is(.ui-section) + :is(.ui-section) {margin-block-start:var(--s-12)}
+/* A container that spaces its children with a 12 px gap (a workspace rail) is the rhythm itself: its sections add no
+   margin, so they stand 12 px apart there too, not 24. */
+:is(.ui-workspace-controls) > :is(.ui-section) + :is(.ui-section) {margin-block-start:0}
 :is(.ui-section-head) {
   min-block-size:var(--ctl-h);margin:0 0 var(--s-4);border-block-end:1px solid var(--line);color:var(--head-ink);
 }
@@ -563,6 +566,10 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-table) :where(th,td) {padding:var(--s-2) var(--s-8);text-align:start;border-block-end:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 :is(.ui-table) :where(thead th) {position:sticky;inset-block-start:0;z-index:var(--z-sticky);background:var(--panel-head);color:var(--muted);font-size:var(--fs-11);font-weight:var(--fw-medium)}
 :is(.ui-table) :where(td.is-number,th.is-number) {text-align:end}
+/* A caption table (data-caption): its first column is a caption, so the second column's text stands on the dialog's
+   caption line, where a property row's value text does: the caption column is the row's caption width, its 8 px gap
+   and the value's 9 px text inset, less the first cell's own 8 px inset the table overhangs by. */
+:is(.ui-table)[data-caption] :where(tr > :first-child) {box-sizing:border-box;inline-size:calc(var(--ui-prop-label,var(--ui-dialog-label,120px)) + var(--s-8) + var(--s-8) + 1px);color:var(--muted)}
 :is(.ui-table) :where(tbody tr[aria-selected=true]) > :where(td) {background:var(--selection);color:var(--selection-ink)}
 :where(:root:not([data-pointer=touch])) :is(.ui-table) :where(tbody tr:hover:not([aria-selected=true])) > :where(td) {background:var(--hover)}
 :is(.ui-table) :where(td)[data-state=error] {color:var(--error);box-shadow:inset var(--s-2) 0 var(--error)}
@@ -628,6 +635,11 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-toolbar) {display:flex;align-items:center;gap:var(--s-4);flex-wrap:nowrap;min-block-size:var(--chrome-tab-height);min-inline-size:0;padding-inline:var(--s-8)}
 /* A toolbar that wraps (K.toolbar(items, {wrap:true})): one line wherever it fits, more lines on a narrow window or dialog. */
 :is(.ui-toolbar)[data-wrap] {flex-wrap:wrap;row-gap:var(--s-4)}
+/* A plain row of start-aligned small buttons in a body (actions on neither a section head nor selected rows) is a
+   K.toolbar; in a builder dialog's body, a K.popover or a tool's content it is not a bar, so its first button's box
+   starts on the content edge. */
+.shell-dialog > :is(.ui-toolbar):not([data-floating],[data-table]),
+:is(.shell-dialog > .ui-dialog-body,.ui-popover:has(> .ui-popover-head),.ui-tool-surface > .ui-tool-content) :is(.ui-toolbar):not([data-floating],[data-table],.ui-split *) {padding-inline:0}
 :is(.ui-toolbar-sep) {flex:none;inline-size:1px;block-size:var(--s-16);margin-inline:var(--ui-toolbar-sep-margin,var(--s-2));background:var(--line-strong)}
 :is(.ui-toolbar-spacer) {flex:1 1 var(--ui-spacer-basis,auto)}
 :is(.ui-toolbar):where(:not([data-table])) > :is(.ui-search) {flex:0 1 var(--search-w)}
@@ -800,7 +812,7 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
   display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);flex:none;
   min-block-size:var(--ctl-h-sm);font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--head-ink);
 }
-:is(.ui-cad-well) {flex:none;overflow:hidden;border:1px solid var(--line);border-radius:var(--r-md);background:var(--canvas-bg)}
+:is(.ui-cad-well) {position:relative;flex:none;overflow:hidden;border:1px solid var(--line);border-radius:var(--r-md);background:var(--canvas-bg)}
 /* A paper preview (a symbol, a drawing) is the well with the paper face: the sheet colour, light in every theme. */
 :is(.ui-cad-well)[data-face=paper] {background:var(--sheet)}
 /* An empty state in a well takes the well's own ink, title and line alike: the canvas ink, or the sheet ink on paper. */
@@ -808,6 +820,11 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-cad-well)[data-face=paper] :is(.ui-empty) {color:var(--sheet-ink)}
 :is(.ui-cad-well) :is(.ui-empty-title) {color:inherit}
 :is(.ui-cad-well) > :where(canvas,svg) {display:block;inline-size:100%;block-size:auto}
+/* A drawing in a well takes the well's ink, as its empty state does: --canvas-ink on the canvas face, --sheet-ink on
+   paper, as --ink and as currentColor, so a symbol or footprint reads in every theme. The well is positioned, so its
+   overlay label (K.overlayLabel, appended to the well) sits in its end corner on its own surface, in the theme's ink. */
+:is(.ui-cad-well) > :where(canvas,svg) {--ink:var(--canvas-ink);color:var(--canvas-ink)}
+:is(.ui-cad-well)[data-face=paper] > :where(canvas,svg) {--ink:var(--sheet-ink);color:var(--sheet-ink)}
 
 /* Compact hairline-divided metric strip under a live preview or analysis map (no boxes inside boxes). */
 :is(.ui-stat-grid) {

@@ -638,11 +638,38 @@ globalThis.WaffleUIKit = (() => {
   }
   /** A list container for rows (listbox or tree). It lends its rows its columns (data-columns), so their meta and
    *  actions line up. fixed gives a picker's list its fixed height of eight rows, which scrolls inside the dialog's body. */
-  function list(rows, {label, role = "listbox", fixed} = {}) {
+  function list(rows, {label, role = "listbox", fixed, onSelect, search} = {}) {
     const l = el("div", "ui-list"); l.setAttribute("role", role); if (label) l.setAttribute("aria-label", label);
     l.dataset.columns = "";
     if (fixed) l.dataset.fixed = "";
-    l.append(...rows); return l;
+    l.append(...rows);
+    if (onSelect) picker(l, onSelect, search);
+    return l;
+  }
+  /* A picker list (K.list with onSelect): one tab stop, the selected row or else the first. Arrows, Home and End move
+     the focus (dialog.js, the shared keyboard model for groups of choices); Enter, Space or a click picks the row:
+     aria-selected moves to it and onSelect(row) runs. Only the focused row's actions take Tab; leaving the list puts
+     the tab stop back on the selected row. search: a field above the list whose ArrowDown hands the focus in. Rows
+     added later join the roving order. */
+  function picker(l, onSelect, search) {
+    l.dataset.select = "";
+    const options = () => [...l.children].filter(r => r.matches("[role=option]") && r.getAttribute("aria-disabled") !== "true");
+    const stop = () => options().find(r => r.getAttribute("aria-selected") === "true") || options()[0];
+    // The tab stop, and its row's own actions: Tab goes from the row to its actions and then out of the list.
+    const settle = (at = stop()) => { for (const r of options()) { r.tabIndex = r === at ? 0 : -1;
+      for (const c of r.querySelectorAll(".ui-row-actions :is(button,a,input,select)")) c.tabIndex = r === at ? 0 : -1; } };
+    l.addEventListener("focusin", e => { const r = /** @type {Element} */ (e.target).closest?.("[role=option]"); if (r?.parentElement === l) settle(r); });
+    l.addEventListener("focusout", e => { if (!l.contains(/** @type {Node} */ (e.relatedTarget))) settle(); });
+    l.addEventListener("click", e => {
+      const target = /** @type {Element} */ (e.target), r = target.closest?.("[role=option]"), inner = target.closest?.("button,input,select,a");
+      // A click on a control inside the row (a row action) is that control's, not a pick.
+      if (!r || r.parentElement !== l || r.getAttribute("aria-disabled") === "true" || (inner && inner !== r)) return;
+      for (const o of options()) o.setAttribute("aria-selected", String(o === r));
+      settle(); r.focus(); onSelect(r);
+    });
+    new MutationObserver(settle).observe(l, {childList:true});
+    settle();
+    search?.addEventListener("keydown", e => { if (e.key === "ArrowDown" && !e.altKey) { const at = stop(); if (at) { e.preventDefault(); at.focus(); } } });
   }
   /** Engineering result table. renderRow returns each data row. An empty list is one cell spanning
    *  every column. Null rows leave the body empty so the caller can fill it. */
@@ -826,8 +853,10 @@ globalThis.WaffleUIKit = (() => {
   }
   /** A before → after value pair. */
   function diff(before, after) {
-    const d = el("span", "ui-diff");
-    const b = el("del", "ui-diff-before", before), a = el("ins", "ui-diff-after", after), arrow = el("span", "ui-diff-arrow", "→");
+    const d = el("span", "ui-diff"), a = el("ins", "ui-diff-after", after);
+    // A value that did not exist before shows the after value alone with its tint, never a struck "—" (STANDARD v3).
+    if (before == null || String(before).trim() === "" || String(before).trim() === "—") { d.append(a); return d; }
+    const b = el("del", "ui-diff-before", before), arrow = el("span", "ui-diff-arrow", "→");
     arrow.setAttribute("aria-hidden", "true");
     d.append(b, arrow, a);
     return d;

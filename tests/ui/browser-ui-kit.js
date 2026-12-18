@@ -800,6 +800,88 @@ async function listColumns(page) {
   });
 }
 
+// A caption table (.ui-table[data-caption]): its first column is a caption, so its second column's text stands on the
+// dialog's caption line, where a property row's value text does, at each of the builder's label widths.
+async function captionTables(page) {
+  await installCapProbe(page);
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), {inkEdges} = window.capProbe, out = {};
+    for (const labelWidth of [96, 120, 160]) {
+      const table = K.el("table", "ui-table"); table.dataset.caption = "";
+      table.innerHTML = "<tbody><tr><td>Net</td><td>VREF_2V5</td></tr><tr><td>Layer</td><td>Top copper</td></tr></tbody>";
+      const facts = K.propRow("Board", "Sensor board");
+      const dialog = WaffleShell.dialog({title:"Change", size:"medium", labelWidth, body:[facts, table], actions:[{label:"Close", role:"dismiss"}]});
+      out[labelWidth] = [...table.rows].map(tr => +(inkEdges(tr.cells[1]).left - inkEdges(facts.querySelector(".ui-prop-value")).left).toFixed(2));
+      dialog.close();
+    }
+    return out;
+  });
+}
+
+// A CAD well is positioned, so K.overlayLabel sits in its end corner (6 px in); a drawing inside it (svg or canvas) takes
+// the face's ink (--canvas-ink on the canvas face, --sheet-ink on paper), readable on the well in light and dark; the
+// overlay label keeps the theme's ink on its own surface.
+async function cadWells(page) {
+  const out = {};
+  for (const preset of ["light", "dark"]) {
+    out[preset] = await page.evaluate(async preset => {
+      WaffleTheme.set({preset, followSystem:false});
+      const K = await WaffleLazy.need("WaffleUIKit"), result = {};
+      for (const face of ["canvas", "paper"]) {
+        const well = K.el("div", "ui-cad-well"); if (face === "paper") well.dataset.face = "paper";
+        well.style.cssText = "inline-size:200px;block-size:120px";
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.setAttribute("viewBox", "0 0 20 12");
+        svg.innerHTML = '<rect x="5" y="2" width="10" height="8" fill="none" stroke="var(--ink)"/><circle cx="3" cy="6" r="1" fill="currentColor"/>';
+        const label = K.overlayLabel("U3"); well.append(svg, label); document.body.append(well);
+        // Computed colours come as rgb() (0 to 255) or color(srgb …) (0 to 1).
+        const cs = n => getComputedStyle(n), rgb = c => c.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => c.startsWith("color(") ? v * 255 : v);
+        const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+        const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+        const w = well.getBoundingClientRect(), l = label.getBoundingClientRect(), stroke = cs(svg.querySelector("rect")).stroke;
+        result[face] = {positioned:cs(well).position !== "static", labelInCorner:Math.abs(w.right - 1 - l.right - 6) <= .5 && Math.abs(w.bottom - 1 - l.bottom - 6) <= .5,
+          drawingReads:ratio(stroke, cs(well).backgroundColor) >= 3 && cs(svg).color === stroke, labelReads:ratio(cs(label).color, cs(label).backgroundColor) >= 4.5};
+        well.remove();
+      }
+      return result;
+    }, preset);
+  }
+  await page.evaluate(() => WaffleTheme.set({preset:"light", followSystem:false}));
+  return out;
+}
+
+// A picker list (K.list with onSelect), with real keys: one tab stop (the selected row, else the first); Up, Down, Home
+// and End move the focus without picking; Enter and Space pick (aria-selected moves, onSelect runs); a click picks; a
+// row's own action is not a pick; ArrowDown in the search field above hands the focus in; Tab leaves the list.
+async function pickerList(page) {
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), search = K.search({label:"Find a variant"});
+    window.picks = [];
+    const rows = ["Base design", "Low cost", "Evaluation kit", "Prototype"].map(title => K.row({title, actions:title === "Prototype" ? [K.iconButton("delete", "Delete Prototype", {size:"sm"})] : [], reveal:false}));
+    const list = K.list(rows, {label:"Variants", onSelect:row => window.picks.push(row.querySelector(".ui-row-title").textContent), search:search.input});
+    window.pickerDialog = WaffleShell.dialog({title:"Pick a variant", size:"medium", body:[search, list, K.button("After")], actions:[{label:"Close", role:"dismiss"}]});
+    search.input.focus();
+  });
+  const state = () => page.evaluate(() => ({focus:document.activeElement.querySelector?.(":scope > .ui-row-text .ui-row-title")?.textContent || document.activeElement.getAttribute("aria-label") || document.activeElement.textContent,
+    selected:[...document.querySelectorAll(".ui-list[data-select] > [aria-selected=true] .ui-row-title")].map(n => n.textContent), picks:window.picks.splice(0),
+    stops:[...document.querySelectorAll(".ui-list[data-select] > [role=option]")].filter(n => n.tabIndex === 0).length}));
+  const steps = {};
+  await page.keyboard.press("ArrowDown"); steps.handIn = await state();
+  await page.keyboard.press("ArrowDown"); steps.down = await state();
+  await page.keyboard.press("End"); steps.end = await state();
+  await page.keyboard.press("ArrowDown"); steps.pastEnd = await state();
+  await page.keyboard.press("Home"); steps.home = await state();
+  await page.keyboard.press("ArrowUp"); steps.pastStart = await state();
+  await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); steps.enter = await state();
+  await page.keyboard.press("ArrowDown"); await page.keyboard.press(" "); steps.space = await state();
+  await page.keyboard.press("Tab"); steps.tabOut = await state();
+  await page.keyboard.press("Shift+Tab"); steps.tabIn = await state();
+  await page.locator(".ui-list[data-select] > [role=option]", {hasText:"Base design"}).click(); steps.click = await state();
+  await page.getByRole("button", {name:"Delete Prototype"}).click(); steps.rowAction = await state();
+  await page.evaluate(() => window.pickerDialog.close());
+  await page.mouse.move(0, 0); // the clicked glyph's tooltip goes with the pointer
+  return steps;
+}
+
 // The close is bare at rest inside a builder dialog and an older hand-built dialog, as everywhere else; a slider's
 // output holds its widest value (the range's ends) without overflowing and without moving the track.
 async function smallParts(page) {
@@ -865,7 +947,7 @@ async function quietPressed(page) {
       WaffleTheme.set({preset, followSystem:false});
       const K = await WaffleLazy.need("WaffleUIKit"), quiet = K.button("Pin", {variant:"quiet", pressed:true}), secondary = K.button("Pin", {pressed:true}), off = K.button("Pin", {variant:"quiet"});
       const bar = K.toolbar([quiet, secondary, off]); document.body.append(bar);
-      const cs = n => getComputedStyle(n), rgb = c => c.match(/[\d.]+/g).slice(0, 3).map(Number);
+      const cs = n => getComputedStyle(n), rgb = c => c.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => c.startsWith("color(") ? v * 255 : v);
       const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
       const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
       const result = {sameFace:cs(quiet).backgroundColor === cs(secondary).backgroundColor && cs(quiet).borderTopColor === cs(secondary).borderTopColor,
@@ -883,6 +965,7 @@ async function quietPressed(page) {
 // it (its 8 px padding and border), and the unit stands on the value's baseline (rendered: the ink bottoms of "1.27"
 // and "mm" on one pixel row).
 async function fieldUnits(page) {
+  await page.mouse.move(0, 0); // no tooltip over the fields measured in pixels
   const found = await page.evaluate(async () => {
     const K = await WaffleLazy.need("WaffleUIKit"), f = () => K.field({type:"number", value:"1.27", unit:"mm", label:"Clearance"});
     const table = K.el("table", "ui-table"); table.innerHTML = "<tbody><tr><td></td></tr></tbody>"; table.rows[0].cells[0].append(f());
@@ -900,6 +983,8 @@ async function fieldUnits(page) {
     }));
   });
   const out = {};
+  // Dialogs closed by earlier checks fade out over this one: wait for every finite animation before reading pixels.
+  await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect?.getComputedTiming().endTime !== Infinity).map(a => a.finished.catch(() => {}))));
   for (const [k, v] of Object.entries(found)) {
     const [value, unit] = await inkBottoms(page, [v.value, v.unit]);
     out[k] = {face:v.face, height:v.height, unitEnd:v.unitEnd, baseline:Math.abs(value - unit) <= .5 || `${unit} vs ${value}`};
@@ -1142,6 +1227,37 @@ async function libraryParts(browser, touch) {
       return out;
     });
     assert.deepEqual(heights, touch ? {sm:44, md:44, menu:44, plain:44} : {sm:20, md:24, menu:20, plain:20}, "L5: a button with an icon paints at its size");
+    assert.deepEqual(await page.evaluate(async () => { const K = await WaffleLazy.need("WaffleUIKit");
+      return [K.diff("1.27 mm", "0.95 mm"), K.diff(null, "0.95 mm"), K.diff("", "0.95 mm"), K.diff("—", "0.95 mm")].map(d => [...d.children].map(n => n.className)); }),
+      [["ui-diff-before", "ui-diff-arrow", "ui-diff-after"], ["ui-diff-after"], ["ui-diff-after"], ["ui-diff-after"]], "K.diff with no before value shows the after value alone");
+    assert.deepEqual(await page.evaluate(async () => {
+      const K = await WaffleLazy.need("WaffleUIKit"), gap = (a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().bottom;
+      const q = K.section("Quiet", {quiet:true}, K.propRow("A", "1")), n = K.section("Next", {}, K.propRow("B", "2"));
+      const ws = K.el("div", "ui-split-workspace"), rail = K.el("div", "ui-workspace-controls"), s1 = K.section("One", {}, K.propRow("A", "1")), s2 = K.section("Two", {}, K.propRow("B", "2"));
+      rail.append(s1, s2); ws.append(rail, K.el("div", "ui-workspace-stage"));
+      const d1 = WaffleShell.dialog({title:"Sections", body:[q, n], actions:[{label:"Close", role:"dismiss"}]});
+      const d2 = WaffleShell.dialog({title:"Rail", size:"large", body:[ws], actions:[{label:"Close", role:"dismiss"}]});
+      const out = [gap(q, n), gap(s1, s2)]; d1.close(); d2.close(); return out;
+    }), [12, 12], "12 px between sections: after a quiet one, and in a workspace rail");
+    // A plain row of start-aligned small buttons in a body is K.toolbar: its first button's box on the content edge.
+    assert.deepEqual(await page.evaluate(async () => {
+      const K = await WaffleLazy.need("WaffleUIKit"), bar = K.toolbar([K.button("Add pad", {size:"sm"}), K.button("Renumber", {size:"sm"})], {label:"Pads"});
+      const title = K.section("Pads", {}, K.propRow("Count", "12")), inSection = K.toolbar([K.button("Import", {size:"sm"})], {label:"Import"}); title.append(inSection);
+      const d = WaffleShell.dialog({title:"Pads", body:[bar, title], actions:[{label:"Close", role:"dismiss"}]});
+      const edge = title.querySelector(".ui-section-head").getBoundingClientRect().left;
+      const out = [bar, inSection].map(t => +(t.firstElementChild.getBoundingClientRect().left - edge).toFixed(2)); d.close(); return out;
+    }), [0, 0], "a toolbar in a body starts its first button on the content edge");
+    assert.deepEqual(await captionTables(page), {96:[0, 0], 120:[0, 0], 160:[0, 0]}, "a caption table's second column stands on the dialog's caption line");
+    assert.deepEqual(await cadWells(page), Object.fromEntries(["light", "dark"].map(p => [p, Object.fromEntries(["canvas", "paper"].map(f => [f,
+      {positioned:true, labelInCorner:true, drawingReads:true, labelReads:true}]))])), "a CAD well holds an overlay label and gives its drawing the face's ink");
+    assert.deepEqual(await pickerList(page), {
+      handIn:{focus:"Base design", selected:[], picks:[], stops:1}, down:{focus:"Low cost", selected:[], picks:[], stops:1},
+      end:{focus:"Prototype", selected:[], picks:[], stops:1}, pastEnd:{focus:"Prototype", selected:[], picks:[], stops:1},
+      home:{focus:"Base design", selected:[], picks:[], stops:1}, pastStart:{focus:"Base design", selected:[], picks:[], stops:1},
+      enter:{focus:"Low cost", selected:["Low cost"], picks:["Low cost"], stops:1}, space:{focus:"Evaluation kit", selected:["Evaluation kit"], picks:["Evaluation kit"], stops:1},
+      tabOut:{focus:"After", selected:["Evaluation kit"], picks:[], stops:1}, tabIn:{focus:"Evaluation kit", selected:["Evaluation kit"], picks:[], stops:1},
+      click:{focus:"Base design", selected:["Base design"], picks:["Base design"], stops:1}, rowAction:{focus:"Delete Prototype", selected:["Base design"], picks:[], stops:1}},
+      "a picker list: one tab stop, arrows move, Enter, Space and a click pick, the search field hands the focus in");
     assert.deepEqual(await smallParts(page), {bare:[true, true], fits:{percent:true, decimal:true, millimetres:true}},
       "the close is bare at rest in dialogs; a slider's output holds its widest value");
     for (const [check, off] of await listColumns(page)) assert.ok(Math.abs(off) <= .5, `list columns: ${check} is ${off} px off`);

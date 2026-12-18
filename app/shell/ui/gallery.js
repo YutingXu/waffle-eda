@@ -378,6 +378,8 @@ globalThis.WaffleUIGallery = (() => {
           k.settingRow("Include previews", k.switchRow("Include previews", {hideLabel: true}), {depends: true}),
           k.settingRow("Update server", [k.field({value: "https://updates.example", label: "Update server"}), b("Test", {size: "sm"})], {stack: true})))),
       family("row", "List and tree rows", "One row shape for lists and trees: icon, title, detail, meta, actions on hover.",
+        specimen("Picker (Up, Down, Enter)", (() => { const box = k.el("div"); box.style.inlineSize = "280px"; const search = k.search({label: "Find a variant"});
+          box.append(search, k.list(["Base design", "Low cost", "Evaluation kit"].map((title, i) => k.row({title, selected: i === 1})), {label: "Variants", onSelect: () => {}, search: search.input})); return box; })()),
         specimen("List", k.list([
           k.row({title: "Sensor board", icon: "board", detail: "PCB · Saved 2 min ago", meta: "v12"}),
           k.row({title: "Power", icon: "schematic", detail: "Sheet 2", selected: true, actions: [k.iconButton("delete", "Remove", {size: "sm"})], reveal: false}),
@@ -403,6 +405,9 @@ globalThis.WaffleUIGallery = (() => {
       family("table", "Tables", "Sticky muted header, 24 px rows, tabular numbers; errors mark the cell.",
         specimen("Data table", table()),
         specimen("Row actions", actionTable()),
+        specimen("Caption column", (() => { const box = k.el("div"); box.style.cssText = "inline-size:360px;--ui-prop-label:120px";
+          const t = k.el("table", "ui-table"); t.dataset.caption = ""; t.innerHTML = "<tbody><tr><td>Net</td><td>VREF_2V5</td></tr><tr><td>Layer</td><td>Top copper</td></tr></tbody>";
+          box.append(k.propRow("Board", "Sensor board"), t); return box; })()),
         specimen("Cell editor", gridEditor),
         specimen("Severity cell", severityCell),
         specimen("Analysis results", k.analysisTable(["Net", "Status"], [["VREF", "OK"]], cells => {
@@ -457,7 +462,11 @@ globalThis.WaffleUIGallery = (() => {
           box.append(k.section("Results", {}, k.empty({text: "No results yet. Click Run to check the board."})),
             k.section("Variants", {}, Object.assign(k.list([], {label: "Variants"}), {}))); box.lastChild.querySelector(".ui-list").append(k.empty({text: "No variants yet."})); return box; })()),
         specimen("In a preview well", well(null, k.empty({title: "No preview", text: "Pick a footprint to see it here.", centred: true})),
-          well("paper", k.empty({title: "No symbol", text: "Pick a part to see its symbol.", centred: true})))),
+          well("paper", k.empty({title: "No symbol", text: "Pick a part to see its symbol.", centred: true}))),
+        specimen("A drawing and its label", ...[null, "paper"].map(face => { const w = k.el("div", "ui-cad-well"); if (face) w.dataset.face = face; w.style.cssText = "inline-size:180px;block-size:110px";
+          const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.setAttribute("viewBox", "0 0 40 24");
+          svg.innerHTML = '<rect x="12" y="4" width="16" height="16" fill="none" stroke="var(--ink)" stroke-width=".8"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="16" r="1.4" fill="currentColor"/><path d="M9.4 8H12M9.4 16H12" stroke="var(--ink)" stroke-width=".8"/>';
+          w.append(svg, k.overlayLabel("U3")); return w; }))),
       family("progress", "Progress and spinners", "A bar when progress is measurable, a spinner for a short unmeasured wait.",
         specimen("Determinate", k.progress({value: .4, label: "Exporting ODB++"})), specimen("Indeterminate", k.progress({label: "Reading datasheet"})),
         specimen("Spinners", k.spinner(), k.spinner({size: "sm"})), specimen("Placeholder", (() => { const s = k.el("div", "ui-skeleton ui-gallery-skeleton"); return s; })())),
@@ -477,6 +486,7 @@ globalThis.WaffleUIGallery = (() => {
           {title: "Run DRC", state: "skipped", result: "Condition false"}, {title: "Export Gerber", state: "failed", result: "No outline"}, {title: "Save"}]))),
       family("diff", "Before and after", "Proposed and previewed changes.",
         specimen("Values", k.diff("0.15 mm", "0.20 mm"), k.diff("10 kΩ", "12 kΩ")),
+        specimen("New value", k.diff(null, "0.20 mm")),
         specimen("Code and logs", k.codeBlock(["DRC 3 errors, 1 warning", "  Clearance  R12.1 ↔ Track GND  0.186 mm < 0.2 mm", "  Unrouted   VREF (2 pins)"])),
         specimen("Error span", (() => { const p = k.el("span", "ui-code"); p.append("width > ", k.el("span", "ui-error-span", "3 apples")); return p; })())),
       family("mention", "Mentions", "Inline @reference jump chips and plain collaborator handles.",
