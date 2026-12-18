@@ -1665,15 +1665,16 @@ globalThis.WaffleCollabPresence = (() => {
       (session.pairings ||= []).push(pairing);
       return pairing;
     }
-    // Other ways to connect (the host): a pairing code per guest. Laid out as before: the code's buttons follow it.
+    // Other ways to connect (the host): a pairing code per guest. Laid out as before: captions over their fields, the
+    // code's buttons after them.
     function otherWays(K, session) {
       const create = button("Create pairing code", null, session.hub ? "primary" : "secondary");
       const code = el("textarea"), copy = copyButton("Copy code", () => code.value);
       code.readOnly = true; code.rows = 3; code.spellcheck = false;
-      const codeRow = K.propRow("Pairing code", code, {help: "Send it privately, like the link: it holds the session key. It works once, for one guest."});
+      const codeRow = K.propRow("Pairing code", code, {stacked: true, help: "Send it privately, like the link: it holds the session key. It works once, for one guest."});
       const reply = el("textarea"), connect = button("Connect", null, "primary");
       reply.rows = 3; reply.spellcheck = false; reply.autocomplete = "off"; reply.placeholder = "atrium-reply.…";
-      const replyRow = K.propRow("Their reply", reply, {help: "Paste the reply code the guest sends back, then Connect."});
+      const replyRow = K.propRow("Their reply", reply, {stacked: true, help: "Paste the reply code the guest sends back, then Connect."});
       const state = el("p", "");
       state.setAttribute("role", "status");
       const actions = buttonRow(copy, connect);
@@ -1724,7 +1725,7 @@ globalThis.WaffleCollabPresence = (() => {
         link.readOnly = true; link.value = session.invite.link || session.invite.text.split("\n").slice(0, 3).join(" · ");
         const qr = session.invite.link && qrCode(session.invite.link);
         const invite = el("div");
-        invite.append(K.propRow("Invitation", link, {help: session.invite.link
+        invite.append(K.propRow("Invitation", link, {stacked: true, help: session.invite.link
           ? "Anyone with this link can join and edit while you host. The room key is after the #, which browsers never send to a server." + (pathPref() === "auto" ? " A direct connection shows each of you the other's IP address (Preferences › Collaboration › Connection can avoid that)." : "")
           : "This session stays on this computer. Set a relay server in Preferences › Collaboration to invite others."}),
         ...qr ? [K.section("QR code", {collapsible: true, open: false}, qr)] : [],
