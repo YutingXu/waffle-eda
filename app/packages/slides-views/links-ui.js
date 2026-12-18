@@ -80,7 +80,13 @@ globalThis.WaffleLinksUI = (() => {
             unlinked = {key:plain, project:new WeakRef(project), nodes, of};
           }
           done(...nodes);
-        } else done(await projectLinks(project));
+        } else {
+          // Nothing selected: the project's links under the Links head itself, their count at its end.
+          const {nodes, total} = await projectLinks();
+          summary.querySelector(".ui-count")?.remove();
+          summary.append(" ", K.count(total));
+          done(...nodes);
+        }
       } catch (error) {
         populated = false;
         done(K.notice({tone:"danger", text:error?.message ?? String(error)}));
@@ -166,10 +172,9 @@ globalThis.WaffleLinksUI = (() => {
     const page = await read("list", {offset:0, limit:shown});
     const rows = [];
     for (const r of page.rows) rows.push(await linkRow(r, {showSource:true}));
-    const out = K.section("Links in this project", {quiet:true, level:4, actions:[K.count(page.total)]},
-      rows.length ? K.list(rows, {role:"list"}) : K.empty({text:"No stored links yet. Select an object and choose Add link."}));
-    if (page.total > rows.length) out.append(K.button("Show more", {variant:"quiet", size:"sm", run:() => { shown += PAGE; refresh(); }}));
-    return out;
+    const nodes = [rows.length ? K.list(rows, {role:"list"}) : K.empty({text:"No stored links yet. Select an object and choose Add link."})];
+    if (page.total > rows.length) nodes.push(K.button("Show more", {variant:"quiet", size:"sm", run:() => { shown += PAGE; refresh(); }}));
+    return {nodes, total:page.total};
   }
   function refresh() {
     const inspector = G.document.getElementById("inspector");
@@ -202,11 +207,12 @@ globalThis.WaffleLinksUI = (() => {
     for (const row of out) row.duplicate = (seen.get(row.objectId) ?? 0) > 1;
     return out;
   }
-  async function pick(title, {exclude} = {}) {
+  // A picker: search over the targets, a fixed list of eight rows, and the verb that links to the chosen one.
+  async function pick(title, verb, {exclude} = {}) {
     const all = candidates().filter(c => c.objectId !== exclude);
     let chosen = null, active = 0, shownRows = [];
-    const search = K.search({placeholder:"Find an object, document or net", label:"Find target"});
-    const list = K.list([], {label:"Targets"});
+    const search = K.search({placeholder:"Search objects, documents and nets", label:"Find target"});
+    const list = K.list([], {label:"Targets", fixed:true});
     list.tabIndex = 0;
     const paint = () => {
       const rawQ = search.input.value.trim(), q = rawQ.toLowerCase();
@@ -241,9 +247,7 @@ globalThis.WaffleLinksUI = (() => {
     };
     search.input.addEventListener("keydown", keys); list.addEventListener("keydown", keys);
     const message = K.el("div");
-    const box = K.el("div", "intel-picker");
-    box.append(search, list, message);
-    const dialog = G.WaffleShell.dialog({title, body:[box], actions:[{label:"Cancel"}, {label:"Choose", primary:true, run:async () => {
+    const dialog = G.WaffleShell.dialog({title, body:[search, list, message], actions:[{label:"Cancel", role:"dismiss"}, {label:verb, role:"primary", run:async () => {
       const c = shownRows[active];
       if (!c || c.unavailable || c.duplicate) { message.replaceChildren(K.notice({tone:"warning", text:c?.duplicate ?
         "This identity is not unique, so a link to it would be ambiguous. Choose another target." : "Choose a loaded target."})); return false; }
@@ -260,14 +264,14 @@ globalThis.WaffleLinksUI = (() => {
     return chosen;
   }
   async function addLink(sourceId) {
-    const target = await pick("Link to…", {exclude:sourceId});
+    const target = await pick("Link to", "Link", {exclude:sourceId});
     if (!target) return;
     try { await apply("create", {sourceId, url:target.url, label:target.label}); host().info("Linked to " + target.label + " · Undo removes it"); }
     catch (error) { host().info(error.message); }
     refresh();
   }
   async function rebind(record) {
-    const target = await pick("Rebind link to…", {exclude:record.source.objectId});
+    const target = await pick("Rebind link to", "Rebind", {exclude:record.source.objectId});
     if (!target) return;
     try { await apply("rebind", {recordId:record.id, url:target.url}); host().info("Link now points to " + target.label + " · Undo restores it"); }
     catch (error) { host().info(error.message); }
@@ -275,20 +279,22 @@ globalThis.WaffleLinksUI = (() => {
   }
   async function removeLink(record) {
     const d = G.WaffleShell.dialog({title:"Remove link?", body:[K.el("p", null, "The stored link to " + (record.label ?? label(record.target)) + " is removed. Undo restores it.")],
-      actions:[{label:"Cancel", focus:true}, {label:"Remove", variant:"danger", default:false, run:async () => { await apply("remove", {recordId:record.id}); }}]});
+      actions:[{label:"Cancel", role:"dismiss"}, {label:"Remove", role:"primary", variant:"danger", run:async () => { await apply("remove", {recordId:record.id}); }}]});
     if (await d.done === "Remove") refresh();
   }
   async function inspectBroken(record, status) {
     const address = K.el("code", "ui-code intel-link-address ui-selectable", G.WaffleLinks.format(record.target));
-    const body = [K.propRow("Reason", REASONS[status.status] ?? status.status), K.propRow("Address", address, {stacked:true}),
+    const body = [K.propRow("Reason", REASONS[status.status] ?? status.status), K.propRow("Address", address),
       K.propRow("Last label", record.label ?? "None")];
     if (status.candidates?.length) body.push(K.section("Candidates", {quiet:true, level:4}, K.list(status.candidates.map(c =>
       K.row({title:c.label ?? c.objectId, detail:kindName(c.kind)})), {role:"list"})));
     body.push(K.el("p", "ui-section-note", status.status === "missing-source" ? "The source is gone, so this link can only be removed." :
       "Choose a replacement to keep the link, or remove it. Either is one Undo step."));
-    const actions = [{label:"Cancel"}, {label:"Remove link", variant:"danger", default:false}];
-    if (status.status !== "missing-source") actions.push({label:"Choose replacement…", primary:true});
-    const d = G.WaffleShell.dialog({title:"Broken link", body, actions});
+    // Removing is the one answer when the source is gone; otherwise it is the alternative to a replacement.
+    const gone = status.status === "missing-source";
+    const actions = [{label:"Cancel", role:"dismiss"}, gone ? {label:"Remove link", role:"primary", variant:"danger"} : {label:"Remove link"},
+      ...(gone ? [] : [{label:"Choose replacement…", role:"primary"}])];
+    const d = G.WaffleShell.dialog({title:"Broken link", labelWidth:120, body, actions});
     const done = await d.done;
     if (done === "Remove link") { await apply("remove", {recordId:record.id}); refresh(); }
     else if (done === "Choose replacement…") rebind(record);
@@ -296,9 +302,10 @@ globalThis.WaffleLinksUI = (() => {
 
   // ------------------------------------------------------------------ open a pasted link
   async function openPrompt() {
-    const field = K.field({label:"Waffle link", placeholder:"waffle://…"});
+    // One field: the title names it. The placeholder is a whole address as WaffleLinkRecord.format writes one.
+    const field = K.field({label:"Waffle link", placeholder:"waffle://0193a5c2-7d41-7a3e-9b2f-4c8d1e6f0a12/0193a5c2-8e10-7b4c-8d3a-5f2e9c7b1d34"});
     const message = K.el("div");
-    const d = G.WaffleShell.dialog({title:"Open link", body:[K.propRow("Link", field), message], actions:[{label:"Cancel"}, {label:"Open", primary:true, run:async () => {
+    const d = G.WaffleShell.dialog({title:"Open link", size:"small", body:[field, message], actions:[{label:"Cancel", role:"dismiss"}, {label:"Open", role:"primary", run:async () => {
       const result = await U.probe({url:field.value.trim()}, {focus:true});
       if (result.status === "found") return;
       message.replaceChildren(K.notice({tone:result.status === "partial" ? "warning" : "danger",

@@ -528,7 +528,7 @@ async function propertiesChrome(page) {
     await page.keyboard.press("Enter");
     assert.equal(await filters.getByRole("button", {pressed:false}).count(),0);
     assert.ok(await all.evaluate(element => element === document.activeElement),"restoring every kind retains link focus");
-    const disclosure = header.getByRole("button", {name:"Selection Filter",exact:true});
+    const disclosure = header.getByRole("button", {name:"Selection filter",exact:true});
     assert.equal(await disclosure.getAttribute("aria-expanded"),"true","Select all leaves the disclosure open");
     await disclosure.focus();
     await page.keyboard.press("Space");

@@ -356,6 +356,8 @@ globalThis.WaffleComponentClasses = (() => {
     }, {values, allowEmpty:true});
     sel.setAttribute("aria-label", "Component class filter");
     sel.dataset.selectionKind = "component-class";
+    // The caption sits over a full-width select, so "Any component class" shows whole in a docked column.
+    const row = sel.closest(".ui-prop-row"); if (row) row.dataset.stacked = "";
     return sel;
   }
 

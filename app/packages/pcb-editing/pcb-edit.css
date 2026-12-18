@@ -12,15 +12,6 @@
 /* Selection filter stays independent of the multi-selection kind chips; its chips are the library .ui-chip. */
 .pcb-edit-filter-section .pcb-edit-filter{display:flex;flex-wrap:wrap;gap:var(--s-4);align-items:center;padding:var(--s-4) 0 var(--s-8)}
 .pcb-edit-filter-count{color:var(--muted);font-weight:var(--fw-regular);margin-inline-start:var(--s-4);font-size:var(--fs-10)}
-.selection-filter-all{position:relative;display:inline-flex;align-items:center;flex:none;min-block-size:var(--chrome-chip-height);margin-inline-start:auto;padding-inline-start:var(--s-8);color:var(--accent-text);font-size:var(--fs-11);font-weight:var(--fw-regular);text-decoration:none;text-underline-offset:var(--s-2)}
-.selection-filter-all:focus-visible{outline:var(--focus-w) solid var(--focus);outline-offset:1px}
-@media (hover:hover) and (pointer:fine) {
-  .selection-filter-all:hover{text-decoration:underline}
-}
-@media (any-pointer:coarse) {
-  /* Extend each target halfway into the gap. The painted control stays on the chrome grid. */
-  .selection-filter-all::after{content:"";position:absolute;inset:calc(-1 * var(--s-2))}
-}
 /* Properties › Via Stack (pcb-selection-inspector.js): a check problem reads in the error ink. */
 .pcb-via-stack .side-note{margin-inline:0}
 .pcb-via-stack .side-note.ui-prop-error{color:var(--error)}
