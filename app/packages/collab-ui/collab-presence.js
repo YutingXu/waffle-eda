@@ -1709,9 +1709,10 @@ globalThis.WaffleCollabPresence = (() => {
       const message = el("p", "");
       message.setAttribute("role", "status");
       const body = [message];
+      let link = null;
       // The host's invitation: a link (the room key stays in the fragment), the same as text, a QR code.
       if (session.invite) {
-        const link = el("input", null, "ui-field");
+        link = el("input", null, "ui-field");
         link.readOnly = true; link.value = session.invite.link || session.invite.text.split("\n").slice(0, 3).join(" · ");
         const qr = session.invite.link && qrCode(session.invite.link);
         body.push(K.section("Invitation", {actions: [...session.invite.link ? [copyButton("Copy link", () => session.invite.link)] : [], copyButton("Copy as text", () => session.invite.text)]},
@@ -1747,8 +1748,9 @@ globalThis.WaffleCollabPresence = (() => {
         } catch (err) { say(err.message, "error"); }
         return false;
       }};
-      const leaving = {label: "Leave session", role: "alternative", run() { leave(); }};
-      const d = openDialog({title: "Live session", body, actions: [history, leaving, {label: "Close", role: "primary", default: false}]});
+      const leaving = {label: "Leave session", role: "alternative", run() { leave(); }}, close = {label: "Close", role: "primary", default: false};
+      // Focus starts on the invitation link, else on Close, as before.
+      const d = openDialog({title: "Live session", body, actions: [history, leaving, close], initialFocus: () => link || close.button});
       session.refreshDialog = () => {
         if (S !== session) { d.close(); return; }
         message.textContent = session.status;

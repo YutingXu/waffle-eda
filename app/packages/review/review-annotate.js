@@ -588,7 +588,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     });
     const say = message => { status.lastChild.textContent = message; status.hidden = !message; };
     text.oninput = () => { post.disabled = !RC().clean(text.value).trim(); say(""); };
-    composer = {root, title: root.querySelector(".ui-section-title"), text, post, say, mentions};
+    composer = {root, title: root.querySelector(".ui-section-title"), close: root.querySelector(".ui-close"), text, post, say, mentions};
     return composer;
   }
   function composerText() { return composer && !composer.root.hidden ? RC().clean(composer.text.value).trim() : ""; }
@@ -596,7 +596,9 @@ globalThis.WaffleReviewAnnotate = (() => {
     const c = composer || buildComposer(), stage = host.canvas?.()?.parentElement;
     if (!stage) return;
     if (c.root.parentElement !== stage) stage.append(c.root);
+    // The head names the target, and its × names what it closes.
     c.title.textContent = T("review.annotate.comment_on", {target: target.label});
+    c.close.title = "Close " + c.title.textContent; c.close.setAttribute("aria-label", c.close.title);
     c.post.disabled = !RC().clean(c.text.value).trim();
     c.say("");
     c.root.hidden = false;

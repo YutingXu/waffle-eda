@@ -616,6 +616,7 @@ async function main(){
     await firstUseDialogs(browser);
     await require("./ui/browser-ui-tooltips.js")(browser);
     await require("./history/browser-review-composer.js")(browser);
+    await require("./project/browser-collab-review-dialogs.js")(browser);
     await require("./notebook/browser-notebook-integration.js")(browser);
     await require("./formats/browser-print-unify.js")(browser);
     await require("./motion/diff-blink-browser.cjs")(browser);
