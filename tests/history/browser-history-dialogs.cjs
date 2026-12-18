@@ -150,6 +150,10 @@ async function comparison(page) {
     ["Print…", "Print the PDF report: the system print panel picks the printer"],
     ["Export PDF…", "A PDF with the summary, change list and before/after thumbnails"],
     ["HTML report…", "A self-contained HTML page with the summary, change list and thumbnails"]]);
+  // The menu shows each explanation as its entry's tooltip.
+  const menu = page.getByRole("menu", {name: "Export"});
+  for (const [label, title] of entries)
+    assert.equal(await menu.getByRole("menuitem", {name: label}).evaluate(n => n.title || n.dataset.tooltip || n.getAttribute("aria-description")), title);
   await page.keyboard.press("Escape");
   await page.evaluate(() => WaffleDiffView.close());
 }
