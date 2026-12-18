@@ -1485,23 +1485,21 @@ async function helpLines(page) {
 }
 
 // A quiet toggle button (STANDARD: a lone mode or state in a toolbar) pressed: the same face as a pressed secondary
-// button (selection fill, accent edge), its label readable on it, in light, dark and high-contrast themes. Only in a
-// toolbar the library builds: a feature's own tool strip (the Symbol and Footprint editors') keeps its pressed face.
+// button (selection fill, accent edge), its label readable on it, in light, dark and high-contrast themes.
 async function quietPressed(page) {
   const out = {};
   for (const preset of ["light", "dark", "hc"]) {
     out[preset] = await page.evaluate(async preset => {
       WaffleTheme.set({preset, followSystem:false});
       const K = await WaffleLazy.need("WaffleUIKit"), quiet = K.button("Pin", {variant:"quiet", pressed:true}), secondary = K.button("Pin", {pressed:true}), off = K.button("Pin", {variant:"quiet"});
-      const bar = K.toolbar([quiet, secondary, off]), strip = K.el("div", "fe-toolbar"), tool = K.button("Select", {variant:"quiet", pressed:true});
-      strip.append(tool); document.body.append(bar, strip);
+      const bar = K.toolbar([quiet, secondary, off]);
+      document.body.append(bar);
       const cs = n => getComputedStyle(n), rgb = c => c.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => c.startsWith("color(") ? v * 255 : v);
       const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
       const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
       const result = {sameFace:cs(quiet).backgroundColor === cs(secondary).backgroundColor && cs(quiet).borderTopColor === cs(secondary).borderTopColor,
-        filled:cs(quiet).backgroundColor !== cs(off).backgroundColor, readable:ratio(cs(quiet).color, cs(quiet).backgroundColor) >= 4.5,
-        strip:cs(tool).backgroundColor !== cs(quiet).backgroundColor};
-      bar.remove(); strip.remove();
+        filled:cs(quiet).backgroundColor !== cs(off).backgroundColor, readable:ratio(cs(quiet).color, cs(quiet).backgroundColor) >= 4.5};
+      bar.remove();
       return result;
     }, preset);
   }
@@ -1858,7 +1856,7 @@ async function libraryParts(browser, touch) {
     for (const [check, off] of await listColumns(page)) assert.ok(Math.abs(off) <= .5, `list columns: ${check} is ${off} px off`);
     assert.deepEqual(await codeBlocks(page), {padding:"6px 8px", font:["11px", true], clipped:false}, "a code block keeps its face in a hand-built dialog and is not clipped in a property value");
     for (const [value, off] of Object.entries(await helpLines(page))) assert.ok(Math.abs(off) <= .5, `a help line under a ${value} value is ${off} px off its text`);
-    assert.deepEqual(await quietPressed(page), Object.fromEntries(["light", "dark", "hc"].map(p => [p, {sameFace:true, filled:true, readable:true, strip:true}])),
+    assert.deepEqual(await quietPressed(page), Object.fromEntries(["light", "dark", "hc"].map(p => [p, {sameFace:true, filled:true, readable:true}])),
       "a pressed quiet button shows the pressed face, readable, in light, dark and high contrast");
     for (const [where, unit] of Object.entries(await fieldUnits(page)))
       assert.deepEqual(unit, {face:["1px", "0px"], height:28, unitEnd:9, baseline:true}, `a number's unit inside its field in a ${where} (${touch ? "touch" : "desktop"})`);

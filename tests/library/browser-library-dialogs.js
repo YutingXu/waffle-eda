@@ -37,6 +37,14 @@ module.exports = async function libraryDialogs(browser) {
     assert.deepEqual(await footer(target), ["Close", "Add*"]);
     const resistor = (await page.evaluate(() => { const r = WaffleNavHost.doc().items.find(i => i.ref === "R1"); return WaffleNavHost.project().library.find(d => d.id === r.def).name; }));
     await target.getByRole("textbox", {name: "Manufacturer part number"}).fill("RC0603FR-0710KL");
+    // Enter in a field or a select adds nothing and keeps the dialog open: Add is no default action, as on main.
+    for (const field of [target.getByRole("textbox", {name: "Manufacturer part number"}), target.getByRole("combobox", {name: "Kind"}), target.getByRole("combobox", {name: "Library part", exact: true})]) {
+      await field.focus();
+      await page.keyboard.press("Enter");
+      if (await page.locator(".ui-select-list").count()) await page.keyboard.press("Escape"); // a select's own list, if Enter opened it
+      assert.equal(await target.isVisible(), true, "Enter keeps the dialog open");
+    }
+    assert.equal((await def(resistor)).related, undefined, "Enter adds nothing");
     await target.getByRole("textbox", {name: "Manufacturer", exact: true}).fill("Yageo");
     await target.getByRole("combobox", {name: "Kind"}).selectOption("associated");
     await target.getByRole("spinbutton", {name: "Quantity per part"}).fill("2");
@@ -76,17 +84,38 @@ module.exports = async function libraryDialogs(browser) {
     await page.keyboard.press("ArrowDown");
     assert.match(await page.evaluate(() => document.activeElement.textContent), /Bench resistor A/);
     await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("Enter");
-    assert.match(await target.getByRole("option", {selected: true}).textContent(), /Bench resistor B/, "Enter picks the focused row");
+    await page.keyboard.press("Space");
+    assert.match(await target.getByRole("option", {selected: true}).textContent(), /Bench resistor B/, "Space selects the focused row");
+    assert.equal(await placedDef(), before, "selecting replaces nothing");
     await button(target, "Replace").click();
     await closed(target);
     assert.equal(await placedDef(), "bench-B", "Replace replaces R1 with the chosen part");
+    // Enter on a row replaces with it, as on main (and as a double-click does).
     await page.evaluate(() => { const r = WaffleNavHost.doc().items.find(i => i.ref === "R1"); WaffleNavHost.select([r.id], r.id); WaffleNavHost.act("swap-library"); });
     target = dialog("Replace R1");
     await target.getByRole("searchbox", {name: "Filter"}).fill("Bench resistor A");
+    await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await closed(target);
-    assert.equal(await placedDef(), "bench-A", "Enter in the filter takes the first match");
+    assert.equal(await placedDef(), "bench-A", "Enter on a row replaces");
+    await page.evaluate(() => { const r = WaffleNavHost.doc().items.find(i => i.ref === "R1"); WaffleNavHost.select([r.id], r.id); WaffleNavHost.act("swap-library"); });
+    target = dialog("Replace R1");
+    await target.getByRole("searchbox", {name: "Filter"}).fill("Bench resistor B");
+    await page.keyboard.press("Enter");
+    await closed(target);
+    assert.equal(await placedDef(), "bench-B", "Enter in the filter takes the first match");
+    // The second caller: Choose footprint · R1 on the board, Use footprint; Enter on a row uses it.
+    const boardDef = () => page.evaluate(() => WaffleNavHost.doc().items.find(i => i.ref === "R1").def);
+    await page.evaluate(async () => { const h = WaffleNavHost; await h.selectDocument(h.documentRefs().find(d => d.kind === "pcb").id); const r = h.doc().items.find(i => i.ref === "R1"); h.select([r.id], r.id); h.act("swap-variant-pick"); });
+    target = dialog("Choose footprint · R1");
+    assert.deepEqual(await footer(target), ["Cancel", "Use footprint*"]);
+    const was = await boardDef();
+    await target.getByRole("searchbox", {name: "Filter"}).fill("0402");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await closed(target);
+    assert.match(await boardDef(), /@0402$/, "Enter on a row uses that footprint (was " + was + ")");
+    await page.evaluate(async () => { const h = WaffleNavHost; await h.selectDocument(h.documentRefs().find(d => d.kind === "schematic").id); });
     console.log("PASS Replace: select then Replace, Enter in the filter takes the first match, Cancel replaces nothing");
 
     // Add alternate footprint to Resistor: the chosen footprint joins the component, as its default when ticked.
@@ -110,12 +139,23 @@ module.exports = async function libraryDialogs(browser) {
     assert.deepEqual(await footer(target), ["Close*"]);
     assert.equal(await focused(), "Close");
     const issues = await page.evaluate(() => WaffleLibraryStore.health(WaffleNavHost.project().library, {project: WaffleNavHost.project()}).issues.length);
-    assert.equal(await target.locator("tbody tr").count(), Math.min(500, issues));
+    const issueRows = target.getByRole("listbox", {name: "Issues"}).getByRole("option");
+    assert.equal(await issueRows.count(), Math.min(500, issues));
     assert.match(await target.getByRole("status").textContent(), /^(\d+ (errors?|warnings?|notes?)( · )?)+ in \d+ components$/);
-    const reveal = target.getByRole("button", {name: /^Show .+ in the library$/}).first(), name = (await reveal.getAttribute("aria-label")).slice(5, -15);
-    await reveal.click();
+    // The list is one tab stop before Close; Enter on a row shows its component in the library.
+    await page.keyboard.press("Shift+Tab");
+    assert.match(await focused(), /^Show .+ in the library$/, "the first row's book is a tab stop");
+    await page.keyboard.press("Shift+Tab");
+    const name = await page.evaluate(() => document.activeElement.querySelector(".ui-row-title").textContent);
+    await page.keyboard.press("Enter");
     await closed(target);
     await panel.locator('.lib-row[aria-selected="true"]').filter({hasText: name}).first().waitFor();
+    await page.evaluate(ctx => WaffleLibrary.checkLibrary(eval(ctx), null), ctx);
+    target = dialog("Check project library");
+    const book = target.getByRole("button", {name: /^Show .+ in the library$/}).nth(1), other = (await book.getAttribute("aria-label")).slice(5, -15);
+    await book.click();
+    await closed(target);
+    await panel.locator('.lib-row[aria-selected="true"]').filter({hasText: other}).first().waitFor();
     console.log("PASS Check library: rows, counts, Close focused, the book reveals the component");
 
     // Library sources: New empty library adds a row and keeps the focus in the list; Remove takes it out again.
@@ -124,6 +164,7 @@ module.exports = async function libraryDialogs(browser) {
     await page.evaluate(() => WaffleNavHost.act("library-sources"));
     target = dialog("Library sources");
     assert.deepEqual((await footer(target)).at(-1), "Close*");
+    assert.equal(await focused(), "Close", "the focus starts on the primary");
     await button(target, "New empty library").click();
     await target.getByRole("option").filter({hasText: "New library"}).first().waitFor();
     assert.equal((await sources()).length, count + 1, "New empty library adds a source");
@@ -157,6 +198,22 @@ module.exports = async function libraryDialogs(browser) {
     assert.ok(exported && /^Bench parts/.test(exported.name), "the new library is exported under its name: " + exported?.name);
     assert.equal(JSON.parse(exported.text).name, "Bench parts");
     console.log("PASS Save to a library: a new library holds the component and is exported");
+
+    // Library sources › Save… writes the source's file (Export), from the keyboard: the row, then Tab to Save….
+    exported = null;
+    await page.evaluate(ctx => WaffleLibrary.manageLibraries(eval(ctx)), ctx);
+    target = dialog("Library sources");
+    await target.getByRole("option").filter({hasText: "Bench parts"}).focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await focused(), "Save…");
+    await page.keyboard.press("Enter");
+    for (let i = 0; !exported && i < 100; i++) await page.waitForTimeout(50);
+    assert.equal(exported?.name, "Bench parts.atrlib", "Save… exports the source under its file name");
+    assert.equal(exported.text.slice(0, 1), "{");
+    assert.equal(JSON.parse(exported.text).name, "Bench parts");
+    await page.keyboard.press("Escape");
+    await closed(target);
+    console.log("PASS Library sources › Save…: the source's file, reached from the keyboard");
 
     // Update parts from: only the ticked copies follow.
     const picks = [];

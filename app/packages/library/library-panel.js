@@ -1953,29 +1953,27 @@ globalThis.WaffleLibrary = (() => {
     const result = checkResult(ctx, () => d, K, lib, project, S.health(lib ? lib.defs : project.library, lib ? {checked} : {project}), o);
     return d = WaffleShell.dialog({title, frame: "banded", ...result});
   }
-  // The result's body, status and actions: one row per issue (a project component's row shows it in the library), the
-  // counts on the status line, Close focused.
+  // The result's body, status and actions: one list row per issue, the component with the problem under it and its
+  // severity at the end; a project component's row shows it in the library (a press, Enter or Space on the row, or its
+  // book button). The counts are the status line; Close, the primary, has the focus (STANDARD: Initial focus).
   function checkResult(ctx, dialog, K, lib, project, r, o) {
     const S = globalThis.WaffleLibraryStore, reveal = x => { dialog().close(); if (o.reveal) o.reveal(x.def); else if (panel) { panel.source = "project"; panel.selected = x.def; panel.render?.(); } };
     const shows = x => x.def && !lib;
-    const table = K.analysisTable(["Severity", "Component", "Problem", ...(lib ? [] : [""])], r.issues.slice(0, 500), x => {
-      const tr = ui.el("tr"), [word, tone] = LEVEL[x.level] || [x.level, null], cells = [ui.el("td"), ui.el("td", x.name), ui.el("td", x.message)];
-      cells[0].append(K.badge(word, tone));
-      if (!lib) {
-        const act = ui.el("td"), box = ui.el("span", null, "ui-row-actions");
-        if (shows(x)) { box.append(K.iconButton("book", "Show " + x.name + " in the library", {size: "sm", run: () => reveal(x)})); tr.addEventListener("dblclick", () => reveal(x)); }
-        act.append(box); cells.push(act);
-      }
-      tr.append(...cells);
-      return tr;
-    }, {tableClass: "ui-table"});
+    const rows = r.issues.slice(0, 500).map(x => {
+      const [word, tone] = LEVEL[x.level] || [x.level, null];
+      // The book's press reaches the row, whose click shows the component.
+      const row = K.row({title: x.name, detail: x.message, meta: K.badge(word, tone), reveal: false,
+        actions: shows(x) ? [K.iconButton("book", "Show " + x.name + " in the library", {size: "sm"})] : []});
+      if (shows(x)) row.addEventListener("click", () => reveal(x));
+      return row;
+    });
     const total = (lib ? lib.defs : project.library).filter(x => !x.mirrorOf).length;
     const counts = [["error", "error"], ["warning", "warning"], ["info", "note"]].filter(([k]) => r.counts[k]).map(([k, word]) => count(r.counts[k], word));
     const store = !lib && r.issues.some(x => x.code === "inline-3d" || x.code === "unused-3d") && S.hoistAll ? [{label: "Store 3D models once", role: "utility", run: () => {
       let out; try { ctx.edit(() => { out = S.hoistAll(project); out.pruned = S.pruneBlobs(project); }, "Store 3D models once", () => [{library: out.defs}, {fields: ["blobs"]}]); } catch (e) { ctx.info?.(e.message); return false; }
       ctx.info?.(out.models + " 3D model(s) now stored once" + (out.saved ? " · " + Math.round(out.saved / 1024) + " KB of duplicates removed" : "") + (out.pruned ? " · " + out.pruned + " unused removed" : ""));
     }}] : [];
-    return {body: [r.issues.length ? table.firstElementChild : K.empty({text: "No issues found."})],
+    return {body: [rows.length ? K.list(rows, {label: "Issues"}) : K.empty({text: "No issues found."})],
       status: (counts.length ? counts.join(" · ") + " in " : "") + count(total, "component"),
       actions: [...store, {label: "Close", role: "dismiss", focus: true}]};
   }
@@ -2141,7 +2139,7 @@ globalThis.WaffleLibrary = (() => {
       body: [K.section("Library files", {actions: [open, create]}, files),
         ui.el("p", "Each source keeps its file name or path and a copy of its components in this browser. Re-open a file to refresh it after it changes on disk. Library files never store API keys, tokens or passwords.")],
       actions: [...(globalThis.WaffleHost?.chooseLibraryFolder || globalThis.showDirectoryPicker ? [{label: "KiCad 3D model folders…", role: "utility", run: () => { folderUI(u => u.modelFolders()); return false; }}] : []),
-        {label: "Close", role: "dismiss"}]});
+        {label: "Close", role: "dismiss", focus: true}]}); // STANDARD: Initial focus, the primary
   }
   function focusPanel(ctx) {
     const p = togglePanel(ctx, true);

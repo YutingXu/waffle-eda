@@ -83,7 +83,7 @@ globalThis.WaffleRelated = (() => {
 
   // ---------------------------------------------------------------- dialog
   // One library part's alternates and hardware over the form that adds one; Add keeps the dialog open, its result and
-  // errors on the footer's status line.
+  // errors on the footer's status line. Enter in a field adds nothing, as on main (Add is no default action).
   let shown = null;
   async function open(host) {
     const K = globalThis.WaffleUIKit || await WaffleLazy.need("WaffleUIKit");
@@ -132,10 +132,10 @@ globalThis.WaffleRelated = (() => {
     };
     const d = shown = WaffleShell.dialog({title: "Related components", labelWidth: 160,
       body: [K.propRow("Library part", pick, {help: "Alternates can replace this part; associated hardware is fitted with it (heatsinks, sockets, screws, mating connectors)."}),
-        K.section("Alternates and hardware", {}, rows, back),
+        K.section("Alternates and hardware", {quiet: true}, rows, back),
         K.section("Add a related component", {}, K.propRow("Kind", kind), K.propRow("Related library part", lib), K.propRow("Manufacturer part number", mpn),
           K.propRow("Manufacturer", mfr), K.propRow("Quantity per part", qty), K.propRow("Note", note))],
-      actions: [{label: "Close", role: "dismiss"}, {label: "Add", role: "primary", run: addEntry}], initialFocus: pick});
+      actions: [{label: "Close", role: "dismiss"}, {label: "Add", role: "primary", default: false, run: addEntry}], initialFocus: pick});
     paint();
     return d;
   }

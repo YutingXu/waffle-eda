@@ -381,8 +381,9 @@ globalThis.WaffleSwap = (() => {
     }
     return false;
   }
-  // A picker: a filter over a list of choices, the current one shown but not chosen. A press selects a row; the verb, a
-  // double-click or Enter on the row chooses it; Enter in the filter takes the first match.
+  // A picker: a filter over a list of choices, the current one shown but not chosen. A press or Space selects a row; the
+  // verb, a double-click or Enter on the row chooses it (on main a row's Enter chose it); Enter in the filter takes the
+  // first match.
   /** @param {string} title @param {{id:string,label:string,detail?:string,current?:boolean}[]} items @param {(id:string)=>any} choose
    *  @param {{verb:string,icon?:string}} options */
   async function pick(title,items,choose,{verb,icon}){
@@ -400,7 +401,11 @@ globalThis.WaffleSwap = (() => {
         const row=K.row({title:it.label+(it.current?" (current)":""),detail:it.detail||"",icon,current:it.current,selected:it===chosen});
         row.dataset.key=String(items.indexOf(it));
         if(it.current)row.setAttribute("aria-disabled","true");
-        else row.addEventListener("dblclick",()=>use.button.click());
+        else{
+          const run=()=>{chosen=it;use.button.click();};
+          row.addEventListener("dblclick",run);
+          row.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();run();}});
+        }
         return row;
       }));
     }
