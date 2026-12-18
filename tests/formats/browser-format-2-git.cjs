@@ -73,7 +73,7 @@ async function run() {
     assert.deepEqual(await readSettings(), initialSettings, "opening leaves native Git settings byte-identical");
 
     const setup = page.getByRole("dialog", {name: /set up.*merge driver/i});
-    const configure = setup.getByRole("button", {name: "Set Up", exact: true});
+    const configure = setup.getByRole("button", {name: "Set up", exact: true});
     const showPlan = async () => {
       await action("git-merge-driver");
       await setup.getByText(configPath, {exact: false}).waitFor();
