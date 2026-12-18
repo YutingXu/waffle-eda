@@ -114,9 +114,9 @@ function cases(page) {
         });
         await canvas.focus();
         await page.keyboard.press("x");
-        const target = page.getByRole("region",{name:"Coordinate entry",exact:true});
+        const target = page.getByRole("region",{name:/^Coordinate entry/});
         await target.getByRole("textbox",{name:"Command",exact:true}).waitFor();
-        assert.equal(await target.evaluate(node => node.matches("[data-tool-surface]")),true);
+        assert.equal(await target.evaluate(node => !!node.closest("dialog:modal")),false);
       },
     },
     {

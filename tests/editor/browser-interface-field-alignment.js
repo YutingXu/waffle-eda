@@ -277,11 +277,11 @@ async function narrowSurfaces(page, sample) {
   const size = page.viewportSize();
   const closeDialogs = () => page.evaluate(() => document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close()));
   try {
-    // Multichannel (packages/schematic-authoring/multichannel.css) stacks its form at 620 px.
+    // Multichannel is built from prop rows, which keep the caption beside the field at any width.
     await page.setViewportSize({width:600,height:900});
     await changeDocument(page,"schematic");
     await openAction(page,"multichannel");
-    await sample("Narrow · Multichannel",page.locator("dialog.mc-dialog[open]"),[{control:"Channel naming",mode:"stacked"}]);
+    await sample("Narrow · Multichannel",page.getByRole("dialog",{name:"Multichannel",exact:true}),["Channel naming"]);
     await closeDialogs();
     // The Rules form (packages/drc/rules-editor.css) stacks at 720 px.
     await page.setViewportSize({width:700,height:900});

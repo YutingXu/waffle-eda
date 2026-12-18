@@ -102,7 +102,69 @@ function cases(page) {
       await target.locator(".print-thumb img").first().waitFor();
     },
   };
+  // The demo board with a sheet repeated as two channels, its parts and channel rooms synced to the board (Update
+  // board from channels): the state the board-level channel designators and Copy room formats need.
+  const repeatedChannels = async () => {
+    await page.evaluate(async () => {
+      await WaffleLazy.need(["WaffleSchObjects", "WaffleMultichannel", "WaffleRooms"]);
+      const host = WaffleNavHost, project = structuredClone(globalThis.geometryDemoProject);
+      const sheet = project.documents.find(doc => doc.kind === "schematic"), part = sheet.items.find(item => item.kind === "part");
+      const channel = Waffle.sheet("schematic", "Channel");
+      channel.items.push({...structuredClone(part), id:Waffle.id(), ref:"R101", link:Waffle.id(), x:0, y:0});
+      sheet.items.push({...WaffleSchObjects.make("sheetsymbol", [200, 0], {name:"Repeat(CH,1,2)", sheet:channel.id}), id:Waffle.id()});
+      project.documents.push(channel);
+      await host.replaceProject(project, {force:true, dirty:false});
+      await host.selectDocument(project.documents.find(doc => doc.kind === "pcb").id);
+      host.act("mc-sync");
+    });
+    await page.waitForFunction(() => (WaffleNavHost.doc().rooms || []).length >= 2);
+  };
+  // The dialogs that share a constructor with a surface now on the builder keep their own fixture.
+  const siblings = [
+    {
+      name:"Board-level channel designators for a repeated sheet",
+      async open() {
+        await repeatedChannels();
+        await runLoaded("board-channel-overrides");
+        await dialog("Board-level channel designators").getByRole("searchbox").waitFor();
+      },
+      finish:demo,
+    },
+    {
+      name:"Copy room formats between channel rooms",
+      async open() {
+        await repeatedChannels();
+        await runLoaded("room-replicate");
+        await dialog("Copy room formats").getByRole("combobox", {name:"Reference room", exact:true}).waitFor();
+      },
+      finish:demo,
+    },
+    {
+      name:"Save a captured layout block",
+      async open() {
+        await select("pcb");
+        await runLoaded("blocks");
+        await button(dialog("Layout blocks"), "Capture area").click();
+        await page.evaluate(() => { WaffleBlocks.canvasClick([-100, -100]); WaffleBlocks.canvasClick([100, 100]); });
+        await dialog("Save layout block").getByRole("textbox").waitFor();
+      },
+    },
+    {
+      name:"Smart paste of copied net labels",
+      async open() {
+        await select("schematic");
+        await page.evaluate(() => {
+          const host = WaffleNavHost;
+          host.select(host.doc().items.filter(item => item.kind === "netlabel").map(item => item.id));
+          host.act("copy");
+        });
+        await runLoaded("sch-smart-paste");
+        await dialog("Smart Paste").getByRole("combobox").first().waitFor();
+      },
+    },
+  ];
   return [
+    ...siblings,
     ...(hasReportPrint ? [reportPrint] : []),
     {
       name:"Export a PCB from the File menu",

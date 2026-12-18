@@ -69,6 +69,9 @@ async function fields(page, session, scope) {
       if (node.closest(".prf-control")) return "preference controls";
       const named = node.closest("[data-ui-field-column]");
       if (named) return `declared ${named.dataset.uiFieldColumn}`;
+      // A field's one trailing control (.ui-field-with) keeps its width at the row's end: those ends line up.
+      const withField = node.closest(".ui-field-with");
+      if (withField && !withField.firstElementChild.contains(node)) return "trailing controls of fields";
       if (node.matches("input[type=search]") && !node.closest("label") &&
           node.parentElement.querySelector(":scope > .work-form")) return `standalone form search ${group(node.parentElement)}`;
       const landmark = node.closest("aside[aria-label],[role=toolbar][aria-label],[role=region][aria-label],.work-toolbar");
@@ -255,7 +258,6 @@ const CLIPPED_FIELDS = [
   ["Layer Stack Manager", "Copper roughness model"],
   ["PDN Analyzer", "Upstream rail"],
   ["Panelize", "Check against"],
-  ["Sheet templates and title blocks", "Template name"],
 ];
 const clipKey = (surface, label) => JSON.stringify([surface, label]);
 const clippedAllowed = new Set(CLIPPED_FIELDS.map(([surface, label]) => clipKey(surface, label)));

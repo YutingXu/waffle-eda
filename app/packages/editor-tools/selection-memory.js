@@ -93,7 +93,7 @@ globalThis.WaffleSelectionMemory = (() => {
   function build() {
     list = K.list([], {label: "Selection memories"});
     panel = K.popover({title: "Selection memory", body: [list], status: " ", onClose: () => show(false)});
-    panel.classList.add("selection-memory-card"); panel.dataset.anchor = "right";
+    panel.classList.add("cam-panel", "selection-memory-card"); panel.dataset.anchor = "right";
     list.addEventListener("click", e => { const row = e.target.closest(".ui-row"); if (row && !e.target.closest("button")) { chosen = +row.dataset.slot; render(); } });
     WafflePaneHost.watchCard(panel, list, {follow: true});
   }

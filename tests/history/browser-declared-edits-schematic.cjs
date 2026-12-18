@@ -109,7 +109,7 @@ async function sheetSymbols(page) {
   await press(page, "Sync entries");
   await press(page, "Sync from entries", "dialog.sheet-sync-dialog[open]");
   await step(page, "synchronise entries", () => press(page, "Apply changes", "dialog.sheet-sync-dialog[open]"));
-  await press(page, "Close", "dialog.sheet-sync-dialog[open]");
+  await press(page, "Cancel", "dialog.sheet-sync-dialog[open]");
   await select(page, ["sym"]);
   await step(page, "remove a sheet entry", () => page.locator("#inspector .sch-entry-remove").first().click());
   await select(page, ["sym2"]);

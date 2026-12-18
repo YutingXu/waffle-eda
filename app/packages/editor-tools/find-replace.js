@@ -198,7 +198,7 @@ globalThis.WaffleFindReplace = (() => {
   function build(K, H, ctx, focusReplace) {
     const text = (placeholder, cls) => {const i = K.field({placeholder}); i.classList.add(cls); i.autocomplete = "off"; i.spellcheck = false; return i;};
     const find = text("Text, R1, NET_*", "fr-find"), repl = text("Replacement", "fr-replace");
-    const scope = K.select([["doc", "Current document"], ["project", "Whole project"], ["selection", "Selection"]]);
+    const scope = K.select([["doc", "Current document"], ["project", "Whole project"], ["selection", "Selection"]], {label: "Scope"});
     // Checkboxes in two columns on the value column: the match options under Scope, and the fields to search in.
     const flags = (pairs, checked) => {
       const grid = el("div", null, "fr-checks"), boxes = {};

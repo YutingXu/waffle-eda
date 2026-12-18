@@ -212,7 +212,7 @@ globalThis.WaffleSheetSync = (() => {
       refresh(msg);
       return false;
     }};
-    const d = WaffleShell.dialog({title: "Synchronise sheet entries and ports", size: "large", toolbar: [symSel, showLabel, "|", ...bulk], body: [table],
+    const d = WaffleShell.dialog({title: "Synchronise sheet entries and ports", size: "large", className: "sheet-sync-dialog", toolbar: [symSel, showLabel, "|", ...bulk], body: [table],
       actions: [{label: "Cancel", role: "dismiss"}, applyChanges], initialFocus: symSel});
 
     const fmtSide = x => x ? (IO_LABELS[x.io] || x.io) + (x.harnessType ? " · " + x.harnessType : "") : "—";
