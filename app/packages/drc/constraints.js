@@ -1048,7 +1048,7 @@ globalThis.WaffleConstraints = (() => {
 
     // A tool in the bottom dock (modeless, over the board): the dock tab is its title and closes it, the failing count is
     // the tab's badge, and the sheet's summary and messages are the footer's status. d is the tool's content.
-    let kit = null; globalThis.WaffleLazy?.need?.("WaffleUIKit").then(k => { kit = k; }, () => {});
+    let kit = null; globalThis.WaffleLazy?.need?.("WaffleUIKit").then(k => { kit = k; }, () => {}); // silent: optional-cache (the DFA empty state falls back to a line)
     const d = el("div", null, "cm-tool"); d.dataset.grid = "";
     const summaryLine = WaffleUI.statusLine(""), summary = summaryLine.querySelector(".ui-status-text");
     const tabs = el("div", null, "cm-tabs ui-tabs"); tabs.dataset.strip = ""; tabs.setAttribute("role", "tablist");
