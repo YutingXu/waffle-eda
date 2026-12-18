@@ -315,8 +315,8 @@ globalThis.WaffleLazy = (() => {
     WaffleAI: {scripts: ["packages/ai-assistant/ai.js"], deps: ["WaffleProposal", "WaffleUIKit"]},
     WaffleSchematicOutput: {scripts: ["packages/fab-outputs/schematic-output.js"], deps: ["WaffleSchCurves"]},
     WaffleKiCad: {scripts: ["packages/import-export-kicad/kicad-export.js", "packages/import-export-kicad/kicad-schematic.js", "packages/import-export-kicad/kicad-library-export.js"], deps: ["WaffleKiCadRecords", "WaffleSchematicOutput", "WaffleRules", "WafflePCBDraw", "WaffleZip", "WaffleVariants", "WafflePCBTextRich"]},
-    WaffleRevisionReview: {scripts: ["packages/review/revision-review.js", "packages/review/revision-present.js", "packages/review/revision-geometry.js", "packages/review/revision-panel.js"], deps: ["WaffleDiff", "WaffleLandContours"]},
-    WaffleDesignReview: {scripts: ["packages/review/design-review.js"], css: ["packages/fab-outputs/fab-outputs.css", "packages/review/design-review.css"], deps: ["WaffleTranslatorClient", "WaffleZip", "WaffleSchematicOutput", "WaffleConnectivity"]},
+    WaffleRevisionReview: {scripts: ["packages/review/revision-review.js", "packages/review/revision-present.js", "packages/review/revision-geometry.js", "packages/review/revision-panel.js"], css: ["packages/review/revision.css"], deps: ["WaffleDiff", "WaffleLandContours", "WaffleUIKit"]},
+    WaffleDesignReview: {scripts: ["packages/review/design-review.js"], css: ["packages/fab-outputs/fab-outputs.css", "packages/review/design-review.css"], deps: ["WaffleTranslatorClient", "WaffleZip", "WaffleSchematicOutput", "WaffleConnectivity", "WaffleUIKit"]},
     WaffleZip: {scripts: ["shared/encoding-crypto/zip.js"]},
     WaffleFormat2Models: {scripts: ["shared/parsers/sexpr.js", "shared/encoding-crypto/vendor/zipjs-deflate.js", "kernel/format2/format-2-models.js"], deps: ["WaffleBase64", "WaffleZip", "WaffleSourceFile"]},
     WaffleBOM: {scripts: ["packages/bom/part-choices.js", "packages/bom/bom.js", "packages/bom/bom-optimiser.js"], css: ["shell/ui/spreadsheet.css", "packages/bom/bom.css", "packages/bom/bom-optimiser.css"], deps: ["WaffleZip", "WaffleVariants", "WaffleMultichannel", "WaffleUIKit"]},
@@ -490,7 +490,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleMarkup", {scripts:["packages/review/review-notes-model.js"], deps:["WaffleRichText","WaffleReviewComments","WaffleSheetWidgets","WaffleSchNoteInk","WaffleSchNoteLeader","WaffleSchNoteLayer"]});
   register("WaffleSketchShapes", {scripts:["packages/notebook-authoring/sketch-shapes.js"]});
   register("WaffleReviewNotes", {scripts:["packages/review/review-notes.js"], css:["packages/review/review-notes.css"], deps:["WaffleMarkup","WaffleCanvasInput","WaffleSheetWidgetRuntime"]}, ["review-notes"]);
-  register("WaffleReviewComments", {scripts: ["packages/review/review-comments.js"], css: ["shell/ui/history-panels.css", "packages/review/review.css"], deps: ["WaffleMentions"]}, ["comments-panel", "comment-add", "comment-add-area", "comments-show"]);
+  register("WaffleReviewComments", {scripts: ["packages/review/review-comments.js"], css: ["shell/ui/history-panels.css", "packages/review/review.css"], deps: ["WaffleMentions", "WaffleUIKit"]}, ["comments-panel", "comment-add", "comment-add-area", "comments-show"]);
   // Annotate mode (review-annotate.js): click or drag to comment; C M, right-click › Add comment.
   register("WaffleReviewAnnotate", {scripts: ["packages/review/review-annotate.js"], css: ["packages/review/review.css"], deps: ["WaffleReviewComments", "WaffleCrossProbe", "WaffleMentions"]}, ["comment-mode"]);
   // The design-diff engine (diff.js; diff-worker.js runs it off the UI thread).
@@ -506,7 +506,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleGerberDiff", {scripts: ["packages/fab-outputs/gerber-diff.js"], css: ["packages/history-diff-merge/diff-view.css", "packages/fab-outputs/gerber-view.css"], deps: ["WaffleGerberParser", "WaffleWorkerPool", "WaffleDocViews", "WaffleCamera", "WaffleCanvasInput", "WaffleFabOutputs", "WaffleUIKit", "WaffleCanvasGPU"]}, ["gerber-diff"]);
   register("WaffleSchSimilar", {scripts: ["packages/schematic-authoring/sch-similar.js"], deps: ["WaffleFindSimilarDialog"]});
   register("WaffleCollabLock", {scripts: ["packages/collab-ui/collab-lock.js"]});
-  register("WaffleCollabPresence", {scripts: ["packages/collab-ui/collab-presence.js"], css: ["packages/collab-ui/collab.css"], deps: ["WaffleCollabLock", "WafflePCBTextRich"]},
+  register("WaffleCollabPresence", {scripts: ["packages/collab-ui/collab-presence.js"], css: ["packages/collab-ui/collab.css"], deps: ["WaffleCollabLock", "WafflePCBTextRich", "WaffleUIKit"]},
     ["collab-status", "collab-live", "collab-ask", "collab-release"]);
   register("WaffleCollabCRDT", {scripts: ["kernel/collab/collab-crdt.js"]});
   register("WaffleCollabTransport", {scripts: ["packages/collab-ui/collab-transport.js"], deps:["WaffleBase64"]});

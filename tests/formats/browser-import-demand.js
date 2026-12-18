@@ -19,7 +19,7 @@ async function nativeTrackCopy(page, original) {
     const raw = WaffleImportReports.recent(doc.id).provenance.fields.find(f => f.type === "item" && f.values.sourceRecord === "tracks6/data#" + index);
     const track = doc.items.find(i => i.id === raw?.id);
     const [a, b] = track.points, point = a.map((v, n) => (v + b[n]) / 2), mm = v => String(Math.round(v * 1000) / 1000);
-    // Export Design names a changed record by its object: kind, layer, net and start point.
+    // Export design names a changed record by its object: kind, layer, net and start point.
     return {id: track.id, at: h.view().worldToScreen(point).map((v, n) => v + [rect.x, rect.y][n]),
       row: "Track on " + track.layer + " (" + track.net + ") at (" + mm(a[0]) + ", " + mm(a[1]) + " mm) · width"};
   }, index);
@@ -43,7 +43,7 @@ async function nativeTrackCopy(page, original) {
     await target.locator('details[data-menu="file"] > summary').click();
     await target.locator("#sub-file-export > .submenu-trigger").hover();
     await target.locator('[data-action="export"]').click();
-    const dialog = target.getByRole("dialog", {name: "Export Design", exact: true});
+    const dialog = target.getByRole("dialog", {name: "Export design", exact: true});
     await dialog.getByLabel("Format", {exact: true}).selectOption("altium");
     const source = target.waitForEvent("filechooser");
     await dialog.getByRole("button", {name: "Choose original…", exact: true}).click();
@@ -187,7 +187,7 @@ module.exports = async function coldImport(browser) {
     await page.locator('details[data-menu="file"] > summary').click();
     await page.locator("#sub-file-export > .submenu-trigger").hover();
     await page.locator('[data-action="export"]').click();
-    const copy = page.getByRole("dialog", {name:"Export Design"});
+    const copy = page.getByRole("dialog", {name:"Export design"});
     await copy.getByLabel("Format", {exact:true}).selectOption("altium");
     const original = path.join(fixture, "PiDP11IOExpander.SchDoc"), originalBytes = await fs.readFile(original);
     const originalChooser = page.waitForEvent("filechooser");
@@ -200,7 +200,7 @@ module.exports = async function coldImport(browser) {
     assert.notEqual(copied.suggestedFilename().toLowerCase(),path.basename(original).toLowerCase());
     assert.deepEqual(await fs.readFile(await copied.path()), originalBytes);
     assert.deepEqual(await fs.readFile(original), originalBytes);
-    console.log("PASS the normal Export Design review writes a separately named, byte-identical binary Altium source copy");
+    console.log("PASS the normal Export design review writes a separately named, byte-identical binary Altium source copy");
 
     await page.locator('details[data-menu="file"] > summary').click();
     await page.locator("#sub-file-export > .submenu-trigger").hover();
@@ -209,10 +209,10 @@ module.exports = async function coldImport(browser) {
     await exportDialog.getByText("8 STEP companion files", {exact: true}).waitFor();
     await exportDialog.locator("p").filter({hasText: "choose Embed Model"}).filter({hasText: "Altium source copy"}).waitFor();
     await exportDialog.getByRole("button", {name: "Export Altium source copy…"}).click();
-    const nativeDialog = page.getByRole("dialog", {name: "Export Design", exact: true});
+    const nativeDialog = page.getByRole("dialog", {name: "Export design", exact: true});
     await nativeDialog.getByRole("button", {name: "Choose original…"}).waitFor();
     const pcbId = await page.evaluate(() => WaffleNavHost.project().documents.find(d => WaffleImportReports.sourceDocument(d).sourceName === "PiDP11IOExpander.PcbDoc").id);
-    // Export Design lists the documents as a checklist: the source copy opens with only the board ticked.
+    // Export design lists the documents as a checklist: the source copy opens with only the board ticked.
     const ticked = nativeDialog.getByRole("group", {name:"Documents to export", exact:true}).getByRole("checkbox", {checked:true});
     assert.deepEqual(await ticked.evaluateAll(boxes => boxes.map(box => box.value)), [pcbId]);
     assert.equal(await nativeDialog.getByLabel("Format").inputValue(), "altium");

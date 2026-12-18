@@ -171,7 +171,7 @@ async function compare(s) {
     const button = dialog.getByRole("button", {name, exact: true});
     await button.waitFor();
     const at = await page.evaluate(({name}) => {
-      const b = [...document.querySelectorAll(".revision-dialog button")].find(b => !b.hidden && b.textContent === name);
+      const b = [...document.querySelectorAll('dialog[aria-label="Change table"] button')].find(b => !b.hidden && b.textContent === name);
       const r = b.getBoundingClientRect();
       return {x: r.left + r.width / 2, y: r.top + r.height / 2};
     }, {name});
@@ -189,8 +189,8 @@ async function compare(s) {
   } finally { await picker.detach(); }
   const status = dialog.getByRole("status");
   await status.filter({hasText: /Working design · \d+–\d+ of \d+ changes?/}).waitFor({timeout: 120000});
-  await press("Done");
-  await page.waitForFunction(() => !document.querySelector(".revision-dialog"));
+  await press("Close");
+  await page.waitForFunction(() => !document.querySelector('dialog[aria-label="Change table"]'));
   s.counts.comparisons++;
 }
 

@@ -543,11 +543,11 @@ def people_demo(cdp, out, url, key):
         add_people(['Casey Lee', 'Morgan Park', 'Morgan Park'])
         wait(cdp, 0, "document.querySelector('#collab-more').textContent === '+1'", "crowded toolbar")
         cdp.run(0, "document.querySelector('#collab-more').click(); return true;")
-        check(cdp.run(0, "return document.querySelectorAll('.collab-roster li').length === 4;"), "overflow lists every participant, including two with the same name")
+        check(cdp.run(0, "return document.querySelectorAll('dialog.collab-dialog[open] .ui-row').length === 4;"), "overflow lists every participant, including two with the same name")
         cdp.run(0, "document.querySelector('dialog.collab-dialog[open]').close(); return true;")
     else:
         cdp.run(0, bob + ".click(); return true;")
-        check(cdp.run(0, "return document.querySelector('.collab-roster')?.textContent.includes(" + json.dumps(board) + ");"), "tapping the avatar opens the people list")
+        check(cdp.run(0, "return document.querySelector('dialog.collab-dialog[open] .ui-list')?.textContent.includes(" + json.dumps(board) + ");"), "tapping the avatar opens the people list")
         cdp.run(0, "document.querySelector('dialog.collab-dialog[open]').close(); return true;")
 
     cdp.run(1, select % "'schematic'")
@@ -928,7 +928,7 @@ def shared_versions(cdp, url):
     cdp.run(0, "WaffleDiffView.session().reviewButton.click();testClick(" + confirm + ",'Cancel');return true;")
     check(cdp.run(1, "return testHasVia('guest-after-checkpoint');"), "canceling the restore keeps the guest's work")
     cdp.run(0, "WaffleDiffView.session().reviewButton.click();testClick(" + confirm + ",'Restore for everyone');return true;")
-    wait(cdp, 1, "!testHasVia('guest-after-checkpoint') && !document.querySelector('dialog[aria-label=\"Restoring shared version\"][open]')", "restored shared project")
+    wait(cdp, 1, "!testHasVia('guest-after-checkpoint') && ![...document.querySelectorAll('dialog[open]')].some(d => d.querySelector('h2')?.textContent === 'Restoring a shared version')", "restored shared project")
     wait(cdp, 0, "!WaffleDiffView.session()", "completed host restore")
     check(cdp.run(0, """const m=(await WaffleAutosave.list()).find(m=>m.reason==='before-restore');
           const p=JSON.parse((await WaffleAutosave.read(m.id)).text);
@@ -1020,7 +1020,7 @@ def session_boundaries(cdp, url, shared):
           const d=document.querySelector('dialog.collab-dialog[open]');
           d.querySelector('input[type=url]').value=%s;
           d.querySelector('input[placeholder="Room key"]').value=%s;
-          testClick(d,'Join with This Key');return true;""" % (json.dumps(url), json.dumps(key)))
+          testClick(d,'Join with this key');return true;""" % (json.dumps(url), json.dumps(key)))
     save_dialog = r"[...document.querySelectorAll('dialog[open]')].find(d=>/^Save changes to .+ before joining\?$/.test(d.querySelector('h2')?.textContent))"
     join_dialog()
     wait(cdp, 1, save_dialog, "offer to save the dirty guest project")
@@ -1028,10 +1028,10 @@ def session_boundaries(cdp, url, shared):
     wait(cdp, 1, "!document.querySelector('dialog.collab-dialog[open]')", "return to editing")
     check(cdp.run(1, "return !WaffleCollabLive.active() && testHasVia('private-while-waiting');"), "declining to save keeps the guest's project")
     join_dialog()
-    cdp.run(1, "testClick(" + save_dialog + ",'Save and Join');return true;")
+    cdp.run(1, "testClick(" + save_dialog + ",'Save and join');return true;")
     wait(cdp, 1, "WaffleCollabLive.session()?.r", "saved guest joins")
     check('"private-while-waiting"' in shared.text(shared.saved) and cdp.run(1, "return !testHasVia('private-while-waiting');"),
-          "Save and Join saves the local project before opening the shared copy")
+          "Save and join saves the local project before opening the shared copy")
     cdp.run(0, "testAddVia('same-project-undo');return true;")
     wait(cdp, 1, "testHasVia('same-project-undo')", "ordinary shared edit")
     cdp.run(0, "WaffleNavHost.act('undo');return true;")

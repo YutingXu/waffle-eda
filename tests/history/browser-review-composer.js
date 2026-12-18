@@ -1,6 +1,6 @@
 "use strict";
 // Review comments in a real browser: the Annotate composer (no per-comment name, no kind badge, no
-// accent bar, the shortcut on the Comment button), the map-pin marker, and no hover card that only
+// accent bar, the target in its head, the shortcut as its footer hint), the map-pin marker, and no hover card that only
 // repeats a sheet note's own text.
 const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url");
 
@@ -43,25 +43,25 @@ async function composer(page, theme) {
   assert.equal(await root.locator("input").count(), 0, "no Reviewer / name field");
   assert.equal(await root.getByRole("textbox").count(), 1, "one text field: the comment");
   assert.equal(await root.locator(".ann-c-kind").count(), 0, "no kind badge");
-  assert.doesNotMatch(await root.innerText(), /\bAREA\b|Area \d/, "no badge or area-size line for an area");
+  // A popover that commits: its head names the target beside the ×, and there is no Cancel.
+  assert.match(await root.locator(".ui-popover-head .ui-section-title").innerText(), /^Comment · area \d/, "the head names the area in lower case");
+  assert.equal(await root.getByRole("button", {name: /^Close Comment · area/}).count(), 1, "the × leaves");
+  assert.equal(await root.getByRole("button", {name: "Cancel"}).count(), 0, "no Cancel in a popover");
   const look = await root.evaluate(el => {
-    const cs = getComputedStyle(el), bar = getComputedStyle(el, "::before"), text = el.querySelector("textarea");
-    return {pad: cs.paddingTop + " " + cs.paddingLeft, bar: bar.content, barWidth: bar.width, inner: el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), text: text.offsetWidth,
-      foot: Math.round(el.querySelector(".ann-c-post").getBoundingClientRect().right - el.querySelector("textarea").getBoundingClientRect().right), nested: el.querySelectorAll(".ui-popover,.ui-dialog,fieldset").length};
+    const bar = getComputedStyle(el, "::before"), text = el.querySelector("textarea"), head = el.querySelector(".ui-popover-head .ui-section-title");
+    return {bar: bar.content, start: Math.round(text.getBoundingClientRect().left - head.getBoundingClientRect().left),
+      foot: Math.round(el.querySelector(".ui-split-foot-end .ui-button").getBoundingClientRect().right - text.getBoundingClientRect().right), nested: el.querySelectorAll(".ui-popover,.ui-dialog,fieldset").length};
   });
   assert.ok(look.bar === "none" || look.bar === "normal", "no accent bar on the left edge: " + look.bar);
-  assert.equal(look.pad, "12px 12px", "12 px padding");
-  assert.equal(look.text, look.inner, "the text field spans the popover");
+  assert.equal(look.start, 0, "the text field starts on the title's edge");
   assert.equal(look.foot, 0, "actions are right-aligned with the text field");
   assert.equal(look.nested, 0, "no box in a box");
-  // The shortcut lives on the Comment button, drawn by the shared keycap component.
-  const post = root.getByRole("button", {name: /^Comment/});
+  // The shortcut is the footer's status hint, drawn by the shared keycap component; Comment carries it for assistive tech.
+  const post = root.getByRole("button", {name: "Comment", exact: true});
   assert.match(await post.getAttribute("aria-keyshortcuts"), /(^| )Meta\+Enter( |$)/);
-  assert.equal(await post.locator("kbd.ui-shortcut").count(), 1, "keycap inside the Comment button");
-  assert.equal(await root.locator(".ui-shortcut").count(), 1, "no floating shortcut beside the buttons");
-  assert.equal(await root.getByRole("button", {name: "Cancel"}).getAttribute("aria-keyshortcuts"), "Escape");
-  const heights = await root.locator("button").evaluateAll(b => b.map(x => x.getBoundingClientRect().height));
-  assert.ok(heights.every(h => h === heights[0]), "buttons share one height: " + heights);
+  assert.equal(await root.locator(".ui-status-line kbd.ui-shortcut").count(), 1, "the keycap hint is the footer's status");
+  assert.equal(await root.locator(".ui-shortcut").count(), 1, "one keycap");
+  assert.equal(await post.isDisabled(), true, "Comment waits for text");
   // The author comes from Preferences › Collaboration › display name.
   await page.evaluate(() => WafflePref.set("collab.displayName", "Board reviewer"));
   await page.keyboard.type("Check the decoupling here " + theme);
@@ -138,7 +138,7 @@ async function filterComments(page) {
   const search = panel.getByRole("searchbox", {name:"Search comments"});
   const text = panel.locator(".rc-thread .rc-text");
   assert.deepEqual(await text.allTextContents(), ["Check the decoupling here light"]);
-  assert.equal(await panel.locator(".ui-dock-count").textContent(), "1 open");
+  assert.equal(await panel.locator(".ui-dock-foot").textContent(), "1 open");
 
   const cdp = await page.context().newCDPSession(page);
   await search.focus();
@@ -153,7 +153,7 @@ async function filterComments(page) {
   assert.equal(await text.count(), 0, "open threads still hide the resolved result");
   await panel.getByRole("combobox", {name:"Show comments"}).selectOption("resolved");
   assert.deepEqual(await text.allTextContents(), ["Check the board footprint"], "the query also matches reply text across documents");
-  assert.equal(await panel.locator(".ui-dock-count").textContent(), "1 open", "the project open count stays independent of filters");
+  assert.equal(await panel.locator(".ui-dock-foot").textContent(), "1 open", "the project open count stays independent of filters");
 }
 
 module.exports = async function reviewComposer(browser, {shots} = {}) {
@@ -165,7 +165,7 @@ module.exports = async function reviewComposer(browser, {shots} = {}) {
       await noteHover(page);
       if (theme === "light") await filterComments(page);
       assert.deepEqual(errors, []);
-      console.log("PASS review composer " + theme + ": no name field, badge or bar; ⌘↩ on Comment; teardrop pin; no note echo card");
+      console.log("PASS review composer " + theme + ": no name field, badge or bar; the head names the target; ⌘↩ hint in the footer; teardrop pin; no note echo card");
     } finally { await page.close(); }
   }
 };

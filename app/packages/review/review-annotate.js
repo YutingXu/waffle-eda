@@ -53,7 +53,8 @@ globalThis.WaffleReviewAnnotate = (() => {
     "review.annotate.alt_steps": "Alt steps up.",
     "review.annotate.enter": "Enter to comment.",
     "review.annotate.level": "{label}. {kind}, level {level} of {count}. Alt steps up.",
-    "review.annotate.comment_on": "Comment on {target}",
+    "review.annotate.comment_on": "Comment · {target}",
+    "review.annotate.comment_on_area": "Comment · area {size}",
     "review.annotate.added": "Comment added on {target}.",
     "review.annotate.added_n": "Comment {number} added on {target}."
   });
@@ -151,7 +152,8 @@ globalThis.WaffleReviewAnnotate = (() => {
   const union = (a, b) => !a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
   function areaLevel(a, b, unit) {
     const box = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
-    return {kind: "area", crumb: tx("Area"), label: T("review.annotate.area", {size: areaSize(box, unit)}), box};
+    const size = areaSize(box, unit);
+    return {kind: "area", crumb: tx("Area"), label: T("review.annotate.area", {size}), size, box};
   }
   // "3 mm × 4 mm": an area's size (the drag label, and the area target's label).
   function areaSize(box, unit) { return lengthText(box[2] - box[0], unit, 2) + " × " + lengthText(box[3] - box[1], unit, 2); }
@@ -567,33 +569,28 @@ globalThis.WaffleReviewAnnotate = (() => {
   let composer = null;
   const NC = () => globalThis.WaffleNavCommon;
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
+  // A popover that commits (docs/ui-library.md › Popovers): its head names the target with the ×, the text, an error
+  // line, and the footer with the ⌘⏎ hint as its status and Comment, never a Cancel (the × and Escape leave).
   function buildComposer() {
-    const root = el("div", null, "ann-composer ui-popover"); root.hidden = true; root.setAttribute("role", "dialog"); root.setAttribute("aria-label", "Add comment");
-    const form = el("form", null, "ann-c-form"); form.noValidate = true;
-    // One quiet caption names the target (the canvas already marks it); an area needs none.
-    const title = el("p", null, "ann-c-title");
-    const text = el("textarea", null, "ann-c-text ui-field"); text.rows = 3; text.maxLength = RC().MAX_TEXT; text.placeholder = tx("Add a comment… (@name to mention)"); text.setAttribute("aria-label", "Comment");
+    const K = globalThis.WaffleUIKit;
+    const text = el("textarea", null, "ann-c-text ui-field"); text.rows = 3; text.maxLength = RC().MAX_TEXT; text.placeholder = tx("Add a comment (@name to mention)"); text.setAttribute("aria-label", "Comment");
     // The author is the user's identity (Preferences › Collaboration › display name), never asked per comment.
-    const foot = el("div", null, "ann-c-foot");
-    const cancel = el("button", "Cancel", "ann-c-cancel ui-button"); cancel.type = "button"; cancel.setAttribute("aria-keyshortcuts", "Escape");
-    const post = el("button", null, "ann-c-post ui-button"); post.type = "submit"; post.dataset.variant = "primary";
-    const keys = WaffleShortcut.render("Mod+Enter"); keys.setAttribute("aria-hidden", "true");
-    post.append(el("span", "Comment"), keys);
+    const post = K.button("Comment", {variant: "primary", run: () => submit()});
     post.setAttribute("aria-keyshortcuts", "Meta+Enter Control+Enter");   // ⌘↩ on macOS, Ctrl+Enter elsewhere; i18n-ignore
-    const status = el("p", null, "ann-c-status"); status.setAttribute("role", "status");
-    foot.append(cancel, post);
-    form.append(title, text, status, foot); root.append(form);
+    const status = K.statusLine("", {tone: "danger"}), hint = K.statusLine(tx("comments"));
+    status.hidden = true;
+    hint.prepend(WaffleShortcut.render("Mod+Enter", {variant: "inline-keycap"}));
+    const root = K.popover({title: "", body: [text, status], actions: [post], status: hint, onClose: () => { closeComposer(); unlock(); }});
+    root.classList.add("ann-composer"); root.hidden = true;
     const mentions = globalThis.WaffleMentions?.attachInput?.(text, {host, project: () => host.project(), doc: () => host.doc()});
-    cancel.onclick = () => { closeComposer(); unlock(); };
-    form.onsubmit = ev => { ev.preventDefault(); submit(); };
     root.addEventListener("keydown", ev => {
       ev.stopPropagation();
       if (ev.isComposing || ev.defaultPrevented) return;
-      if (ev.key === "Escape") { ev.preventDefault(); closeComposer(); unlock(); }
-      else if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); submit(); }
+      if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); submit(); }
     });
-    text.oninput = () => { post.disabled = !RC().clean(text.value).trim(); status.textContent = ""; };
-    composer = {root, title, text, post, status, mentions};
+    const say = message => { status.lastChild.textContent = message; status.hidden = !message; };
+    text.oninput = () => { post.disabled = !RC().clean(text.value).trim(); say(""); };
+    composer = {root, title: root.querySelector(".ui-section-title"), close: root.querySelector(".ui-close"), text, post, say, mentions};
     return composer;
   }
   function composerText() { return composer && !composer.root.hidden ? RC().clean(composer.text.value).trim() : ""; }
@@ -601,10 +598,11 @@ globalThis.WaffleReviewAnnotate = (() => {
     const c = composer || buildComposer(), stage = host.canvas?.()?.parentElement;
     if (!stage) return;
     if (c.root.parentElement !== stage) stage.append(c.root);
-    c.title.textContent = target.kind === "area" ? "" : target.label;
-    c.root.setAttribute("aria-label", T("review.annotate.comment_on", {target: target.label}));
+    // The head names the target, and its × names what it closes.
+    c.title.textContent = target.kind === "area" ? T("review.annotate.comment_on_area", {size: target.size}) : T("review.annotate.comment_on", {target: target.label});
+    c.close.title = "Close " + c.title.textContent; c.close.setAttribute("aria-label", c.close.title);
     c.post.disabled = !RC().clean(c.text.value).trim();
-    c.status.textContent = "";
+    c.say("");
     c.root.hidden = false;
     S.placed.fill(NaN);
     place(true);
@@ -657,14 +655,14 @@ globalThis.WaffleReviewAnnotate = (() => {
     const c = composer, target = S.locked;
     if (!c || !target) return;
     const text = c.text.value;
-    if (!RC().clean(text).trim()) { c.status.textContent = "Write a comment first."; c.text.focus(); return; }
+    if (!RC().clean(text).trim()) { c.say("Write a comment first."); c.text.focus(); return; }
     const doc = host.doc();
     let made = null;
     try {
       const anchor = anchorFor(target, S.world || [(cur[0] + cur[2]) / 2, (cur[1] + cur[3]) / 2]);
       // A comment is kept with the project: no document changes.
       host.edit(() => { made = RC().add(host.project(), {doc: doc.id, anchor, text, author: (RC().author?.() || "Reviewer")}); }, undefined, [{fields: true}]);
-    } catch (err) { c.status.textContent = err.message; return; }
+    } catch (err) { c.say(err.message); return; }
     c.text.value = "";
     closeComposer();
     const n = made ? RC().threads(host.project(), {doc: doc.id, status: "all"}).find(t => t.id === made.id)?.number : null;

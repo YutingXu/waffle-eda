@@ -661,7 +661,7 @@ async function auditDialogs(page, session, report, action, context, original) {
         assert.equal(refresh.writes, 0, "Refresh keeps Chromium's existing rendered placeholder text.");
         report.controls.push({label:"Insert palette provider refresh", ...refresh});
       }
-      if (surface.name === "Add Comment" && !report.controls.some(probe => probe.label.startsWith("Comment caption text"))) {
+      if (surface.name === "Add comment" && !report.controls.some(probe => probe.label.startsWith("Comment caption text"))) {
         const readComment = async () => (await G.measureFieldText(page,session,locator)).find(item => item.control === "Comment");
         const comment = fieldText.find(item => item.control === "Comment");
         assert.equal(comment?.mode,"multiline","The review form centres its caption on its first visible textarea line.");
