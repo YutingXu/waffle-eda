@@ -152,9 +152,6 @@
   "app/style.css": [
     [".layer-dot", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"]
   ],
-  "app/packages/library/symbol-wizard.css": [
-    [".sw-grid tr.sw-error td:first-child", "box-shadow", "inset 3px 0 0 var(--error)"]
-  ],
   "app/shell/prefs-theme-i18n/theme-ui.css": [
     [".the-pairs i", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"],
     [".thg-thumb", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"],
