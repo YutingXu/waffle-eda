@@ -591,13 +591,10 @@ globalThis.WaffleCamera = (() => {
       const binding = K?.hintKey(id, kind);
       return [binding && globalThis.WaffleShortcut ? WaffleShortcut.render(binding) : "—",
         WaffleNavCommon.shortcutParts(text, {fast:"Shift",recallFirst:"J 1",recallLast:"J 9",storeFirst:"J M 1",storeLast:"J M 9"}, {variant:"inline-keycap"})];
-    })).dataset.search += " keys shortcuts saved views selection memory history keyboard shortcuts rebind";
-    kg.append(el("p", "ui-settings-note", "Every camera key can be rebound."));
-    // Keyboard shortcuts… names where the keys are rebound: a quiet button on the group's heading row.
-    const heading = kg.parentElement.querySelector(":scope > .prf-heading"), head = el("div", "ui-settings-group-head"), actions = el("div", "ui-section-actions");
-    const kb = el("button", "ui-button", "Keyboard shortcuts…"); kb.type = "button"; kb.dataset.variant = "quiet"; kb.dataset.size = "sm";
-    kb.onclick = () => { try { K?.open?.({kind: host()?.doc?.()?.kind}); } catch {} };
-    heading.replaceWith(head); actions.append(kb); head.append(heading, actions);
+    })).dataset.search += " keys shortcuts saved views selection memory history";
+    const r = wrap(kg, "Keyboard shortcuts", "rebind"); r.classList.add("prf-link");
+    const kb = el("button", "ui-button prf-button", "Keyboard shortcuts…"); kb.type = "button"; kb.onclick = () => { try { K?.open?.({kind: host()?.doc?.()?.kind}); } catch {} };
+    r.append(kb, el("small", "prf-help", "Every camera key can be rebound."));
   }
 
   // ---------------------------------------------------------------- attach

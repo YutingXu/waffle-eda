@@ -110,7 +110,7 @@ module.exports = async function infiniteFrames(browser) {
       await paper.selectOption("none");assert.equal(await page.evaluate(()=>WaffleNavHost.doc().sheet.size),"A4");
       await page.evaluate(id=>WaffleNavHost.selectDocument(id),before[1]);
       await page.evaluate(()=>WaffleNavHost.act("navigator-panel"));
-      await page.getByRole("searchbox",{name:"Search the Navigator"}).fill("Channel B");
+      await page.getByRole("searchbox",{name:"Filter objects"}).fill("Channel B");
       await page.locator('.navp-row[data-type="frame"]:visible').filter({hasText:"Channel B"}).click();
       await page.waitForFunction(id=>WaffleNavHost.doc().id===id,before[0]);
       assert.equal(await page.evaluate(()=>WaffleNavHost.selection()[0]),inserted.id);

@@ -151,7 +151,7 @@ globalThis.WaffleToolbarsPage = (() => {
     const search = K.search({placeholder:t("toolbars.search"), onInput:() => found()});
     const card = group(into, t("toolbars.bar"), count, [addSep, reset]);
     search.style.flex = "1"; // the search fills the control column, as a field does (.ui-settings-control sizes only fields)
-    card.append(K.settingRow(t("toolbars.kind"), seg), list, K.settingRow(t("toolbars.add"), search), results, note("toolbars.help"), status);
+    card.append(K.settingRow(t("toolbars.kind"), seg), list, note("toolbars.help"), K.settingRow(t("toolbars.add"), search), results, status);
     (groups ||= {}).active = card;
     card.dataset.search = (t("toolbars.bar") + " toolbar active bar buttons " + t("toolbars.add")).toLowerCase();
     let meta = [];

@@ -1002,7 +1002,8 @@ globalThis.WaffleContextMenu = (() => {
     const K = await globalThis.WaffleLazy.need("WaffleUIKit"), el = NC().el;
     // The facts as rows: what was measured, then the objects and the place when the marker has them.
     const facts = el("div");
-    facts.append(K.propRow("Measured", d.measured || "No measurement recorded."));
+    // describe() starts the measurement with "Measured", which the caption already says.
+    facts.append(K.propRow("Measured", (d.measured || "").replace(/^Measured /, "") || "No measurement recorded."));
     if (d.objects?.length) facts.append(K.propRow("Objects", d.objects.join(", ")));
     if (d.where) facts.append(K.propRow("Where", d.where.replace(/^at /, "")));
     // describe() titles a marker "<rule name> · <rule kind>"; the dialog names the violation, then the rule when it has its own name.

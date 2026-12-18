@@ -61,10 +61,9 @@
 /* ---------------------------------------------------------------- Navigator */
 .navp-tools {display:flex;flex-direction:column;gap:4px;padding:4px 6px 6px;border-bottom:1px solid var(--line)}
 
-.navp-modes {display:flex;align-items:center;gap:4px}
-.navp-modes-label {margin-right:2px;color:var(--muted);font-size:var(--fs-11)}
-.navp-mode {height:20px;padding:0 6px}
-.navp-mode[aria-pressed=true] {--ui-button-border:var(--accent);--ui-button-ink:var(--accent-text);--ui-button-fill:var(--tint-accent)}
+/* On click: its caption on one line, then the mode chips, which wrap in a narrow column. */
+.navp-modes {display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.navp-modes-label {margin-right:2px;color:var(--muted);font-size:var(--fs-11);white-space:nowrap}
 .navp-scroll {position:relative;flex:1 1 0;min-height:60px;overflow:auto;outline-offset:-2px}
 .navp-scroll:focus-visible {outline:1px solid var(--focus)}
 .navp-inner {position:relative;min-height:1px}
@@ -74,9 +73,10 @@
 .navp-row:hover {background:var(--hover)}
 .navp-row[aria-selected=true] {background:var(--selection);color:var(--selection-ink)}
 .navp-scroll:focus .navp-row[aria-selected=true] {outline:1px solid var(--focus);outline-offset:-1px}
-.navp-row[data-type=group] {font-weight:600;color:var(--head-ink);background:var(--panel-head);border-bottom:1px solid var(--soft)}
-.navp-row[data-type=group]:hover {background:var(--hover)}
-.navp-row[data-type=group][aria-selected=true] {background:var(--selection);color:var(--selection-ink)}
+/* A group is a library section head (title, hairline, count) in the tree's row height; it shows as chosen only while
+   the tree has the keyboard, so the first group never looks selected at rest. */
+.navp-row.ui-section-head {min-block-size:0;margin:0}
+.navp-scroll:not(:focus-within) .navp-row.ui-section-head[aria-selected=true] {background:none;color:var(--head-ink)}
 .navp-twisty {flex:none;width:12px;text-align:center;color:var(--muted);font-size:var(--fs-10);cursor:default;position:relative;align-self:stretch}
 .navp-icon {flex:none;width:14px;text-align:center;color:var(--muted);font-size:var(--fs-11);display:none}
 .navp-row[data-type=group] .navp-icon {display:none}

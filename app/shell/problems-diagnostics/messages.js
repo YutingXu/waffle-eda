@@ -24,6 +24,8 @@ globalThis.WaffleMessages = (() => {
   });
   const CLASSES = ["Fatal", "Error", "Warning", "Info"];
   const LABEL = {Fatal:"Fatal error", Error:"Error", Warning:"Warning", Info:"Info"};
+  // Exports (CSV, HTML, the printed report) are data that other tools read: their class words stay as they were written.
+  const EXPORT_LABEL = {...LABEL, Fatal:"Fatal Error"};
   const PLURAL = {Fatal:"fatal errors", Error:"errors", Warning:"warnings", Info:"info"};
   const RANK = {Fatal:0, Error:1, Warning:2, Info:3};
   const COLUMNS = [["class", "Class"], ["document", "Document"], ["source", "Source"], ["text", "Message"], ["time", "Time"], ["no", "No."]];
@@ -122,13 +124,13 @@ globalThis.WaffleMessages = (() => {
   const csvCell = v => /[",\n\r]/.test(v) || /^[=+\-@\t\r]/.test(v) ? '"' + (/^[=+\-@\t\r]/.test(v) ? "'" : "") + v.replace(/"/g, '""') + '"' : v;
   function toCSV(list) {
     const rows = [["Class", "Document", "Source", "Message", "Date", "Time", "No."]];
-    for (const m of list) rows.push([LABEL[m.class], m.document, m.source, m.text, dateText(m.time), timeText(m.time), String(m.no ?? "")]);
+    for (const m of list) rows.push([EXPORT_LABEL[m.class], m.document, m.source, m.text, dateText(m.time), timeText(m.time), String(m.no ?? "")]);
     return rows.map(r => r.map(v => csvCell(String(v))).join(",")).join("\r\n") + "\r\n";
   }
   const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"})[c]);
   function toHTML(list, {title = "Messages"} = {}) {
     const s = summarize(list), when = new Date();
-    const rows = list.map(m => "<tr class=\"" + m.class.toLowerCase() + "\"><td>" + esc(LABEL[m.class]) + "</td><td>" + esc(m.document) + "</td><td>" + esc(m.source) +
+    const rows = list.map(m => "<tr class=\"" + m.class.toLowerCase() + "\"><td>" + esc(EXPORT_LABEL[m.class]) + "</td><td>" + esc(m.document) + "</td><td>" + esc(m.source) +
       "</td><td>" + esc(m.text) + "</td><td>" + esc(dateText(m.time) + " " + timeText(m.time)) + "</td><td>" + esc(m.no ?? "") + "</td></tr>").join("\n");
     return "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" + esc(title) + "</title>\n" +
       "<style>:root{color-scheme:light dark}body{font:13px/1.45 system-ui,sans-serif;margin:24px}h1{font-size:18px;margin:0 0 4px}p{margin:0 0 16px;opacity:.75}" +
@@ -799,7 +801,7 @@ globalThis.WaffleMessages = (() => {
     return {title, name:(name || "Project") + " messages.pdf",
       subtitle:[name, summarize(list).text, dateText(date) + " " + timeText(date)].filter(Boolean).join(" · "),
       sections:[{columns:[{label:"Class"}, {label:"Document"}, {label:"Source"}, {label:"Message"}, {label:"Time"}, {label:"No.", numeric:true}],
-        rows:list.map(m => [LABEL[m.class], m.document, m.source, m.text, (dateText(m.time) + " " + timeText(m.time)).trim(), m.no ?? ""]), empty:"No messages."}]};
+        rows:list.map(m => [EXPORT_LABEL[m.class], m.document, m.source, m.text, (dateText(m.time) + " " + timeText(m.time)).trim(), m.no ?? ""]), empty:"No messages."}]};
   }
   async function printReport(mode) {
     const ctx = state.ctx, list = visibleRows(viewList());

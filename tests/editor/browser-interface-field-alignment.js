@@ -157,7 +157,7 @@ async function surfaces(page, sample, profile) {
   for (const {id, action, selector, fields = [], close = /Close/} of [
     {id:"messages", action:"messages", selector:".msg-panel", fields:[{control:"Filter messages",mode:"standalone"}]},
     {id:"pcb-list", action:"pcb-list", selector:".pl-panel", fields:[{control:"Object kind",mode:"standalone"}]},
-    {id:"navigator", action:"navigator-panel", selector:".panel-navp", fields:[{control:"Search the Navigator",mode:"standalone"}]},
+    {id:"navigator", action:"navigator-panel", selector:".panel-navp", fields:[{control:"Filter objects",mode:"standalone"}]},
     {id:"filter", action:"query-panel", selector:".panel-query", fields:[{control:"Query expression",mode:"standalone"}]},
     {id:"comments", action:"comments-panel", selector:'.ui-dock-panel[data-dock="comments"]', fields:[{control:"Show comments",mode:"standalone"}]},
     {id:"calculators", action:"calculators", selector:".panel-calc", fields:[{control:"Calculator",mode:"standalone"}]},

@@ -205,7 +205,7 @@ async function schematic(page, cdp) {
   await rendererProbes(cdp, [...findEngine, "WaffleERC.runAsync", "WaffleERC.steps",
     "WaffleHierarchy.compile", "WaffleHierarchy.compileCached", "WaffleSheetConnections.stages",
     "WaffleNavigatorPanel.model", "WaffleNavigatorPanel.flatten", "WaffleNetsPanel.summary"]);
-  const filter = page.getByRole("searchbox", {name:"Search the Navigator"});
+  const filter = page.getByRole("searchbox", {name:"Filter objects"});
   const net = name => page.locator('.navp-row[data-type="net"]').filter({has:page.getByText(name, {exact:true})});
   await filter.fill("FANOUT");
   await net("FANOUT_A").filter({hasText:"256 pins"}).waitFor();

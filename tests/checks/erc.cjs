@@ -279,8 +279,13 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
   assert.deepEqual(M.sort(all, "text", -1).map(m => m.text), ["Again", "=1+1", "<b>x</b>"]);
   const csv = M.toCSV(all).split("\r\n");
   assert.equal(csv[0], "Class,Document,Source,Message,Date,Time,No.");
-  assert.equal(csv[1], "Fatal error,Board,DRC,\"'=1+1\",2026-11-18,09:05:07,1");
+  assert.equal(csv[1], "Fatal Error,Board,DRC,\"'=1+1\",2026-11-18,09:05:07,1");
   const html = M.toHTML(all, {title:"Compile <x>"});
+  // Exports are data: their class words are the stored ones, whatever the panel shows ("Fatal error" on screen).
+  assert.ok(html.includes("<td>Fatal Error</td>"), "the HTML export writes the class word as before");
+  assert.equal(M.toReport(all).sections[0].rows[0][0], "Fatal Error", "the printed report writes the class word as before");
+  assert.deepEqual(M.toCSV(["Fatal", "Error", "Warning", "Info"].map((c, i) => ({class:c, no:i + 1, text:"x", document:"", source:"", time:0})))
+    .split("\r\n").slice(1).filter(Boolean).map(row => row.split(",")[0]), ["Fatal Error", "Error", "Warning", "Info"], "every exported class word");
   assert.ok(html.includes("&lt;b&gt;x&lt;/b&gt;") && html.includes("<title>Compile &lt;x&gt;</title>") && !html.includes("<b>x</b>"));
   M.clear("DRC"); assert.deepEqual(M.messages().map(m => m.no), [1]);
   M.clear(); assert.equal(M.messages().length, 0);

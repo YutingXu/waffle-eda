@@ -1337,11 +1337,11 @@ globalThis.__uiProbes = (() => {
     const panel=await until(4000,()=>document.querySelector("dialog.input-diagnostics-dialog[open]"));
     if(panel){const at=emptyPoint();if(at)await fingers(false)(...at);}
     const textOk=await until(3000,()=>{const t=panel?.querySelector("[role=log]")?.textContent||"";return /Host events/.test(t)&&/touch scheme/.test(t)&&/taken/.test(t)&&t;});
-    log(!!panel&&!!textOk&&!document.querySelector("dialog[open]:modal"),"Input Diagnostics opens beside the canvas (not modal) and lists host events, their routes and what the touch scheme took",(textOk||panel?.querySelector("[role=log]")?.textContent||"no panel").slice(0,1200));
+    log(!!panel&&!!textOk&&!document.querySelector("dialog[open]:modal"),"Input diagnostics opens beside the canvas (not modal) and lists host events, their routes and what the touch scheme took",(textOk||panel?.querySelector("[role=log]")?.textContent||"no panel").slice(0,1200));
     panel?.close();
     const stopped=await until(1500,async()=> (await inspect("read"))?.rows?.length===0);
     if(panel){const at=emptyPoint();if(at)await fingers(false)(...at);}
-    log(stopped&&(await inspect("read"))?.rows?.length===0,"closing Input Diagnostics clears the native ring and leaves collection off");
+    log(stopped&&(await inspect("read"))?.rows?.length===0,"closing Input diagnostics clears the native ring and leaves collection off");
     // Harness mouse events carry no physical button state, so within the host's half-second after a finger
     // they would read as that finger's emulated mouse: let it pass before moving the mouse to clear touch mode.
     await wait(700);

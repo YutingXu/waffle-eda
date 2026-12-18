@@ -357,9 +357,11 @@ globalThis.WaffleNavigatorPanel = (() => {
         n.navigatorRow = r;
         n.style.top = idx * ROW + "px"; n.dataset.index = String(idx);
         n.dataset.type = r.type; n.dataset.depth = String(r.depth);
+        n.classList.toggle("ui-section-head", r.type === "group");
         n.setAttribute("aria-level", String(r.depth + 1));
         if (r.type === "group" || r.expandable) n.setAttribute("aria-expanded", String(!!r.open)); else n.removeAttribute("aria-expanded");
         const [tw, , lb, dt] = n.children;
+        lb.classList.toggle("ui-section-title", r.type === "group");
         tw.dataset.state = r.type === "group" || r.expandable ? (r.open ? "open" : "closed") : "";
         lb.textContent = r.label;
         dt.textContent = r.type === "group" ? "" : r.detail || "";
@@ -596,7 +598,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     const close = el("button", "×", "ui-close navp-close"); close.type = "button"; close.title = "Close Navigator"; close.setAttribute("aria-label", "Close Navigator"); close.onclick = () => toggle(false);
     head.append(h2, close);
     const tools = el("div", null, "navp-tools");
-    const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter objects"; search.setAttribute("aria-label", "Search the Navigator");
+    const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter objects"; search.setAttribute("aria-label", "Filter objects");
     const filter = () => {pendingProbe = probeRequest = null; ui.scroller.scrollTop = 0; refresh(false);};
     const usesWorkerActive = () => usesWorker() && !globalThis.WaffleQueryFilter?.looksLikeQuery?.(ui?.search?.value || "");
     const firstResult = () => {

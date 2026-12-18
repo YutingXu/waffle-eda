@@ -195,16 +195,15 @@ globalThis.WaffleViewConfig=(()=>{
     body.scrollTop=scroll;
   }
   // A canvas card with two views: the popover head (title and ×), plain tabs that switch only its body, and the
-  // reset as a utility in its footer.
+  // reset in its footer.
   function build(K){
     const body=el("div","vc-body");
     const tabs=K.tabs([["layers","Layers and colours"],["options","View options"]],{value:tab,label:"View configuration",panel:body,onChange:v=>{tab=v;render();}});
     const reset=K.button("Reset to Altium®-style defaults",{title:"Restore the Altium-style default layer colours and transparency, and the theme's system colours",
       run:()=>{PCB.reset();notify("reset");render();}});
-    panel=K.popover({title:"View configuration",body:[tabs,body],onClose:()=>api.close()});
+    // The reset is a utility; the popover's footer has no start slot for one, so it takes the end group.
+    panel=K.popover({title:"View configuration",body:[tabs,body],actions:[reset],onClose:()=>api.close()});
     panel.classList.add("vc-panel");panel.dataset.anchor="right";
-    const foot=el("div","ui-dialog-actions"),start=el("div","ui-split-foot-start");
-    start.append(reset);foot.append(start);panel.append(foot);
     const head=panel.querySelector(".ui-popover-head");head.classList.add("vc-head");
     WaffleNavCommon.shortcutTitle(head.querySelector(".ui-close"),"Close","Escape");
     // Drag by the head, like a floating Altium panel, within the canvas stage; it then keeps its place there.

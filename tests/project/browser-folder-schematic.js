@@ -171,7 +171,7 @@ function input() {
     assert.deepEqual(await nets.evaluate(()=>storedReads),[...data,"Child.wsch","Spare.wsch"],
       "the explicit Nets panel reads schematic owners through the folder grant without reading the board or its definitions");
     await nets.evaluate(()=>WaffleNavHost.act("navigator-panel"));
-    await nets.getByRole("searchbox",{name:"Search the Navigator"}).fill("OTHER");
+    await nets.getByRole("searchbox",{name:"Filter objects"}).fill("OTHER");
     await nets.getByRole("tree",{name:"Compiled design"}).locator('.navp-row[data-type="net"]').getByText("OTHER",{exact:true}).waitFor();
     assert.deepEqual(await nets.evaluate(()=>storedReads),[...data,"Child.wsch","Spare.wsch"]);
     assert.deepEqual(errors,[]);

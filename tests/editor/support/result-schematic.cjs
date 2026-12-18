@@ -25,7 +25,7 @@ async function netProject({page,workload}) {
     h.act("navigator-panel");
     h.on("frame",()=>{window.wafflePinFrame={doc:h.currentId(),net:h.highlight(),selection:h.selection()};});
   });
-  const filter=page.getByRole("searchbox",{name:"Search the Navigator"});
+  const filter=page.getByRole("searchbox",{name:"Filter objects"});
   await filter.fill("FANOUT");
   await page.locator('.navp-row[data-type=net]').filter({hasText:"256 pins"}).waitFor();
 }

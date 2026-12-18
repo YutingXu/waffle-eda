@@ -62,10 +62,10 @@ globalThis.WaffleInputDiagnostics = (() => {
     if (open?.open) return open;
     // The builder's plain frame, adopted by hand because WaffleShell.dialog opens only modals and this one stays
     // open beside the canvas.
-    const d = el("dialog", null, "input-diagnostics-dialog work-dialog"), title = el("h2", "Input diagnostics");
+    const d = el("dialog", null, "input-diagnostics-dialog"), title = el("h2", "Input diagnostics");
     const detail = el("p", "Touch, click, drag and scroll on a sheet or board to see the latest 20 events and how they were handled.");
     const log = K.codeBlock("");
-    log.style.blockSize = "240px";
+    log.classList.add("input-diagnostics-log");
     log.setAttribute("role", "log"); log.setAttribute("aria-label", "Input events"); log.tabIndex = 0;
     const page = pageRecorder(), bridge = globalThis.WaffleHost?.inputDiagnostics;
     let host = null, timer = 0, fetching = false, frozen = false, stopped = false;
