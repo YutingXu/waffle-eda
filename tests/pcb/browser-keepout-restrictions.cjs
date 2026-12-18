@@ -160,7 +160,7 @@ async function keepoutRestrictions(browser) {
     await feCuBox.waitFor();
     assert.equal(await feDlg.locator(".ed-props input[data-keepout-restriction]").count(), 5, "Footprint Editor shows all 5 restriction checkboxes for keepout shapes");
     await feCuBox.uncheck();
-    await feDlg.locator('button.lib-primary[data-variant="primary"]').click();
+    await feDlg.getByRole("button", {name: "Save", exact: true}).click();
     await feDlg.waitFor({state: "detached"});
     assert.equal(await page.evaluate(() => WaffleNavHost.project().library.find(d => d.id === "fp-ko").footprint.shapes[0].keepoutRestrictions), 27,
       "Footprint Editor saves edited keepoutRestrictions");

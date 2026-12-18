@@ -181,25 +181,26 @@ globalThis.WaffleFootprintEditor = (() => {
     if (before) restore(before); else render();
   }
   function bindEditorKeys(dlg, o) {
+    // Escape first leaves a field, then cancels the drawing, the tool and the selection; with nothing active it closes
+    // (a dialog runs its Cancel, a tab asks). Taken before the dialog's own Escape, which is its Cancel; an open list or
+    // menu keeps its own Escape.
     dlg.addEventListener("keydown", e => {
-      if (o.ui.activationKey(e)) return;
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.target.closest?.("[role=listbox],[role=menu]")) return;
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { e.target.blur(); o.canvas.focus(); }
+      else if (o.getDrawing()) o.cancelDrawing();
+      else if (o.getTool() !== "select") o.setTool("select");
+      else if (o.hasSelection()) o.clearSelection();
+      else if (dlg.matches(".shell-dialog")) return;
+      else o.tryClose();
+      e.preventDefault();
+    }, true);
+    dlg.addEventListener("keydown", e => {
+      if (o.ui.activationKey(e) || e.key === "Escape") return;
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName), mod = e.metaKey || e.ctrlKey, k = e.key, low = k.toLowerCase();
       if (mod && low === "s") { e.preventDefault(); o.save(false); return; }
-      if (typing) {
-        if (k === "Escape") { e.preventDefault(); e.target.blur(); o.canvas.focus(); return; }
-        o.onTypingKey?.(e, k);
-        return;
-      }
+      if (typing) { o.onTypingKey?.(e, k); return; }
       if (mod && low === "z") { e.preventDefault(); o.doUndo(!e.shiftKey); return; }
       if (mod && low === "y") { e.preventDefault(); o.doUndo(false); return; }
-      if (k === "Escape") {
-        e.preventDefault();
-        if (o.getDrawing()) o.cancelDrawing();
-        else if (o.getTool() !== "select") o.setTool("select");
-        else if (o.hasSelection()) o.clearSelection();
-        else o.tryClose();
-        return;
-      }
       if (k === " ") { e.preventDefault(); o.onSpace(); return; }
       if (k === "Enter") { if (o.onEnter()) e.preventDefault(); return; }
       if (mod && low === "a") { e.preventDefault(); o.selectAll(); return; }
@@ -2005,7 +2006,7 @@ globalThis.WaffleFootprintEditor = (() => {
       hasSelection: () => selection.pads.size || selection.shapes.size,
       clearSelection: () => { clearSelection(); renderProps(); stage.render(); },
       selectAll: () => { selection = {pads: new Set(fp().pads.keys()), shapes: new Set(fp().shapes.keys())}; renderProps(); stage.render(); },
-      onTypingKey: (e, k) => { if (k === "Enter" && tool === "array" && e.target.closest(".fe-props")) { e.preventDefault(); createArray(); } },
+      onTypingKey: (e, k) => { if (k === "Enter" && tool === "array" && e.target.closest(".ed-props")) { e.preventDefault(); createArray(); } },
       onSpace: () => { if (tool === "pad") { template.angle = ((template.angle || 0) + 90) % 360; stage.render(); } else rotateSelection(90); },
       onEnter: () => {
         if (drawing) { finishDrawing(); return true; }
@@ -2160,7 +2161,7 @@ globalThis.WaffleFootprintEditor = (() => {
           b.onclick = () => {
             if (val === shapeMode) return;
             const d = parent.ownerDocument || document;
-            const scope = parent.closest?.(".fe-props, dialog") || parent.parentNode || d;
+            const scope = parent.closest?.(".ed-props, dialog") || parent.parentNode || d;
             const wasFocused = d.activeElement === b;
             apply(p => {
               if (val === "slot") {

@@ -184,6 +184,7 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
+| app/packages/library/footprint-editor.js | shell | 1 | Footprint editor and Symbol editor (as dialogs; as document tabs they are Library editor surfaces) |
 | app/packages/library/footprint-wizard.js | shell | 2 | IPC-7351B footprint wizard and Batch footprints |
 | app/packages/library/generic-parts-ui.js | library | 5 | Place Generic Component and Place Placeholder (one picker), Connector Generator or Edit Connector, Bind Manufacturer Part, Finalise Part and Add Part |
 | app/packages/group-library/group-library-ui.js | library | 4 | Propose component revision, Propose naming changes, review or restore group changes, and Group library |
