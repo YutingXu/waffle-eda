@@ -223,7 +223,7 @@ function cases(page) {
         await select("pcb", "track");
         await run("copy");
         await run("paste-array");
-        await dialog("Paste Array").getByRole("textbox").first().waitFor();
+        await dialog("Paste array").getByRole("textbox").first().waitFor();
       },
     },
     {

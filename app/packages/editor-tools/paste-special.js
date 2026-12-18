@@ -90,6 +90,7 @@ globalThis.WafflePasteSpecial = (() => {
         "Click to place " + (plan.copies > 1 ? plan.copies + " copies (" + shown + " objects)." : shown + (shown === 1 ? " object." : " objects.")));
     } catch (e) {h.info(e.message);}
   }
+  // Smart paste's form.
   function openModal(titleText, okLabel, build) {
     const d = el("dialog", null, "message-dialog ps-dialog"); d.setAttribute("aria-label", titleText);
     const form = el("form"), title = el("h2", titleText);
@@ -108,33 +109,37 @@ globalThis.WafflePasteSpecial = (() => {
     globalThis.WaffleShell?.adoptDialog?.(d, {title, body: form, actions, initialFocus});
     d.showModal(); initialFocus?.focus();
   }
-  function dialog(array) {
+  // Paste special and Paste array: one small form (array adds Count and the spacing, the document unit inside the
+  // fields); an entry it cannot take goes to the footer status.
+  async function dialog(array) {
     const h = H(), clip = clipboard();
     if (!clip) return;
+    const K = await WaffleLazy.need("WaffleUIKit");
     const unit = h.units?.() || "mm", U = Waffle.units, grid = h.doc().grid || 1, pcb = h.doc().kind === "pcb";
-    openModal(array ? "Paste Array" : "Paste Special", array ? "Place array" : "Paste", ({d, row, select, note}) => {
-      const text = (label, value) => {const i = el("input", null, "ui-field"); i.type = "text"; i.value = value; i.autocomplete = "off"; return row(label, i);};
-      const des = select("Designators", last.designators, [["reannotate", "Re-annotate (next free)"], ["keep", "Keep original"], ["increment", "Increment by step"]]);
-      const labels = pcb ? null : select("Net labels and ports", last.labels, [["keep", "Keep names"], ["increment", "Increment by step"]]);
-      const inc = text("Text increment", String(last.step));
-      const keepNets = el("input", null, "ui-checkbox"); keepNets.type = "checkbox"; keepNets.checked = last.keepNets !== false; if (pcb) row("Keep net names", keepNets);
-      const count = array ? text("Count", String(last.count)) : null;
-      const dx = array ? text("X spacing (" + unit + ")", U.value(last.dx ?? grid * (pcb ? 20 : 8), unit)) : null;
-      const dy = array ? text("Y spacing (" + unit + ")", U.value(last.dy || 0, unit)) : null;
-      return {
-        initialFocus: des,
-        onSubmit() {
-          const o = {designators:des.value, labels:labels?.value || "keep", step:Math.round(+inc.value) || 1, keepNets:pcb ? keepNets.checked : true};
-          if (array) {
-            o.count = Math.round(+count.value); o.dx = U.parse(dx.value, unit); o.dy = U.parse(dy.value, unit);
-            if (!(o.count >= 1 && o.count <= 500)) {note.textContent = "Enter a count from 1 to 500."; return;}
-            if (!Number.isFinite(o.dx) || !Number.isFinite(o.dy)) {note.textContent = "Enter the spacing as a length, such as 10mm or 400mil."; return;}
-          }
-          last = {...last, ...o};
-          d.close(); start(o);
-        }
-      };
-    });
+    const text = value => K.field({value}), measure = value => K.field({value, unit}), input = node => node.querySelector?.("input") || node;
+    const des = K.select([["reannotate", "Re-annotate (next free)"], ["keep", "Keep original"], ["increment", "Increment by step"]], {value:last.designators});
+    const labels = pcb ? null : K.select([["keep", "Keep names"], ["increment", "Increment by step"]], {value:last.labels});
+    const inc = text(String(last.step));
+    const keepNets = K.checkbox("Keep net names", {checked:last.keepNets !== false});
+    const count = array ? text(String(last.count)) : null;
+    const dx = array ? measure(U.value(last.dx ?? grid * (pcb ? 20 : 8), unit)) : null;
+    const dy = array ? measure(U.value(last.dy || 0, unit)) : null;
+    const body = [K.propRow("Designators", des), labels && K.propRow("Net labels and ports", labels), K.propRow("Text increment", inc),
+      pcb && K.propRow("", keepNets), count && K.propRow("Count", count), dx && K.propRow("X spacing", dx), dy && K.propRow("Y spacing", dy)].filter(Boolean);
+    const place = () => {
+      const o = {designators:des.value, labels:labels?.value || "keep", step:Math.round(+inc.value) || 1, keepNets:pcb ? keepNets.firstElementChild.checked : true};
+      const refuse = text => { d.update({status:K.statusLine(text, {tone:"danger"})}); return false; };
+      if (array) {
+        o.count = Math.round(+count.value); o.dx = U.parse(input(dx).value, unit); o.dy = U.parse(input(dy).value, unit);
+        if (!(o.count >= 1 && o.count <= 500)) return refuse("Enter a count from 1 to 500.");
+        if (!Number.isFinite(o.dx) || !Number.isFinite(o.dy)) return refuse("Enter the spacing as a length, such as 10mm or 400mil.");
+      }
+      last = {...last, ...o};
+      queueMicrotask(() => start(o));
+    };
+    const d = WaffleShell.dialog({title:array ? "Paste array" : "Paste special", size:"small", labelWidth:120, body, initialFocus:des,
+      actions:[{label:"Cancel", role:"dismiss"}, {label:array ? "Place array" : "Paste", role:"primary", run:place}]});
+    return d;
   }
   // ------------------------------------------------------------------ Smart Paste
   // Extract named signal entries from clipboard schematic objects (ports, net labels,
