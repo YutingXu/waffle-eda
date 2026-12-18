@@ -4,11 +4,12 @@
 globalThis.WaffleSimMenu = (() => {
   const ID = "waffle.spice";
   const ANALYSES = {op: "Operating Point", dc: "DC Sweep", ac: "AC Analysis", tran: "Transient Analysis", noise: "Noise Analysis"};
+  // Per state: the title (a question when the answer turns simulation on, else the situation), the sentence, the action.
   const TEXT = {
-    disabled: ["SPICE Simulation is turned off.", "Enable the bundled SPICE Simulation extension to run a test bench on this schematic.", "Enable"],
-    paused: ["Extensions are paused.", "Simulation runs in the bundled SPICE Simulation extension, and every extension is paused (Tools › Extensions). Resume extensions to simulate.", "Resume Extensions"],
-    missing: ["SPICE Simulation is not installed.", "This build does not include the SPICE Simulation extension. Open Tools › Extensions to see what is available.", "Open Extensions…"],
-    blocked: ["SPICE Simulation is blocked.", "The SPICE Simulation extension is waiting for your trust. Review it in Tools › Extensions.", "Open Extensions…"]
+    disabled: ["Enable SPICE Simulation?", "Enable the bundled SPICE Simulation extension to run a test bench on this schematic.", "Enable"],
+    paused: ["Resume extensions to simulate?", "Simulation runs in the bundled SPICE Simulation extension, and every extension is paused (Tools › Extensions). Resume extensions to simulate.", "Resume extensions"],
+    missing: ["SPICE Simulation is not installed", "This build does not include the SPICE Simulation extension. Open Tools › Extensions to see what is available.", "Open extensions…"],
+    blocked: ["SPICE Simulation is blocked", "The SPICE Simulation extension is waiting for your trust. Review it in Tools › Extensions.", "Open extensions…"]
   };
   let host = null;
 
@@ -19,17 +20,15 @@ globalThis.WaffleSimMenu = (() => {
     return !e ? "missing" : !e.enabled ? "disabled" : e.status === "blocked" ? "blocked" : "ok";
   }
   async function offer(X, why) {
-    const [head, body, go] = TEXT[why] || TEXT.missing, C = globalThis.WaffleNavCommon;
-    const box = C.el("div", null, "ui-empty sim-empty"), h = C.el("p", head, "sim-empty-head");
-    box.append(h, C.el("p", body));
+    const [title, body, go] = TEXT[why] || TEXT.missing;
     const r = await globalThis.WaffleShell.dialog({
-      title: "Simulate", body: [box], className: "sim-dialog",
-      actions: [{label: "Cancel"}, {label: go, primary: true, run: async () => {
+      title, body: [globalThis.WaffleNavCommon.el("p", body)],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: go, role: "primary", run: async d => {
         try {
           if (why === "disabled") await X.setEnabled(ID, true);
           else if (why === "paused") X.setSafeMode(false);
           else X.openManager();
-        } catch (e) { h.textContent = e.message; return false; }
+        } catch (e) { d.update({status: globalThis.WaffleUI.statusLine(e.message, {tone: "danger"})}); return false; }
         return true;
       }}]
     }).done;

@@ -1,7 +1,8 @@
 "use strict";
-// WaffleWelcome: the start page's "Get set up" walkthrough (start-page.js mounts it in its right column).
-// It opens by itself the first time the start page shows (no saved state yet), and again from the
-// start page's "Customise Waffle" link or Help › Customise Waffle. Each step is a card with live
+// WaffleWelcome: the start page's "Get set up" walkthrough (start-page.js mounts it in its right column)
+// and the Customise Waffle dialog (Help › Customise Waffle). It opens by itself the first time the start
+// page shows (no saved state yet), and again from the start page's "Customise Waffle" link. On the start
+// page each step is a card; the dialog lists the steps beside the open one. Every step has live
 // controls and a preview; every choice applies at once through the module that owns the setting
 // (WaffleKeymap, WaffleTheme, WafflePrefs, WaffleCamera, the renderer and efficiency modules) and is
 // undone by choosing the old value again. Nothing changes until the user picks something.
@@ -185,7 +186,7 @@ globalThis.WaffleWelcome = (() => {
   const mac = () => { try { return !!K()?.mac || /Mac/i.test(G.navigator?.platform || ""); } catch { return false; } };
   let uid = 0;
   const nextId = p => "wl-" + p + "-" + (++uid);
-  const say = (text, error) => { if (!ui) return; ui.status.textContent = text || ""; ui.status.classList.toggle("wl-error", !!error); };
+  const say = (text, error) => ui?.say(text || "", !!error);
   // Apply a choice and update the current controls and progress.
   function pick(id, v, part, note) {
     try { choose(id, v, part); if (note) say(note); } catch (e) { say(e.message, true); }
@@ -202,12 +203,27 @@ globalThis.WaffleWelcome = (() => {
   }
   // Radio cards: native radios, so arrow keys move and choose as in any radio group.
   function radios(step, part, label, options, cls) {
-    const g = el("div", "wl-options " + (cls || "")), name = nextId(step);
+    const g = el("div", "wl-options " + (cls || ""));
     g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", label);
-    const inputs = [];
     for (const o of options) {
       const l = el("label", "wl-option ui-choice ui-choice-focus"), i = el("input"), text = el("span", "wl-option-text");
-      i.type = "radio"; i.name = name; i.value = String(o.value);
+      i.type = "radio"; i.value = String(o.value);
+      if (o.swatch) l.append(o.swatch);
+      text.append(el("strong", null, o.title)); if (o.help) text.append(el("span", null, o.help));
+      l.append(i, text); g.append(l);
+    }
+    return choose_(g, step, part, options);
+  }
+  // The dialog's radio rows: the library's radio group, each option a label and its sentence.
+  function radioRows(step, part, label, options) {
+    return choose_(kit.radioGroup(options.map(o => ({value: o.value, label: o.title, detail: o.help})), {label}), step, part, options);
+  }
+  // Wire a group's radios to the step: a choice applies through its owner, and stays in step with the setting.
+  function choose_(g, step, part, options) {
+    const name = nextId(step), inputs = [...g.querySelectorAll("input[type=radio]")];
+    inputs.forEach((i, k) => {
+      const o = options[k];
+      i.name = name;
       // Activation also fires for a selected radio. Keyboard selection can arrive as
       // a change alone. Apply the choice once across the two native events.
       i.onclick = i.onchange = () => {
@@ -218,18 +234,16 @@ globalThis.WaffleWelcome = (() => {
         const clicked = pressed === i; pressed = null;
         if (clicked && !part && AUTO.has(step)) later(step);
       };
-      l.addEventListener("pointerup", () => { pressed = i; });
-      if (o.swatch) l.append(o.swatch);
-      text.append(el("strong", null, o.title)); if (o.help) text.append(el("span", null, o.help));
-      l.append(i, text); g.append(l); inputs.push(i);
-    }
+      i.closest("label").addEventListener("pointerup", () => { pressed = i; });
+    });
     const s = () => { const v = String(value(step, part) ?? ""); for (const i of inputs) i.checked = i.value === v; };
     ui.syncs.push(s); s();
     return g;
   }
-  function select(step, part, label, options) {
-    const w = el("label", "wl-field"), s = el("select", "ui-field");
-    w.append(el("span", null, label), s);
+  // A captioned select; with row, the library's property row.
+  function select(step, part, label, options, row) {
+    const s = el("select", "ui-field"), w = row ? kit.propRow(label, s) : el("label", "wl-field");
+    if (!row) w.append(el("span", null, label), s);
     const fill = () => {
       const v = String(value(step, part) ?? ""), list = typeof options === "function" ? options() : options;
       if (s.dataset.sig !== JSON.stringify(list)) {
@@ -264,11 +278,15 @@ globalThis.WaffleWelcome = (() => {
     new: ["New to PCB design", "Waffle's default keys, which the tutorial and guides use; the wheel zooms."]
   };
   const KEY_PREVIEW = [["route", "pcb", "Route a track"], ["library", "schematic", "Place a component"], ["fit-document", "pcb", "Fit the view"], ["command-palette", "pcb", "Every command"]];
-  function bodyFrom(b) {
-    b.append(radios("from", "", "Coming from", FROM_ORDER.map(id => ({value: id, title: FROM_TEXT[id][0], help: FROM_TEXT[id][1]})), "wl-list"));
+  // Coming from: on the start page a card of options, selects and a preview; in the dialog (inDialog) radio rows,
+  // the presets as property rows and the keys as keycaps, each under its section head.
+  function bodyFrom(b, inDialog) {
+    const options = FROM_ORDER.map(id => ({value: id, title: FROM_TEXT[id][0], help: FROM_TEXT[id][1]}));
+    const presets = () => (K()?.presets?.() || []).map(p => [p.id, p.title]), wheels = [["zoom", "Zooms"], ["altium", "Scrolls; Ctrl/⌘+wheel zooms"]];
+    if (inDialog) return dialogFrom(b, options, presets, wheels);
+    b.append(radios("from", "", "Coming from", options, "wl-list"));
     const fine = el("div", "wl-fields");
-    fine.append(select("from", "keys", "Keyboard preset", () => (K()?.presets?.() || []).map(p => [p.id, p.title])),
-      select("from", "wheel", "Mouse wheel", [["zoom", "Zooms"], ["altium", "Scrolls; Ctrl/⌘+wheel zooms"]]));
+    fine.append(select("from", "keys", "Keyboard preset", presets), select("from", "wheel", "Mouse wheel", wheels));
     const keys = el("dl", "wl-keys");
     const fill = () => {
       keys.replaceChildren();
@@ -276,6 +294,20 @@ globalThis.WaffleWelcome = (() => {
     };
     ui.syncs.push(fill); fill();
     b.append(fine, preview("Keys with this preset", keys));
+  }
+  function dialogFrom(b, options, presets, wheels) {
+    const Kit = kit, keys = Kit.section("Keys with this preset");
+    const fill = () => {
+      // Each key in its keycaps, its command in the value column.
+      keys.replaceChildren(keys.firstChild, ...KEY_PREVIEW.map(([id, kind, text]) => {
+        const k = K()?.hintKey?.(id, kind) || "", row = Kit.propRow("", text);
+        row.firstChild.append(k ? G.WaffleShortcut.render(k, {variant: "keycap"}) : "—");
+        return row;
+      }));
+    };
+    ui.syncs.push(fill); fill();
+    b.append(Kit.section("Coming from", {}, radioRows("from", "", "Coming from", options)),
+      Kit.section("Keyboard and mouse", {}, select("from", "keys", "Keyboard preset", presets, true), select("from", "wheel", "Mouse wheel", wheels, true)), keys);
   }
   // Theme cards show each theme's own colours; library themes get theirs once theme-library.js is in.
   function swatch(id) {
@@ -555,23 +587,17 @@ globalThis.WaffleWelcome = (() => {
     language: ["Language", "The language of the interface", bodyLanguage, () => value("language") === "system" ? "System" : value("language")]
   };
 
+  // Both hosts (the start page's cards, the dialog's list) share the steps' state; each host draws it with paint
+  // and shows a step's body with show.
   function sync() {
     if (!ui) return;
     for (const f of ui.syncs) try { f(); } catch {}
-    const s = state(), p = progress();
-    for (const li of ui.list.children) {
-      const id = li.dataset.step, d = DEFS[id];
-      li.classList.toggle("wl-done", !!s.done[id]); li.classList.toggle("wl-skipped", !s.done[id] && !!s.skipped[id]);
-      const sum = li.querySelector(".wl-summary"); if (sum) sum.textContent = s.done[id] ? d[3]() : s.skipped[id] ? "Skipped" : d[1];
-      const st = li.querySelector(".wl-state"); if (st) st.setAttribute("aria-label", s.done[id] ? "Done" : s.skipped[id] ? "Skipped" : "Not done");
-      const skipButton = li.querySelector(".wl-skip"); skipButton.hidden = !!s.done[id];
-      const next = li.querySelector(".wl-next"); next.hidden = id === "ai" && !s.done.ai;
-    }
-    ui.count.textContent = p.done + " of " + p.total + " done";
-    ui.meter.style.setProperty("--ui-progress", String(p.total ? p.done / p.total : 0));
-    ui.meter.setAttribute("aria-valuenow", String(p.done)); ui.meter.setAttribute("aria-valuemax", String(p.total));
+    const p = progress();
+    ui.paint(state(), p);
     ui.sp?.welcomeProgress?.(p);
   }
+  // What a step's line says: its choice once done, Skipped, or what it is about.
+  const summary = (id, s) => s.done[id] ? DEFS[id][3]() : s.skipped[id] ? "Skipped" : DEFS[id][1];
   function leaveStep(skipped) {
     const id = ui.open;
     if (!id || state().done[id]) return;
@@ -583,33 +609,27 @@ globalThis.WaffleWelcome = (() => {
     if (id !== ui.open) leaveStep(skipped);
     ui.open = id;
     ui.syncs = [];
-    for (const li of ui.list.children) {
-      const on = li.dataset.step === id, head = li.querySelector(".wl-head"), body = li.querySelector(".wl-body");
-      head.setAttribute("aria-expanded", String(on)); li.classList.toggle("wl-open", on);
-      body.hidden = !on;
-      if (on) {
-        ui.syncs = body.syncs ||= [];
-        if (!body.dataset.built) { body.dataset.built = "1"; const inner = el("div", "wl-inner"); DEFS[id][2](inner); body.prepend(inner); }
-      }
-    }
+    ui.show(id, focus);
     write({seen: true, open: id || ""});
     sync();
-    const head = id && ui.list.querySelector('[data-step="' + id + '"] .wl-head');
-    if (head && ui.ready) {
-      if (focus) head.focus({preventScroll: true});
-      head.scrollIntoView({block: "start", inline: "nearest"});
-    }
   }
   function advance(id, skipped) {
-    const ids = steps(), i = ids.indexOf(id);
-    const next = ids[i + 1];
+    const ids = steps(), next = ids[ids.indexOf(id) + 1];
     expand(next || "", true, skipped);
-    if (!next) ui.finish.querySelector("button").focus();
+    if (!next) ui.done();
   }
+  // A step's body, built once: its builder registers the syncs that keep its controls current.
+  function body(id, into, inDialog) {
+    ui.syncs = into.syncs ||= [];
+    if (!into.dataset.built) { into.dataset.built = "1"; DEFS[id][2](into, inDialog); }
+    return into;
+  }
+
+  // ---- the start page: an accordion of step cards
   function stepCard(id) {
-    const [title, help] = DEFS[id], li = el("li", "wl-step"), hb = button(null, null, "wl-head", "quiet"), body = el("div", "wl-body"), bid = nextId("body");
-    li.dataset.step = id; hb.setAttribute("aria-controls", bid); hb.setAttribute("aria-expanded", "false"); body.id = bid; body.hidden = true;
-    body.setAttribute("role", "region"); body.setAttribute("aria-label", title);
+    const [title, help] = DEFS[id], li = el("li", "wl-step"), hb = button(null, null, "wl-head", "quiet"), part = el("div", "wl-body"), bid = nextId("body");
+    li.dataset.step = id; hb.setAttribute("aria-controls", bid); hb.setAttribute("aria-expanded", "false"); part.id = bid; part.hidden = true;
+    part.setAttribute("role", "region"); part.setAttribute("aria-label", title);
     const mk = el("span", "wl-state"), txt = el("span", "wl-head-text");
     txt.append(el("strong", null, title), el("span", "wl-summary", help));
     hb.append(mk, txt);
@@ -617,9 +637,9 @@ globalThis.WaffleWelcome = (() => {
     const foot = el("div", "wl-step-foot");
     foot.append(button("Skip", () => advance(id, true), "wl-skip", "quiet", "sm"),
       button("Next", () => advance(id, false), "wl-next", "primary", "sm"));
-    body.append(foot); li.append(hb, body); return li;
+    part.append(foot); li.append(hb, part); return li;
   }
-  function build(container) {
+  function page(container) {
     const panel = el("section", "wl-panel"); panel.setAttribute("aria-labelledby", "wl-title");
     const head = el("header", "wl-top"), titles = el("div", "wl-titles"), h = el("h3", "wl-title", "Get set up");
     h.id = "wl-title";
@@ -645,7 +665,41 @@ globalThis.WaffleWelcome = (() => {
     const st = el("p", "wl-status"); st.setAttribute("role", "status"); st.setAttribute("aria-live", "polite");
     panel.append(head, prog, list, finish, st);
     container.replaceChildren(panel);
-    return {panel, list, count, meter, finish, status: st};
+    return {root: panel, list, count,
+      say(text, error) { st.textContent = text; st.classList.toggle("wl-error", error); },
+      paint(s, p) {
+        for (const li of list.children) {
+          const id = li.dataset.step;
+          li.classList.toggle("wl-done", !!s.done[id]); li.classList.toggle("wl-skipped", !s.done[id] && !!s.skipped[id]);
+          li.querySelector(".wl-summary").textContent = summary(id, s);
+          li.querySelector(".wl-state").setAttribute("aria-label", s.done[id] ? "Done" : s.skipped[id] ? "Skipped" : "Not done");
+          li.querySelector(".wl-skip").hidden = !!s.done[id];
+          li.querySelector(".wl-next").hidden = id === "ai" && !s.done.ai;
+        }
+        count.textContent = p.done + " of " + p.total + " done";
+        meter.style.setProperty("--ui-progress", String(p.total ? p.done / p.total : 0));
+        meter.setAttribute("aria-valuenow", String(p.done)); meter.setAttribute("aria-valuemax", String(p.total));
+      },
+      show(id, focus) {
+        for (const li of list.children) {
+          const on = li.dataset.step === id, hd = li.querySelector(".wl-head"), part = li.querySelector(".wl-body");
+          hd.setAttribute("aria-expanded", String(on)); li.classList.toggle("wl-open", on);
+          part.hidden = !on;
+          if (on) {
+            if (!part.dataset.built) { const inner = el("div", "wl-inner"); part.prepend(body(id, inner)); part.syncs = inner.syncs; part.dataset.built = "1"; }
+            ui.syncs = part.syncs;
+          }
+        }
+        const hd = id && list.querySelector('[data-step="' + id + '"] .wl-head');
+        if (hd && ui.ready) {
+          if (focus) hd.focus({preventScroll: true});
+          hd.scrollIntoView({block: "start", inline: "nearest"});
+        }
+      },
+      // A late performance card goes in without replacing the user's controls, scroll or focus.
+      restep() { steps().forEach((id, i) => { if (list.children[i]?.dataset.step !== id) list.insertBefore(stepCard(id), list.children[i] || null); }); },
+      done() { finish.querySelector("button").focus(); },
+      focus() { const hd = list.querySelector('.wl-head[aria-expanded="true"]') || list.querySelector(".wl-head"); hd?.focus(); return !!hd; }};
   }
   // Settings changed elsewhere (Preferences, the theme picker, an import) show here at once.
   function listen() {
@@ -655,53 +709,113 @@ globalThis.WaffleWelcome = (() => {
     try { offs.push(K()?.onChange?.(() => sync())); } catch {}
     return offs.filter(f => typeof f === "function");
   }
+  // Mount a host and open the step the user left, else the first one not done or skipped.
+  function start(host, sp) {
+    unmount();
+    const s = write({seen: true, closed: false});
+    ui = {syncs: [], sp, open: ""};
+    Object.assign(ui, host());
+    ui.offs = listen();
+    const late = ["WaffleCanvasGPUPref", "WafflePower"].filter(n => !G[n] && lazyHas(n));
+    const mounted = ui;
+    if (late.length) Promise.allSettled(late.map(n => L().need(n))).then(() => { if (ui === mounted) { ui.restep(); sync(); } });
+    // The dialog always shows a step; the start page may have every card closed.
+    const ids = steps(), open = ids.includes(s.open) ? s.open : ids.find(id => !s.done[id] && !s.skipped[id]) || (ui.always ? ids[0] : "");
+    expand(open, false); ui.ready = true;
+    try { G.performance?.mark?.("atrium-welcome-ready"); } catch {}
+    return ui.root;
+  }
   function mount(container, sp) {
     if (!doc || !container) return null;
     if (setupDialog?.open && !setupDialog.contains(container)) setupDialog.close();
-    unmount();
-    const s = write({seen: true, closed: false});
-    ui = {syncs: [], sp, open: "", ...build(container)};
-    ui.offs = listen();
-    // Insert a late performance card without replacing the user's controls, scroll or focus.
-    const late = ["WaffleCanvasGPUPref", "WafflePower"].filter(n => !G[n] && lazyHas(n));
-    const mounted = ui;
-    if (late.length) Promise.allSettled(late.map(n => L().need(n))).then(() => {
-      if (ui !== mounted) return;
-      steps().forEach((id, i) => {
-        if (ui.list.children[i]?.dataset.step !== id) ui.list.insertBefore(stepCard(id), ui.list.children[i] || null);
-      });
-      sync();
-    });
-    const ids = steps(), open = ids.includes(s.open) ? s.open : ids.find(id => !s.done[id] && !s.skipped[id]) || "";
-    expand(open, false); ui.ready = true;
-    try { G.performance?.mark?.("atrium-welcome-ready"); } catch {}
-    return ui.panel;
+    return start(() => page(container), sp);
   }
   function unmount(container) {
-    if (!ui || (container && !container.contains(ui.panel))) return;
+    if (!ui || (container && !container.contains(ui.root))) return;
     for (const off of ui.offs || []) try { off(); } catch {}
-    ui.panel.remove(); ui = null;
+    ui.root.remove(); ui = null;
   }
-  const focus = () => { const h = ui?.list.querySelector('.wl-head[aria-expanded="true"]') || ui?.list.querySelector(".wl-head"); h?.focus(); return !!h; };
+  const focus = () => !!ui?.focus();
 
-  // Help opens the same walkthrough directly from the editor.
-  let setupDialog;
-  function reopen() {
+  // ---- Help › Customise Waffle: a dialog with the steps listed beside the open one
+  // The kit, loaded by the dialog before it builds anything (the start page's cards need none).
+  let setupDialog, kit = null;
+  async function reopen() {
     if (setupDialog?.open) { focus(); return setupDialog; }
+    const Kit = kit = await L().need("WaffleUIKit");
     G.WaffleStartPage?.close();
-    const container = el("div"), host = G.WaffleNavHost;
-    const dialog = G.WaffleShell.dialog({title:"Customise Waffle", body:[container], actions:[],
-      onClose:() => unmount(container)});
+    const host = G.WaffleNavHost, lead = "Choices apply immediately. Open another step or choose Next to keep the settings shown.";
+    const side = el("div", "ui-manager-side"), main = el("div", "ui-manager-main wl-main"), split = el("div", "ui-split-manager");
+    // The steps: a list whose current item is the open step (aria-current="step"); a dot ends a done or skipped step.
+    const list = Kit.list([], {role: "list", label: "Steps"}), rows = new Map(), bodies = new Map();
+    const sideList = el("div", "ui-manager-side-list");
+    sideList.append(list); side.append(sideList); split.append(side, main);
+    const ids = () => steps(), last = () => ui.open === ids().at(-1);
+    const next = {label: "Next", role: "primary", run() {
+      if (!last()) { advance(ui.open, false); return false; }
+      leaveStep(false); close();
+    }};
+    const skipAction = {label: "Skip", role: "utility", run() {
+      if (last()) { skip(ui.open); sync(); } else advance(ui.open, true);
+      return false;
+    }};
+    const back = {label: "Back", role: "back", run() { const all = ids(); expand(all[all.indexOf(ui.open) - 1], true); return false; }};
+    const p = progress(), dialog = G.WaffleShell.dialog({title: "Customise Waffle", frame: "banded", size: "large", height: 640, labelWidth: 120,
+      meta: p.done + " of " + p.total + " done", headActions: [Kit.button("Import settings…", {size: "sm", run: () => host?.act("import-settings")})],
+      body: [split], status: lead, actions: [skipAction, {label: "Close", role: "dismiss"}, back, next], onClose: () => unmount(split)});
     setupDialog = dialog;
-    mount(container, {
-      run:action => { dialog.close(); host?.act(action); },
-      importSettings:() => host?.act("import-settings"),
-      closeWelcome:() => dialog.close()
-    });
+    const metaLine = dialog.querySelector(".ui-split-meta");
+    const listed = {root: split, always: true,
+      say(text, error) { dialog.update({status: text ? Kit.statusLine(text, {tone: error ? "danger" : undefined}) : lead}); },
+      paint(s, p) {
+        for (const [id, row] of rows) {
+          if (id === ui.open) row.setAttribute("aria-current", "step"); else row.removeAttribute("aria-current");
+          row.querySelector(".ui-row-detail").textContent = summary(id, s);
+          row.querySelector(".wl-step-state").replaceChildren(...s.done[id] ? [Kit.dot("success", {label: "Done"})] : s.skipped[id] ? [Kit.dot(undefined, {label: "Skipped"})] : []);
+        }
+        metaLine.textContent = p.done + " of " + p.total + " done";
+        const all = ids(), at = all.indexOf(ui.open);
+        back.button.disabled = at <= 0;
+        skipAction.button.disabled = !!s.done[ui.open];
+        next.button.textContent = last() ? "Finish setup" : "Next";
+      },
+      show(id) {
+        let part = bodies.get(id);
+        if (!part) {
+          // The step's title heads its first controls; the sections it brings follow.
+          const box = body(id, el("div"), true), nodes = [...box.childNodes], first = nodes.findIndex(n => n.matches?.(".ui-section"));
+          const lead = first < 0 ? nodes : nodes.slice(0, first);
+          part = {syncs: box.syncs, nodes: lead.length ? [Kit.section(DEFS[id][0], {}, ...lead), ...nodes.slice(lead.length)] : nodes};
+          bodies.set(id, part);
+        }
+        ui.syncs = part.syncs;
+        main.replaceChildren(...part.nodes);
+        main.scrollTop = 0;
+        if (ui.ready) rows.get(id)?.focus({preventScroll: true});
+      },
+      restep() {
+        list.replaceChildren(...ids().map((id, i) => {
+          let row = rows.get(id);
+          if (!row) {
+            row = Kit.row({title: DEFS[id][0], detail: DEFS[id][1], icon: el("span"), meta: el("span", "ui-row-meta wl-step-state"), role: "listitem"});
+            row.tabIndex = 0;
+            row.addEventListener("click", () => expand(id, true));
+            row.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target === row) { e.preventDefault(); expand(id, true); } });
+            rows.set(id, row);
+          }
+          row.querySelector(".ui-row-icon").textContent = String(i + 1);
+          return row;
+        }));
+      },
+      done() {},
+      focus() { const row = rows.get(ui.open) || list.firstElementChild; row?.focus(); return !!row; }
+    };
+    listed.restep();
+    start(() => listed, {run: action => { dialog.close(); host?.act(action); }, importSettings: () => host?.act("import-settings"), closeWelcome: () => dialog.close()});
     focus();
     return dialog;
   }
   try { G.WaffleNavCommon?.ready?.(h => h.registerAction?.("customise-waffle", reopen)); } catch {}
   return Object.freeze({STORE, FROM, firstLaunch, state, steps, progress, value, choose, skip, close, reset, mount, unmount, focus, renderer, efficiency,
-    isMounted: container => !!ui?.panel.isConnected && (!container || container.contains(ui.panel))});
+    isMounted: container => !!ui?.root.isConnected && (!container || container.contains(ui.root))});
 })();

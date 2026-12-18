@@ -110,14 +110,14 @@ async function bomInputs(page, measure) {
   const reports = page.locator('.menubar [data-menu="reports"]');
   await reports.locator(":scope > summary").click();
   await measure("bom-open", () => reports.locator('[data-action="bom"]').click());
-  const dialog = page.locator(".bom-dialog[open]"), status = dialog.locator(".bom-summary");
+  const dialog = page.locator(".bom-dialog[open]"), status = dialog.locator(".ui-dialog-status");
   const baseline = await status.textContent(), lines = Number(/([\d,]+) lines/.exec(baseline)?.[1].replaceAll(",", ""));
   assert.ok(lines > 1000 && baseline.includes("All schematic sheets"), baseline);
   for (const [name, query, selector] of [["bom-search", "10k", '.bom-dialog input[aria-label="Search BOM lines"]'],
     ["bom-column-filter", "R", '.bom-dialog input[aria-label="Filter Designator"]']]) {
     const field = page.locator(selector);
     await field.click();
-    const stop = await watchResult(page, {input:selector, output:".bom-summary", name:"line-count", requireChange:true});
+    const stop = await watchResult(page, {input:selector, output:".bom-dialog .ui-dialog-status", name:"line-count", requireChange:true});
     for (let i = 0; i < 5; i++) {
       const text = i % 2 ? "~" : query;
       await measure(name, () => page.keyboard.type(text, {delay:20}), () => status.filter({hasText:/\([\d,]+ shown\)/}).waitFor());
