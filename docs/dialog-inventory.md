@@ -12,12 +12,12 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | --- | --- | ---: | --- |
 | app/packages/schematic-authoring/blocks.js | modal | 1 | Save layout block and Place layout block |
 | app/packages/bom/bom.js | shell | 1 | Bill of materials |
-| app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part, Place calculation and Edit calculation |
+| app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part |
+| app/packages/calculations/calculation-sheet.js | shell | 1 | Place calculation and Edit calculation |
 | app/packages/schematic-authoring/channels.js | popover | 1 | Channel group card |
 | app/packages/drc/constraints.js | modeless | 1 | Constraint Manager |
-| app/packages/drc/drc-fixes.js | popover | 1 | Suggested fixes |
 | app/shell/project-io-staging/editor-files.js | modal | 1 | Import report and file compatibility confirmation |
-| app/packages/erc/erc.js | modal | 1 | Project options |
+| app/packages/erc/erc.js | shell | 1 | Project options |
 | app/shell/extension-host/extension-dev.js | modeless | 1 | Extension console |
 | app/shell/extension-host/extensions.js | modal | 1 | Extension UI prompts (input, pick, confirm, write and review) |
 | app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input diagnostics (Help › Troubleshooting) |
@@ -30,7 +30,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/pcb-pours/polygon-pour.js | modal | 1 | Polygon pour |
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
 | app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work |
-| app/packages/drc/rule-sets.js | modal | 1 | Design rule sets |
+| app/packages/drc/rule-sets.js | shell | 1 | Design rule sets |
 | app/packages/drc/rules.js | modal | 1 | Rules and Constraints Editor |
 | app/packages/schematic-authoring/sch-object-forms.js | modal | 1 | Place sheet symbol and Add sheet entry |
 | app/packages/schematic-authoring/sch-place.js | popover | 1 | Placement properties when a dock is unavailable |
@@ -44,7 +44,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/onboarding-compat/vscode-keys.js | modal | 1 | Import VS Code keybindings |
 | app/packages/onboarding-compat/vscode-theme.js | shell | 2 | Import VS Code colour theme and Import VS Code keybindings |
 | app/packages/annotate/pcb-annotate.js | modal | 1 | Board-level channel designators |
-| app/packages/drc/testpoint-manager.js | modal | 1 | Testpoint Manager |
+| app/packages/drc/testpoint-manager.js | shell | 1 | Testpoint manager |
 | app/packages/spice/spice-import-ui.js | shell | 1 | Import vendor SPICE model |
 
 ## Tool surfaces
@@ -124,8 +124,8 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/widgets/sheet-widget-editor.js | shell | 1 | Edit sheet widget |
 | app/shell/navigation/doc-tabs.js | shell | 1 | Save before closing one or more document tabs |
 | app/shell/workbench/dock.js | shell | 3 | Save current layout, Workspace layouts and Move panel |
-| app/packages/drc/drc-inspector.js | shell | 1 | Waive Problem |
-| app/packages/drc/drc-waivers.js | shell | 2 | Waive Violation and DRC Waivers |
+| app/packages/drc/drc-inspector.js | shell | 1 | Waive problem |
+| app/packages/drc/drc-waivers.js | shell | 2 | Waive violation and DRC waivers |
 | app/packages/editor-tools/drop-ui.js | shell | 1 | Approve drop (butter.drop): large files and STEP models that change a shared footprint |
 | app/shell/project-io-staging/folder-project-ui.js | shell | 2 | Private draft recovery, missing or externally changed files, dependent saves and saved conflict review |
 | app/packages/history-diff-merge/git-picker.js | shell | 6 | Choose a revision, commit staged project files, retry a comparison, set up the Waffle merge driver (desktop and browser) and Create Git branch |

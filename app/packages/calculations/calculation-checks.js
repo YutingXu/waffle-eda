@@ -171,12 +171,13 @@ globalThis.WaffleCalculationChecks = (() => {
     return {box, input};
   }
 
-  function render(root, {project, rules, defaults, documentId, onChange, onEdit, showDefaults = true, layout}) {
+  // layout "settings" (Project options) builds with kit, the WaffleUIKit that dialog loaded.
+  function render(root, {project, rules, defaults, documentId, onChange, onEdit, showDefaults = true, layout, kit}) {
     const sources = new Map(sourceItems(project).map(s => [keyOf(s.item.id, s.clause.id), s]));
     const list = rules.filter(r => r.type === TYPE && (!documentId || r.origin.sheet === documentId));
     const settingsLayout = layout === "settings";
     if (showDefaults) {
-      const section = settingsLayout ? G.WaffleUIKit.section(t("calculations.rules.defaults"), {quiet: true, note: t("calculations.rules.defaults_help")}) : node("section");
+      const section = settingsLayout ? kit.section(t("calculations.rules.defaults"), {quiet: true, note: t("calculations.rules.defaults_help")}) : node("section");
       if (settingsLayout) {
         for (const [kind, labelKey] of typeLabels) {
           const fullLabel = t(labelKey), cleanLabel = fullLabel.replace(/\s*\(%\)$/, "");
@@ -219,7 +220,7 @@ globalThis.WaffleCalculationChecks = (() => {
       root.append(section);
     }
     // In Project options: a library section, its empty line on the text edge (the kit is loaded with the dialog).
-    const K = settingsLayout ? G.WaffleUIKit : null;
+    const K = settingsLayout ? kit : null;
     const assertHost = settingsLayout ? K.section("Calculation assertions", {quiet: true}) : root;
     if (settingsLayout) root.append(assertHost);
     if (!list.length) {

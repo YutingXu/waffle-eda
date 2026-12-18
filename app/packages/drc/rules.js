@@ -3405,7 +3405,7 @@ globalThis.WaffleRules = (() => {
     const calcRules=book?copyRules(book.list.filter(r=>r.type===P.CALCULATION)):[],calcDefaults={...book?.calculationTolerances};
     let calcBase=copyRules(calcRules),calcDefaultsBase={...calcDefaults},calcLoading=null;
     let extrasBase=JSON.stringify([...extras]),ercBase=JSON.stringify(ercWork),sourceAdoption=null;
-    let working=migrate(stored(doc,project)),baseline=JSON.stringify(working);
+    let working=migrate(stored(doc,project)),baseline=JSON.stringify(working),savedWorking=baseline;
     const readCheckSel=src=>({
       batch:new Set(Array.isArray(src?.batch)?src.batch:[]),
       online:new Set(Array.isArray(src?.online)?src.online:[])
@@ -4277,7 +4277,7 @@ globalThis.WaffleRules = (() => {
       },undefined,[...P.touched(project),{doc,items:[],fields:true},{fields:true}]);
       if(fieldDrafts.size){fieldDrafts.clear();globalThis.WaffleNumericFields.attachHost(globalThis.WaffleNavHost);}
       calcBase=copyRules(calcRules);calcDefaultsBase={...calcDefaults};
-      baseline=json;extrasBase=extrasNow;ercBase=ercNow;checkSelBase=checkSelNow;sourceAdoption=null;return true;
+      baseline=json;savedWorking=JSON.stringify(working);extrasBase=extrasNow;ercBase=ercNow;checkSelBase=checkSelNow;sourceAdoption=null;return true;
     }
     // ---- project rule fields: severity, and (with several boards) the boards a rule applies to
     function v3Fields(r){
@@ -4404,11 +4404,9 @@ globalThis.WaffleRules = (() => {
     footer.append(footStart,footEnd);
     // What Save would write: the rules, their project fields, the schematic and calculation rules, the check selection,
     // adopted source rules and typed field values.
-    const unsaved=()=>{
-      try{return JSON.stringify(normalize(working))!==baseline||JSON.stringify([...extras])!==extrasBase||JSON.stringify(ercWork)!==ercBase||
-        JSON.stringify(normalizeCheckSel(checkSel))!==checkSelBase||sources!==openedSources||fieldDrafts.size>0||
-        JSON.stringify([calcRules,calcDefaults])!==JSON.stringify([calcBase,calcDefaultsBase]);}catch{return true;}
-    };
+    const unsaved=()=>JSON.stringify(working)!==savedWorking||JSON.stringify([...extras])!==extrasBase||JSON.stringify(ercWork)!==ercBase||
+      JSON.stringify(normalizeCheckSel(checkSel))!==checkSelBase||sources!==openedSources||fieldDrafts.size>0||
+      JSON.stringify([calcRules,calcDefaults])!==JSON.stringify([calcBase,calcDefaultsBase]);
     // The tab's ×: a clean editor closes; one with unsaved changes asks the app's question, Don't save · Cancel · Save.
     const canClose=()=>{
       if(!unsaved())return true;

@@ -1422,7 +1422,7 @@ globalThis.WaffleERC = (() => {
       Promise.resolve(module).then(C => {
         if (!C || !d?.isConnected || page !== "Calculations" || query) return;
         wrap.replaceChildren();
-        C.render(wrap, {project, rules: calcRules, defaults: calcDefaults, layout: "settings",
+        C.render(wrap, {project, rules: calcRules, defaults: calcDefaults, layout: "settings", kit: K,
           onChange: updateSummary,
           onEdit: target => C.focus(globalThis.WaffleNavHost, target).catch(e => ctx.info?.(e.message))});
       }).catch(e => ctx.info?.(e.message));

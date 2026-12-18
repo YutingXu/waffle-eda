@@ -213,11 +213,12 @@ globalThis.WaffleRuleGroups = (() => {
       .replace(/\bTopology /gi, "");
     return el("span", clean, "rset-constraint", {title: clean});
   }
-  // o: {ctx, project(), board(), say(text), onChange(), onCount(n)}; o.ctx.edit wraps each change in one undo step.
+  // o: {ctx, kit, project(), board(), say(text), onChange(), onCount(n)}; o.ctx.edit wraps each change in one undo step;
+  // kit is WaffleUIKit, which the dialog loaded.
   function section(o) {
     // The manager's side list (Variant management's shape): its heading with + (a new set named in place) and the ⋯
     // menu; each set's row has its enabled box, its count and its commands in its context menu.
-    const K = globalThis.WaffleUIKit;
+    const K = o.kit;
     // The split is the section itself, so the dialog's body takes it edge to edge.
     const root = el("section", null, "ui-split-manager rgrp", {"aria-label": "Rule sets on this board"}), split = root;
     const side = el("div", null, "ui-manager-side");

@@ -290,7 +290,7 @@ globalThis.WaffleRuleSets = (() => {
     const setCount = (tab, n) => { const c = d?.querySelector('.ui-tabs [role=tab][value="' + tab + '"] .ui-count'); if (c) c.textContent = String(n); };
 
     // Board sets tab pane
-    const boardPane = hasGroups ? F.section({ctx, project, board, say, onCount: n => setCount("board", n), onChange: () => paint()}) : null;
+    const boardPane = hasGroups ? F.section({ctx, kit: K, project, board, say, onCount: n => setCount("board", n), onChange: () => paint()}) : null;
 
     // Library presets tab pane: the presets under their heading and ⋯ menu, Save board rules… as the list's one commit.
     const libSplit = el("div", null, "ui-split-manager");
