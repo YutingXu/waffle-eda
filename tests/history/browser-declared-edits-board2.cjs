@@ -201,8 +201,8 @@ const sections = {
     await step(page, "create a panel", () => recorded(page, () => act(page, "panelize")));
     await act(page, "panelize");
     const tool = page.locator(".panel-dialog");
-    await step(page, "rename a panel", async () => { const name = tool.getByLabel("Panel name"); if (!await name.isVisible()) await tool.getByText("Panel Name", {exact: true}).click(); await name.fill("Six up"); await name.press("Tab"); });
-    await step(page, "set the panel rows", async () => { const rows = tool.getByLabel("Rows"); await rows.fill("3"); await rows.press("Tab"); });
+    await step(page, "rename a panel", async () => { const name = tool.getByLabel("Panel name"); if (!await name.isVisible()) await tool.getByText("Panel name", {exact: true}).click(); await name.fill("Six up"); await name.press("Tab"); });
+    await step(page, "set the panel rows", async () => { const rows = tool.getByLabel("Rows", {exact: true}); await rows.fill("3"); await rows.press("Tab"); });
   },
 };
 
