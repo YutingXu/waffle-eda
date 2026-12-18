@@ -21,7 +21,7 @@ globalThis.WaffleKeymapEditor = (() => {
     presetPick.onchange=()=>{api.setPreset(presetPick.value);status("Preset: "+I.presetTitle(presetPick.value)+". Your own bindings still apply on top.");};
     const restore={label:"Restore defaults…",role:"utility",run:async()=>{
       if(!I.userCount())return false;
-      if(globalThis.WaffleShell?.confirm&&!await globalThis.WaffleShell.confirm("Remove all of your key bindings and return to the preset?",{title:"Reset key bindings",confirmLabel:"Restore defaults",danger:true}))return false;
+      if(globalThis.WaffleShell?.confirm&&!await globalThis.WaffleShell.confirm("Remove all of your key bindings and return to the preset?",{title:"Restore defaults for keyboard shortcuts?",confirmLabel:"Restore defaults",danger:true}))return false;
       api.resetAll();status("All bindings reset to the preset.");return false;
     }};
 
@@ -218,7 +218,7 @@ globalThis.WaffleKeymapEditor = (() => {
     function row(cmd,recs,title,src,flagged){
       const tr=el("tr");tr.dataset.command=cmd.id;
       const name=el("td",null,"km-name"),nameWrap=el("span",null,"km-name-wrap");
-      nameWrap.append(el("span",title),el("code",cmd.id,"ui-code"));
+      nameWrap.append(el("span",title),el("small",cmd.id));
       name.append(nameWrap);
       const keyCell=el("td",null,"km-key"),chips=el("div",null,"km-chips");
       recs.forEach((rec,n)=>{

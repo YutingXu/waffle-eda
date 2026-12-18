@@ -41,7 +41,11 @@ async function choose(page, trigger, file) {
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), trigger.click()]);
   await chooser.setFiles(file);
 }
+// A menu that closed as its item opened the file chooser fades out (inert) and can still be in the document when the
+// next menu opens; wait for it to leave so the item is the open menu's.
+const menusSettled = page => page.waitForFunction(() => !document.querySelector(".nav-menu[inert]"));
 async function consent(page, m) {
+  await menusSettled(page);
   await button(m, "Install").click();
   await choose(page, page.getByRole("menuitem", {name:"Install from package…", exact:true}),
     {name:"silk-labels.waffle-extension", mimeType:"application/json", buffer:samplePackage});
@@ -86,9 +90,25 @@ async function installConsent(browser) {
     const live = await page.evaluate(id => WaffleExtensions.permissions(id).live, manifest.id);
     assert.equal(live["read:project"], true);
     assert.equal(live["propose:edits"], false, "an unticked permission is not granted");
+    // Uninstall (on the detail bar) asks first, then removes it.
+    await m.locator('.ui-manager-side [data-extension="' + manifest.id + '"]').click();
+    await button(m.locator(".ui-manager-bar"), "Uninstall").click();
+    await button(dialog(page, "Uninstall " + manifest.name), "Uninstall").click();
+    await page.waitForFunction(id => !WaffleExtensions.list().some(e => e.id === id), manifest.id);
   } finally { await page.close(); }
 }
 
+// Every action main offered for a state is reachable without a right-click: the bar's buttons plus its More menu.
+async function reachable(page, m) {
+  const bar = m.locator(".ui-manager-bar"), shown = await bar.locator(".ui-section-actions > button.ui-button").allTextContents();
+  await bar.getByRole("button", {name:"More actions", exact:true}).click();
+  const open = page.locator('.nav-menu[role=menu]:not([inert])');
+  await open.getByRole("menuitem").first().waitFor();
+  const menu = (await open.getByRole("menuitem").allTextContents()).map(t => t.trim());
+  await page.keyboard.press("Escape");
+  await menusSettled(page);
+  return {shown, all:[...new Set([...shown, ...menu])].sort()};
+}
 async function extensionsManager(browser) {
   const page = await demo(browser);
   try {
@@ -96,6 +116,9 @@ async function extensionsManager(browser) {
     const row = m.locator('.ui-manager-side [data-extension="waffle.ai-assistant"]');
     await row.click();
     const bar = m.locator(".ui-manager-bar");
+    let state = await reachable(page, m);
+    assert.deepEqual(state.shown, ["Activate"], "Installed: the bar shows Activate, not Disable beside it");
+    assert.deepEqual(state.all, ["Activate", "Disable"], "Installed (built-in): Disable and Activate are both reachable");
     await bar.getByText("AI Assistant", {exact:true}).waitFor();
     // An extension that is only installed offers Activate; Disable is in its row's menu (OWNER-DECISIONS section 7).
     assert.equal(await m.locator('[data-extension="waffle.ai-assistant"] .ui-badge', {hasText:"Installed"}).count(), 1);
@@ -106,9 +129,22 @@ async function extensionsManager(browser) {
     await page.getByRole("menuitem", {name:"Disable", exact:true}).click();
     await m.locator('[data-extension="waffle.ai-assistant"] .ui-badge', {hasText:"Disabled"}).waitFor();
     assert.equal(await page.evaluate(() => WaffleExtensions.list().find(e => e.id === "waffle.ai-assistant").enabled), false, "Disable disables");
+    state = await reachable(page, m);
+    assert.deepEqual(state.all, ["Enable"], "Disabled (built-in): Enable");
+    assert.equal(await button(bar, "Enable").getAttribute("data-variant"), "primary", "Enable keeps its emphasis");
     await button(bar, "Enable").click();
     await button(bar, "Activate").waitFor();
     assert.equal(await page.evaluate(() => WaffleExtensions.list().find(e => e.id === "waffle.ai-assistant").enabled), true, "Enable enables");
+    // A user extension, installed then active.
+    await consent(page, m).then(d => button(d, "Install").click());
+    await m.getByText(manifest.name + " " + manifest.version + " installed.").waitFor();
+    await m.locator('.ui-manager-side [data-extension="' + manifest.id + '"]').click();
+    state = await reachable(page, m);
+    assert.deepEqual(state.all, ["Activate", "Add to project", "Disable", "Uninstall"], "Installed (user)");
+    await button(bar, "Activate").click();
+    await m.locator('[data-extension="' + manifest.id + '"] .ui-badge', {hasText:"Active"}).waitFor();
+    state = await reachable(page, m);
+    assert.deepEqual(state.all, ["Add to project", "Disable", "Reload", "Uninstall"], "Active (user)");
     // The tabs switch the body: Output shows the log.
     await m.getByRole("tab", {name:"Output"}).click();
     await m.locator(".ext-output").waitFor();
@@ -241,11 +277,17 @@ async function snapGridAndKeys(browser) {
     await keys.locator('tr[data-command="save"] .ui-badge', {hasText:"User"}).waitFor();
     assert.equal(await restore.isDisabled(), false);
     await restore.click();
-    await button(dialog(page, "Reset key bindings"), "Restore defaults").click();
+    await button(dialog(page, "Restore defaults for keyboard shortcuts?"), "Restore defaults").click();
     await keys.locator('tr[data-command="save"] .ui-badge', {hasText:"User"}).waitFor({state:"detached"});
     await keys.getByText("All bindings reset to the preset.").waitFor();
     await button(keys, "Close").click();
     await keys.waitFor({state:"hidden"});
+    // Export… writes the key map through the host.
+    await page.evaluate(() => { globalThis.exportedKeys = []; WaffleKeymap.open({exportFile:async (name, text) => { exportedKeys.push([name, text]); }}); });
+    await button(keys, "Export…").click();
+    await keys.getByText("Exported keybindings.waffle-keys.").waitFor();
+    assert.deepEqual(await page.evaluate(() => exportedKeys.map(([name, text]) => [name, text === WaffleKeymap.exportJSON()])), [["keybindings.waffle-keys", true]]);
+    await button(keys, "Close").click();
   } finally { await page.close(); }
 }
 
@@ -261,6 +303,13 @@ async function macroAndAI(browser) {
     assert.equal(await record.getAttribute("aria-invalid"), "true", "a record that does not parse keeps the dialog open");
     await button(d, "Cancel").click();
     await d.waitFor({state:"hidden"});
+    // A record that parses opens in the macro editor.
+    await open("Import a portable macro record");
+    await record.fill(JSON.stringify({format:"waffle-macro", version:1, name:"Imported probe", alias:"probe", steps:[{command:"butter.macros.set-track-width", args:{width:0.3}}]}));
+    await button(d, "Open in editor").click();
+    await d.waitFor({state:"hidden"});
+    const editor = page.locator(".panel-macros");
+    assert.equal(await editor.getByRole("textbox", {name:"Name", exact:true}).inputValue(), "Imported probe", "Open in editor opens the record");
 
     await act(page, "mcp");
     const ai = dialog(page, "AI integration");
@@ -276,8 +325,38 @@ async function macroAndAI(browser) {
   } finally { await page.close(); }
 }
 
+// A floating extension panel closed and reopened at once ends open, as its menu entry says.
+async function panelReopen(browser) {
+  const page = await demo(browser);
+  try {
+    const m = await manager(page);
+    const files = await page.evaluate(async () => {
+      const D = await WaffleLazy.need("WaffleExtensionDev"), out = D.scaffoldFiles("probe.inspect-parts").files, manifest = JSON.parse(out["waffle-extension.json"]);
+      manifest.contributes.panels[0].location = "dialog";
+      return {manifest, files:{"main.js":out["main.js"]}};
+    });
+    await menusSettled(page);
+    await button(m, "Install").click();
+    await choose(page, page.getByRole("menuitem", {name:"Install from package…", exact:true}), {name:"inspect.waffle-extension", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(files))});
+    await button(dialog(page, "Install Inspect Parts?"), "Install").click();
+    await m.getByText("Inspect Parts 0.1.0 installed.").waitFor();
+    await button(m, "Close").click();
+    const tool = page.locator('[data-tool-surface^="ext:probe.inspect-parts:"]');
+    await page.evaluate(() => WaffleExtensions.execute("inspectParts.show"));
+    await tool.getByRole("table").waitFor();
+    // Close it (as its tab's × does) and reopen it in the same task.
+    await page.evaluate(() => { WaffleToolSurface.get(WaffleToolSurface.list().find(id => id.startsWith("ext:probe.inspect-parts:"))).close(); return WaffleExtensions.execute("inspectParts.show"); });
+    await page.waitForTimeout(300);
+    await tool.getByRole("table").waitFor();
+    assert.equal(await tool.count(), 1, "the reopened panel is open");
+    // And close it again: it goes.
+    await page.evaluate(() => WaffleToolSurface.get(WaffleToolSurface.list().find(id => id.startsWith("ext:probe.inspect-parts:"))).close());
+    await tool.waitFor({state:"detached"});
+  } finally { await page.close(); }
+}
+
 module.exports = async function extensionDialogs(browser) {
-  for (const check of [installConsent, extensionsManager, newExtension, browseExtensions, scripting, snapGridAndKeys, macroAndAI]) {
+  for (const check of [panelReopen, installConsent, extensionsManager, newExtension, browseExtensions, scripting, snapGridAndKeys, macroAndAI]) {
     await check(browser);
     console.log("PASS " + check.name);
   }

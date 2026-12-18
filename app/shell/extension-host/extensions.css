@@ -145,16 +145,10 @@
   .ext-detail-table td::before {content:attr(data-label);color:var(--muted);font-size:var(--fs-11)}
   .ext-detail-table td > .ext-chip {justify-self:start}
 }
-/* A same-row caption is centred on its field by its cap height (shell/ui/controls.css, docs/design-system.md › Field text alignment). */
-@supports (text-box: trim-both cap alphabetic) {
-  .script-timeout-label > span:first-child {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
-}
 
-/* Browse extensions: the registry URL fills the toolbar up to its Save; the registry note at the foot of the side
-   list starts on the rows' text edge (library gaps). */
+/* Browse extensions: the registry URL fills the toolbar up to its Save (library gap). */
 .ext-registry > .ui-sheet-toolbar > .ui-toolbar-field {flex:1 1 auto}
 .ext-registry > .ui-sheet-toolbar > .ui-toolbar-field > .ui-field-with {flex:1 1 auto}
-.ext-registry .ui-manager-side-foot > .ui-section-note {margin:0 var(--s-6)}
 /* A floating extension panel is a tool: the tool's content gives the inset and scrolls, and a table is flush as in
    any tool (the library places it). */
 .ui-tool-content > .ext-panel-body {padding:0;overflow:visible}

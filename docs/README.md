@@ -20,7 +20,7 @@
 | [Extensions](extensions.md) | Writing, permissions, testing and publishing a sandboxed extension |
 | [Theming](theming.md) | Presets, accent, density, theme JSON, VS Code® theme and keybinding import |
 | [Importing from other tools](importing.md) | Altium®, KiCad, Eagle and EasyEDA designs, DXF, rules; exporting back |
-| [Extension registry](extension-registry.md) | Browse Extensions, the index format, publishing an extension, and the security model |
+| [Extension registry](extension-registry.md) | Browse extensions, the index format, publishing an extension, and the security model |
 | [VS Code extension](../integrations/vscode/README.md) | Preview `.waffle` files, DRC/ERC in the Problems panel, outputs, schema validation, change summaries |
 | [Upgrading Waffle](upgrading.md) | Native 2.0 projects, preserving designs and settings, opt-in update checks and rollback |
 | [Format versioning](format-versioning.md) | Native project versions, the compatibility policy and format checks |

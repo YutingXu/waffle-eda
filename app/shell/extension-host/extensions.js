@@ -1442,7 +1442,7 @@ globalThis.WaffleExtensions = (() => {
     try { globalThis.WaffleThemes?.unregisterExtension(e.id); globalThis.WaffleThemePicker?.refresh?.(); } catch {}
     for (const [id, c] of [...registry.commands]) if (c.owner === e.id) registry.commands.delete(id);
     for (const item of e.menuItems.splice(0)) item.node?.remove();
-    for (const panel of e.panels.values()) { panel.tool?.then(handle => handle?.close()); panel.root?.remove(); panel.menuNode?.remove(); }
+    for (const panel of e.panels.values()) { closePanelTool(panel); panel.root?.remove(); panel.menuNode?.remove(); }
     e.panels.clear(); kindWatchers.delete(e.id);
     for (const h of e.keymap.splice(0)) { try { h.dispose(); } catch {} }
     installKeys();
@@ -1780,11 +1780,17 @@ globalThis.WaffleExtensions = (() => {
     panel.root = root;
     return root;
   }
+  // A reopen waits for the close before it (one tool id), and a close that belongs to an older tool changes nothing.
   function openPanelTool(e, panel) {
-    panel.tool = Promise.resolve(globalThis.WaffleShell?.openTool({id: "ext:" + e.id + ":" + panel.id, title: panel.title, defaultHost: "float",
-      preferredDockArea: "right", defaultSize: {w: 560, h: 300}, build: () => panel.body,
-      onClose: () => { panel.tool = null; if (panel.open) ui.show(e, panel.id, false); }}));
-    panel.tool.then(() => { if (panel.wantFocus) focusPanel(panel); }, err => host?.info?.(err.message));
+    const tool = panel.tool = Promise.resolve(panel.closing).then(() => globalThis.WaffleShell?.openTool({id: "ext:" + e.id + ":" + panel.id, title: panel.title,
+      defaultHost: "float", preferredDockArea: "right", defaultSize: {w: 560, h: 300}, build: () => panel.body,
+      onClose: () => { if (panel.tool !== tool) return; panel.tool = null; if (panel.open) ui.show(e, panel.id, false); }}));
+    tool.then(() => { if (panel.wantFocus) focusPanel(panel); }, err => host?.info?.(err.message));
+  }
+  function closePanelTool(panel) {
+    const tool = panel.tool;
+    panel.tool = null;
+    if (tool) panel.closing = tool.then(handle => handle?.close());
   }
   function menuHost(menu) {
     if (!doc) return null;
@@ -1902,7 +1908,7 @@ globalThis.WaffleExtensions = (() => {
         else if (!panel.body.childNodes.length) panel.body.append(el("p", "Loading…", "ext-text is-muted"));
         if (tool) { if (!panel.tool) openPanelTool(e, panel); } else { root.hidden = false; doc.body.classList.remove("hide-right"); }
         if (panel.wantFocus) focusPanel(panel);
-      } else if (tool) panel.tool?.then(handle => handle?.close()); else root.hidden = true;
+      } else if (tool) closePanelTool(panel); else root.hidden = true;
       panel.menuNode?.setAttribute("aria-pressed", String(!!open));
       return true;
     },
@@ -2675,14 +2681,15 @@ globalThis.WaffleExtensions = (() => {
       actions: [{label: "Close", role: "primary", default: false}], onClose: () => { managerView = null; }});
     d.append(fileInput, folderInput);
     // The actions on one extension: on the detail bar (the ones that apply to its state) and in its row's menu (all).
+    // [label, run, primary]: the primary ones keep the emphasis they had before the builder.
     function actionsOf(e) {
       const m = e.manifest, run = fn => async () => { try { message = null; await fn(); } catch (err) { notice(err.message, "danger"); } render(); };
       const out = [];
-      if (e.status === "blocked") out.push(["Trust and enable", run(() => trust(e.id))]);
-      else out.push([e.enabled ? "Disable" : "Enable", run(() => setEnabled(e.id, !e.enabled))]);
+      if (e.status === "blocked") out.push(["Trust and enable", run(() => trust(e.id)), true]);
+      else out.push([e.enabled ? "Disable" : "Enable", run(() => setEnabled(e.id, !e.enabled)), !e.enabled]);
       if (e.enabled && e.status !== "blocked") out.push([e.status === "active" ? "Reload" : "Activate", run(() => (e.status === "active" ? reload(e.id) : activate(e.id, "manager")))]);
       if (e.origin === "user") out.push(["Add to project", run(() => addToProject(e.id))], ["Uninstall", run(async () => { if (await dialogConfirm("Uninstall " + m.name, "Remove this extension and its stored data?", "Uninstall")) { await uninstall(e.id); selected = null; } })]);
-      if (e.origin === "dev") out.push(["Reload from folder", run(() => devUI("reload", e.id))], ["Console", run(() => devUI("console", e.id, {onOpen:() => d.close()}))],
+      if (e.origin === "dev") out.push(["Reload from folder", run(() => devUI("reload", e.id)), true], ["Console", run(() => devUI("console", e.id, {onOpen:() => d.close()}))],
         ["Unload", run(async () => { await unloadDev(e.id); selected = null; })]);
       return out;
     }
@@ -2707,9 +2714,14 @@ globalThis.WaffleExtensions = (() => {
       if (e.writeTarget !== writeTarget()) syncPerms(e);
       const m = e.manifest, c = m.contributes || {};
       // An extension that is only installed shows Activate; Disable stays in its row's menu.
+      // The bar shows the actions that apply to the state (an extension that is only installed shows Activate, not
+      // Disable beside it); its More menu holds every action, as the row's context menu does, so none needs a right-click.
       const shown = actionsOf(e).filter(([label]) => !(label === "Disable" && e.status === "inactive"));
       const bar = el("div", null, "ui-manager-bar"), name = el("h3", m.name, "ui-section-title"), acts = el("div", null, "ui-section-actions");
-      acts.append(...shown.map(([label, run]) => K.button(label, {size: "sm", run})));
+      const more = K.iconButton("more", "More actions", {size: "sm"});
+      more.dataset.menuIndicator = "custom";
+      WaffleNavCommon.actionMenu(more, () => actionsOf(e).map(([label, run]) => ({label, run})));
+      acts.append(...shown.map(([label, run, primary]) => K.button(label, {size: "sm", variant: primary ? "primary" : "secondary", run})), more);
       bar.append(name, acts);
       detail.replaceChildren(el("p", m.id + " · " + m.version + (m.publisher ? " · " + m.publisher : "") + " · API " + m.apiVersion, "ui-section-note"));
       if (m.description) detail.append(el("p", m.description));

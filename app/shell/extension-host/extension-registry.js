@@ -242,8 +242,7 @@ globalThis.WaffleExtensionRegistry = (() => {
     });
     const list = K.list([], {label: "Extensions", role: "group"}), side = el("div", null, "ui-manager-side"), main = el("div", null, "ui-manager-main");
     list.classList.add("ui-manager-side-list");
-    const foot = el("div", null, "ui-manager-side-foot");
-    foot.append(el("p", "Off until you set a registry. Waffle then contacts only that address, when this view opens or you press Refresh, and the package addresses of extensions you install. Every package is checked against the SHA-256 in the index, and installing shows the permissions again.", "ui-section-note"));
+    const note = "Off until you set a registry. Waffle then contacts only that address, when this view opens or you press Refresh, and the package addresses of extensions you install. Every package is checked against the SHA-256 in the index, and installing shows the permissions again.";
     const split = el("div", null, "ui-split-manager");
     split.append(side, main);
     const d = WaffleShell.dialog({title: "Browse extensions", size: "large", height: 640, labelWidth: 96, className: "ext-registry",
@@ -300,7 +299,7 @@ globalThis.WaffleExtensionRegistry = (() => {
         return r;
       }));
       if (!state.index) list.append(K.empty({text: state.error ? "The index could not be loaded: " + state.error : enabled() ? "Press Refresh to load the index." : "No registry is set. Enter a registry URL and press Save, or open an index file from disk."}));
-      side.replaceChildren(K.section(state.index ? (state.index.name || (state.origin === "file" ? "Local index" : state.origin)) + " · " + entries.length + " extension" + (entries.length === 1 ? "" : "s") : "Extensions", {quiet: true}, list), foot);
+      side.replaceChildren(K.section(state.index ? (state.index.name || (state.origin === "file" ? "Local index" : state.origin)) + " · " + entries.length + " extension" + (entries.length === 1 ? "" : "s") : "Extensions", {quiet: true, note}, list));
       if (focused) list.querySelector(`[data-package="${CSS.escape(focused)}"]`)?.focus();
       if (chosen) detail(chosen); else main.replaceChildren();
       const action = chosen && installAction(chosen);

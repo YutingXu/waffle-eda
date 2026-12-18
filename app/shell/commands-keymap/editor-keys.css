@@ -14,8 +14,9 @@
 .km-table tbody tr[data-state=recording] > td {background:var(--tint-accent)}
 .km-table tbody tr[data-state=conflict] > td:first-child {box-shadow:inset var(--s-2) 0 var(--error)}
 .km-group th {padding-block:var(--s-12) var(--s-4);color:var(--head-ink);font-weight:var(--fw-semibold);font-size:var(--fs-12);background:var(--surface)}
-/* The command's name over its id. */
-.km-name-wrap {display:flex;flex-direction:column;align-items:flex-start;row-gap:var(--s-2)}
+/* The command's name over its id, a muted code line (the library's code face is a filled chip; none is plain). */
+.km-name-wrap {display:flex;flex-direction:column;align-items:flex-start}
+.km-name-wrap > small {color:var(--muted);font:var(--fs-10)/var(--lh-tight) var(--mono)}
 .km-chips,.km-contexts {display:flex;align-items:center;gap:var(--s-4);flex-wrap:wrap}
 .km-dash {color:var(--faint)}
 .km-ctx-static {color:var(--muted)}
