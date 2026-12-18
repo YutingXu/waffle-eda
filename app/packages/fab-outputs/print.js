@@ -1513,44 +1513,65 @@ globalThis.WafflePrint = (() => {
   let remembered = null;
   try { remembered = JSON.parse(localStorage.getItem("atrium.print.v1") || "null"); } catch {}
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function dialogControls(dialog, changed) {
-    const body = el("div", null, "print-body"), form = el("div", null, "print-form");
-    const side = el("div", null, "print-preview"), status = el("p", null, "print-status");
-    status.setAttribute("role", "status");
-    const grid = el("div", null, "print-pages"), zoom = el("div", null, "print-zoom ui-page-zoom");
+  // The rail and stage both print dialogs build (this one and print-report.js): settings in sections on the rail, the
+  // pages as printed-page thumbnails on the stage; a press on a page enlarges it and a press on that closes it.
+  function dialogControls(K, changed) {
+    const rail = el("div", null, "ui-workspace-controls"), form = el("div"), stage = el("div", null, "ui-workspace-stage print-stage");
+    const grid = el("div", null, "ui-thumbs"), zoom = el("div", null, "print-zoom ui-page-zoom"), body = el("div", null, "ui-split-workspace");
     zoom.hidden = true; zoom.onclick = () => { zoom.hidden = true; };
-    side.append(grid, zoom); body.append(form, side);
+    rail.append(form); stage.append(grid, zoom); body.append(rail, stage);
     const urls = [];
     const releasePages = () => urls.splice(0).forEach(url => URL.revokeObjectURL(url));
     function paintPages(pages, svgFor, caption) {
       releasePages();
       grid.replaceChildren(...pages.map((p, n) => {
-        const thumb = el("button", null, "print-thumb"); thumb.type = "button"; thumb.title = p.title;
         const img = el("img", null, "ui-page-art"), url = URL.createObjectURL(new Blob([svgFor(p)], {type: "image/svg+xml"}));
-        urls.push(url); img.src = url; img.alt = p.title; img.style.aspectRatio = p.w + " / " + p.h;
-        thumb.append(img, el("span", caption(p, n + 1)));
-        thumb.onclick = () => { zoom.replaceChildren(img.cloneNode()); zoom.hidden = false; };
+        urls.push(url); img.src = url; img.alt = p.title;
+        const thumb = K.thumb({label: caption(p, n + 1), art: img, face: "print", run: () => { zoom.replaceChildren(img.cloneNode()); zoom.hidden = false; }});
+        thumb.title = p.title; thumb.style.setProperty("--ui-thumb-ratio", p.w + " / " + p.h);
         return thumb;
       }));
     }
-    function choice(label, values, value, onSelect) {
-      const row = el("label", null, "print-row"), select = el("select", null, "ui-field");
-      for (const [key, text] of values) { const option = el("option", text); option.value = String(key); select.append(option); }
-      select.value = String(value);
-      select.onchange = () => { onSelect(select.value); changed(); };
-      row.append(el("span", label), select); return row;
-    }
-    const printBtn = el("button", "Print…"), pdfBtn = el("button", "Export PDF…"), close = el("button", "Close");
-    for (const button of [printBtn, pdfBtn, close]) { button.type = "button"; button.classList.add("ui-button"); }
-    dialog.addEventListener("atrium-print", e => { e.stopPropagation(); (e.detail?.mode === "pdf" ? pdfBtn : printBtn).click(); });
-    return {body, form, status, choice, paintPages, clearPages: () => grid.replaceChildren(), releasePages, printBtn, pdfBtn, close};
+    const choice = (label, values, value, onSelect) => K.propRow(label, K.select(values, {value, onChange: v => { onSelect(v); changed(); }}));
+    const check = (label, on, fn) => K.checkbox(label, {checked: on, onChange: v => { fn(v); changed(); }});
+    // Each section is a group named by its heading, as the fieldsets it replaces were.
+    const section = (title, {note} = {}, ...rows) => {
+      const s = K.section(title, {note}, ...rows);
+      s.setAttribute("role", "group"); s.setAttribute("aria-label", title);
+      form.append(s); return s;
+    };
+    return {body, form, choice, check, section, paintPages, clearPages: () => grid.replaceChildren(), releasePages};
   }
-  function open(ctx, how = {}) {
+  // The other output beside the one that opened the dialog, Cancel, and the opening command as the primary. Enter in a
+  // field presses nothing; Mod+P in the dialog runs Print… or Export PDF… (editor.js printTarget). work(button, signal)
+  // returns the status it ends with; the dialog stays open.
+  function outputActions(mode, work) {
+    const act = (label, which) => ({label, async run(d, signal) {
+      d.update({status: "Working…"});
+      try {
+        const text = await work(which, signal);
+        if (text) d.update({status: text});
+      } catch (e) {
+        if (!signal.aborted) d.update({status: globalThis.WaffleUIKit.statusLine(e.message || String(e), {tone: "danger"})}); // silent: cancelled when the dialog closed mid-run
+      }
+      return false;
+    }});
+    const print = act("Print…", "print"), pdf = act("Export PDF…", "pdf"), primary = mode === "pdf" ? pdf : print;
+    Object.assign(primary, {role: "primary", default: false});
+    return [mode === "pdf" ? print : pdf, {label: "Cancel", role: "dismiss"}, primary];
+  }
+  // A dialog of these actions runs one of them for Mod+P.
+  function printTarget(d, actions) {
+    d.dataset.printTarget = "";
+    d.addEventListener("atrium-print", e => { e.stopPropagation(); actions.find(a => a.label === (e.detail?.mode === "pdf" ? "Export PDF…" : "Print…")).button.click(); });
+  }
+  async function open(ctx, how = {}) {
     const project = ctx.project, host = globalThis.WaffleNavHost, folder = host?.project?.() === project ? host.folderProject?.() : null;
     // A folder project lists every document of its manifest; the preview and the output read the chosen ones.
     const docs = (folder ? folder.documents() : project.documents).filter(d => d.kind === "schematic" || d.kind === "pcb" || d.kind === "drawing" && globalThis.WaffleDrawing);
     const loaded = id => project.documents.find(doc => doc.id === id);
     if (!docs.length) { ctx.info?.("This project has no sheets or boards to print."); return; }
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     const variants = globalThis.WaffleVariants?.list?.(project) || [];
     const initialVariant = how.variant !== undefined
       ? (how.variant ? globalThis.WaffleVariants?.find?.(project, how.variant)?.id ?? "" : "")
@@ -1559,41 +1580,35 @@ globalThis.WafflePrint = (() => {
     void _savedVariant;
     const o = {...DEFAULTS, attachments:true, ...saved, properties: remembered?.properties ?? (remembered?.links ?? DEFAULTS.links), includeProject:false, documents: docs.map(d => d.id), parameters: {...(saved.parameters || {})}};
     if (variants.length) o.variant = initialVariant;
-    const d = el("dialog", null, "work-dialog ui-dialog print-dialog"); d.setAttribute("aria-label", how.mode === "pdf" ? "Export PDF" : "Print");
-    d.dataset.printTarget = "";
-    const operation = new AbortController();
-    const {body, form, status, choice, paintPages, clearPages, releasePages, printBtn, pdfBtn, close} = dialogControls(d, changed);
-    const section = (title, ...rows) => { const s = el("fieldset"); s.append(el("legend", title), ...rows); form.append(s); return s; };
-    const check = (label, on, fn) => { const l = el("label", null, "print-check"), b = el("input", null, "ui-checkbox"); b.type = "checkbox"; b.checked = on; b.onchange = () => { fn(b.checked); changed(); }; l.append(b, el("span", label)); return l; };
-    // Documents.
-    // A folder project starts with the current document, as Print does in Altium Designer: the whole project
-    // is one click away, and reading it is not the price of opening the dialog.
+    const {body, choice, check, section, paintPages, clearPages, releasePages} = dialogControls(K, changed);
+    // Documents. A folder project starts with the current document, as Print does in Altium Designer: the whole
+    // project is one click away, and reading it is not the price of opening the dialog.
     const current = ctx.doc?.id, chosen = new Set(how.documents || (folder && current ? [current] : o.documents));
     const docBoxes = docs.map(doc => check(doc.name + (doc.kind === "pcb" ? " (board)" : doc.kind === "drawing" ? " (drawing)" : ""), chosen.has(doc.id), v => { v ? chosen.add(doc.id) : chosen.delete(doc.id); }));
-    const quick = el("div", null, "print-quick");
-    const pick = ids => () => { chosen.clear(); ids.forEach(i => chosen.add(i)); docBoxes.forEach((l, n) => { l.firstChild.checked = chosen.has(docs[n].id); }); changed(); };
-    const all = el("button", "Whole project"); all.type = "button"; all.onclick = pick(docs.map(x => x.id));
-    const cur = el("button", "Current document"); cur.type = "button"; cur.onclick = pick(current ? [current] : []);
-    quick.append(all, cur);
-    section("Documents", quick, ...docBoxes);
+    // The two presets of the ticks: the one they match is pressed, neither when they match neither.
+    const presets = {all: docs.map(x => x.id), current: current ? [current] : []};
+    const quick = K.segmented([["all", "Whole project"], ["current", "Current document"]], {label: "Document preset", onChange: v => {
+      chosen.clear(); presets[v].forEach(i => chosen.add(i)); docBoxes.forEach((l, n) => { l.querySelector("input").checked = chosen.has(docs[n].id); }); changed();
+    }});
+    const showPreset = () => {
+      const match = Object.keys(presets).find(k => presets[k].length === chosen.size && presets[k].every(i => chosen.has(i)));
+      quick.select(match);
+    };
+    section("Documents", {}, quick, ...docBoxes);
     const sets = new Set(o.layerSets);
-    section("Board layer sets (one page each)", ...LAYER_SETS.map(s => check(s.name, sets.has(s.id), v => { v ? sets.add(s.id) : sets.delete(s.id); })));
-    section("Page",
+    section("Board layer sets (one page each)", {}, ...LAYER_SETS.map(s => check(s.name, sets.has(s.id), v => { v ? sets.add(s.id) : sets.delete(s.id); })));
+    section("Page", {},
       choice("Paper", Object.keys(PAPER).map(k => [k, k + " · " + PAPER[k].map(v => +v.toFixed(1)).join(" × ") + " mm"]), o.paper, v => { o.paper = v; }),
       choice("Orientation", [["auto", "Automatic (per page)"], ["landscape", "Landscape"], ["portrait", "Portrait"]], o.orientation, v => { o.orientation = v; }),
       choice("Scale", [["fit", "Fit to page"], ["1", "1:1 (exact)"], ["2", "2:1"], ["4", "4:1"], ["0.5", "1:2"]], o.scale, v => { o.scale = v === "fit" ? "fit" : +v; }),
       choice("Margins", [[5, "5 mm"], [10, "10 mm"], [15, "15 mm"], [20, "20 mm"]], o.margin, v => { o.margin = +v; }),
       check("Tile at 1:1 when larger than the paper (drawings, fixed scales)", o.tile !== false, v => { o.tile = v; }));
-    let infinite = null;
-    {
-      const ratio = el("label", null, "print-row"), input = el("input", null, "ui-field");
-      input.type = "number"; input.step = "any"; input.min = "0.000001"; input.value = String(o.infiniteScale || 1);
-      input.oninput = () => { if (input.valueAsNumber > 0) { o.infiniteScale = input.valueAsNumber; changed(); } };
-      ratio.append(el("span", "Tile scale (1 = 1:1)"), input);
-      const layout = choice("Layout", INFINITE_LAYOUTS, settle(o).infiniteLayout, v => { o.infiniteLayout = v; ratio.hidden = v !== "tile"; });
-      ratio.hidden = settle(o).infiniteLayout !== "tile";
-      infinite = section("Infinite sheets", layout, ratio);
-    }
+    const scale = K.field({type: "number", value: String(o.infiniteScale || 1), onInput: (_v, input) => { if (input.valueAsNumber > 0) { o.infiniteScale = input.valueAsNumber; changed(); } }});
+    scale.step = "any"; scale.min = "0.000001";
+    const ratio = K.propRow("Tile scale (1 = 1:1)", scale);
+    const layout = choice("Layout", INFINITE_LAYOUTS, settle(o).infiniteLayout, v => { o.infiniteLayout = v; ratio.hidden = v !== "tile"; });
+    ratio.hidden = settle(o).infiniteLayout !== "tile";
+    const infinite = section("Infinite sheets", {}, layout, ratio);
     // Shown for a chosen sheet that is infinite, once it is read.
     const showInfinite = () => { infinite.hidden = !docs.some(doc => chosen.has(doc.id) && loaded(doc.id)?.sheet?.infinite === true); };
     showInfinite();
@@ -1608,7 +1623,7 @@ globalThis.WafflePrint = (() => {
       check("Board footer and scale bar", o.footer, v => { o.footer = v; }),
       check("Cross out not-fitted parts", o.notFitted !== false, v => { o.notFitted = v; }),
       check("Include comments", !!o.comments, v => { o.comments = v; needComments(); }));
-    section("Output", ...outputRows);
+    section("Output", {}, ...outputRows);
     const providers={...ctx.pdfProviders};
     if (!providers.acquireSavedExportSnapshot && host?.folderProject?.() &&
         (globalThis.WaffleProjectArchiveUI || globalThis.WaffleLazy?.modules?.().includes("WaffleProjectArchiveUI"))) {
@@ -1618,9 +1633,9 @@ globalThis.WafflePrint = (() => {
       };
     }
     const archive=check("Attach portable project ZIP",false,v=>{o.includeProject=v;});
-    archive.firstChild.disabled=!providers.acquireSavedExportSnapshot;
-    archive.title=archive.firstChild.disabled ? "Requires a saved portable project snapshot." : "Pages, BOM, netlist and ZIP use the same saved project.";
-    section("Smart PDF",check("Viewer layers",o.viewerLayers !== false,v=>{o.viewerLayers=v;}),
+    archive.querySelector("input").disabled=!providers.acquireSavedExportSnapshot;
+    archive.title=!providers.acquireSavedExportSnapshot ? "Requires a saved portable project snapshot." : "Pages, BOM, netlist and ZIP use the same saved project.";
+    section("Smart PDF",{},check("Viewer layers",o.viewerLayers !== false,v=>{o.viewerLayers=v;}),
       choice("Schematic notes",[["sheet","Sheet print setting"],["yes","Include"],["no","Exclude"]],
         o.includeNotes==null ? "sheet" : o.includeNotes ? "yes" : "no",v=>{o.includeNotes=v==="sheet" ? undefined : v==="yes";}),
       check("Part property notes",o.properties,v=>{o.properties=v;}),
@@ -1629,21 +1644,18 @@ globalThis.WafflePrint = (() => {
     // review-comments: comment pins stay out of outputs unless chosen here; the module loads on demand.
     const needComments = () => { if (o.comments && !globalThis.WaffleReviewComments) globalThis.WaffleLazy?.need?.("WaffleReviewComments").then(() => changed(), () => {}); };
     needComments();
-    const params = el("div", null, "print-params");
-    for (const [key, label] of [["DocumentNumber", "Document number"], ["Revision", "Revision"], ["DrawnBy", "Drawn by"], ["CompanyName", "Company"]]) {
-      const l = el("label", null, "print-row"), input = el("input", null, "ui-field"); input.value = o.parameters[key] || ""; input.placeholder = "From the sheet or project";
-      input.oninput = () => { o.parameters[key] = input.value; changed(); }; l.append(el("span", label), input); params.append(l);
-    }
-    section("Title block values", params, el("small", "Sheet parameters win; these fill blanks for this print (=DocumentNumber, =Revision…)."));
-    let timer = 0, busy = false, revision = 0, preview;
+    section("Title block values", {note: "Sheet parameters win; these fill blanks for this print (=DocumentNumber, =Revision…)."},
+      ...[["DocumentNumber", "Document number"], ["Revision", "Revision"], ["DrawnBy", "Drawn by"], ["CompanyName", "Company"]].map(([key, label]) =>
+        K.propRow(label, K.field({value: o.parameters[key] || "", placeholder: "From the sheet or project", onInput: v => { o.parameters[key] = v; changed(); }}))));
+    let timer = 0, revision = 0, preview, d = null;
     const options = () => ({...o, documents: docs.filter(x => chosen.has(x.id)).map(x => x.id), layerSets: LAYER_SETS.filter(s => sets.has(s.id)).map(s => s.id)});
-    const activeOptions = options;
     function changed() {
+      showPreset();
       revision++; preview?.abort(); clearTimeout(timer); timer = setTimeout(refresh, 160);
       try { const {documents, variant, ...keep} = options(); void documents; void variant; localStorage.setItem("atrium.print.v1", JSON.stringify(keep)); remembered = keep; } catch {}
     }
     async function refresh() {
-      const ticket=++revision, selected=activeOptions();
+      const ticket=++revision, selected=options();
       preview=new AbortController();
       const opened=preview;
       let result, pages;
@@ -1653,7 +1665,7 @@ globalThis.WafflePrint = (() => {
       };
       try {
         if (folder) {
-          status.textContent = "Reading the chosen documents…";
+          d.update({status: "Reading the chosen documents…"});
           await readFor(folder,{...selected,attachments:false,signal:opened.signal});
           if (opened.signal.aborted || !d.open) return;
           showInfinite();
@@ -1667,43 +1679,32 @@ globalThis.WafflePrint = (() => {
           pages=record(build(project,selected));
         }
       } catch (e) {
-        if (ticket===revision && d.open) { clearPages(); status.textContent=e.message || String(e); }
+        if (ticket===revision && d.open) { clearPages(); d.update({status: e.message || String(e)}); }
         return;
       }
       if (ticket!==revision || !d.open) return;
       paintPages(pages, p => p.svg, (p, n) => n + ". " + p.title);
-      status.textContent = result.pages.length + " page" + (result.pages.length === 1 ? "" : "s") + " · " + result.links + " cross-reference links · built in " + result.elapsed + " ms" +
-        (result.notes.length ? " · " + result.notes.join(" ") : "");
+      d.update({status: result.pages.length + " page" + (result.pages.length === 1 ? "" : "s") + " · " + result.links + " cross-reference links" +
+        (result.notes.length ? " · " + result.notes.join(" ") : "")});
     }
-    const actions = el("div", null, "work-actions ui-dialog-actions");
-    const run = fn => async () => {
-      if (busy) return; busy = true; status.textContent = "Working…";
-      try { await fn(); } catch (e) { status.textContent = e.message || String(e); } finally { busy = false; }
-    };
-    // Match the primary action to the command that opened the dialog.
-    const primary = how.mode === "pdf" ? pdfBtn : printBtn, secondary = primary === pdfBtn ? printBtn : pdfBtn;
-    primary.classList.add("is-primary"); primary.dataset.variant = "primary"; primary.dataset.uiDefault = "false";
-    printBtn.onclick = run(async () => {
-      const done = await print(project,{...activeOptions(),signal:operation.signal},undefined,providers);
-      status.textContent = done === false ? "Printing cancelled." : "Sent to the printer.";
+    const actions = outputActions(how.mode, async (which, signal) => {
+      if (which === "print") {
+        const done = await print(project,{...options(),signal},undefined,providers);
+        return done === false ? "Printing cancelled." : "Sent to the printer.";
+      }
+      const bytes = await preparePDF(project, {...options(),signal},providers), name = fileName(project);
+      if (signal.aborted || !await ctx.exportFile(name, bytes)) return "";
+      ctx.info?.("Exported " + name);
+      return "Exported " + name + " · " + Math.round(bytes.length / 1024) + " KB";
     });
-    pdfBtn.onclick = run(async () => {
-      const t = Date.now(), bytes = await preparePDF(project, {...activeOptions(),signal:operation.signal},providers), name = fileName(project);
-      if (operation.signal.aborted) return;
-      if (await ctx.exportFile(name, bytes)) { status.textContent = "Exported " + name + " · " + Math.round(bytes.length / 1024) + " KB in " + (Date.now() - t) + " ms"; ctx.info?.("Exported " + name); }
-    });
-    close.onclick = () => d.close();
-    actions.append(status, close, secondary, primary);
-    const title = el("h2", how.mode === "pdf" ? "Export PDF" : "Print");
-    d.append(title, body, actions);
-    globalThis.WaffleShell.openDialog(d, {title, body, actions, initialFocus: () => form.querySelector("select, input, button"),
-      onClose() {
-        clearTimeout(timer); preview?.abort(); operation.abort();
-        releasePages();
-      }});
+    d = globalThis.WaffleShell.dialog({title: (how.mode === "pdf" ? "Export PDF" : "Print") + " · " + (project.name || "Project"), size: "large", height: 760, labelWidth: 120,
+      className: "print-dialog", body: [body], actions, initialFocus: () => quick.querySelector("button"),
+      onClose() { clearTimeout(timer); preview?.abort(); releasePages(); }});
+    printTarget(d, actions);
+    showPreset();
     refresh();
     return d;
   }
 
-  return Object.freeze({open, dialogControls, build, exportPDF, prepareDocument, preparePDF, renderPresentationSlide, print, output, plan, settle, PAPER, LAYER_SETS, DEFAULTS, inkFor, drawSVG, mount, unmount});
+  return Object.freeze({open, dialogControls, outputActions, printTarget, build, exportPDF, prepareDocument, preparePDF, renderPresentationSlide, print, output, plan, settle, PAPER, LAYER_SETS, DEFAULTS, inkFor, drawSVG, mount, unmount});
 })();

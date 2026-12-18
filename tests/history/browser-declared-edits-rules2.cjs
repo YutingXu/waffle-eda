@@ -68,13 +68,13 @@ async function pours(browser) {
     // Fabrication outputs wait for stale pours to fill: that fill is an edit too.
     await stale("Ground");
     await step(page, "fill stale pours before outputs", () => committed(1, () => page.evaluate(() => { const h = WaffleNavHost; return WafflePolygonPour.settle(h.doc(), h.defs(), {project: h.project()}).then(() => true); })));
-    // The pour dialog's OK edits the polygon and pours it and the pours after it in one step.
+    // The pour dialog's Pour edits the polygon and pours it and the pours after it in one step.
     await row("Ground");
     await page.locator(panel + " .pm-actions button", {hasText: "More"}).click(); await menuItem(page, "Properties");
     await page.locator("dialog[open] .pp-foot").waitFor();
-    await step(page, "pour dialog: OK", async () => {
+    await step(page, "pour dialog: Pour", async () => {
       await page.evaluate(() => { const i = [...document.querySelectorAll("dialog[open] input")].find(i => i.type === "text" && i.value === "Ground"); i.value = "Ground plane"; i.dispatchEvent(new Event("input", {bubbles: true})); i.dispatchEvent(new Event("change", {bubbles: true})); });
-      await press(page, "OK");
+      await press(page, "Pour");
     });
   } finally { await page.close(); }
 }
@@ -99,10 +99,10 @@ async function routing(browser) {
       const dlg = "dialog.ar-dialog[open]";
       await page.evaluate(() => WaffleNavHost.act("autoroute"));
       await page.locator(dlg).waitFor();
-      await page.locator(dlg + ' select[aria-label="Routing engine"]').selectOption(engine);
+      await page.locator(dlg).getByLabel("Engine", {exact: true}).selectOption(engine);
       await step(page, "autoroute (" + engine + ")", async () => {
         const n = await page.evaluate(() => WaffleNavHost.doc().items.length);
-        await press(page, "Route All", dlg);
+        await press(page, "Route all", dlg);
         if (engine === "v2") { await page.locator(dlg + " button", {hasText: "Accept"}).and(page.locator(":visible")).waitFor(); await press(page, "Accept", dlg); }
         await page.waitForFunction(n => WaffleNavHost.doc().items.length > n, n);
       });
@@ -193,8 +193,48 @@ async function records(browser) {
     await page.evaluate(() => WaffleNavHost.act("variants"));
     await page.locator(vr).waitFor();
     await step(page, "variants: not fitted in the base design", async () => { await page.locator(vr + ' input[aria-label="Select R1"]').check(); await press(page, "Not fitted", vr); });
-    await step(page, "variants: new variant", async () => { await page.locator(vr + ' input[aria-label="New variant name"]').fill("Lite"); await press(page, "New", vr); });
+    // A new variant: the side list's + adds a row named in place; Enter keeps the name.
+    await step(page, "variants: new variant", async () => {
+      await page.locator(vr + ' button[aria-label="New variant"]').click();
+      const name = page.locator(vr + ' input[aria-label="New variant name"]');
+      await name.fill("Lite"); await name.press("Enter");
+    });
     await step(page, "variants: not fitted in a variant", async () => { await page.locator(vr + ' input[aria-label="Select R2"]').check(); await press(page, "Not fitted", vr); });
+    // The side list chooses with the keys, as on main: one tab stop, ↑/↓, Home and End move the choice.
+    const side = page.locator(vr + " .ui-manager-side [role=radiogroup]");
+    const chosen = () => page.evaluate(sel => { const d = document.querySelector(sel); return [d.querySelector(".ui-manager-bar .ui-section-title").textContent,
+      document.activeElement?.closest?.("[role=radio]")?.querySelector(".ui-row-title")?.textContent, d.querySelectorAll(".ui-manager-side [role=radio][tabindex='0']").length]; }, vr);
+    await side.locator("[role=radio]").first().click();
+    assert.deepEqual(await chosen(), ["Base design", "Base design", 1]);
+    await page.keyboard.press("ArrowDown");
+    assert.deepEqual(await chosen(), ["Lite", "Lite", 1], "↓ chooses the next variant");
+    await page.keyboard.press("Home");
+    assert.deepEqual(await chosen(), ["Base design", "Base design", 1], "Home chooses the first");
+    await page.keyboard.press("End");
+    assert.deepEqual(await chosen(), ["Lite", "Lite", 1], "End chooses the last");
+    // A variant's description: its own small dialog, from the row's context menu and from the Actions menu. Set,
+    // changed, then cleared by saving it empty; the dialog shows the stored value each time it opens.
+    const describe = async (open, value, before) => {
+      await open();
+      const dialog = page.getByRole("dialog", {name: "Description · Lite", exact: true}), box = dialog.getByRole("textbox", {name: "Description"});
+      assert.equal(await box.inputValue(), before, "the dialog shows the stored description");
+      await box.fill(value);
+      await dialog.getByRole("button", {name: "Save", exact: true}).click();
+      await dialog.waitFor({state: "detached"});
+      assert.equal(await page.evaluate(() => WaffleNavHost.project().variants.find(v => v.name === "Lite").description), value || undefined);
+      // The keyboard stays in Variant management: on the variant's row from its menu, on Actions from Actions.
+      await page.waitForFunction(from => {
+        const a = document.activeElement;
+        return from === "row" ? a?.matches(".ui-manager-side .ui-row") && a.textContent.includes("Lite") : a?.textContent.trim().startsWith("Actions");
+      }, open === fromRow ? "row" : "actions");
+    };
+    // The menu item is pressed as soon as it is there: the menu still slides in.
+    const describeItem = () => page.locator(".nav-menu [role=menuitem]").filter({hasText: "Edit description…"}).first().evaluate(b => b.click());
+    const fromRow = async () => { await page.locator(vr + " .ui-manager-side .ui-row").filter({hasText: "Lite"}).click({button: "right"}); await describeItem(); };
+    const fromActions = async () => { await page.locator(vr).getByRole("button", {name: "Actions"}).click(); await describeItem(); };
+    await step(page, "variants: set a description", () => describe(fromRow, "Assembly without the display", ""));
+    await step(page, "variants: change a description", () => describe(fromActions, "Assembly without the LCD", "Assembly without the display"));
+    await step(page, "variants: clear a description", () => describe(fromRow, "", "Assembly without the LCD"));
     await closeDialogs(page);
     // Bill of materials: a view saved in the project, then deleted.
     const bom = "dialog.bom-dialog[open]";

@@ -184,14 +184,14 @@ async function testEditor(browser, {dpr, width, height, theme}) {
       const size = page.viewportSize();
       await page.setViewportSize({width:size.width,height:height(size.height)});
       await act("annotate");
-      const annotate = page.locator("dialog.annotate-dialog[open]");
+      const annotate = page.getByRole("dialog",{name:"Annotate schematics",exact:true});
       await annotate.waitFor();
-      await annotate.locator(".ann-start-cell input[type=checkbox]").first().click();
+      await annotate.locator(".ann-index-cell input[type=checkbox]").first().click();
       const footer = await annotate.evaluate(dialog => {
         const status = dialog.querySelector(".ui-dialog-status"), row = dialog.querySelector(".ui-dialog-actions");
         const range = document.createRange(); range.selectNodeContents(status);
         const [s,t,r,d] = [status.getBoundingClientRect(),range.getBoundingClientRect(),row.getBoundingClientRect(),dialog.getBoundingClientRect()];
-        return {text:status.textContent,inRow:status.parentElement === row,
+        return {text:status.textContent,inRow:row.contains(status),
           inside:[s,t].every(b => b.top >= r.top && b.bottom <= r.bottom && b.left >= r.left && b.right <= r.right),
           rowInDialog:r.bottom <= d.bottom + .01,whole:[r.top,r.height].every(Number.isInteger),
           centred:Math.abs((s.top + s.bottom) / 2 - (r.top + r.bottom) / 2) <= 1};

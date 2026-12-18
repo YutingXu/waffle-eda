@@ -1,6 +1,6 @@
 # Extension registry
 
-_Status: the index format and the in-app **Browse Extensions** view are implemented as a local prototype (2026-11-19). Signing, revocation and the review pipeline are designed below but not built yet._
+_Status: the index format and the in-app **Browse extensions** view are implemented as a local prototype (2026-11-19). Signing, revocation and the review pipeline are designed below but not built yet._
 
 A registry is a static JSON **index** plus the extension packages it points to. Anyone can host one (a Git repository with GitHub Pages, any static web server, or a folder on disk), and anyone can mirror one. Waffle reads it, shows each extension's permissions, checks each package against the SHA-256 in the index, and installs through the same permission prompt as **Install from package…**.
 

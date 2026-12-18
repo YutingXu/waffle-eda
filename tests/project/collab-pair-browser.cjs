@@ -70,7 +70,7 @@ async function autosaved(page, id) {
   }
   return false;
 }
-const networkExplanation = page => page.getByRole("dialog", {name: "Local network access", exact: true});
+const networkExplanation = page => page.getByRole("dialog", {name: "Let Waffle use the local network?", exact: true});
 async function shoot(page, name) {
   if (!shots) return;
   for (const theme of ["dark", "light"]) {
@@ -89,25 +89,25 @@ async function pairing(browser, port, relayUrl, label) {
   });
   // Alice hosts. Without a relay server, Other ways to connect is open and a code is one press away.
   await A.click("#collab-share");
-  await dialog(A).getByRole("button", {name: "Start Session"}).click();
+  await dialog(A).getByRole("button", {name: "Start session"}).click();
   await A.waitForFunction(() => WaffleCollabLive.session()?.t?.state === "open");
   if (relayUrl) {
     await dialog(A).locator("summary", {hasText: "Other ways to connect"}).click();
     assert.ok(await dialog(A).locator("svg.collab-qr").count() === 1, label + ": the link has a QR code");
   }
-  await dialog(A).getByRole("button", {name: "Create Pairing Code"}).click();
+  await dialog(A).getByRole("button", {name: "Create pairing code"}).click();
   const codeBox = dialog(A).getByLabel("Pairing code");
-  await A.waitForFunction(() => /^atrium-offer\./.test(document.querySelector("dialog.collab-dialog[open] .collab-ways textarea")?.value || ""));
+  await A.waitForFunction(() => /^atrium-offer\./.test(document.querySelector("dialog.collab-dialog[open] textarea[readonly]")?.value || ""));
   const code = await codeBox.inputValue();
   // Bob pastes it into Join; the field says what it is; Enter joins.
   await B.click("#collab-share");
   const field = dialog(B).locator("textarea").first();
   await field.fill("atrium-reply.z.abc");
-  assert.match(await dialog(B).locator(".collab-detected").textContent(), /pairing reply/, label + ": a reply is recognised");
+  assert.match(await dialog(B).locator(".ui-prop-help[aria-live]").textContent(), /pairing reply/, label + ": a reply is recognised");
   await field.fill("192.168.1.20:48765");
-  assert.match(await dialog(B).locator(".collab-detected").textContent(), /An address/, label + ": an address is recognised");
+  assert.match(await dialog(B).locator(".ui-prop-help[aria-live]").textContent(), /An address/, label + ": an address is recognised");
   await field.fill(code.replace(/(.{70})/g, "$1\n"));
-  assert.match(await dialog(B).locator(".collab-detected").textContent(), /A pairing code/, label + ": the code is recognised, line breaks and all");
+  assert.match(await dialog(B).locator(".ui-prop-help[aria-live]").textContent(), /A pairing code/, label + ": the code is recognised, line breaks and all");
   if (!relayUrl) await shoot(B, "collab-share");
   await field.press("Enter");
   const replyBox = dialog(B).getByLabel("Your reply");
@@ -135,7 +135,7 @@ async function pairing(browser, port, relayUrl, label) {
   const chip = await A.waitForFunction(() => [...document.querySelectorAll("dialog.collab-dialog[open] .collab-chip")].map(c => c.textContent).join("|"), null, {timeout: 8000}).then(h => h.jsonValue());
   assert.match(chip, /Bob · /, label + ": Bob is listed with his connection");
   await dialog(A).locator(".collab-chip").first().press("Enter");
-  assert.match(await dialog(A).locator(".collab-people + .collab-note").textContent(), /end-to-end encrypted/, label + ": choosing a chip explains it");
+  assert.match(await dialog(A).locator('[aria-label="People in this session"] + p').textContent(), /end-to-end encrypted/, label + ": choosing a chip explains it");
   // Alice changes an item without telling the Undo journal, then leaves: the audit before leaving
   // publishes it, and it reaches Bob (whose connection runs through her window) before she goes.
   const quiet = await A.evaluate(() => {
@@ -159,10 +159,10 @@ async function starterHost(browser, port) {
   const A = alice.page, B = bob.page;
   assert.equal(await A.evaluate(() => WaffleNavHost.isStarter()), true, "Alice starts on the Starter");
   await A.click("#collab-share");
-  await dialog(A).getByRole("button", {name: "Start Session"}).click();
+  await dialog(A).getByRole("button", {name: "Start session"}).click();
   await A.waitForFunction(() => WaffleCollabLive.session()?.t?.state === "open");
-  await dialog(A).getByRole("button", {name: "Create Pairing Code"}).click();
-  await A.waitForFunction(() => /^atrium-offer\./.test(document.querySelector("dialog.collab-dialog[open] .collab-ways textarea")?.value || ""));
+  await dialog(A).getByRole("button", {name: "Create pairing code"}).click();
+  await A.waitForFunction(() => /^atrium-offer\./.test(document.querySelector("dialog.collab-dialog[open] textarea[readonly]")?.value || ""));
   const code = await dialog(A).getByLabel("Pairing code").inputValue();
   await B.click("#collab-share");
   const field = dialog(B).locator("textarea").first();
@@ -398,7 +398,7 @@ async function sameNetwork(browser, port, viaHost = false) {
   assert.equal(state.proc, undefined, "nothing listens before the session starts");
   await dialog(A).getByLabel("Visible on this network").check();
   await dialog(A).getByLabel("Session name").fill("Board review");
-  await dialog(A).getByRole("button", {name: "Start Session"}).click();
+  await dialog(A).getByRole("button", {name: "Start session"}).click();
   // On macOS the Local Network permission prompt comes after Waffle's own explanation (once).
   if (await A.evaluate(() => /Mac/i.test(navigator.platform))) {
     const sheet = networkExplanation(A);
@@ -416,7 +416,7 @@ async function sameNetwork(browser, port, viaHost = false) {
   if (shots) await shoot(A, "collab-lan-host");
   // Bob finds it, enters the code (lower case, no dashes), and joins.
   await B.click("#collab-share");
-  await dialog(B).getByRole("button", {name: "Find Sessions on This Network"}).click();
+  await dialog(B).getByRole("button", {name: "Find sessions on this network"}).click();
   if (await B.evaluate(() => /Mac/i.test(navigator.platform))) await networkExplanation(B).getByRole("button", {name: "Continue"}).click();
   await dialog(B).getByRole("button", {name: /^Board review — 127\.0\.0\.1:/}).click();
   await dialog(B).getByLabel("Session code").fill(code.toLowerCase().replace(/-/g, ""));
@@ -430,9 +430,9 @@ async function sameNetwork(browser, port, viaHost = false) {
   await C.click("#collab-share");
   const field = dialog(C).locator("textarea").first();
   await field.fill("127.0.0.1:" + state.started.port);
-  assert.match(await dialog(C).locator(".collab-detected").textContent(), /An address/);
+  assert.match(await dialog(C).locator(".ui-prop-help[aria-live]").textContent(), /An address/);
   await dialog(C).getByLabel("Session code").fill("AAAA-BBBB-CCCC-DDDD");
-  await dialog(C).getByRole("button", {name: "Join Session"}).click();
+  await dialog(C).getByRole("button", {name: "Join session"}).click();
   await C.waitForFunction(() => /room key does not match|Relay:/i.test(WaffleCollabLive.session()?.status || document.querySelector("dialog.collab-dialog[open]")?.textContent || ""), null, {timeout: 20000});
   assert.ok(!await C.evaluate(() => !!WaffleCollabLive.session()?.r), "a wrong code does not join");
   await C.evaluate(() => WaffleCollabLive.leave());
@@ -441,7 +441,7 @@ async function sameNetwork(browser, port, viaHost = false) {
     if (!await dialog(C).count()) await C.click("#collab-share");
     await dialog(C).locator("textarea").first().fill("127.0.0.1:9");
     await dialog(C).getByLabel("Session code").fill("AAAA-BBBB-CCCC-DDDD");
-    await dialog(C).getByRole("button", {name: "Join Session"}).click();
+    await dialog(C).getByRole("button", {name: "Join session"}).click();
     await C.waitForFunction(() => /No Waffle session answered at 127\.0\.0\.1:9/.test(document.querySelector("dialog.collab-dialog[open]")?.textContent || ""), null, {timeout: 10000});
     const lan = "ws://127.0.0.1:" + state.started.port;
     assert.ok(state.connects.filter(u => u === lan).length >= 5, "host start, find and join (info, then the session), and the wrong code all went through the host: " + state.connects.join(" "));
@@ -514,7 +514,7 @@ if (require.main === module) (async () => {
     assert.ok(a.viaSeen, "no server: Alice's edit reaches Bob");
     assert.match(a.chip, /through the host/, "no server: Bob's edits go through Alice's window");
     const b = await pairing(browser, port, "ws://127.0.0.1:" + port, "relay");
-    // Preferences › Test Connection against the same relay (a throwaway room, and /healthz).
+    // Preferences › Test connection against the same relay (a throwaway room, and /healthz).
     const probe = await editor(browser, port, "Probe", "");
     const result = await probe.page.evaluate(u => WaffleCollabLive.testConnection(u), "ws://127.0.0.1:" + port);
     assert.match(result, /^Connected in \d+ ms \(relay protocol 2\)\. TURN is off/, result);

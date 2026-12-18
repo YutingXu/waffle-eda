@@ -43,18 +43,18 @@ require("../support/async-suite.cjs")(async () => {
     const execute = eco.locator(".ui-tool-foot button").last();
     // A comparison has finished when its "Comparing" status is gone.
     const compared = () => page.waitForFunction(() => {
-      const s = document.querySelector('[data-tool-surface="eco"] .eco-status');
+      const s = document.querySelector('[data-tool-surface="eco"] .ui-tool-foot .ui-status-text');
       return s && !/^Comparing/.test(s.textContent);
     });
     const choices = () => source.evaluate(s => [...s.options].map(o => [o.value, o.textContent]));
     // Execute, a second time when the validation shows notes. Returns the status line, or null when the
     // dialog closed to show the board (Preferences › After Update PCB).
-    const said = () => page.evaluate(() => document.querySelector('[data-tool-surface="eco"] .eco-status')?.textContent ?? null);
+    const said = () => page.evaluate(() => document.querySelector('[data-tool-surface="eco"] .ui-tool-foot .ui-status-text')?.textContent ?? null);
     async function run() {
       for (let k = 0; k < 2; k++) {
         await execute.click();
         await page.waitForFunction(() => {
-          const s = document.querySelector('[data-tool-surface="eco"] .eco-status');
+          const s = document.querySelector('[data-tool-surface="eco"] .ui-tool-foot .ui-status-text');
           return !s || /Undo reverts|Read the notes/.test(s.textContent);
         });
         const text = await said();
@@ -129,6 +129,27 @@ require("../support/async-suite.cjs")(async () => {
     }
     const status = await page.evaluate(async id => { WaffleNavHost.selectDocument(id); const S = await WaffleLazy.need("WaffleSyncStatus"); return (await S.refresh(true)).count; }, ids.board2);
     assert.equal(status, 0, "Sync status shares the sheets too");
+
+    // 6. Swap direction turns the same tool round: a value changed on the board goes back to its schematic part.
+    const ref = await page.evaluate(id => {
+      const H = WaffleNavHost, board = H.project().documents.find(d => d.id === id), part = board.items.find(i => i.kind === "part" && /^R\d/.test(i.ref));
+      H.selectDocument(id); H.edit(() => { part.value = "4k7"; }, "Board value");
+      return part.ref;
+    }, ids.board);
+    await open(ids.board);
+    const schematicValue = () => page.evaluate(({ref, id}) => WaffleNavHost.project().documents.find(d => d.id === id).items.find(i => i.ref === ref)?.value, {ref, id: ids.sheet});
+    const was = await schematicValue();
+    assert.notEqual(was, "4k7");
+    await eco.getByRole("button", {name: "Swap direction", exact: true}).click(); await compared();
+    await page.getByRole("region", {name: /^Update schematics from PCB/}).waitFor();
+    await run();
+    assert.equal(await schematicValue(), "4k7", "Update schematics from PCB writes the board's value to the schematic");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    assert.equal(await schematicValue(), was, "one undo takes it back");
+    // Swapped back, the tool updates the board again.
+    if (!await eco.count()) await open(ids.board);
+    else { await eco.getByRole("button", {name: "Swap direction", exact: true}).click(); await compared(); }
+    await page.getByRole("region", {name: /^Update PCB from schematics/}).waitFor();
     assert.deepEqual(errors, [], "zero page errors");
     console.log("browser-eco-scope: ok");
   } finally { await browser.close(); }

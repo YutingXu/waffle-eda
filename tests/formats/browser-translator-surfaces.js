@@ -166,7 +166,7 @@ async function checkTabs(browser) {
     await page.getByRole("menuitem",{name:"Fabrication outputs…"}).click();
     const fab=page.getByRole("dialog",{name:"Fabrication outputs"});
     const manufacturing=page.waitForEvent("download");
-    await fab.getByRole("button",{name:"Download all (.zip)"}).click();
+    await fab.getByRole("button",{name:"Export fab ZIP"}).click();
     const packageFile=await manufacturing;
     assert.equal(await packageFile.failure(),null);
     const archive=WaffleImportFormats.unzip(await fs.readFile(await packageFile.path()));

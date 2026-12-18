@@ -1,9 +1,8 @@
-/* Positional PCB Re-Annotation & Board-Level Channel Overrides dialogs. */
-.pcb-ann-dialog {width:round(down,min(980px,calc(100vw - 40px)),1px);max-height:round(down,min(88vh,820px),1px)}
-.pcb-ann-back {margin-top:var(--s-8)}
-.pcb-ann-list {flex:1;min-height:180px}
+/* Board-level channel designators dialog. */
 .pcb-ov-dialog {width:round(down,min(780px,calc(100vw - 40px)),1px)}
 .pcb-ov-body {display:flex;flex-direction:column;gap:var(--s-8);min-height:0}
 .pcb-ov-bar {display:flex;align-items:center;gap:var(--s-8)}
 .pcb-ov-search {flex:1}
-.pcb-ov-wrap {max-height:min(54vh,420px)}
+.pcb-ov-wrap {max-height:min(54vh,420px);border:1px solid var(--line);border-radius:var(--r-sm);background:var(--field);overflow:auto}
+.pcb-ov-table :is(th,td) {padding:var(--s-4) 6px;vertical-align:middle}
+.pcb-ov-ref {white-space:nowrap;font-family:var(--mono);font-size:var(--fs-11)}

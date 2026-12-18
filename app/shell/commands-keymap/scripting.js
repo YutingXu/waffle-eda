@@ -180,39 +180,32 @@ return parts.length + " rows";`}
   function button(text, fn, cls, title) { const b = el("button", text, cls); b.type = "button"; b.onclick = fn; if (title) { b.title = title; b.setAttribute("aria-label", title); } return b; }
   const mac = () => /Mac|iPhone|iPad/i.test(globalThis.navigator?.platform || "");
 
-  function build() {
+  function build(K) {
     const root = el("section", null, "script-console");
     root.id = "script-console"; root.setAttribute("aria-label", "Scripting console"); root.hidden = true;
     const sash = el("div", null, "script-sash"); sash.setAttribute("role", "separator"); sash.setAttribute("aria-label", "Resize scripting console"); sash.tabIndex = 0;
-    const bar = el("header", null, "script-bar ui-toolbar");
-    bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", "Script controls");
-    const title = el("h2", "Scripting Console");
-    const runB = button("Run", () => runCurrent(), "script-run ui-button", "Run script");
+    // The title and × show only while the console sits under the editor; in a dock its tab carries both.
+    const title = el("h2", "Scripting console");
+    const runB = K.button("Run", {variant: "primary", size: "sm", run: () => runCurrent()});
+    runB.classList.add("script-run"); runB.setAttribute("aria-label", "Run script");
     WaffleNavCommon.shortcutTitle(runB, "Run script", "Mod+Enter");
-    runB.dataset.variant = "primary";
-    const stopB = button("Stop", () => { globalThis.WaffleExtensions?.stopScripts(); }, "script-stop ui-button", "Stop the running script");
-    stopB.disabled = true;
-    const snippets = el("select", null, "ui-field"); snippets.setAttribute("aria-label", "Insert snippet");
-    snippets.add(new Option("Snippets…", ""));
-    SNIPPETS.forEach((s, i) => snippets.add(new Option(s.name, String(i))));
+    const stopB = K.button("Stop", {variant: "quiet", size: "sm", title: "Stop the running script", disabled: true, run: () => { globalThis.WaffleExtensions?.stopScripts(); }});
+    stopB.classList.add("script-stop");
+    const snippets = K.select([["", "Snippets…"], ...SNIPPETS.map((s, i) => [String(i), s.name])], {label: "Insert snippet"});
     snippets.onchange = () => { const s = SNIPPETS[Number(snippets.value)]; snippets.value = ""; if (s) setCode(s.code, true); };
-    const scripts = el("select", null, "ui-field"); scripts.setAttribute("aria-label", "Saved scripts");
+    const scripts = K.select([], {label: "Saved scripts"});
     scripts.onchange = () => { const v = scripts.value; scripts.value = ""; openSaved(v); };
-    const saveB = button("Save…", () => saveDialog(), "ui-button", "Save this script");
-    const timeout = el("input"); timeout.type = "number"; timeout.min = "1"; timeout.max = "600"; timeout.value = String(ls.get("atrium.script.timeout", 5));
-    timeout.className = "script-timeout ui-field"; timeout.title = "Time limit in seconds"; timeout.setAttribute("aria-label", "Time limit in seconds");
+    const saveB = K.button("Save…", {variant: "quiet", size: "sm", title: "Save this script", run: () => saveDialog()});
+    saveB.setAttribute("aria-label", "Save this script");
+    const limit = K.field({type: "number", value: ls.get("atrium.script.timeout", 5), unit: "s", label: "Time limit"}), timeout = limit.querySelector("input");
+    timeout.min = "1"; timeout.max = "600"; timeout.title = "Time limit";
     timeout.onchange = () => ls.set("atrium.script.timeout", Math.max(1, Math.min(600, Number(timeout.value) || 5)));
-    const clearB = button("Clear", () => output.replaceChildren(), "ui-button", "Clear output");
-    const closeB = button("×", () => toggle(false), "ui-close script-close", "Close scripting console");
-    const spacer = el("span", null, "ui-toolbar-spacer script-spacer");
-    const tl = el("label", null, "script-timeout-label"); tl.append(el("span", "Limit (s)"), timeout);
-    const execution = el("div", null, "script-tools");
-    execution.append(runB, stopB);
-    const files = el("div", null, "script-tools script-files");
-    files.append(snippets, scripts, saveB);
-    const outputTools = el("div", null, "script-tools");
-    outputTools.append(tl, clearB);
-    bar.append(title, execution, files, spacer, outputTools, closeB);
+    const closeB = K.closeButton(() => toggle(false), "Close scripting console");
+    closeB.classList.add("script-close");
+    const bar = K.toolbar([title, runB, stopB, "->", limit, saveB, closeB], {label: "Script controls", wrap: true});
+    bar.classList.add("script-bar");
+    const pickers = K.toolbar([snippets, scripts], {label: "Snippets and saved scripts"});
+    pickers.classList.add("script-pickers");
 
     const body = el("div", null, "script-body");
     const editor = el("div", null, "script-editor"), gutter = el("div", null, "script-gutter"), area = el("textarea");
@@ -221,8 +214,15 @@ return parts.length + " rows";`}
     area.setAttribute("aria-label", "Script"); area.placeholder = "// await api.items.list({kind: \"part\"})";
     editor.append(gutter, area);
     const output = el("div", null, "script-output"); output.setAttribute("role", "log"); output.setAttribute("aria-label", "Script output"); output.setAttribute("aria-live", "polite");
-    body.append(editor, output);
-    root.append(sash, bar, body);
+    const nothing = K.empty({title: "No output yet", text: "Run a script to see its output here."});
+    const clearB = K.button("Clear", {variant: "quiet", size: "sm", title: "Clear output", run: () => clearOutput()});
+    // The empty state stands in the section beside the log (on the section's text edge) while the log is empty.
+    const clearOutput = () => { output.replaceChildren(); nothing.hidden = false; output.hidden = true; clearB.disabled = true; };
+    const outputSection = K.section("Output", {actions: [clearB]}, nothing, output);
+    outputSection.classList.add("script-output-section");
+    clearOutput();
+    body.append(editor, outputSection);
+    root.append(sash, bar, pickers, body);
     (doc.getElementById("editor-area") || doc.body).append(root);
     root.style.height = Math.max(160, Math.min(900, ls.get(HEIGHT, 280))) + "px";
 
@@ -276,6 +276,7 @@ return parts.length + " rows";`}
     function write(level, text) {
       const line = el("div", null, "script-line is-" + level);
       line.textContent = text;
+      nothing.hidden = true; output.hidden = false; clearB.disabled = false;
       output.append(line);
       while (output.childElementCount > 1000) output.firstChild.remove();
       output.scrollTop = output.scrollHeight;
@@ -297,31 +298,22 @@ return parts.length + " rows";`}
       const s = kind === "p" ? project[n] : kind === "u" ? user[n] : kind === "h" ? {code: ls.get(HISTORY, [])[n]} : null;
       if (s?.code != null) setCode(s.code, false);
     }
-    function saveDialog() {
-      const d = el("dialog", null, "script-save"), form = el("form"), heading = el("h2", "Save script");
-      const name = el("input", null, "ui-field"), where = el("select", null, "ui-field");
-      const fields = el("div", null, "script-save-fields"), actions = el("div");
-      form.method = "dialog"; name.value = "Untitled script"; name.setAttribute("aria-label", "Script name");
-      where.add(new Option("My scripts (this computer)", "user")); where.add(new Option("This project (saved in the .waffle file)", "project"));
-      where.setAttribute("aria-label", "Save location");
-      const ok = button("Save", null); ok.type = "submit"; ok.dataset.variant = "primary";
-      actions.append(button("Cancel", () => d.close()), ok);
-      fields.append(name, where);
-      form.append(heading, fields, actions); d.append(form);
-      WaffleShell.adoptDialog(d, {title:heading, body:fields, actions, initialFocus:name});
-      doc.body.append(d);
-      form.onsubmit = ev => {
-        ev.preventDefault();
+    async function saveDialog() {
+      const K = await globalThis.WaffleLazy.need("WaffleUIKit");
+      const name = K.field({value: "Untitled script", label: "Script name"});
+      const where = K.select([["user", "My scripts (this computer)"], ["project", "This project (saved in the .waffle file)"]], {label: "Save location"});
+      const save = () => {
         const entry = {name: name.value.trim() || "Untitled script", code: area.value};
         try {
           if (where.value === "user") { ls.set(SAVED, ls.get(SAVED, []).filter(s => s.name !== entry.name).concat([entry])); }
           else editProject(p => { p.scripts = (Array.isArray(p.scripts) ? p.scripts : []).filter(s => s?.name !== entry.name).concat([entry]); }, [{fields: ["scripts"]}]);
           write("info", "Saved “" + entry.name + "”" + (where.value === "project" ? " in the project." : "."));
         } catch (e) { write("error", e.message); }
-        d.close(); fillScripts();
+        fillScripts();
       };
-      d.addEventListener("close", () => d.remove(), {once: true});
-      d.showModal(); name.select();
+      WaffleShell.dialog({title: "Save script", size: "small", labelWidth: 120, form: true, body: [K.propRow("Name", name), K.propRow("Location", where)],
+        actions: [{label: "Cancel", role: "dismiss"}, {label: "Save", role: "primary", run: save}]});
+      name.select();
     }
     async function runCurrent() {
       if (running) return;
@@ -361,7 +353,9 @@ return parts.length + " rows";`}
   }
   function toggle(force) {
     if (!doc) return false;
-    panel ??= build();
+    // The console is built from the UI kit (lazy, usually prefetched at idle): the first open may wait for it.
+    if (!panel && !globalThis.WaffleUIKit) { globalThis.WaffleLazy?.need("WaffleUIKit").then(() => toggle(force)); return force !== false; }
+    panel ??= build(globalThis.WaffleUIKit);
     const open = typeof force === "boolean" ? force : panel.root.hidden;
     panel.root.hidden = !open;
     doc.body.classList.toggle("script-console-open", open);
@@ -374,6 +368,6 @@ return parts.length + " rows";`}
   function bind({project, edit} = {}) { api._project = project; api._edit = edit; }
 
   const api = {runHeadless, headlessStart, headlessTake, headlessProject, snippets: () => SNIPPETS.map(s => ({...s})), toggle, open: () => toggle(true), close: () => toggle(false),
-    run: code => { toggle(true); panel.setCode(code, false); return panel.run(); }, bind, hiddenNames, _project: null, _edit: null};
+    run: async code => { if (!globalThis.WaffleUIKit) await globalThis.WaffleLazy.need("WaffleUIKit"); toggle(true); panel.setCode(code, false); return panel.run(); }, bind, hiddenNames, _project: null, _edit: null};
   return api;
 })();

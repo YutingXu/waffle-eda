@@ -180,34 +180,36 @@ globalThis.WaffleBlocks = (() => {
     return copy;
   }
   function arm(ctx,mode,values={}) {gesture={ctx,mode,...values};}
-  function open(ctx) {
+  // A banded dialog (the list grows with every capture): the two commands on the Blocks head, the stored blocks as
+  // rows with Place and Export… as row actions, and import errors in the footer status.
+  async function open(ctx) {
     if(ctx.doc.kind!=="pcb"){ctx.info("Choose a PCB layout to work with reusable blocks.");return;}
     cancel();
-    const dlg=dialog("Layout blocks"), buttons=row(dlg);
-    button(buttons,"Capture area",()=>{
+    const K=await WaffleLazy.need("WaffleUIKit");
+    let dlg=null;
+    const quiet=(label,run)=>K.button(label,{variant:"quiet",size:"sm",run});
+    const capture=quiet("Capture area",()=>{
       dlg.close();arm(ctx,"capture");ctx.info("Choose the first corner of the area to copy. Escape cancels.");
     });
-    button(buttons,"Import block…",async()=>{
+    const importBlock=quiet("Import block…",async()=>{
       try{
         const file=await ctx.pickFile([".waffle-block"]);if(!file)return;
         const block=addBlock(ctx,JSON.parse(await file.text()));
         dlg.close();placeDialog(ctx,block);
-      }catch(error){ctx.info(error.message);say(dlg,"Couldn’t import that block: "+error.message);}
+      }catch(error){ctx.info(error.message);dlg.update({status:K.statusLine("Couldn’t import that block: "+error.message,{tone:"danger"})});}
     });
     const stored=ctx.project.layoutBlocks||[];
-    if(!stored.length)tip(dlg,"Capture a rectangle around a layout to reuse its footprints, tracks and vias.");
-    for(const block of stored){
-      const r=row(dlg,"work-item"),left=element("div");
-      left.append(element("strong",block.name),element("small",block.items.length+" objects · "+sizeLabel(block.size)));r.append(left);
-      button(r,"Place",()=>{dlg.close();placeDialog(ctx,block);});
-      button(r,"Export…",async()=>{
+    const rows=stored.map(block=>K.row({title:block.name,detail:block.items.length+" objects · "+sizeLabel(block.size),actions:[
+      K.button("Place",{size:"sm",run:()=>{dlg.close();placeDialog(ctx,block);}}),
+      K.button("Export…",{size:"sm",run:async()=>{
         try {
           const ok=await ctx.exportFile(block.name.replace(/[\\/:*?"<>|\x00-\x1f]/g,"_")+".waffle-block",JSON.stringify(block,null,2));
           if(ok!==false)ctx.info("Exported "+block.name+".");
         }catch(error){ctx.info(error.message);}
-      });
-    }
-    primary(button(footer(dlg),"Close",()=>dlg.close()));show(dlg);
+      }})]}));
+    const content=rows.length?K.list(rows,{label:"Blocks"}):K.empty({text:"Capture a rectangle around a layout to reuse its footprints, tracks and vias."});
+    dlg=WaffleShell.dialog({title:"Layout blocks",frame:"banded",body:[K.section("Blocks",{actions:[capture,importBlock]},content)],actions:[{label:"Close",role:"primary"}]});
+    return dlg;
   }
   function captureDialog(ctx,block) {
     const dlg=dialog("Save layout block");

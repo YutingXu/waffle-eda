@@ -349,30 +349,22 @@ globalThis.WaffleImport = (() => {
   // click, then import only the entries in this particular manifest, even in a tree of projects.
   function pickProjectFolder(name) {
     return new Promise((resolve, reject) => {
-      const d = document.createElement("dialog"), title = document.createElement("h2"), note = document.createElement("p");
-      const input = document.createElement("input"), choose = document.createElement("button"), cancel = document.createElement("button");
-      const actions = document.createElement("div");
-      title.textContent = "Open Altium project";
+      const note = document.createElement("p"), input = document.createElement("input");
       const native = globalThis.WaffleHost?.open, directory = Reflect.has(input, "webkitdirectory");
       note.textContent = native ? "Choose " + name + " in the system file picker to open its referenced documents." :
         directory ? "Choose the folder containing " + name + " so the browser can read the documents listed in the project." :
         "Choose the schematic, board and library files listed in " + name + ".";
       input.type = "file"; input.multiple = true; input.hidden = true;
       if (directory) input.webkitdirectory = true; else input.accept = [...WaffleTranslatorRegistry.get("altium").extensions, ...WaffleTranslatorRegistry.get("step").extensions].join(",");
-      choose.textContent = native ? "Choose project…" : directory ? "Choose folder…" : "Choose documents…";
-      choose.type = cancel.type = "button"; choose.dataset.variant = "primary";
-      cancel.textContent = "Cancel"; cancel.onclick = () => d.close();
       let picked = null;
-      input.onchange = () => { picked = Array.from(input.files); d.close(); };
-      input.oncancel = () => d.close();
-      choose.onclick = () => {
+      const choose = {label: native ? "Choose project…" : directory ? "Choose folder…" : "Choose documents…", role: "primary", focus: true, run: () => {
         if (native) native().then(files => { picked = files; d.close(); }, error => { reject(error); d.close(); });
         else input.click();
-      };
-      d.onclose = () => { d.remove(); resolve(picked); };
-      actions.append(cancel, choose); d.append(title, note, input, actions);
-      WaffleShell.adoptDialog(d, {title, body:note, actions, initialFocus:choose});
-      document.body.append(d); d.showModal();
+        return false;
+      }};
+      const d = WaffleShell.dialog({title: "Open Altium project", body: [note, input], actions: [{label: "Cancel", role: "dismiss"}, choose], onClose: () => resolve(picked)});
+      input.onchange = () => { picked = Array.from(input.files); d.close(); };
+      input.oncancel = () => d.close();
     });
   }
 
