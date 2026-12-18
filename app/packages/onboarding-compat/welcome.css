@@ -1,3 +1,5 @@
+/* Customise Waffle (welcome.js): the open step beside the dialog's list of steps scrolls on its own. */
+.wl-main {display:block;overflow:auto;overscroll-behavior:contain;padding:var(--s-16)}
 /* Get set up (welcome.js), inside the start page's right column. Colours are theme tokens; motion uses the tokens, so Animations Off/Reduced apply. */
 .wl-panel {display:flex;flex-direction:column;gap:10px;padding:10px 0 4px}
 .wl-top {display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap}

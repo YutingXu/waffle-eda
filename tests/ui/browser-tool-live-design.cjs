@@ -13,9 +13,9 @@ const TOOLS = [
   ["component-classes", "component-classes", "Component classes"],
   ["panelize", "panelize", "Panelize"],
   ["eco", "eco", "Update PCB from Schematics"],
-  ["si-analysis", "si", "Signal Integrity"],
-  ["pdn-analysis", "pdn", "PDN Analyzer"],
-  ["thermal-map", "thermal", "Thermal Analysis"],
+  ["si-analysis", "si", "Signal integrity"],
+  ["pdn-analysis", "pdn", "PDN analyser"],
+  ["thermal-map", "thermal", "Thermal analysis"],
 ];
 
 async function testToolLiveDesign(browser) {
