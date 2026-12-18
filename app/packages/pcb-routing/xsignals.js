@@ -500,121 +500,85 @@ globalThis.WaffleXSignals = (() => {
     return svg;
   }
   let dlg = null;
-  function open(host) {
+  async function open(host) {
     if (dlg?.open) { dlg.focus?.(); return dlg; }
     const val = v => typeof v === "function" ? v() : v;
     const project = val(host.project), cur = val(host.doc);
     const board = cur?.kind === "pcb" ? cur : project?.documents?.find(d => d.kind === "pcb");
     if (!board) { host.info?.("Open a board layout first."); return null; }
+    const K = await WaffleLazy.need("WaffleUIKit");
     const defs = val(host.defs);
     const parts = [...partsByRef(board).values()].sort((a, b) => natural(a.ref, b.ref));
     const ics = parts.filter(p => Object.keys(p.pinNets || {}).length >= 8);
     const pool = ics.length ? ics : parts;
-    const d = el("dialog", null, "ui-dialog ui-split-dialog xs-dialog"); d.setAttribute("aria-label", "xSignals Wizard");
-    dlg = d;
 
-    const head = el("header", null, "ui-split-head");
-    const headMain = el("div", null, "ui-split-head-main");
-    headMain.append(el("h2", "xSignals Wizard", "ui-dialog-title"));
-    const closeX = el("button", "", "ui-close"); closeX.type = "button"; closeX.setAttribute("aria-label", "Close xSignals Wizard"); closeX.onclick = () => d.close();
-    head.append(headMain, closeX);
-
-    const body = el("div", null, "ui-split-workspace");
-    const side = el("div", null, "ui-workspace-controls xs-side");
-
-    // Section 1: Topology
-    const secTopo = el("div", null, "ui-workspace-sec");
-    const tolBadge = el("span", "", "ui-badge");
-    const topoHd = el("div", null, "ui-workspace-sec-hd"); topoHd.append(el("span", "Topology"), tolBadge);
-    const preset = el("select", null, "ui-field"); preset.setAttribute("aria-label", "Interface");
-    for (const [k, v] of Object.entries(PRESETS)) preset.add(new Option(v.label, k));
-    preset.value = "ddr4";
-    const presetRow = el("label", null, "ui-prop-row"); presetRow.append(el("span", "Interface"), preset);
+    // Rail: the interface and its topology, the endpoints, the loads and the rules.
+    const tolBadge = K.badge("");
+    const preset = K.select(Object.entries(PRESETS).map(([k, v]) => [k, v.label]), {value: "ddr4", label: "Interface"});
     const topoBox = el("div", null, "xs-topo");
-    secTopo.append(topoHd, presetRow, topoBox);
-
-    // Section 2: Endpoints
-    const secEnd = el("div", null, "ui-workspace-sec");
-    const endHd = el("div", null, "ui-workspace-sec-hd"); endHd.append(el("span", "Endpoints"));
-    const from = el("select", null, "ui-field"); from.setAttribute("aria-label", "Source");
-    for (const p of pool) from.add(new Option(p.ref + (p.value ? " · " + p.value : ""), p.ref));
-    from.value = (ics.slice().sort((a, b) => Object.keys(b.pinNets || {}).length - Object.keys(a.pinNets || {}).length)[0] || parts[0])?.ref || "";
-    const fromRow = el("label", null, "ui-prop-row"); fromRow.append(el("span", "Source"), from);
-
-    const loadsCount = el("span", "0", "ui-count");
-    const loadsLabel = el("span", null, "xs-loads-label"); loadsLabel.append(el("span", "Loads"), loadsCount);
-    const toggleAll = button("Select all", () => {
+    const from = K.select(pool.map(p => [p.ref, p.ref + (p.value ? " · " + p.value : "")]), {label: "Source",
+      value: (ics.slice().sort((a, b) => Object.keys(b.pinNets || {}).length - Object.keys(a.pinNets || {}).length)[0] || parts[0])?.ref || ""});
+    const loadsCount = K.count(0);
+    const toggleAll = K.button("Select all", {variant: "quiet", size: "sm", run: () => {
       const boxes = [...loadsList.querySelectorAll('input[type="checkbox"]')];
       const allOn = boxes.length && boxes.every(b => b.checked);
       for (const b of boxes) b.checked = !allOn;
       preview();
-    }, null, "quiet", "sm");
-    const loadsHd = el("div", null, "xs-loads-hd"); loadsHd.append(loadsLabel, toggleAll);
+    }});
     const loadsList = el("div", null, "xs-loads"); loadsList.setAttribute("role", "group"); loadsList.setAttribute("aria-label", "Load components");
     const selectedLoads = () => [...loadsList.querySelectorAll('input[type="checkbox"]:checked')].map(b => b.value);
     function fillTo() {
       const prev = new Set(selectedLoads());
-      loadsList.replaceChildren();
-      const candidates = pool.filter(p => p.ref !== from.value);
-      candidates.forEach((p, idx) => {
-        const lbl = el("label", null, "ui-checkbox-row");
-        const cb = el("input", null, "ui-checkbox"); cb.type = "checkbox"; cb.value = p.ref;
-        cb.checked = prev.size ? prev.has(p.ref) : idx === 0;
-        cb.onchange = preview;
-        lbl.append(cb, el("span", p.ref + (p.value ? " · " + p.value : "")));
-        loadsList.append(lbl);
-      });
+      loadsList.replaceChildren(...pool.filter(p => p.ref !== from.value).map((p, idx) => {
+        const row = K.checkbox(p.ref + (p.value ? " · " + p.value : ""), {checked: prev.size ? prev.has(p.ref) : idx === 0, onChange: preview});
+        row.querySelector("input").value = p.ref;
+        return row;
+      }));
     }
     fillTo();
-    secEnd.append(endHd, fromRow, loadsHd, loadsList);
+    const prefix = K.field({placeholder: "DDR4_", label: "Class prefix"});
+    const rules = K.checkbox("Add matching and topology rules", {checked: true, onChange: preview}), rulesBox = rules.querySelector("input");
+    // (One block in the rail: the sections keep the library's spacing between them, not the rail's gap as well.)
+    const side = el("div", null, "ui-workspace-controls"), sections = el("div");
+    side.append(sections);
+    sections.append(K.section("Topology", {actions: [tolBadge]}, K.propRow("Interface", preset), topoBox),
+      K.section("Endpoints", {}, K.propRow("Source", from)),
+      K.section("Loads", {actions: [loadsCount, toggleAll]}, loadsList),
+      K.section("Rules", {}, K.propRow("Class prefix", prefix), K.propRow("", rules)));
 
-    // Section 3: Rules
-    const secRules = el("div", null, "ui-workspace-sec");
-    const rulesHd = el("div", null, "ui-workspace-sec-hd"); rulesHd.append(el("span", "Rules"));
-    const prefix = el("input", null, "ui-field"); prefix.type = "text"; prefix.placeholder = "DDR4_"; prefix.setAttribute("aria-label", "Class prefix");
-    const prefixRow = el("label", null, "ui-prop-row"); prefixRow.append(el("span", "Class prefix"), prefix);
-    const rulesBox = el("input", null, "ui-switch"); rulesBox.type = "checkbox"; rulesBox.setAttribute("role", "switch"); rulesBox.checked = true;
-    const rulesRow = el("label", null, "ui-switch-row"); rulesRow.append(el("span", "Add matching & topology rules"), rulesBox);
-    secRules.append(rulesHd, prefixRow, rulesRow);
-    side.append(secTopo, secEnd, secRules);
-
-    // Right pane: Discovered paths
-    const main = el("div", null, "ui-manager-main");
-    const mainHd = el("div", null, "ui-manager-bar");
-    const mainTitle = el("div", null, "xs-main-title");
-    const xsBadge = el("span", "0 xSignals", "ui-badge");
-    const clsBadge = el("span", "0 classes", "ui-badge");
-    mainTitle.append(el("span", "Discovered Paths"), xsBadge, clsBadge);
-    const statusSr = el("span", "", "xs-status-sr"); statusSr.setAttribute("role", "status");
-    mainHd.append(mainTitle, statusSr);
-
-    const out = el("div", null, "ui-manager-table-wrap xs-preview");
-    const rulesSummary = el("div", null, "xs-rules-box"); rulesSummary.hidden = true;
-    main.append(mainHd, out, rulesSummary);
-    body.append(side, main);
+    // Stage: the paths found, the classes they fall in and the rules they bring.
+    const xsBadge = K.badge("0 xSignals"), clsBadge = K.badge("0 classes");
+    const statusSr = el("span", "", "visually-hidden"); statusSr.setAttribute("role", "status");
+    const out = el("div", null, "xs-preview");
+    const rulesSummary = el("div"); rulesSummary.hidden = true;
+    const stage = el("div", null, "ui-workspace-stage");
+    stage.append(K.section("Discovered paths", {actions: [xsBadge, clsBadge]}, out, statusSr), rulesSummary);
+    const body = el("div", null, "ui-split-workspace");
+    body.append(side, stage);
 
     let current = null;
-    const foot = el("footer", null, "ui-split-foot");
-    const create = button("Create xSignals", () => {
-      if (!current?.xSignals.length) return;
+    const create = {label: "Create xSignals", role: "primary", title: "Write the xSignals, classes and rules to the board", run: () => {
+      if (!current?.xSignals.length) return false;
       let res = null;
       try { host.edit(() => { res = apply(board, current, {rules: rulesBox.checked, project}); }, undefined, applyHint(board, project)); }
-      catch (e) { statusSr.textContent = e.message; return; }
+      catch (e) { statusSr.textContent = e.message; return false; }
       host.info?.("Created " + res.added + " xSignals (" + res.updated + " updated) in " + res.classes + " classes" + (res.rules ? ", " + res.rules + " rules" : "") + ".");
-      host.invalidate?.(); d.close();
-    }, "Write the xSignals, classes and rules to the board", "primary");
-
-    const importBtn = button("Import pin delays…", async () => {
+      host.invalidate?.();
+    }};
+    const importDelays = {label: "Import pin delays…", role: "utility", title: "Package pin delays (CSV: Designator, Pin, Delay ps or Length mm)", run: async () => {
       try {
         const f = await (host.pickFile || globalThis.WaffleIO?.pickFile)?.({accept: ".csv,.tsv,.txt"});
         const text = typeof f === "string" ? f : await f?.text?.();
-        if (!text) return;
+        if (!text) return false;
         const touched = []; let r = null; host.edit(() => { r = importPinDelays(board, text, {touched}); }, undefined, () => [{doc: board, items: touched}]);
         const msg = "Imported " + r.pins + " pin delays for " + r.parts.length + " parts" + (r.unknown.length ? "; unknown: " + r.unknown.join(", ") : "") + ".";
         statusSr.textContent = msg; host.info?.(msg);
       } catch (e) { statusSr.textContent = e.message; host.info?.(e.message); }
-    }, "Package pin delays (CSV: Designator, Pin, Delay ps or Length mm)");
+      return false;
+    }};
 
+    const noPaths = text => K.empty({title: text || "No paths found between these components",
+      text: text ? undefined : "Check that the selected source and load components share nets or series passives from the schematic.", centred: true});
     function preview() {
       const p = PRESETS[preset.value] || PRESETS.ddr4;
       tolBadge.textContent = p.basis === "delay" ? "±" + p.lane + " ps match" : "±" + +(p.lane * 0.15).toFixed(2) + " mm match";
@@ -625,6 +589,7 @@ globalThis.WaffleXSignals = (() => {
       toggleAll.textContent = boxes.length && boxes.every(b => b.checked) ? "Clear" : "Select all";
       topoBox.replaceChildren(topologySvg(from.value, sel, p));
       rulesSummary.hidden = true; rulesSummary.replaceChildren();
+      const button = create.button;
       try {
         current = plan(board, defs, {preset: preset.value, from: from.value, to: sel, classPrefix: prefix.value || undefined, project});
         const clsCount = Object.keys(current.classes).length;
@@ -633,57 +598,44 @@ globalThis.WaffleXSignals = (() => {
         else delete xsBadge.dataset.tone;
         clsBadge.textContent = clsCount + " class" + (clsCount === 1 ? "" : "es");
         statusSr.textContent = current.summary;
-        create.disabled = !current.xSignals.length;
-        create.textContent = current.xSignals.length ? "Create " + current.xSignals.length + " xSignals" : "Create xSignals";
-        out.replaceChildren();
-        if (!current.xSignals.length) {
-          const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
-          emp.append(el("p", "No paths found between these components", "ui-empty-title"),
-            el("p", "Check that the selected source and load components share nets or series passives from the schematic."));
-          out.append(emp);
-        } else {
-          const table = el("table", null, "ui-table xs-table"), thead = el("thead"), tr = el("tr");
+        if (button) { button.disabled = !current.xSignals.length; button.textContent = current.xSignals.length ? "Create " + current.xSignals.length + " xSignals" : "Create xSignals"; }
+        if (!current.xSignals.length) out.replaceChildren(noPaths());
+        else {
+          const table = el("table", null, "ui-table"), thead = el("thead"), tr = el("tr");
           table.dataset.flush = "";
           for (const h of ["Class", "xSignal", "From", "To", "Through"]) tr.append(el("th", h));
           thead.append(tr); table.append(thead);
           const tbody = el("tbody");
           for (const x of current.xSignals.slice(0, 600)) {
-            const r = el("tr"); r.dataset.role = x.role || "other";
-            const cTd = el("td");
-            if (x.class) cTd.append(el("span", x.class, "ui-badge")); else cTd.textContent = "—";
-            r.append(cTd, el("td", x.name, "xs-mono"), el("td", x.from.ref + "." + x.from.pin, "xs-mono"),
-              el("td", x.to.ref + "." + x.to.pin, "xs-mono"), el("td", (x.through || []).join(", ") || "—", "xs-muted"));
+            const r = el("tr"), cTd = el("td");
+            if (x.class) cTd.append(K.badge(x.class)); else cTd.textContent = "—";
+            r.append(cTd, el("td", x.name), el("td", x.from.ref + "." + x.from.pin), el("td", x.to.ref + "." + x.to.pin), el("td", (x.through || []).join(", ") || "—"));
             tbody.append(r);
           }
-          table.append(tbody); out.append(table);
+          table.append(tbody); out.replaceChildren(table);
         }
         if (current.rules.length && rulesBox.checked) {
           const ul = el("ul", null, "xs-rules");
           for (const r of current.rules) ul.append(el("li", r.name + ": " + (r.type === "matchedDelays" ? "Matched Delays ±" + r.tolerance + " ps" + (r.withinPair ? ", pairs ±" + r.pairTolerance + " ps" : "") : r.type === "relativeDelay" ? "Relative Delay " + r.minOffset + " to " + r.maxOffset + " ps" : r.type === "matchedLengths" ? "Matched Lengths ±" + r.tolerance + " mm" : "Routing Topology " + r.topology + ", max stub " + r.maxStub + " mm")));
-          rulesSummary.append(el("p", "Rules to create", "xs-rules-title"), ul);
+          rulesSummary.append(K.section("Rules to create", {}, ul));
           rulesSummary.hidden = false;
         }
       } catch (e) {
         current = null;
         xsBadge.textContent = "0 xSignals"; delete xsBadge.dataset.tone; clsBadge.textContent = "0 classes";
         statusSr.textContent = e.message;
-        create.disabled = true; create.textContent = "Create xSignals";
-        const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
-        emp.append(el("p", e.message, "ui-empty-title"));
-        out.replaceChildren(emp);
+        if (button) { button.disabled = true; button.textContent = "Create xSignals"; }
+        out.replaceChildren(noPaths(e.message));
       }
     }
-    preset.onchange = preview; from.onchange = () => { fillTo(); preview(); }; prefix.oninput = preview; rulesBox.onchange = preview;
-    const footStart = el("div", null, "ui-split-foot-start");
-    footStart.append(importBtn);
-    const footRight = el("div", null, "ui-split-foot-end");
-    footRight.append(button("Cancel", () => d.close()), create);
-    foot.append(footStart, footRight);
-    d.append(head, body, foot);
-    d.addEventListener("close", () => { dlg = null; d.remove(); }, {once: true});
-    document.body.append(d); globalThis.WaffleShell?.adoptDialog?.(d, {initialFocus: preset, defaultAction: false, actions: footRight, order: "provided"}); d.showModal?.();
+    preset.onchange = preview; from.onchange = () => { fillTo(); preview(); }; prefix.oninput = preview;
     preview();
-    return d;
+    // Enter in a field changes it, never creates.
+    create.default = false;
+    dlg = WaffleShell.dialog({title: "xSignals · " + board.name, label: "xSignals", size: "large", height: 640, labelWidth: 120, className: "xs-dialog", scope: "project",
+      body: [body], initialFocus: preset, actions: [importDelays, {label: "Cancel", role: "dismiss"}, create], onClose: () => { dlg = null; }});
+    preview();
+    return dlg;
   }
   let H = null;
   function install(host) {
