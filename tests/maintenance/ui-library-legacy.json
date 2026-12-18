@@ -68,7 +68,6 @@
   "dialog | app/packages/review/revision-panel.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/schematic-authoring/blocks.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/schematic-authoring/multichannel.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/schematic-authoring/parameter-manager.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/schematic-authoring/sch-object-forms.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/spice/spice-import-ui.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/stress/stress.js |  | hand-built <dialog>": 1,

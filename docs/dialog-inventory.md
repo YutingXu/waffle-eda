@@ -108,7 +108,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/annotate/pcb-annotate.js | modal | 1 | Board-level channel designators |
 | app/packages/drawings/drawing-titleblock-ui.js | modal | 2 | Title Block Editor and Drawing Templates |
 | app/packages/drc/testpoint-manager.js | modal | 1 | Testpoint Manager |
-| app/packages/schematic-authoring/parameter-manager.js | modal | 1 | Parameter Manager |
 | app/packages/spice/spice-import-ui.js | modal | 1 | Import vendor SPICE model |
 
 ## Tool surfaces
@@ -141,6 +140,7 @@ Nine tools open on the tool surface (`WaffleShell.openTool`) instead of a dialog
 | app/packages/schematic-authoring/blocks.js | shell | 1 | Layout blocks |
 | app/packages/schematic-authoring/dynamic-symbol.js | shell | 1 | Dynamic connector pins |
 | app/packages/schematic-authoring/multichannel.js | shell | 1 | Multichannel |
+| app/packages/schematic-authoring/parameter-manager.js | shell | 1 | Parameter manager |
 | app/packages/schematic-authoring/sheet-sync.js | shell | 1 | Synchronise sheet entries and ports |
 | app/packages/schematic-authoring/channels.js | shell | 1 | Delete or cut in a linked channel |
 | app/packages/ai-assistant/ai-ui.js | shell | 2 | Ask AI: clear activity and forget a provider key |
