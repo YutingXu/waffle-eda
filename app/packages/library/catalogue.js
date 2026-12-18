@@ -108,7 +108,7 @@ globalThis.WaffleCatalogue = (() => {
     return th && smd ? "SMD + TH" : th ? "TH" : smd ? "SMD" : "";
   }
   const LIFE_ORDER = Object.freeze(["draft", "review", "released", "deprecated", "obsolete"]);
-  const LIFE_LABELS = Object.freeze({draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"});
+  const LIFE_LABELS = Object.freeze({draft: "Draft", review: "In review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"});
   const LIFE_TONES = Object.freeze({draft: "", review: "info", released: "success", deprecated: "warning", obsolete: "danger"});
   const lifeStates = () => globalThis.WaffleLibraryStore?.LIFECYCLE_STATES || LIFE_ORDER;
   const lifeLabel = st => (globalThis.WaffleLibraryStore?.LIFECYCLE_LABELS || LIFE_LABELS)[st] || st;

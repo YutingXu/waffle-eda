@@ -34,7 +34,7 @@ globalThis.WaffleLibraryRows = (() => {
   }
 
   const LIFECYCLE_ORDER = ["draft", "review", "released", "deprecated", "obsolete"];
-  const LIFECYCLE_LABELS = {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
+  const LIFECYCLE_LABELS = {draft: "Draft", review: "In review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
   const LIFECYCLE_TONES = {draft: "", review: "info", released: "success", deprecated: "warning", obsolete: "danger"};
   function lifecycleInfo(def) {
     const S = globalThis.WaffleLibraryStore;
@@ -541,7 +541,7 @@ globalThis.WaffleLibraryInspector = (() => {
     if (!lib && onChangeLifecycle) {
       const S = globalThis.WaffleLibraryStore;
       const states = S?.LIFECYCLE_STATES || ["draft", "review", "released", "deprecated", "obsolete"];
-      const labels = S?.LIFECYCLE_LABELS || {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
+      const labels = S?.LIFECYCLE_LABELS || {draft: "Draft", review: "In review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
       const sel = k.select(states.map(s => [s, labels[s] || s]), {
         value: life.state,
         label: "Lifecycle state",
