@@ -43,6 +43,17 @@ const run = async () => {
   assert.equal(T.STEPS.length, 15);
   for (const s of T.STEPS) for (const k of ["title", "body", "wait", "altium", "kicad"]) assert.ok(T.STRINGS["step." + s.id + "." + k], s.id + "." + k);
   assert.equal(T.t("card.step", {n: 3, total: 15}), "Step 3 of 15");
+  // A step that names a dialog's button names it as the dialog labels it.
+  const source = f => require("node:fs").readFileSync(require("../support/app-source-paths.cjs").appFile(f), "utf8");
+  for (const [step, file, labels] of [["annotate", "annotate.js", ["Update change list", "Annotate"]], ["eco", "eco.js", ["Execute changes"]],
+    ["autoroute", "autorouter.js", ["Route all"]], ["pour", "polygon-pour.js", ["Pour"]], ["fab", "fab-outputs.js", ["Export fab ZIP"]]]) {
+    const text = source(file);
+    for (const label of labels) {
+      assert.ok(T.STRINGS["step." + step + ".body"].includes(" " + label), step + " step names " + label);
+      const shown = label === "Route all" ? text.includes('"Route " + scopes') && text.includes('["all", "All"') : text.includes('"' + label + '"') || text.includes("'" + label + "'");
+      assert.ok(shown, file + " has a button " + label);
+    }
+  }
   globalThis.WaffleI18n = {t: k => k === "tutorial.title" ? "Ma première carte" : k};
   assert.equal(T.t("title"), "Ma première carte", "routes through WaffleI18n.t when present");
   assert.equal(T.t("intro.start"), "Start", "falls back to the table");

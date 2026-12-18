@@ -654,9 +654,9 @@ globalThis.WaffleVariants = (() => {
     let d = null, message = "";
 
     // Assembly: the side list under its heading, and the selected variant's detail.
-    // The side list chooses the variant the detail shows: a radio group, so the arrows, Home and End choose (the
-    // library's keys), as on main.
-    const sideList = K.list([], {label: "Assembly variants", role: "radiogroup"});
+    // The side list chooses the variant the detail shows: a listbox of rows that cut a long name with an ellipsis (its
+    // whole text is the row's tooltip), one tab stop; its arrow keys choose, below.
+    const sideList = K.list([], {label: "Assembly variants"});
     sideList.classList.add("ui-manager-side-list");
     const plus = K.iconButton("plus", "New variant", {size: "sm", run: () => addVariant()});
     const side = el("div", null, "ui-manager-side");
@@ -692,9 +692,11 @@ globalThis.WaffleVariants = (() => {
         {label: "Rename", run: () => renameVariant(v)},
         {label: "Edit description…", run: () => describeVariant(v)},
         "-",
-        {label: "Delete", run: () => { state.selectedId = v.id; state.selRows.clear(); paint_(); showPanel("delete"); }},
+        {label: "Delete", run: () => askDelete(v)},
       ] : isAct ? [] : [makeActive];
     }
+    // Delete, from the row's menu or its bin: the variant is chosen and the detail asks to confirm.
+    function askDelete(v) { state.selectedId = v.id; state.selRows.clear(); paint_(); showPanel("delete"); }
     const refused = (except, name) => name.length > LIMIT.name ? "Variant names are at most " + LIMIT.name + " characters."
       : list(c.live()).some(x => x.id !== except && sameName(x.name, name)) ? "There is already a variant called " + name + "." : "";
     async function addVariant() {
@@ -713,7 +715,7 @@ globalThis.WaffleVariants = (() => {
       focusChosen();
     }
     // New rows take their tab stop from the list on the next microtask (K.list): focus the chosen one after it.
-    const focusChosen = () => queueMicrotask(() => sideList.querySelector('[aria-checked="true"]')?.focus({preventScroll: true}));
+    const focusChosen = () => queueMicrotask(() => sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true}));
     async function renameVariant(v) {
       const row = sideList.querySelector('[data-id="' + CSS.escape(v.id) + '"]');
       if (!row) return;
@@ -780,7 +782,10 @@ globalThis.WaffleVariants = (() => {
         if (!v) { close(); return; }
         const go = K.button("Delete " + v.name, {variant: "danger", run: () => {
           close();
-          run(p => { remove(p, v.id); state.selectedId = list(p)[0]?.id ?? null; state.selRows.clear(); return "Deleted " + v.name + "."; });
+          // The choice and the focus go to the next row, else the previous one (the base design heads the list).
+          const ids = list(c.live()).map(x => x.id), at = ids.indexOf(v.id), next = at + 1 < ids.length ? ids[at + 1] : at > 0 ? ids[at - 1] : null;
+          run(p => { remove(p, v.id); state.selectedId = next; state.selRows.clear(); return "Deleted " + v.name + "."; });
+          focusChosen();
         }});
         const box = el("div", null, "variants-confirm");
         box.append(el("span", "Delete variant “" + v.name + "” and its " + Object.keys(v.parts || {}).length + " part override(s)? Undo restores it."), cancel, go);
@@ -898,10 +903,12 @@ globalThis.WaffleVariants = (() => {
     function sideRow(v, active, fitted) {
       const id = v?.id ?? null, selected = state.selectedId === id;
       const isActive = (active?.id ?? null) === id;
-      const row = K.row({title: v ? v.name : "Base design", meta: isActive ? K.badge("Active") : fitted + " fitted", checked: selected, menu: v || !isActive ? () => menuOf(id) : null});
+      // A variant's bin deletes it as its menu's Delete does; the base design has none.
+      const bin = v ? [K.iconButton("delete", "Delete " + v.name, {size: "sm", run: () => askDelete(v)})] : [];
+      const row = K.row({title: v ? v.name : "Base design", meta: isActive ? K.badge("Active") : fitted + " fitted", selected, actions: bin, menu: v || !isActive ? () => menuOf(id) : null});
       if (v) row.dataset.id = v.id;
-      row.addEventListener("click", () => {
-        if (row.dataset.editing != null) return;
+      row.addEventListener("click", e => {
+        if (row.dataset.editing != null || e.target.closest(".ui-row-actions")) return;
         state.selectedId = id; state.selRows.clear(); if (!id) state.modOnly = false; message = ""; paint_();
       });
       return row;
@@ -1089,6 +1096,17 @@ globalThis.WaffleVariants = (() => {
       else if (k === "a") { e.preventDefault(); showPanel("alternate"); }
       else if (k === "p") { e.preventDefault(); showPanel("params"); }
       else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); bulk({reset: true}, "reset to base design"); }
+    });
+    // The side list's keys, as on main: ↑/↓, Home and End choose the variant (the library's listbox only moves the focus;
+    // a key handled here is not handled there).
+    sideList.addEventListener("keydown", e => {
+      if (state.naming || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !e.target.matches?.("[role=option]")) return;
+      const ids = [null, ...model.variants.map(v => v.id)], at = ids.indexOf(state.selectedId);
+      const to = {ArrowDown: Math.min(ids.length - 1, at + 1), ArrowUp: Math.max(0, at - 1), Home: 0, End: ids.length - 1}[e.key];
+      if (to == null) return;
+      e.preventDefault();
+      state.selectedId = ids[to]; if (state.selectedId === null) state.modOnly = false;
+      state.selRows.clear(); message = ""; paint_(); focusChosen();
     });
     // Escape with a form open in the detail closes that form, not the dialog.
     d.addEventListener("cancel", e => { if (state.panel) { e.preventDefault(); panel.hidden = true; panel.replaceChildren(); state.panel = null; } });
