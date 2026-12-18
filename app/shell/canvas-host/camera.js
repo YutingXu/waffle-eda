@@ -590,7 +590,7 @@ globalThis.WaffleCamera = (() => {
       const binding = K?.hintKey(id, kind);
       return [binding && globalThis.WaffleShortcut ? WaffleShortcut.render(binding) : "—",
         WaffleNavCommon.shortcutParts(text, {fast:"Shift",recallFirst:"J 1",recallLast:"J 9",storeFirst:"J M 1",storeLast:"J M 9"}, {variant:"inline-keycap"})];
-    })).dataset.search += " keys shortcuts saved views selection memory history";
+    })).dataset.search += " keys shortcuts saved views selection memory history keyboard shortcuts rebind";
     kg.append(el("p", "ui-settings-note", "Every camera key can be rebound."));
     // Keyboard shortcuts… names where the keys are rebound: a quiet button on the group's heading row.
     const heading = kg.parentElement.querySelector(":scope > .prf-heading"), head = el("div", "ui-settings-group-head"), actions = el("div", "ui-section-actions");

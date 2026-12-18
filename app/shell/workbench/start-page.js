@@ -555,7 +555,7 @@ globalThis.WaffleStartPage = (() => {
         // would wrap the label, so it shows in the row's tooltip instead.
         const chord = key && keymap.parse(key).length === 1 ? key : "", shown = chord && keymap.displayKeys(chord)[0].length <= 3;
         WaffleShortcut.render(shown ? chord : "", {variant:"keycap", node:cap});
-        globalThis.WaffleNavCommon?.shortcutTitle(b, b.querySelector(".sp-action-label").textContent, shown ? "" : chord);
+        WaffleNavCommon.shortcutTitle(b, b.querySelector(".sp-action-label").textContent, shown ? "" : chord);
       }
     };
     keymap?.onChange?.(updateShortcuts);

@@ -362,7 +362,8 @@ globalThis.WaffleNavigatorPanel = (() => {
         const [tw, , lb, dt] = n.children;
         tw.dataset.state = r.type === "group" || r.expandable ? (r.open ? "open" : "closed") : "";
         lb.textContent = r.label;
-        if (r.type === "group") dt.replaceChildren(el("span", String(r.count), "ui-count")); else dt.textContent = r.detail || "";
+        dt.textContent = r.type === "group" ? "" : r.detail || "";
+        if (r.type === "group") dt.append(el("span", String(r.count), "ui-count"));
         n.style.paddingLeft = (4 + r.depth * 12 + (r.indent || 0) * 10) + "px";
       }
       const id = idx === active ? "navp-active" : "", selected = String(idx === active);

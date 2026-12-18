@@ -186,7 +186,7 @@ globalThis.WaffleNetsTable = (() => {
   // The key that toggles the override is in the button's tooltip; the label stays a word.
   function overrideShortcut() {
     if (panel.hidden) return;
-    C.shortcutTitle(ui.toggleBtn, "Net colour override", globalThis.WaffleKeymap?.hintKey("net-colours", host.doc().kind));
+    C.shortcutTitle(ui.toggleBtn, "Net colour override", WaffleKeymap.hintKey("net-colours", host.doc().kind));
   }
   function paint() {
     if (!panel || panel.hidden) return;

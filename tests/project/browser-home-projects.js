@@ -24,9 +24,9 @@ async function checkWelcomeGeometry(home) {
     const node = selector => dialog.querySelector(selector);
     const rect = selector => node(selector).getBoundingClientRect();
     const inGrid = (grid, child) => [...node(grid).querySelectorAll(child)];
-    const widths = nodes => nodes.map(el => el.getBoundingClientRect().width);
+    const widths = nodes => nodes.map(el => Math.round(el.getBoundingClientRect().width));
     const middle = b => b.top + b.height / 2;
-    const head = rect(".sp-right-head"), title = rect(".sp-page-title"), close = rect(".sp-skip");
+    const head = rect(".sp-right-head"), title = rect(".sp-page-title"), close = rect(".sp-right-head > .ui-close");
     const coming = rect(".sp-coming"), templates = rect(".sp-template-section"), learn = rect(".sp-docs");
     return {
       shell:dialog.getBoundingClientRect().width, content:head.width,
@@ -34,7 +34,7 @@ async function checkWelcomeGeometry(home) {
       titleY:inGrid(".sp-origins", "strong").map(el => el.getBoundingClientRect().top),
       subtitles:inGrid(".sp-origins", "span").map(el => [el.textContent,el.getBoundingClientRect().height]),
       itemWeights:[getComputedStyle(node(".sp-origin strong")).fontWeight,getComputedStyle(node(".sp-card strong")).fontWeight],
-      headingWeights:[getComputedStyle(node(".sp-coming h2")).fontWeight,getComputedStyle(node(".sp-template-head h2")).fontWeight],
+      headingWeights:[getComputedStyle(node(".sp-coming .ui-section-title")).fontWeight,getComputedStyle(node(".sp-template-section .ui-section-title")).fontWeight],
       close:[close.width,close.height,close.right-head.right,middle(close)-middle(title)],
       gap:[coming.top-head.bottom,templates.top-coming.bottom,learn.top-templates.bottom],
       leftBottom:getComputedStyle(node(".sp-left")).paddingBottom
@@ -43,12 +43,12 @@ async function checkWelcomeGeometry(home) {
   assert.equal(measure.shell,1048);
   assert.equal(measure.content,702);
   assert.deepEqual(measure.origins,Array(5).fill(134));
-  assert.deepEqual(measure.cards,Array(6).fill(226));
+  assert.deepEqual(measure.cards,Array(6).fill(229),"three cards a row, 8 px apart");
   assert.equal(new Set(measure.titleY).size,1,"every origin title starts on the same baseline");
   assert.deepEqual(measure.subtitles,[["Altium keys",15],["KiCad keys",15],["Function keys",15],["One-letter tools",15],["Waffle defaults",15]]);
   assert.deepEqual(measure.itemWeights,["500","500"]);
   assert.deepEqual(measure.headingWeights,["600","600"]);
-  assert.deepEqual(measure.close,[28,24,0,0],"Close uses the shared icon box and aligns with the title and content edge");
+  assert.deepEqual(measure.close,[24,24,0,0],"Close is the library close and aligns with the title and content edge");
   assert.deepEqual(measure.gap,[24,24,24]);
   assert.equal(measure.leftBottom,"24px");
 }

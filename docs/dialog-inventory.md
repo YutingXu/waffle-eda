@@ -10,7 +10,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
-| app/shell/workbench/about.js | modal | 1 | About Waffle EDA and Licences and notices |
 | app/packages/ai-assistant/ai.js | modal | 1 | AI integration and proposed edit review |
 | app/packages/import-export-altium/altium-project-export.js | modal | 1 | Export Altium project |
 | app/packages/annotate/annotate.js | modal | 1 | Annotate schematics |
@@ -145,6 +144,7 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/packages/macros/macros-ui.js | shell | 4 | Macros: delete, import, run parameters and export |
 | app/packages/query/query-ui.js | shell | 2 | Query: save or rename a saved group and delete it |
 | app/shell/project-io-staging/window-commands-ui.js | shell | 2 | Windows (butter.windows) and Pending edit review |
+| app/shell/workbench/about.js | shell | 2 | About Waffle EDA and Licences and notices |
 | app/shell/workbench/context-menu.js | shell | 1 | DRC rule explanation |
 | app/shell/project-io-staging/leave-project.js | shell | 1 | Save before leaving or closing a project |
 | app/packages/pcb-editing/component-classes.js | shell | 1 | Rename component class |

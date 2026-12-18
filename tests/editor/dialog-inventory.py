@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parents[2]
 INVENTORY = ROOT / "docs/dialog-inventory.md"
 # The one definition of a script building its own <dialog>; tests/maintenance/ui-library-lint.py uses it too.
 CONSTRUCTOR = re.compile(r"""(?<![\w$])(?:createElement|el|elWithAttributes|element|mk|node)\(\s*["'`]dialog["'`]""")
-ROLE = re.compile(r"""setAttribute\(\s*["']role["']\s*,\s*["']dialog["']""")
+# A popover: markup given role=dialog, or the kit's popover builder (WaffleUIKit.popover), which gives it the role.
+ROLE = re.compile(r"""setAttribute\(\s*["']role["']\s*,\s*["']dialog["']|\bK\.popover\(\s*\{""")
 STATIC = re.compile(r"^\s*(<dialog\b[^>]*>)", re.M)
 SHELL = re.compile(r"""\b(?:WaffleShell|WaffleUI|Shell|S)\.dialog\(\s*\{""")
 DOCK = re.compile(r"\bdialog\(\s*\{title:")

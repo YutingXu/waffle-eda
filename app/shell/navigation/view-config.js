@@ -93,12 +93,12 @@ globalThis.WaffleViewConfig=(()=>{
   }
   function swatch(ink,apply,label,custom){
     const b=el("button","vc-swatch"+(custom?" custom":""));b.type="button";b.style.setProperty("--swatch", ink);
-    b.title="Change color of "+label+" ("+ink.toUpperCase()+")";b.setAttribute("aria-label",b.title);
+    b.title="Change colour of "+label+" ("+ink.toUpperCase()+")";b.setAttribute("aria-label",b.title);
     b.onclick=()=>choose(ink,apply,label,b);
     return b;
   }
   // Waffle's own group names in sentence case; layer names stay as stored (they are data).
-  const groupTitle=title=>title.replace(/ (Layers|Colors)\b/,(m,w)=>" "+(w==="Colors"?"colours":"layers"));
+  const groupTitle=title=>title.replace(" Layers"," layers");
   const collapsed=new Set();
   // A group is a tree row with its disclosure (and its eye when it holds layers); its rows follow it while open.
   function group(K,rows,title,keys,children){
@@ -130,7 +130,7 @@ globalThis.WaffleViewConfig=(()=>{
     for(const [title,keys] of Object.entries(groups)){
       if(keys.length)group(K,rows,title,keys,()=>keys.map(k=>layerRow(K,k,current)));
     }
-    group(K,rows,"System Colors",null,()=>Object.entries(PCB.systemNames).map(([key,label])=>K.row({title:label,depth:1,role:"treeitem",
+    group(K,rows,"System colours",null,()=>Object.entries(PCB.systemNames).map(([key,label])=>K.row({title:label,depth:1,role:"treeitem",
       icon:lead(swatch(PCB.system[key],v=>{if(PCB.setSystem(key,v))notify("system");},label,PCB.isCustomSystem?PCB.isCustomSystem(key):PCB.system[key]!==PCB.defaultSystem[key]))})));
     body.append(K.list(rows,{role:"tree",label:"Layers and colours"}));
   }
@@ -234,7 +234,7 @@ globalThis.WaffleViewConfig=(()=>{
     open(next){
       ctx=next||ctx||{};
       const K=globalThis.WaffleUIKit;
-      if(!K){globalThis.WaffleLazy.need("WaffleUIKit").then(()=>api.open(),e=>globalThis.WaffleNavHost?.info?.(e.message));return null;}
+      if(!K){globalThis.WaffleLazy.need("WaffleUIKit").then(()=>api.open(),e=>WaffleNavHost.info(e.message));return null;}
       if(!panel)build(K);
       showPanel(true);
       render();
