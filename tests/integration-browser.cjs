@@ -305,6 +305,7 @@ async function extensionPackages(browser){
   }
   await installedExtensionStartup(browser);
   await require("./extensions/browser-extension-themes.js")(browser);
+  await require("./extensions/browser-extension-dialogs.cjs")(browser);
   console.log("PASS cold extension runtime at Welcome, installed activation, offline first use and load retry");
 }
 
