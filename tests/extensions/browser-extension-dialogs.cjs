@@ -20,7 +20,7 @@ async function demo(browser) {
   page.setDefaultTimeout(8000);
   page.on("dialog", d => d.dismiss());
   await page.goto(pathToFileURL(path.join(root, "app/index.html")).href);
-  await page.getByRole("button", {name:"Try the Demo", exact:true}).click();
+  await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click(); // by its action, not its caption
   await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
   return page;
 }
