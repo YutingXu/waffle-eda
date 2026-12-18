@@ -259,7 +259,7 @@ extension Desktop {
                 const h = WaffleNavHost;
                 const dialog = [...document.querySelectorAll('dialog[open]')].find(d => d.querySelector('h2')?.textContent === 'Recover private draft');
                 return h.project().name === name && !h.isDirty() &&
-                    !![...(dialog?.querySelectorAll('button') || [])].find(b => b.textContent.trim() === 'Restore Draft');
+                    !![...(dialog?.querySelectorAll('button') || [])].find(b => b.textContent.trim() === 'Restore draft');
                 """, ["name": name])
         }
     }
@@ -267,7 +267,7 @@ extension Desktop {
     func restoreDraft(_ name: String) async -> Bool {
         guard await truthy("""
             const dialog = [...document.querySelectorAll('dialog[open]')].find(d => d.querySelector('h2')?.textContent === 'Recover private draft');
-            const restore = [...(dialog?.querySelectorAll('button') || [])].find(b => b.textContent.trim() === 'Restore Draft');
+            const restore = [...(dialog?.querySelectorAll('button') || [])].find(b => b.textContent.trim() === 'Restore draft');
             if (!restore) return false;
             restore.click(); return true;
             """) else { return false }

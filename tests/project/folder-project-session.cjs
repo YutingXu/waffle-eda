@@ -424,7 +424,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.ok(await p.restoreMissing("doc-3"));
   assert.deepEqual(disk.paths.get(missing),preserved);
   assert.equal(p.conflicts.has("doc-3"),false);
-  // A library member deleted outside gets the same: it stays live, marked missing, and Restore Saved Copy
+  // A library member deleted outside gets the same: it stays live, marked missing, and Restore saved copy
   // writes it back, after which a cold open reads what the live window shows.
   const library = "libraries/part.wlib", kept = disk.paths.get(library);
   disk.paths.delete(library);

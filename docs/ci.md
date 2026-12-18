@@ -152,7 +152,7 @@ same folder shows. They run in the `browser` step.
   outside Waffle (file and manifest row) stays in the live window, marked missing, which still draws its
   parts. The status bar says it was removed, with no prompt and no conflict. A fresh window draws nothing
   for those parts and reports them once, by part and member. Any other difference still fails. With the
-  member's row kept and its file gone, the one prompt's Restore Saved Copy makes a fresh open equal the live
+  member's row kept and its file gone, the one prompt's Restore saved copy makes a fresh open equal the live
   window. With the row removed, opening the folder again makes the window equal a fresh open.
 - **`browser-project-name-agrees.cjs`** requires the name a user chooses to be the stored name and the
   shown name. It covers New project, the first Save, Save As, and Rename Document.

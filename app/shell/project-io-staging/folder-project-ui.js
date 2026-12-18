@@ -191,6 +191,11 @@ globalThis.WaffleFolderProjectUI = (() => {
     host.markUnsaved();
     return null;
   }
+  // When a draft was recorded: "today at 9:30 AM", or "on Dec 17, 2026 at 9:30 AM".
+  const recorded = date => {
+    const time = date.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
+    return date.toDateString() === new Date().toDateString() ? "today at " + time : "on " + date.toLocaleDateString([],{dateStyle:"medium"}) + " at " + time;
+  };
   async function offerDrafts(session,ctx) {
     const offers = await session.listDrafts();
     for (let i=0; i<offers.length; i++) {
@@ -199,14 +204,15 @@ globalThis.WaffleFolderProjectUI = (() => {
       if (!offer) continue;
       const changed = offer.state === "changed", unsupported = offer.state === "unsupported";
       const names = offer.head.rows?.map(r => r.name || r.id).join(", ") || "Project settings";
-      const options = unsupported ? [] : [{label:changed ? "Open as Separate Copy" : "Restore Draft",value:changed ? "separate" : "restore",primary:true}];
-      if (!changed && !unsupported && offers.length > 1) options.push({label:"Open as Separate Copy",value:"separate"});
-      options.push({label:"Keep for Later",value:"keep"},{label:"Discard Draft",value:"discard"});
+      const options = unsupported ? [] : [{label:changed ? "Open as separate copy" : "Restore draft",value:changed ? "separate" : "restore",role:"primary"}];
+      if (!changed && !unsupported && offers.length > 1) options.push({label:"Open as separate copy",value:"separate"});
+      // Keeping the draft for later is the way out (Escape too): it leaves the offer for the next open, as Cancel did.
+      options.push({label:"Discard draft",value:"discard"},{label:"Keep for later",value:"keep",role:"dismiss",focus:true});
       const message = unsupported ? "A newer Waffle version created this private draft." :
         names + (changed ? " changed after this private draft began. Open the recovered documents and their linked sheets and libraries in a separate copy." :
         " has unsaved changes from another window. Restore them to continue editing.");
-      const written = offer.head.written && new Date(offer.head.written).toLocaleString();
-      const answer = await confirm(written ? message + " Draft recorded " + written + "." : message,"Recover private draft",options);
+      const written = offer.head.written && recorded(new Date(offer.head.written));
+      const answer = await confirm(written ? message + " Draft recorded " + written + "." : message,"Recover private draft",options,{cancel:false});
       if (answer && ctx.session() === session) await session.resolveDraft(offer,answer);
     }
   }
@@ -442,13 +448,18 @@ globalThis.WaffleFolderProjectUI = (() => {
       if (v?.view && session.getDocumentRef(id)) views.set(id, {...v, hidden:new Set(v.hidden || [])});
     }
   }
-  // options: the choices after Cancel ({label, value, primary, variant, default, focus}); cancel:false leaves Cancel out.
+  // A question: Cancel (the dismiss; cancel:false leaves it out) and the answers in options ({label, value, role,
+  // variant, default, focus}; a "Keep …" answer may be the dismiss when there is no Cancel). Focus starts on Cancel,
+  // so Enter on a question about the user's files changes nothing unless an answer asks for the focus. Resolves the
+  // value of the answer pressed, or null for Cancel and for Escape without a dismiss of its own.
   async function confirm(message, name, options, {cancel = true} = {}) {
     const Shell = globalThis.WaffleShell;
     if (!Shell?.dialog) return globalThis.confirm?.(message) ? options[0]?.value : null;
     let value = null;
-    const d = Shell.dialog({title:name, body:[message],
-      actions:[...(cancel ? [{label:"Cancel", run:() => {}}] : []), ...options.map(({value:chosen, ...action}) => ({...action, run:() => { value = chosen; }}))]});
+    const text = document.createElement("p");
+    text.textContent = message;
+    const d = Shell.dialog({title:name, body:[text],
+      actions:[...(cancel ? [{label:"Cancel", role:"dismiss", focus:!options.some(option => option.focus), run:() => {}}] : []), ...options.map(({value:chosen, ...action}) => ({...action, run:() => { value = chosen; }}))]});
     await d.done;
     return value;
   }
@@ -505,10 +516,10 @@ globalThis.WaffleFolderProjectUI = (() => {
   // file for one document.
   async function askMissing(session, ctx, batch) {
     const one = batch.length === 1, saved = batch.filter(detail => detail.base), choices = [];
-    if (saved.length) choices.push({label:saved.length === 1 ? "Restore Saved Copy" : "Restore Saved Copies", value:"restore", primary:!one});
-    if (one) choices.push({label:"Locate Document…", value:"locate", primary:true});
-    const message = one ? batch[0].message : named(batch.map(detail => detail.name)) +
-      " are missing on disk. Keep these copies open or save them to a new folder.";
+    if (saved.length) choices.push({label:saved.length === 1 ? "Restore saved copy" : "Restore saved copies", value:"restore", role:one ? "alternative" : "primary"});
+    if (one) choices.push({label:"Locate document…", value:"locate", role:"primary"});
+    const message = one ? batch[0].message : named(batch.map(detail => detail.name)) + " are missing on disk. " +
+      (saved.length ? "Restore the saved copies. " : "") + "Cancel keeps these copies open; you can save them to a new folder.";
     const choice = await confirm(message, one ? "Document missing" : "Documents missing", choices);
     if (!choice) return;
     let restored = 0;
@@ -525,7 +536,7 @@ globalThis.WaffleFolderProjectUI = (() => {
   }
   async function askChanged(session, ctx, detail) {
     const choice = await confirm(detail.message, "Document changed on disk", [
-      {label:"Keep My Changes", value:"keep"}, {label:"Use Disk Version", value:"disk"}, {label:"Merge", value:"merge", primary:true}]);
+      {label:"Keep my changes", value:"keep"}, {label:"Use disk version", value:"disk"}, {label:"Merge", value:"merge", role:"primary"}]);
     if (choice && ctx.session() === session) await session.resolveConflict(detail.id, choice);
     if (ctx.session() === session) ctx.dirty(session.dirty);
     else ctx.syncEntryDirty?.(session);
@@ -620,8 +631,8 @@ globalThis.WaffleFolderProjectUI = (() => {
     try {
       let result = await session.save({documentId:ctx.current(), all, only, started, editorMs});
       if (result.needsSaveAll) {
-        const go = await confirm("This change depends on edits in other project files.", "Save dependent changes",
-          [{label:"Save All", value:true, primary:true}]);
+        const go = await confirm("This change depends on edits in other project files.", "Save changes in the other project files?",
+          [{label:"Save all", value:true, role:"primary"}]);
         if (!go) { ctx.info("Save cancelled."); return false; }
         result = await session.save({all:true});
       }

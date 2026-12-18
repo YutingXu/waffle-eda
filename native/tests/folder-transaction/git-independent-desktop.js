@@ -58,10 +58,10 @@ if (trial.mode === "draft") {
 }
 
 await until(recovery, "The normal Open route did not offer its prior private draft");
-const restore = [...recovery().querySelectorAll("button")].find(b => b.textContent === "Restore Draft");
+const restore = [...recovery().querySelectorAll("button")].find(b => b.textContent === "Restore draft");
 check(restore && !h.isDirty(), "The crash draft was not separate from the saved sheet");
 restore.click();
-await until(() => h.isDirty() && active().text === "save-01", "Restore Draft did not restore the label");
+await until(() => h.isDirty() && active().text === "save-01", "Restore draft did not restore the label");
 await observe("restore");
 
 const savedTransactions = new Set();

@@ -174,7 +174,7 @@ function cases(page) {
       window.geometrySynchronizing = session.synchronize([path]);
     },missing);
     const target = modal(missing ? "Document missing" : "Document changed on disk");
-    await button(target,missing ? "Locate Document…" : "Merge").waitFor();
+    await button(target,missing ? "Locate document…" : "Merge").waitFor();
   };
 
   return [
@@ -361,7 +361,7 @@ function cases(page) {
     {name:"Open a folder with a retained private draft",async open() {
       await page.evaluate(() => { delete window.WaffleHost; });
       assert.ok(await openWorkshop("draft"));
-      await button(modal("Recover private draft"),"Restore Draft").waitFor();
+      await button(modal("Recover private draft"),"Restore draft").waitFor();
     }},
     {name:"Missing native project member recovery",open:() => external(true)},
     {name:"Externally edited native project member review",open:() => external(false)},
@@ -380,7 +380,7 @@ function cases(page) {
         },"Edit grids in both sheets",null,{documents:refs.map(ref => ref.id)}));
         window.geometryDependentSave = host.saveProject();
       });
-      await button(modal("Save dependent changes"),"Save All").waitFor();
+      await button(modal("Save changes in the other project files?"),"Save all").waitFor();
     }},
   ];
 }

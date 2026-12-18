@@ -6,7 +6,7 @@
 // (the schematic sheets and their definitions), so a broken board cannot fail it, and it equals the PDF made
 // with everything loaded; a whole-project PDF refuses, naming the broken file. Open sheets deleted outside
 // (file and manifest row) leave the project with one notice and no prompt; open sheets whose files alone went
-// missing get one prompt between them, whose Restore Saved Copies writes each back.
+// missing get one prompt between them, whose Restore saved copies writes each back.
 // Real app controls and workers, with native folder grants backed by an in-memory fixture.
 // Run with installed Chrome and Playwright Core.
 const assert=require("node:assert/strict"),path=require("node:path"),{pathToFileURL}=require("node:url");
@@ -134,16 +134,16 @@ async function removedOutside(browser) {
     await page.evaluate(()=>again([],true));
     assert.equal((await settled()).modals.length,1,"an overflow event opens no second prompt");
     const prompt=page.locator("dialog[open]").filter({hasText:"are missing on disk"});
-    assert.deepEqual(await prompt.locator(".ui-dialog-actions button").allTextContents(),["Cancel","Restore Saved Copies"]);
-    await prompt.getByRole("button",{name:"Restore Saved Copies",exact:true}).click();
+    assert.deepEqual(await prompt.locator(".ui-dialog-actions button").allTextContents(),["Cancel","Restore saved copies"]);
+    await prompt.getByRole("button",{name:"Restore saved copies",exact:true}).click();
     await page.waitForFunction(()=>!WaffleNavHost.folderProject().conflicts.size,null,{timeout:10000})
-      .catch(()=>assert.fail("Restore Saved Copies restores every listed document"));
+      .catch(()=>assert.fail("Restore saved copies restores every listed document"));
     const restored=await settled();
     assert.deepEqual(restored.modals,[]);
     assert.equal(restored.status,"3 documents restored.");
     assert.deepEqual(await page.evaluate(paths=>paths.map(onDisk),missing),[true,true,true]);
     assert.deepEqual(await page.evaluate(()=>["s4","s5","s6"].map(id=>WaffleNavHost.folderProject().getDocumentRef(id).missing)),[undefined,undefined,undefined]);
-    console.log("PASS three open sheets whose files went missing are asked about once, and Restore Saved Copies writes each back");
+    console.log("PASS three open sheets whose files went missing are asked about once, and Restore saved copies writes each back");
     assert.deepEqual(errors,[]);
   } finally { await context.close(); }
 }
