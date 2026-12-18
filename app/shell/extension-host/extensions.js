@@ -1784,7 +1784,7 @@ globalThis.WaffleExtensions = (() => {
     panel.tool = Promise.resolve(globalThis.WaffleShell?.openTool({id: "ext:" + e.id + ":" + panel.id, title: panel.title, defaultHost: "float",
       preferredDockArea: "right", defaultSize: {w: 560, h: 300}, build: () => panel.body,
       onClose: () => { panel.tool = null; if (panel.open) ui.show(e, panel.id, false); }}));
-    panel.tool.then(() => { if (panel.wantFocus) focusPanel(panel); }, err => log(e, "error", err.message));
+    panel.tool.then(() => { if (panel.wantFocus) focusPanel(panel); }, err => host?.info?.(err.message));
   }
   function menuHost(menu) {
     if (!doc) return null;
@@ -2632,13 +2632,13 @@ globalThis.WaffleExtensions = (() => {
   }
   function buildManager(K) {
     let tab = "installed", selected = null, message = null;
-    const say = (text, tone) => { message = text ? K.statusLine(text, {tone}) : null; };
+    const notice = (text, tone) => { message = text ? K.statusLine(text, {tone}) : null; };
     const fileInput = el("input"), folderInput = el("input");
     fileInput.type = folderInput.type = "file"; fileInput.multiple = folderInput.multiple = true; fileInput.hidden = folderInput.hidden = true;
     fileInput.accept = ".zip,.waffle-extension,.json,.js"; folderInput.setAttribute("webkitdirectory", "");
     const onPick = async ev => {
-      try { const e = await install(await packageFromFiles(ev.target.files)); selected = e.id; say(e.manifest.name + " " + e.manifest.version + " installed."); }
-      catch (err) { say(err.message, "danger"); }
+      try { const e = await install(await packageFromFiles(ev.target.files)); selected = e.id; notice(e.manifest.name + " " + e.manifest.version + " installed."); }
+      catch (err) { notice(err.message, "danger"); }
       ev.target.value = ""; render();
     };
     fileInput.onchange = folderInput.onchange = onPick;
@@ -2646,12 +2646,12 @@ globalThis.WaffleExtensions = (() => {
     // verifies each package's SHA-256 against the index and installs through install() (same prompt).
     const openRegistry = () => (globalThis.WaffleLazy ? WaffleLazy.need("WaffleExtensionRegistry") : Promise.resolve(globalThis.WaffleExtensionRegistry))
       .then(R => { if (!R) throw Error("Browse extensions is not available in this build."); R.open({onInstalled: id => { selected = id; tab = "installed"; d.querySelector(".ui-tabs").select(tab); render(); }}); })
-      .catch(err => { say(err.message, "danger"); render(); });
+      .catch(err => { notice(err.message, "danger"); render(); });
     // Developer tools (extension-dev.js, lazy): New extension… downloads a scaffold zip; Load unpacked…
     // (developer mode only) installs a folder through installDev(), sandboxed and pinned like any other.
     const devUI = (what, id, callbacks) => (globalThis.WaffleLazy ? WaffleLazy.need("WaffleExtensionDev") : Promise.resolve(globalThis.WaffleExtensionDev))
       .then(D => { if (!D) throw Error("Developer tools are not available in this build."); return D[what](id, {...callbacks, onLoaded: x => { selected = x; tab = "installed"; d.querySelector(".ui-tabs").select(tab); render(); }}); })
-      .catch(err => { say(err.message, "danger"); render(); });
+      .catch(err => { notice(err.message, "danger"); render(); });
     const pause = K.checkbox("Pause all", {checked: safeMode(), onChange: on => { setSafeMode(on); render(); }});
     pause.title = "Safe mode: stop every extension and keep them from starting";
     const quiet = (label, run) => K.button(label, {variant: "quiet", size: "sm", run});
@@ -2669,14 +2669,14 @@ globalThis.WaffleExtensions = (() => {
     // Enter on a tab or a row changes nothing more than it did before the builder: Close is not the Enter default.
     const d = WaffleShell.dialog({title: "Extensions", size: "large", height: 640, labelWidth: 96, className: "ext-manager",
       tabs: {items: [["installed", "Installed"], ["project", "Project"], ["output", "Output"]], value: tab, onChange: value => { tab = value; render(); }},
-      toolbar: [pause, "|", quiet("Stop all", () => { stopAll(); say("All extensions and scripts were stopped."); render(); }), quiet("Browse…", openRegistry),
+      toolbar: [pause, "|", quiet("Stop all", () => { stopAll(); notice("All extensions and scripts were stopped."); render(); }), quiet("Browse…", openRegistry),
         quiet("New extension…", () => devUI("scaffold")), installMenu],
       body: [split], initialFocus: dlg => dlg.querySelector(".ui-tab[aria-selected=true]"),
       actions: [{label: "Close", role: "primary", default: false}], onClose: () => { managerView = null; }});
     d.append(fileInput, folderInput);
     // The actions on one extension: on the detail bar (the ones that apply to its state) and in its row's menu (all).
     function actionsOf(e) {
-      const m = e.manifest, run = fn => async () => { try { message = null; await fn(); } catch (err) { say(err.message, "danger"); } render(); };
+      const m = e.manifest, run = fn => async () => { try { message = null; await fn(); } catch (err) { notice(err.message, "danger"); } render(); };
       const out = [];
       if (e.status === "blocked") out.push(["Trust and enable", run(() => trust(e.id))]);
       else out.push([e.enabled ? "Disable" : "Enable", run(() => setEnabled(e.id, !e.enabled))]);
@@ -2732,7 +2732,7 @@ globalThis.WaffleExtensions = (() => {
       });
       if (!declared.length) rows.push(el("p", "None. This extension cannot read or change the design."));
       detail.append(K.section("Permissions", {note: !g && declared.length ? "You will be asked to allow these the first time it runs." : undefined,
-        actions: g ? [quiet("Reset permissions", async () => { try { message = null; e.editEpoch = (e.editEpoch || 0) + 1; saveGrant(e, null); syncPerms(e); await deactivate(e.id); } catch (err) { say(err.message, "danger"); } render(); })] : []}, ...rows));
+        actions: g ? [quiet("Reset permissions", async () => { try { message = null; e.editEpoch = (e.editEpoch || 0) + 1; saveGrant(e, null); syncPerms(e); await deactivate(e.id); } catch (err) { notice(err.message, "danger"); } render(); })] : []}, ...rows));
       detail.append(K.section("Activation", {}, el("p", (m.activationEvents || []).join(", ") || "Only when another extension or script calls it.", "ext-mono")));
       const contributions = [
         ...(c.commands || []).map(x => ["Command", x.title + "  (" + x.command + (x.when ? ", when " + x.when : "") + ")"]),

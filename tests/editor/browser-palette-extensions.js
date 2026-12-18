@@ -15,7 +15,7 @@ async function install(page, name) {
   const folder = path.join(root, "extensions/examples", name);
   const files = Object.fromEntries(fs.readdirSync(folder).filter(f => /\.(json|js)$/.test(f)).map(f => [f, fs.readFileSync(path.join(folder, f), "utf8")]));
   const installing = page.evaluate(data => WaffleExtensions.install(data).then(record => record.id), files);
-  const prompt = page.locator("dialog.ext-prompt[open]"); await prompt.waitFor();
+  const prompt = page.locator("dialog.ext-consent[open]"); await prompt.waitFor();
   if (name === "palette-distributor") assert.equal(await prompt.getByLabel(/Contact https:\/\/catalog\.example/).isChecked(), false);
   await prompt.getByRole("button", {name: "Install", exact: true}).click();
   return installing;
@@ -44,7 +44,7 @@ async function setupShortcut(page) {
   await prefs.getByRole("button", {name: "Edit shortcut…"}).click();
   const keys = page.getByRole("dialog", {name: "Keyboard shortcuts editor"});
   await keys.locator('tr[data-command="' + key + '"]').getByRole("button", {name: /Add a key/}).click();
-  await page.keyboard.press(chord); await page.keyboard.press("Enter"); await keys.getByRole("button", {name: "Done"}).click();
+  await page.keyboard.press(chord); await page.keyboard.press("Enter"); await keys.getByRole("button", {name: "Close", exact: true}).click();
 }
 async function checkShortcuts(page) {
   const form = page.locator(".nav-palette-screen form");

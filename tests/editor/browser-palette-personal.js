@@ -72,7 +72,7 @@ async function launch(browser, theme, touch = false) {
         await page.keyboard.press("Control+Alt+Shift+G");
         await page.keyboard.press("Enter");
         assert.ok(await page.evaluate(()=>WaffleKeymap.bindingsFor("grid").some(b=>b.source==="user"&&b.key.endsWith("+G"))));
-        await keys.getByRole("button",{name:"Done"}).click();
+        await keys.getByRole("button",{name:"Close",exact:true}).click();
 
         await menu(page,"file","preferences");
         await prefs.getByRole("button",{name:"Keyboard",exact:true}).click();
@@ -88,7 +88,7 @@ async function launch(browser, theme, touch = false) {
         await extension.getByRole("button",{name:/Change/}).click();
         await page.keyboard.press("Control+Alt+Shift+Y");
         await page.keyboard.press("Enter");
-        await keys.getByRole("button",{name:"Done"}).click();
+        await keys.getByRole("button",{name:"Close",exact:true}).click();
         const extAlias = await palette(page,"local-probe-command");
         await choose(extAlias.panel,"Local extension command");
         assert.equal(await page.evaluate(()=>personalTestRuns),1);
@@ -103,7 +103,7 @@ async function launch(browser, theme, touch = false) {
         await ground.getByRole("button",{name:/Add a key/}).click();
         await page.keyboard.press("Control+Alt+Shift+J");
         await page.keyboard.press("Enter");
-        await keys.getByRole("button",{name:"Done"}).click();
+        await keys.getByRole("button",{name:"Close",exact:true}).click();
         await page.evaluate(() => WaffleKeymap.unregisterCommand("power:GND"));
         await page.waitForFunction(() => !!WaffleKeymap.command("power:GND"));
         await page.locator('#document-tabs [data-kind="schematic"]:visible').first().click();

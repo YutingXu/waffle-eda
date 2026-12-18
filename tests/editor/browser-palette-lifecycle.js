@@ -95,7 +95,7 @@ module.exports = async function paletteLifecycle(browser) {
   const manager = page.getByRole("dialog", {name: "Extensions", exact: true});
   const text = label => palette.getByText(label, {exact: true});
   const button = (within, name) => within.getByRole("button", {name, exact: true});
-  const fableCard = manager.locator(".ext-card").filter({hasText: "Fable Parts"});
+  const fableCard = manager.locator(".ui-manager-side [data-extension]").filter({hasText: "Fable Parts"});
   const clickCommand = label => palette.getByRole("option").filter({hasText: "Lifecycle proof " + label}).first().click();
   const hold = key => page.evaluate(key => paletteLifecycle.holds.add(key), key);
   const sent = key => page.waitForFunction(key => paletteLifecycle.packets.get(key)?.some(p => p.done), key);
@@ -110,7 +110,7 @@ module.exports = async function paletteLifecycle(browser) {
   }
   async function install(id, label) {
     const installation = page.evaluate(async files => { await WaffleExtensions.install(files); }, packageFiles(id, label));
-    await button(page.locator("dialog.ext-prompt[open]"), "Install").click();
+    await button(page.locator("dialog.ext-consent[open]"), "Install").click();
     await installation;
   }
   async function toggle(enabled) {

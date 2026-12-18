@@ -219,7 +219,7 @@ async function keyboardProfiles(browser){
     await reference.getByRole("button",{name:"Customise…",exact:true}).click();
     const custom=page.getByRole("dialog",{name:"Keyboard shortcuts editor",exact:true});
     assert.equal(await custom.getByRole("combobox",{name:"Context"}).inputValue(),"schematic");
-    await custom.getByRole("button",{name:"Done",exact:true}).click();
+    await custom.getByRole("button",{name:"Close",exact:true}).click();
     await focus();
     await press("Mod+Shift+/");
     await reference.waitFor();
@@ -335,7 +335,7 @@ async function installedExtensionStartup(browser){
       const files={"waffle-extension.json":JSON.stringify(manifest),
         "main.js":`exports.activate = api => {api.commands.register(${JSON.stringify(command)}, () => "ran");};`};
       const install=page.evaluate(files=>WaffleExtensions.install(files).then(record=>record.id),files);
-      await page.locator("dialog.ext-prompt[open]").getByRole("button",{name:"Install",exact:true}).click();
+      await page.locator("dialog.ext-consent[open]").getByRole("button",{name:"Install",exact:true}).click();
       assert.equal(await install,manifest.id);
     }
     await page.reload();

@@ -274,7 +274,7 @@ globalThis.WaffleAI=(()=>{
       (list.querySelector("input")||d.querySelector(".ui-split-foot-end button")).focus({preventScroll:true});
     }catch(e){fail(e);}return false;};
     // Enter in a field changes nothing, as before the builder: the primary only closes the dialog.
-    const d=WaffleShell.dialog({title:"AI integration",frame:"banded",labelWidth:120,
+    const d=WaffleShell.dialog({title:"AI integration",frame:"banded",labelWidth:120,initialFocus:access,
       body:[mk("p","Connect an MCP client to a saved project to inspect components and nets, check connectivity, or explain Altium rules. Review proposed edits here."),
         serverAccess,rawConfig,K.section("Set up an AI client",{},K.propRow("MCP client",pick,{help:"Generates the configuration snippet for your client."})),setup,
         mk("p","To chat with Claude, ChatGPT or a local model inside Waffle, open Tools › AI assistant.")],

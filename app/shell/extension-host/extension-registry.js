@@ -291,7 +291,7 @@ globalThis.WaffleExtensionRegistry = (() => {
       const entries = state.index ? latest(state.index.extensions) : [];
       if (!entries.some(e => e.id === selected)) selected = entries[0]?.id ?? null;
       const chosen = entries.find(e => e.id === selected);
-      const focused = list.contains(doc.activeElement) ? doc.activeElement.dataset.package : null;
+      const focused = list.contains(doc.activeElement) ? /** @type {HTMLElement} */ (doc.activeElement).dataset.package : null;
       list.replaceChildren(...entries.map(e => {
         const r = K.row({title: e.name, detail: e.version + (e.license ? " · " + e.license : ""), selected: e.id === selected, run: () => { selected = e.id; render(); }});
         r.dataset.package = e.id;

@@ -228,7 +228,7 @@ async function boardAndDocuments(page) {
         "main.js": "module.exports.activate = () => {};"});
       await WaffleExtensions.addToProject("driver.note");
     });
-    await page.locator("dialog.ext-prompt[open]").getByRole("button", {name: "Install"}).click();
+    await page.locator("dialog.ext-consent[open]").getByRole("button", {name: "Install"}).click();
     await installed;
   });
 }
