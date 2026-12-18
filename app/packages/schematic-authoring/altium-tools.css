@@ -1,4 +1,2 @@
-/* Altium chords part 2 (altium-tools.js): the current drawing layer tab, the Align objects axes, the Simulate empty state. */
+/* Altium chords part 2 (altium-tools.js): the current drawing layer tab, the Align objects axes. */
 .align-cols {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-16)}
-.sim-dialog .sim-empty {max-width:420px}
-.sim-dialog .sim-empty-head {font-weight:var(--fw-semibold);color:var(--ink)}
