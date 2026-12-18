@@ -179,13 +179,13 @@ async function importDXF() {
   const handle = await WaffleBoardShapeUI.open(ctx, {tab: "import"});
   const d = handle?.root;
   assert.ok(d, "the Board Shape tool opens on a board");
-  assert.ok(d.find(n => n.attributes["aria-label"] === "Close Board Shape"), "the tool surface adds the header close button");
+  assert.ok(d.find(n => n.attributes["aria-label"] === "Close Board shape"), "the tool surface adds the header close button");
   const footer = d.querySelector(".ui-tool-foot");
   assert.ok(footer && !footer.hidden, "the tool surface adopts the Board Shape footer actions");
   const primary = footer.find(n => n.tagName === "BUTTON" && n.dataset?.variant === "primary");
   assert.equal(primary?.textContent, "Import", "the footer's action is the tab's primary button");
   const importAs = () => d.find(n => n.tagName === "SELECT" && n.attributes["aria-label"] === "Import as");
-  const choose = d.find(n => n.tagName === "BUTTON" && n.textContent === "Choose DXF file…");
+  const choose = d.find(n => n.tagName === "BUTTON" && n.textContent === "Open file…");
   assert.ok(choose);
   await choose.onclick();
   assert.ok(importAs(), "the DXF loaded and its options are shown");

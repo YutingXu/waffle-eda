@@ -494,7 +494,7 @@ module.exports = async function statusBar(browser) {
       await zoomMenu.getByRole("menuitemradio",{name:"100% (Actual size)",exact:true}).click();
       await page.waitForFunction(() => document.getElementById("zoom-value").textContent === "100%");
       await bar.getByRole("button",{name:"Fit design",exact:true}).press("Enter");
-      const variant = bar.getByRole("combobox",{name:"Active assembly variant",exact:true}), revision = bar.getByRole("button",{name:/Open Board Revisions/});
+      const variant = bar.getByRole("combobox",{name:"Active assembly variant",exact:true}), revision = bar.getByRole("button",{name:/Open board revisions/});
       const variantId = await page.evaluate(() => {
         const h = WaffleNavHost;
         let id;
@@ -551,7 +551,7 @@ module.exports = async function statusBar(browser) {
       return id;
     });
     const variantControl = bar.getByRole("combobox",{name:"Active assembly variant",exact:true});
-    const revisionControl = bar.getByRole("button",{name:/Open Board Revisions/});
+    const revisionControl = bar.getByRole("button",{name:/Open board revisions/});
     await variantControl.waitFor();
     await revisionControl.waitFor();
     await page.evaluate(() => WaffleNavHost.markUnsaved());
@@ -583,7 +583,7 @@ module.exports = async function statusBar(browser) {
     await page.waitForFunction(id => WaffleNavHost.project().activeVariant === id, narrowVariant);
     await more.click();
     await overflow.getByRole("menuitem",{name:/Rev A · Draft/}).click();
-    const revisions = page.getByRole("dialog",{name:"Board Revisions",exact:true});
+    const revisions = page.getByRole("dialog",{name:"Board revisions",exact:true});
     await revisions.waitFor();
     await page.keyboard.press("Escape");
     await revisions.waitFor({state:"hidden"});

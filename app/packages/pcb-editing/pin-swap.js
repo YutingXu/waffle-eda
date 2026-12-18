@@ -649,51 +649,55 @@ globalThis.WafflePinSwap = (() => {
     if (proposal) for (const p of proposal.list) if (proposal.checked.has(p)) { lineSet(ctx, p.lines.before, "rgba(255,107,107,.75)", px, true); lineSet(ctx, p.lines.after, "#7ee787", px, false); }
     ctx.restore();
   }
-  // Automatic Net/Pin Optimizer: a non-modal proposal list with a live preview on the board.
-  function openOptimiser() {
-    const d = board(); if (!d) { host.info("Open a PCB layout to optimise pin and gate assignments."); return; }
-    document.querySelectorAll("dialog.pin-swap-dialog").forEach(x => x.close());
+  // Automatic net/pin optimiser: a tool with the proposed swaps and a live preview on the board.
+  async function openOptimiser() {
+    const d = board(); if (!d) { host.info("Open a PCB layout to optimise pin and gate assignments."); return null; }
+    const K = await WaffleLazy.need("WaffleUIKit");
     const sel = host.selection().filter(id => d.items.some(i => i.id === id && i.kind === "part"));
     const run = (routed) => optimise(d, host.defs(), {parts: sel.length ? sel : null, includeRouted: routed});
-    const dlg = el("dialog", null, "ui-dialog ui-sheet message-dialog pin-swap-dialog"); dlg.setAttribute("aria-label", "Automatic Net/Pin Optimizer");
-    const head = el("h2", "Automatic Net/Pin Optimizer", "ui-dialog-title");
-    const scope = el("p", (sel.length ? sel.length + " selected component" + (sel.length === 1 ? "" : "s") : "All components") + " · equivalent pins (Swap groups) and gates. Red: airwires now; green: after the swap.", "side-note");
-    const routedBox = el("input", null, "ui-checkbox"); routedBox.type = "checkbox";
-    const routedLabel = el("label", null, "pcb-edit-check"); routedLabel.append(routedBox, el("span", " Include routed pads (their tracks are unrouted)"));
-    const list = el("div", null, "pin-swap-list ui-dialog-body"), sum = el("p", null, "pin-swap-sum");
-    const close = () => dlg.close();
-    const apply = el("button", "Apply", "ui-button"); apply.dataset.variant = "primary"; apply.type = "button";
-    const cancel = el("button", "Cancel", "ui-button"); cancel.type = "button"; cancel.onclick = close;
-    function paint() {
-      const items = run(routedBox.checked);
-      proposal = {list: items, checked: new Set(items)};
-      list.replaceChildren();
-      if (!items.length) list.append(el("p", "No swap shortens the ratsnest. Equivalent pins need a Swap group in the symbol's pin table; gates are equivalent when their pins match.", "pin-swap-empty"));
-      for (const p of items) {
-        const row = el("label", null, "pin-swap-row"), box = el("input", null, "ui-checkbox"); box.type = "checkbox"; box.checked = true;
-        box.onchange = () => { if (box.checked) proposal.checked.add(p); else proposal.checked.delete(p); total(); host.redraw(); };
-        row.onpointerenter = () => host.redraw();
-        const what = el("span", (p.kind === "gate" ? "Gate swap " : "Pin swap ") + p.label, "pin-swap-what");
-        const gain = el("span", "−" + (p.before.length - p.after.length).toFixed(2) + " mm" + (p.before.crossings !== p.after.crossings ? " · crossings " + p.before.crossings + " → " + p.after.crossings : ""), "pin-swap-gain");
-        row.append(box, what, gain); list.append(row);
-      }
-      total(); host.redraw();
-    }
-    function total() {
-      const on = proposal.list.filter(p => proposal.checked.has(p)), g = on.reduce((s, p) => s + p.before.length - p.after.length, 0);
-      sum.textContent = on.length ? on.length + " of " + proposal.list.length + " swaps · ratsnest −" + g.toFixed(2) + " mm" : "No swaps chosen.";
-      apply.disabled = !on.length;
-    }
-    routedBox.onchange = paint;
-    apply.onclick = () => {
-      const on = proposal.list.filter(p => proposal.checked.has(p));
-      needECO().then(() => { commit(on, on.length + " swap" + (on.length === 1 ? "" : "s") + " applied"); close(); }, e => host.info(e.message));
-    };
-    const foot = el("div", null, "pin-swap-actions ui-dialog-actions"); foot.append(cancel, apply);
-    dlg.append(head, scope, routedLabel, list, sum, foot);
-    dlg.addEventListener("close", () => { proposal = null; dlg.remove(); host.redraw(); }, {once: true});
-    dlg.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); close(); } });
-    document.body.append(dlg); globalThis.WaffleShell?.adoptDialog?.(dlg); dlg.show(); paint(); cancel.focus();
+    return WaffleShell.openTool({
+      id: "pin-swap",
+      title: "Automatic net/pin optimiser",
+      scope: "pcb",
+      defaultHost: "float",
+      preferredDockArea: "right",
+      defaultSize: {w: 470, h: 300},
+      minSize: {w: 320, h: 260},
+      rememberPosition: true,
+      build(sctx) {
+        const intro = K.el("p", null, (sel.length ? sel.length + " selected component" + (sel.length === 1 ? "" : "s") : "All components") + " · equivalent pins (Swap groups) and gates. Red: airwires now; green: after the swap.");
+        const routed = K.checkbox("Include routed pads (their tracks are unrouted)", {onChange: paint}), routedBox = routed.querySelector("input");
+        const results = K.el("div"), status = K.statusLine(""), statusText = status.querySelector(".ui-status-text");
+        const apply = K.button("Apply swaps", {variant: "primary", disabled: true, run: () => {
+          const on = proposal.list.filter(p => proposal.checked.has(p));
+          needECO().then(() => { commit(on, on.length + " swap" + (on.length === 1 ? "" : "s") + " applied"); sctx.close(); }, e => host.info(e.message));
+        }});
+        function paint() {
+          const items = run(routedBox.checked);
+          proposal = {list: items, checked: new Set(items)};
+          results.replaceChildren(items.length ? K.list(items.map(p => {
+            const gain = "−" + (p.before.length - p.after.length).toFixed(2) + " mm" + (p.before.crossings !== p.after.crossings ? " · crossings " + p.before.crossings + " → " + p.after.crossings : "");
+            const row = K.checkbox((p.kind === "gate" ? "Gate swap " : "Pin swap ") + p.label, {checked: true, meta: gain,
+              onChange: on => { if (on) proposal.checked.add(p); else proposal.checked.delete(p); total(); host.redraw(); }});
+            row.onpointerenter = () => host.redraw();
+            return row;
+          }), {label: "Proposed swaps", role: "group"})
+            : K.empty({title: "No swap shortens the ratsnest", text: "Equivalent pins need a Swap group in the symbol's pin table; gates are equivalent when their pins match."}));
+          total(); host.redraw();
+        }
+        function total() {
+          const on = proposal.list.filter(p => proposal.checked.has(p)), g = on.reduce((s, p) => s + p.before.length - p.after.length, 0);
+          statusText.textContent = on.length ? on.length + " of " + proposal.list.length + " swaps · ratsnest −" + g.toFixed(2) + " mm" : "No swaps chosen";
+          apply.disabled = !on.length;
+        }
+        const content = K.el("div", "pin-swap-tool"), footer = sctx.doc().createDocumentFragment(), start = K.el("div", "ui-split-foot-start"), end = K.el("div", "ui-split-foot-end");
+        content.append(intro, routed, results);
+        start.append(status); end.append(apply); footer.append(start, end);
+        paint();
+        return {content, footer};
+      },
+      onClose() { proposal = null; host.redraw(); }
+    });
   }
   // Diff-pair router hint: is swapping these two pins of a part allowed? (pin swap suggestion)
   function canSwap(board_, defs, partId, a, b) {

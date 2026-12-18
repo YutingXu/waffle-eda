@@ -592,12 +592,13 @@ globalThis.WafflePCBAppearance = (() => {
     if(/^Mechanical/.test(layer))return "Mechanical Layers";
     return "Other Layers";
   }
+  // Waffle's own names for the system colours: sentence case and short.
   const systemNames=Object.freeze({
-    connection:"Connection Lines", selection:"Selection/Highlight", boardGrid:"Default Grid Color - Small",
-    boardGridCoarse:"Default Grid Color - Large", padHole:"Pad Holes", hole:"Via Holes",
-    edge:"Board Line", board:"Board Area", workspace:"Workspace", workspaceGrid:"Workspace Grid - Small",
-    workspaceGridCoarse:"Workspace Grid - Large", dim:"Dimmed Layers", origin:"Origin Marker",
-    drillEdge:"Non-plated Hole Edge", padText:"Pad Numbers and Nets", marquee:"Selection Box"
+    connection:"Connection lines", selection:"Selection / highlight", boardGrid:"Grid, small",
+    boardGridCoarse:"Grid, large", padHole:"Pad holes", hole:"Via holes",
+    edge:"Board line", board:"Board area", workspace:"Workspace", workspaceGrid:"Workspace grid, small",
+    workspaceGridCoarse:"Workspace grid, large", dim:"Dimmed layers", origin:"Origin marker",
+    drillEdge:"Non-plated hole edge", padText:"Pad numbers and nets", marquee:"Selection box"
   });
   const KEEPOUT_RESTRICTIONS=Object.freeze([
     ["track","Tracks"],["via","Vias"],["copper","Copper pours"],["smdPad","SMD pads"],["throughPad","Through-hole pads"]

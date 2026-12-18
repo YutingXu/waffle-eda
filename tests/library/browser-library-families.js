@@ -83,8 +83,8 @@ module.exports = async function libraryFamilies(browser) {
     await manager.getByLabel("Family name", {exact: true}).fill("Bench Devices");
     for (const [id, chip] of [["family-qfn", "MX100"], ["family-bga", "MX100"], ["family-sibling", "MX110"]]) {
       await manager.getByRole("searchbox").fill(id);
-      await manager.getByLabel("Component to add", {exact: true}).selectOption(id);
-      await manager.getByRole("button", {name: "Add component", exact: true}).click();
+      await manager.getByLabel("Component", {exact: true}).selectOption(id);
+      await manager.getByRole("button", {name: "Add", exact: true}).click();
       await manager.getByLabel(/^Chip model for /).last().fill(chip);
     }
     await manager.getByRole("button", {name: "Save family", exact: true}).click();
@@ -200,11 +200,13 @@ module.exports = async function libraryFamilies(browser) {
     await editFromList("Alt+e");
     await page.evaluate(() => WaffleKeymap.resetCommand("library-edit-symbol"));
 
-    // A project switch asks about an editor tab's unsaved changes; keeping them keeps the project and the tab.
+    // A project switch asks about an editor tab's unsaved changes with the app's save question (answered here: true is
+    // Don't save, false is Cancel); keeping them keeps the project and the tab.
     const kept = await page.evaluate(async () => {
       const def = WaffleNavHost.defs().get("family-bga"), project = WaffleNavHost.project(), V = WaffleDocViews;
-      const asked = [], ask = globalThis.confirm, clean = "footprint-editor:" + def.id, tab = "symbol-editor:" + def.id;
-      const answers = list => { globalThis.confirm = text => { asked.push(text); return list.length ? list.shift() : false; }; };
+      const tabs = await WaffleLazy.need("WaffleDocTabs");
+      const asked = [], clean = "footprint-editor:" + def.id, tab = "symbol-editor:" + def.id;
+      const answers = list => { globalThis.WaffleDocTabs = {...tabs, askSave: async name => { asked.push(name); return (list.length ? list.shift() : false) ? "discard" : null; }}; };
       // An embedded STEP model is not an edit (snapshots tokenise its text).
       const stepped = Waffle.clone(def); stepped.footprint.model3d = {file: "body.step", stepText: "ISO-10303-21;\nEND-ISO-10303-21;\n"};
       WaffleLibrary.openFootprintEditor({project, info() {}}, stepped, {asTab: true});
@@ -226,10 +228,10 @@ module.exports = async function libraryFamilies(browser) {
       answers([false]);
       r.again = await WaffleNavHost.replaceProject(other, {force: true, dirty: false});
       Object.assign(r, {same: WaffleNavHost.project() === project, open: V.isOpen(tab), shown: V.isShown(tab), clean: V.isOpen(clean)});
-      globalThis.confirm = ask;
-      return r;
+      globalThis.WaffleDocTabs = tabs;
+      return Object.assign(r, {name: def.name});
     });
-    const symbolAsk = "Discard the changes to this symbol?";
+    const symbolAsk = kept.name;
     assert.equal(kept.loading, false, "an edit made while the project loaded is asked about");
     assert.equal(kept.loadingAsked, 1);
     assert.equal(kept.forced, false, "a forced switch still asks the editor tabs");
@@ -329,11 +331,34 @@ module.exports = async function libraryFamilies(browser) {
     assert.equal(await details.getByRole("button", {name: "Place", exact: true}).getAttribute("data-tooltip"), "Place symbol on sheet");
     await command("Attach footprint…");
     const attach = page.getByRole("dialog", {name: "Attach footprint to Loose symbol test", exact: true});
-    await attach.getByLabel("Footprint to use", {exact: true}).selectOption("family-bad");
+    // The footprint list is one tab stop after the search (main: the search, then the select); Up, Down, Home and End
+    // move the focus, Space and Enter pick the row, and the primary is the next stops away.
+    const active = () => page.evaluate(() => ({key: document.activeElement?.dataset?.key || null, selected: document.activeElement?.getAttribute("aria-selected"),
+      label: document.activeElement?.textContent.trim()}));
+    const arrowTo = async (key, pick = "Space") => {
+      await page.keyboard.press("Home");
+      for (let i = 0; i < 40 && (await active()).key !== key; i++) await page.keyboard.press("ArrowDown");
+      assert.equal((await active()).key, key, "the arrows reach " + key);
+      await page.keyboard.press(pick);
+      assert.equal((await active()).selected, "true", pick + " picks " + key);
+    };
+    const tabTo = async label => {
+      for (let i = 0; i < 8 && (await active()).label !== label; i++) await page.keyboard.press("Tab");
+      assert.equal((await active()).label, label, "Tab reaches " + label);
+    };
+    await attach.getByRole("searchbox").focus();
+    await page.keyboard.press("Tab");
+    const reached = await active();
+    assert.ok(reached.key, "Tab from the search reaches the first footprint");
+    assert.equal(reached.selected, "false", "reaching a row does not choose it");
+    await page.keyboard.press("Space");
+    assert.equal((await active()).selected, "true", "Space chooses the row");
+    await arrowTo("family-bad");
     assert.equal(await attach.getByRole("button", {name: "Attach footprint", exact: true}).isDisabled(), true);
-    assert.match(await attach.getByRole("alert").textContent(), /Missing pads for pins 1/);
-    await attach.getByLabel("Footprint to use", {exact: true}).selectOption("family-land");
-    await attach.getByRole("button", {name: "Attach footprint", exact: true}).click();
+    assert.match(await attach.locator(".ui-dialog-status").textContent(), /Missing pads for pins 1/);
+    await arrowTo("family-land");
+    await tabTo("Attach footprint");
+    await page.keyboard.press("Enter");
     await attach.waitFor({state: "hidden"});
     assert.deepEqual(await page.evaluate(() => {
       const defs = WaffleNavHost.defs();
@@ -345,9 +370,15 @@ module.exports = async function libraryFamilies(browser) {
     await row("family-qfn").click();
     await command("Add package…");
     const add = page.getByRole("dialog", {name: "Add package to MX100-P", exact: true});
-    await add.getByLabel("Footprint to use", {exact: true}).selectOption("family-land");
-    await add.getByLabel("Component name", {exact: true}).fill("MX100-L");
-    await add.getByRole("button", {name: "Add package", exact: true}).click();
+    // ArrowDown from the search hands the focus into the list without picking; Enter picks.
+    await add.getByRole("searchbox").focus();
+    await page.keyboard.press("ArrowDown");
+    assert.ok((await active()).key, "ArrowDown from the search enters the list");
+    await arrowTo("family-land", "Enter");
+    await page.keyboard.press("Tab");
+    await page.keyboard.type("MX100-L");
+    await tabTo("Add package");
+    await page.keyboard.press("Enter");
     await add.waitFor({state: "hidden"});
     await search.fill("Bench Devices MX100");
     assert.equal(await panel.locator(".cat-family-packages .lib-row").count(), 3);
@@ -406,13 +437,15 @@ module.exports = async function libraryFamilies(browser) {
     await placed.click();
     await row("family-qfn").waitFor();
 
-    // Close project asks the editor tabs before the project, and one Discard holds through the whole close.
-    const closeWith = answer => page.evaluate(answer => {
+    // Close project asks the editor tabs before the project (the app's save question, answered here: true is Don't
+    // save, false is Cancel), and one Don't save holds through the whole close.
+    const closeWith = answer => page.evaluate(async answer => {
       const def = WaffleNavHost.defs().get("family-bga"), editor = WaffleLibrary.openSymbolEditor({project: WaffleNavHost.project(), info() {}}, def, {asTab: true});
       editor.change(() => { editor.meta.description = "Unsaved before close"; });
       WaffleNavHost.markUnsaved();
       globalThis.__asked = 0;
-      globalThis.confirm = () => { __asked++; return answer; };
+      const tabs = globalThis.__tabs ||= await WaffleLazy.need("WaffleDocTabs");
+      globalThis.WaffleDocTabs = {...tabs, askSave: async () => { __asked++; return answer ? "discard" : null; }};
       WaffleNavHost.act("close-project");
     }, answer);
     await closeWith(false);
@@ -426,6 +459,7 @@ module.exports = async function libraryFamilies(browser) {
     await page.waitForFunction(() => WaffleNavHost.isStarter());
     const afterClose = await page.evaluate(() => ({asked: __asked, open: WaffleDocViews.isOpen("symbol-editor:family-bga")}));
     assert.deepEqual(afterClose, {asked: 1, open: false}, "the tab asked once, then closed with the project");
+    await page.evaluate(() => { globalThis.WaffleDocTabs = __tabs; });
     assert.deepEqual(errors, []);
     console.log("PASS grouped component search, keyboard placement, package previews and long labels, exact editing, cold clicks, loose assets, family edits and external sources");
   } finally { releasePlacement(); await page.close(); }

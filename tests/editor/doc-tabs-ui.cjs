@@ -113,7 +113,7 @@ async function run() {
     assert.ok(dialog(), "the prompt"); assert.match(dialog().querySelector("h2").textContent, /MCU/);
     await press("Cancel");
     assert.equal(visible().length, ALL.length, "Cancel: nothing closed"); assert.ok(byName("MCU").items.some(i => i.text === "NEW"), "and nothing reverted");
-    await choose(tab("Power"), "Close others"); await press("Don’t Save");
+    await choose(tab("Power"), "Close others"); await press("Don’t save");
     assert.deepEqual(visible(), ["Power"]); assert.equal(JSON.stringify(byName("MCU")), saved, "MCU is back to its saved state");
     H.act("undo"); assert.ok(byName("MCU").items.some(i => i.text === "NEW"), "Undo brings the change back");
     reset(); const before = folders.commits.length;
@@ -136,7 +136,7 @@ async function run() {
     assert.deepEqual(boxes.map(b => name(b.dataset.doc)).sort(), ["Connectors", "MCU"]);
     boxes.find(b => name(b.dataset.doc) === "Connectors").checked = false;
     boxes.find(b => name(b.dataset.doc) === "Connectors").dispatchEvent(new window.Event("change"));
-    const primary = dialog().querySelector(".work-actions .is-primary"); assert.equal(primary.textContent, "Save Selected");
+    const primary = dialog().querySelector(".work-actions .is-primary"); assert.equal(primary.textContent, "Save selected");
     primary.click(); await until(() => !H.isDirty(), "saved");
     assert.deepEqual(visible(), ["Sensor board"]);
     assert.ok(byName("MCU").items.some(i => i.text === "M2"), "MCU saved with its change");

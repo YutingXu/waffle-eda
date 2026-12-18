@@ -139,7 +139,7 @@ assert.deepEqual(board.layerSets[0].shown.sort(), ["Inner 1", "Inner 2", "Multi"
 assert.ok(A_valid(), "the project validator accepts doc.layerSets");
 assert.ok(L.applySet("all")); assert.equal(hidden.size, 0);
 assert.ok(L.choose("custom:Planes and top")); assert.ok(hidden.has("Bottom"));
-assert.throws(() => L.saveAs("Signal Layers"), /built-in/);
+assert.throws(() => L.saveAs("Signal layers"), /built-in/);
 assert.throws(() => L.saveAs(""), /name/);
 L.rename("Planes and top", "Inner"); assert.equal(board.layerSets[0].name, "Inner");
 L.remove("Inner"); assert.equal(board.layerSets, undefined);
