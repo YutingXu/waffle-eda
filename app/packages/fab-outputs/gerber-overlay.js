@@ -485,9 +485,7 @@ globalThis.WaffleGerberOverlay = (() => {
     const kit = K();
     panelUi.activeInput.checked = state.active;
     const blendModes = ["tint", "mismatch"];
-    [...panelUi.modeSeg.children].forEach((b, i) => {
-      b.setAttribute("aria-pressed", String(blendModes[i] === state.blend));
-    });
+    panelUi.modeSeg.select(blendModes.includes(state.blend) ? state.blend : null);
     panelUi.opacitySlider.value = String(Math.round(state.opacity * 100));
     panelUi.originSel.value = state.originMode;
     const dxInp = panelUi.dxStepper.querySelector("input");

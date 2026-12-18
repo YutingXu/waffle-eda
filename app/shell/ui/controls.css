@@ -18,10 +18,11 @@
 :where(.ui-button:is(button,a):has(> .icon):not(.ui-stepper-button,[aria-label]:has(> .icon:only-child))) {display:inline-flex;gap:var(--s-4)}
 /* Adopted buttons share a face with ordinary controls in older dialogs. A tool surface adopts its
    plain buttons the same way, but leaves the library controls that carry their own face (icon button,
-   close, row, chip) alone; the older dialogs keep the rule they always had. A menu opened from a control in a dialog
+   close, row, chip) alone; the older dialogs leave their close bare, as it is everywhere else, except a × that follows a
+   field in its row: that is the field's own clear or remove control (Sheet templates) and keeps the adopted face. A menu opened from a control in a dialog
    or tool is placed in it (WaffleContextMenu.popup): its items keep the menu's own face, as everywhere else. */
 :where(.ui-button,
-  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.nav-menu-item),
+  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.ui-close:not(:is(input,select,textarea,.ui-field-measure,.ui-stepper) ~ *),.nav-menu-item),
   .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip,.nav-menu-item)):is(button,a) {
   box-sizing:border-box;
   /* A button a feature lays out as flex keeps its icon and label on the button's centre line. */
@@ -37,7 +38,7 @@
   transition:background-color var(--motion-instant) linear,color var(--motion-instant) linear,border-color var(--motion-instant) linear;
 }
 :where(.ui-button,
-  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.nav-menu-item),
+  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.ui-close:not(:is(input,select,textarea,.ui-field-measure,.ui-stepper) ~ *),.nav-menu-item),
   .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip,.nav-menu-item)):hover:not(:disabled) {
   background:var(--ui-button-hover,var(--button-secondary-hover,var(--button-hover)));
 }
@@ -68,6 +69,19 @@
   --ui-button-hover:var(--hover);
   --ui-edge-outdent:calc(var(--ctl-px) + 1px); /* padding and border: its text ends a row on the edge (components.css) */
 }
+/* A quiet button that ends (or starts) with a glyph (a menu button's chevron) has its ink a glyph inset further in. */
+:where(.ui-button[data-variant=quiet]:has(> :is(svg,.icon):last-child)) {--ui-edge-outdent:calc(var(--ctl-px) + 1px + var(--ui-glyph-inset))}
+:where(.ui-button[data-variant=quiet]:has(> :is(svg,.icon):first-child)) {--ui-edge-outdent-start:calc(var(--ctl-px) + 1px + var(--ui-glyph-inset))}
+/* A quiet toggle button (aria-pressed, one label: a lone mode or state in a toolbar the library builds, K.toolbar) shows
+   its on state with the pressed face every button uses: the selection fill and the accent edge. A feature's own tool
+   strip keeps its face. */
+:where(.ui-toolbar) :where(.ui-button[data-variant=quiet][aria-pressed=true]) {
+  --ui-button-fill:var(--selection);
+  --ui-button-border:var(--accent);
+  --ui-button-ink:var(--selection-ink);
+  --ui-button-hover:var(--button-selected-hover,color-mix(in srgb, var(--selection), var(--focus-edge-dark) 12%));
+  --ui-button-active:var(--button-selected-active,color-mix(in srgb, var(--selection), var(--focus-edge-dark) 24%));
+}
 :where(.ui-button[data-variant=danger]) {
   --ui-button-fill:var(--danger-fill);
   --ui-button-border:var(--danger-fill);
@@ -79,8 +93,8 @@
 
 :root {--field-height:28px;--field-number-width:80px;--field-stepper-width:132px;--ui-switch-w:34px}
 
-/* One text Field also covers the ordinary form controls of adopted dialogs. */
-:where(.ui-field:not([data-field-face=paper]),#inspector :is(input,textarea,select),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-popover,.ui-tool-surface) :is(input,textarea,select)):is(input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),textarea,select) {
+/* One text Field also covers the ordinary form controls of adopted dialogs; a compact field keeps its own 20 px. */
+:where(.ui-field:not([data-field-face=paper]),#inspector :is(input,textarea,select),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-popover,.ui-tool-surface) :is(input,textarea,select):not(.ui-compact-field)):is(input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),textarea,select) {
   box-sizing:border-box;
   min-block-size:var(--field-height);
   max-inline-size:100%;
@@ -93,7 +107,7 @@
   color:var(--ink);
   font:var(--fs-12)/var(--lh) var(--font-ui);
 }
-:where(.ui-field:not([data-field-face=paper]),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-popover,.ui-tool-surface,#inspector) :is(input,select)):is(input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),
+:where(.ui-field:not([data-field-face=paper]),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-popover,.ui-tool-surface,#inspector) :is(input,select):not(.ui-compact-field)):is(input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),
   select:not([multiple],[size]:not([size="1"]))) {
   block-size:var(--field-height);
   padding-block:0 1px;
@@ -272,7 +286,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
    reject a stacked caption that is trimmed, given the field's slot or moved off its row's start. The list is
    wrapped in :where() so that it adds no specificity. */
 :where(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface) label:not(:where(
-  .lib-field,.fe-inline,.bsh-field,.sw-col,.collab-field,.wl-field,.dv-pick-side,.ext-dev-field,.ext-registry-field,.variants-field,.ui-tool-field:not(.ui-tool-bar *),.ar-layers label,.ar-area label,.library-editor label:not(.le-region > label),.calculation-dialog label,.notebook-image-grid label,.notebook-image-pages label,.nav-palette-forms label,.connection-card label
+  .lib-field,.ui-prop-row[data-stacked],.fe-inline,.bsh-field,.sw-col,.collab-field,.wl-field,.dv-pick-side,.ext-dev-field,.ext-registry-field,.variants-field,.ui-tool-field:not(.ui-tool-bar *),.ar-layers label,.ar-area label,.library-editor label:not(.le-region > label),.calculation-dialog label,.notebook-image-grid label,.notebook-image-pages label,.nav-palette-forms label,.connection-card label
 )):has(
   > span:first-child:not([aria-hidden=true],.icon) +
     :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure)
@@ -282,7 +296,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 ) {align-items:baseline}
 /* A stacked caption keeps its first baseline, as before same-row centring. */
 :where(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface) label:where(
-  .lib-field,.fe-inline,.bsh-field,.sw-col,.collab-field,.wl-field,.dv-pick-side,.ext-dev-field,.ext-registry-field,.variants-field,.ui-tool-field:not(.ui-tool-bar *),.ar-layers label,.ar-area label,.library-editor label:not(.le-region > label),.calculation-dialog label,.notebook-image-grid label,.notebook-image-pages label,.nav-palette-forms label,.connection-card label
+  .lib-field,.ui-prop-row[data-stacked],.fe-inline,.bsh-field,.sw-col,.collab-field,.wl-field,.dv-pick-side,.ext-dev-field,.ext-registry-field,.variants-field,.ui-tool-field:not(.ui-tool-bar *),.ar-layers label,.ar-area label,.library-editor label:not(.le-region > label),.calculation-dialog label,.notebook-image-grid label,.notebook-image-pages label,.nav-palette-forms label,.connection-card label
 ):has(
   > span:first-child:not([aria-hidden=true],.icon) +
     :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select,textarea,.ui-field-measure)
@@ -299,7 +313,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 @supports (text-box: trim-both cap alphabetic) {
   :where(
     :is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface) label:not(:where(
-      .lib-field,.fe-inline,.bsh-field,.sw-col,.collab-field,.wl-field,.dv-pick-side,.ext-dev-field,.ext-registry-field,.variants-field,.ui-tool-field:not(.ui-tool-bar *),.ar-layers label,.ar-area label,.library-editor label:not(.le-region > label),.calculation-dialog label,.notebook-image-grid label,.notebook-image-pages label,.nav-palette-forms label,.connection-card label,
+      .lib-field,.ui-prop-row[data-stacked],.fe-inline,.bsh-field,.sw-col,.collab-field,.wl-field,.dv-pick-side,.ext-dev-field,.ext-registry-field,.variants-field,.ui-tool-field:not(.ui-tool-bar *),.ar-layers label,.ar-area label,.library-editor label:not(.le-region > label),.calculation-dialog label,.notebook-image-grid label,.notebook-image-pages label,.nav-palette-forms label,.connection-card label,
       .mc-dialog .mc-form label,.thp-field,.sw-field,.rules-form > .rules-field
     )):has(
       > span:first-child:not([aria-hidden=true],.icon) +
@@ -647,11 +661,11 @@ dialog[data-ui-covered]::backdrop {background:transparent}
 /* Dialog sizes (WaffleShell.dialog size): small is .ui-sheet, medium the default above, large 880 px, workspace the safe area. */
 :where(dialog.ui-dialog[data-size=large]) {--ui-dialog-width:min(880px,calc(100vw - 40px))}
 :where(dialog.ui-dialog[data-size=workspace]) {--ui-dialog-width:var(--dialog-avail-w);--ui-dialog-max-height:var(--dialog-avail-h);block-size:var(--dialog-avail-h)}
-/* The caption column of a dialog's property rows (labelWidth: 96, 120 or 160 px); captions wrap between words. A dialog
-   without labelWidth keeps the rows' own 42 % column. */
-.shell-dialog[data-label-width] {--ui-prop-label:var(--ui-dialog-label,120px)}
-.shell-dialog[data-label-width="96"] {--ui-dialog-label:96px}
-.shell-dialog[data-label-width="160"] {--ui-dialog-label:160px}
+/* The caption column of a dialog's, a popover's or a tool's property rows (labelWidth: 96, 120 or 160 px); captions wrap
+   between words. A surface without labelWidth keeps the rows' own 42 % column. */
+:is(.shell-dialog,.ui-popover,.ui-tool-surface)[data-label-width] {--ui-prop-label:var(--ui-dialog-label,120px)}
+:is(.shell-dialog,.ui-popover,.ui-tool-surface)[data-label-width="96"] {--ui-dialog-label:96px}
+:is(.shell-dialog,.ui-popover,.ui-tool-surface)[data-label-width="160"] {--ui-dialog-label:160px}
 .shell-dialog[data-label-width] .ui-prop-row > :first-child {overflow-wrap:break-word}
 /* A plain dialog's head row, for state badges or the × of a dialog without a footer. */
 .shell-dialog > .ui-dialog-head {display:flex;align-items:center;justify-content:space-between;gap:var(--s-12);margin-block-end:var(--s-12)}
@@ -727,7 +741,7 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
      the field's 28 px slot and centres its text there (trimmed to its cap height, unpadded, so two lines still fit).
      A longer caption grows the slot downwards. */
   :where(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover,.ui-tool-surface) label:not(.ui-prop-row,:where(
-    .lib-field,.fe-inline,.bsh-field,.sw-col,.collab-field,.wl-field,.dv-pick-side,.ext-dev-field,.ext-registry-field,.variants-field,.ui-tool-field:not(.ui-tool-bar *),.ar-layers label,.ar-area label,.library-editor label:not(.le-region > label),.calculation-dialog label,.notebook-image-grid label,.notebook-image-pages label,.nav-palette-forms label,.connection-card label
+    .lib-field,.ui-prop-row[data-stacked],.fe-inline,.bsh-field,.sw-col,.collab-field,.wl-field,.dv-pick-side,.ext-dev-field,.ext-registry-field,.variants-field,.ui-tool-field:not(.ui-tool-bar *),.ar-layers label,.ar-area label,.library-editor label:not(.le-region > label),.calculation-dialog label,.notebook-image-grid label,.notebook-image-pages label,.nav-palette-forms label,.connection-card label
   )):has(> span:first-child:not([aria-hidden=true],.icon) + .ui-field-measure) > span:first-child {
     align-self:start;box-sizing:border-box;min-block-size:var(--field-height);padding-block:0;align-content:center;
   }
