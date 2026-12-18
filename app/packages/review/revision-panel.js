@@ -37,22 +37,20 @@ globalThis.WaffleRevisionPanel = (() => {
       if(!globalThis.WaffleGit)await WaffleLazy.need("WaffleGitPicker");
       return WaffleGit.readSpec(spec,H);
     }
-    // A source starts a comparison; the dialog stays open on its result.
-    const source=(label,read)=>({label,role:"utility",run(){return load(read).then(()=>false);}});
-    const git=source("Compare with HEAD",async(active,begin)=>{
+    const readHead=async(active,begin)=>{
       begin("Reading Git HEAD…");
       const before=await readRevision({type:"head"});
       if(!active())return null;
       const after=await readRevision({type:"working"});
       return {before:before.project,from:before.label,after:after.project,to:after.label,working:true};
-    });
-    const pick=source("Choose project ZIP…",async(active,begin)=>{
+    };
+    const readZip=async(active,begin)=>{
       const before=await readRevision({type:"file"});
       if(!before||!active())return null;
       begin("Reading "+before.label+"…");
       const after=await readRevision({type:"working"});
       return {before:before.project,from:before.label,after:after.project,to:after.label,working:true};
-    });
+    };
     async function pickRevisions(){
       await WaffleLazy.need("WaffleGitPicker");
       const r=await WaffleGitPicker.pickPair({title:"Compare revisions",after:{type:"working"}});if(!r)return;
@@ -65,11 +63,26 @@ globalThis.WaffleRevisionPanel = (() => {
         return {before:b.project,from:b.label,after:a.project,to:a.label,working:!!a.working};
       });
     }
-    const commits={label:"Git history…",role:"utility",run(){pickRevisions().catch(e=>say(e.message));return false;}};
+    // The sources: the empty state's own actions before a comparison (as the proposal draws it), the footer's
+    // utilities once one has loaded, so another can be chosen. The Git ones need a Git working copy.
     const gitless=!globalThis.WaffleHost?.folderGitGrant;
+    const sources=[["Compare with HEAD",()=>load(readHead),true],["Git history…",()=>pickRevisions().catch(e=>say(e.message)),true],["Choose project ZIP…",()=>load(readZip),false]];
+    let shown=[],loadedView=false;
+    const emptyActions=()=>sources.map(([label,start])=>WaffleUI.nativeButton(label,start,null,null,{variant:"secondary"}));
+    const footerActions=()=>sources.map(([label,start])=>({label,role:"utility",run:()=>Promise.resolve(start()).then(()=>false)}));
+    const close={label:"Close",role:"primary",default:false};
+    // Each state's body and footer. Once a comparison has loaded the sources stay in the footer, also while the
+    // next one reads, so the button pressed keeps its place.
+    function show(body,loaded){
+      if(loaded===loadedView){d.update({body});return;}
+      const actions=loaded?footerActions():[];
+      d.update({body,actions:[...actions,close]});loadedView=loaded;
+      shown=loaded?actions.map(a=>a.button):[...body[0].querySelectorAll(".ui-empty-actions button")];
+      shown.forEach((b,i)=>{b.hidden=sources[i][2]&&gitless;b.disabled=busy;});
+    }
     // The engine's summary (WaffleDiff): severity counts, the leading changes in words (pins that
     // moved between nets first) and Markdown / HTML / JSON reports. Text only; no design markup.
-    const overview=named(el("div",null,"rev-overview"),"Change summary");overview.hidden=true;
+    const overview=named(el("div"),"Change summary");overview.hidden=true;
     let semantic=null;
     function paintOverview(){
       overview.replaceChildren();
@@ -88,11 +101,11 @@ globalThis.WaffleRevisionPanel = (() => {
       overview.append(K.section("Summary",{actions:exports},...body));
       overview.hidden=false;
     }
-    const empty=()=>K.empty({centred:true,title:"No saved project to compare",text:gitless?"Choose a saved project ZIP to compare with the working design.":"Compare the working design with HEAD or choose an earlier revision."});
-    main.append(overview,detail);
+    const empty=()=>K.empty({centred:true,title:"No saved project to compare",text:gitless?"Choose a saved project ZIP to compare with the working design.":"Compare the working design with HEAD or choose an earlier revision.",actions:emptyActions()});
+    main.append(detail);
     function short(id){return String(id).slice(0,12);}
     function enabled(){
-      for(const a of [git,pick,commits])a.button.disabled=busy;
+      for(const b of shown)b.disabled=busy;
     }
     const scoped=on=>{for(const c of controls)c.disabled=!on;};
     function clearReport(){
@@ -100,7 +113,7 @@ globalThis.WaffleRevisionPanel = (() => {
       result=null;matches=[];visible=[];chosenButton=null;selected=-1;
       list.replaceChildren();detail.replaceChildren();scoped(false);
       semantic=null;overview.hidden=true;lastPair=null;visual.disabled=true;
-      if(d?.open)d.update({body:[empty()]});
+      if(d?.open&&loadedView)show([K.empty({centred:true})],true);
     }
     async function load(read){
       if(busy)return;
@@ -147,8 +160,9 @@ globalThis.WaffleRevisionPanel = (() => {
     function present(row){
       return WaffleRevisionPresent.row(result,row);
     }
+    // The comparison's summary heads the detail pane, so both share the pane's one text edge.
     function drawDetail(row,view){
-      detail.replaceChildren();
+      detail.replaceChildren(overview);
       const head=el("header",null,"rev-detail-head"),description=el("div");
       description.append(el("small",[row.status,view.context||row.documentName||row.area].filter(Boolean).join(" · ")),el("h3",view.title));
       head.append(description);
@@ -191,7 +205,7 @@ globalThis.WaffleRevisionPanel = (() => {
       say(fromName+" → "+toName+" · "+readout);
       range.textContent=count?(start+1)+"–"+end+" / "+count:"";
       prev.disabled=start===0;next.disabled=end>=count;paging.hidden=count<=limit;
-      d.update({body:[count?split:K.empty({centred:true,title:readout})]});if(!count)return;
+      show([count?split:K.empty({centred:true,title:readout})],true);if(!count)return;
       const groups=new Map();
       for(let i=start;i<end;i++){
         const row=matches[i],key=row.document??row.area;
@@ -232,9 +246,11 @@ globalThis.WaffleRevisionPanel = (() => {
     search.oninput=()=>{++filterToken;clearTimeout(timer);timer=setTimeout(filter,90);};
     scoped(false);
     // The accessible name stays "Change table" for the scripts and tests that find the dialog by it.
-    d=globalThis.WaffleShell.dialog({title:"Change table",label:"Change table",size:"large",height:520,toolbar:[area,change,finder,"->",visual],body:[empty()],
-      actions:[git,commits,pick,{label:"Close",role:"primary",default:false}],initialFocus:()=>gitless?pick.button:git.button,onClose:()=>{token++;clearReport();}});
-    git.button.hidden=commits.button.hidden=gitless;
+    const first=empty();
+    shown=[...first.querySelectorAll("button")];
+    shown.forEach((b,i)=>{b.hidden=sources[i][2]&&gitless;});
+    d=globalThis.WaffleShell.dialog({title:"Change table",label:"Change table",size:"large",height:520,toolbar:[area,change,finder,"->",visual],body:[first],
+      actions:[close],initialFocus:()=>shown.find(b=>!b.hidden),onClose:()=>{token++;clearReport();}});
   }
   return {open};
 })();

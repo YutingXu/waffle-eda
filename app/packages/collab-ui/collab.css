@@ -48,6 +48,8 @@
 .collab-strip-peer.is-following {border-color:var(--accent)}
 @media (prefers-reduced-motion:no-preference) {.collab-bar:not([hidden]) {animation:atrium-cue var(--motion-base) var(--ease-standard)}}
 
-/* Live session: the invitation's QR code (dark modules on white in both themes) and a session code to read out. */
+/* Live session: a row of buttons after what they act on (the invitation, a pairing code, a room key), ending on
+   the row's end as before; the invitation's QR code (dark modules on white in both themes) and a session code to read out. */
+.collab-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s-8)}
 .collab-qr {display:block;width:168px;height:168px;margin:var(--s-6) 0;border-radius:var(--r-sm)}
 .collab-code {margin:var(--s-6) 0;font-family:var(--mono);font-size:var(--fs-16);font-weight:var(--fw-semibold);letter-spacing:.08em;-webkit-user-select:all;user-select:all}

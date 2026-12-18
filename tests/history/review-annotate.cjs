@@ -200,6 +200,7 @@ Waffle.validate(p);
     fire("pointermove", {clientX: 400, clientY: 400});
     fire("pointerdown", {clientX: 400, clientY: 400}); fire("pointermove", {clientX: 450, clientY: 430, buttons: 1}); fire("pointerup", {clientX: 450, clientY: 430});
     assert.match(M.state().locked, /^Area 5 mm × 3 mm$/);
+    assert.equal(composer.querySelector(".ui-section-title").textContent, "Comment · area 5 mm × 3 mm", "the head names an area in Waffle's lower case");
     // Esc cancels the composer, a second Esc leaves the mode
     fire("keydown", {key: "Escape", target: body});
     assert.ok(!M.state().composer && !M.state().locked);

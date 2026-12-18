@@ -44,8 +44,8 @@ async function composer(page, theme) {
   assert.equal(await root.getByRole("textbox").count(), 1, "one text field: the comment");
   assert.equal(await root.locator(".ann-c-kind").count(), 0, "no kind badge");
   // A popover that commits: its head names the target beside the ×, and there is no Cancel.
-  assert.match(await root.locator(".ui-popover-head .ui-section-title").innerText(), /^Comment · Area \d/, "the head names the area");
-  assert.equal(await root.getByRole("button", {name: /^Close Comment · Area/}).count(), 1, "the × leaves");
+  assert.match(await root.locator(".ui-popover-head .ui-section-title").innerText(), /^Comment · area \d/, "the head names the area in lower case");
+  assert.equal(await root.getByRole("button", {name: /^Close Comment · area/}).count(), 1, "the × leaves");
   assert.equal(await root.getByRole("button", {name: "Cancel"}).count(), 0, "no Cancel in a popover");
   const look = await root.evaluate(el => {
     const bar = getComputedStyle(el, "::before"), text = el.querySelector("textarea"), head = el.querySelector(".ui-popover-head .ui-section-title");

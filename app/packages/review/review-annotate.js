@@ -54,6 +54,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     "review.annotate.enter": "Enter to comment.",
     "review.annotate.level": "{label}. {kind}, level {level} of {count}. Alt steps up.",
     "review.annotate.comment_on": "Comment · {target}",
+    "review.annotate.comment_on_area": "Comment · area {size}",
     "review.annotate.added": "Comment added on {target}.",
     "review.annotate.added_n": "Comment {number} added on {target}."
   });
@@ -151,7 +152,8 @@ globalThis.WaffleReviewAnnotate = (() => {
   const union = (a, b) => !a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
   function areaLevel(a, b, unit) {
     const box = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
-    return {kind: "area", crumb: tx("Area"), label: T("review.annotate.area", {size: areaSize(box, unit)}), box};
+    const size = areaSize(box, unit);
+    return {kind: "area", crumb: tx("Area"), label: T("review.annotate.area", {size}), size, box};
   }
   // "3 mm × 4 mm": an area's size (the drag label, and the area target's label).
   function areaSize(box, unit) { return lengthText(box[2] - box[0], unit, 2) + " × " + lengthText(box[3] - box[1], unit, 2); }
@@ -597,7 +599,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     if (!stage) return;
     if (c.root.parentElement !== stage) stage.append(c.root);
     // The head names the target, and its × names what it closes.
-    c.title.textContent = T("review.annotate.comment_on", {target: target.label});
+    c.title.textContent = target.kind === "area" ? T("review.annotate.comment_on_area", {size: target.size}) : T("review.annotate.comment_on", {target: target.label});
     c.close.title = "Close " + c.title.textContent; c.close.setAttribute("aria-label", c.close.title);
     c.post.disabled = !RC().clean(c.text.value).trim();
     c.say("");

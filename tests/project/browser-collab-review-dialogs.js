@@ -203,6 +203,7 @@ async function sessionDialogs(page) {
   await page.locator("#collab-faces").getByRole("button", {name: "Local review host", exact: true}).click();
   const people = page.getByRole("dialog", {name: "People here", exact: true});
   await people.getByRole("option", {name: /Local review host/}).waitFor();
+  assert.match(await people.getByRole("option", {name: /Local review host/}).locator(".ui-row-detail").textContent(), /^(Viewing .+|Holds an edit lock on .+|No open document reported yet)/, "People here: each row says what the person has open");
   assert.equal(await focused(page), "Close", "People here: focus starts on Close");
   await page.keyboard.press("Enter");
   await closed(page);
@@ -303,6 +304,15 @@ async function exportDesign(page) {
   await d.waitFor();
   assert.equal(await focused(page), "Format", "Export design: focus starts on the format");
   const write = d.getByRole("button", {name: "Export", exact: true});
+  // Select all ticks every document (and bundles them as a KiCad project); Only current goes back to one.
+  const ticked = () => d.getByRole("group", {name: "Documents to export"}).getByRole("checkbox", {checked: true}).count();
+  assert.equal(await ticked(), 1, "Export design: the current document is ticked");
+  await d.getByRole("button", {name: "Select all"}).click();
+  assert.equal(await ticked(), await d.getByRole("group", {name: "Documents to export"}).getByRole("checkbox").count(), "Export design: Select all ticks every document");
+  assert.match(await d.getByText(/^\d+ of \d+$/).textContent(), /^(\d+) of \1$/, "Export design: the count says all");
+  assert.equal(await d.getByRole("combobox", {name: "Format"}).inputValue(), "kicad-project", "Export design: several documents export as a KiCad project");
+  await d.getByRole("button", {name: "Only current"}).click();
+  assert.equal(await ticked(), 1, "Export design: Only current ticks one again");
   await page.waitForFunction(() => [...document.querySelectorAll("dialog[open] button")].some(b => b.textContent === "Export" && !b.disabled), null, {timeout: 30000});
   let downloads = 0;
   const count = () => { downloads++; };
@@ -329,6 +339,8 @@ async function changeTable(page) {
   assert.equal(await focused(page), "Choose project ZIP…", "Change table: focus starts on the first source");
   assert.equal(await d.getByRole("searchbox", {name: "Find revision changes"}).isDisabled(), true, "Change table: the toolbar waits for a comparison");
   await d.getByText("No saved project to compare").waitFor();
+  assert.equal(await d.locator(".ui-empty").getByRole("button", {name: "Choose project ZIP…"}).count(), 1, "Change table: the empty state's own action, as drawn");
+  assert.equal(await d.locator(".ui-split-foot button").allTextContents().then(t => t.join("|")), "Close", "Change table: before a comparison the footer holds only Close");
   await page.keyboard.press("Escape");
   await closed(page);
 }
@@ -357,6 +369,11 @@ async function composerAndPanel(page) {
   await page.keyboard.press("Meta+Enter");
   await c.waitFor({state: "hidden"});
   assert.equal(await threads(), before + 1, "Comment popover: ⌘↩ posts");
+  c = await drag();
+  await c.getByRole("textbox", {name: "Comment"}).fill("Another note");
+  await c.getByRole("button", {name: "Comment", exact: true}).click();
+  await c.waitFor({state: "hidden"});
+  assert.equal(await threads(), before + 2, "Comment popover: the Comment button posts");
   await page.evaluate(() => WaffleReviewAnnotate.exit());
   // Comments panel: the ⋯ menu holds the canvas pins, an immediate setting.
   await page.evaluate(() => WaffleReviewComments.toggle(true));

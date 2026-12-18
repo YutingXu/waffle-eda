@@ -308,7 +308,7 @@ globalThis.WaffleDesignReview = (() => {
         const whole=format.value==="kicad-project", scope=frameExport?.scope || (whole?"project":"document");
         const doc=await loadSelected(scope, !!frameExport);
         if(ticket!==request||!d.isConnected)return;
-        if(session && host.project()!==ctx.project) throw Error("Open Export Design again for this project.");
+        if(session && host.project()!==ctx.project) throw Error("Open Export design again for this project.");
         if(!doc) throw Error("The selected document is unavailable.");
         const pourDoc=whole?(ctx.project.documents.find(x=>x.kind==="pcb")||doc):doc;
         await waitCopper(pourDoc);

@@ -394,6 +394,8 @@ globalThis.WaffleCollabPresence = (() => {
   // A library button in a dialog's body; run is its onclick.
   const button = (label, run, variant = "secondary", size, title) => G.WaffleUI.nativeButton(label, run, null, title, {variant, size});
   const quiet = (label, run, title) => button(label, run, "quiet", "sm", title);
+  // A row of buttons that follows what they act on, ending on the row's end, as the collaboration forms had them.
+  const buttonRow = (...buttons) => { const row = el("div", null, "collab-actions"); row.append(...buttons); return row; };
   // The display name: Preferences, Collaboration… and Live session… edit the one preference. The field keeps its
   // accessible name, "Your display name", under the shorter caption.
   function nameInput() {
@@ -408,7 +410,7 @@ globalThis.WaffleCollabPresence = (() => {
     return K.propRow("Display name", input, {help: "Shown to people sharing this folder or session and on your review comments. Waffle never uses your account or computer name."});
   }
   // The project's documents and who holds them, each row with its one action (shown on the hovered or focused row).
-  // A row takes the focus, so the keyboard reaches its action; Enter or Space on the row runs it.
+  // A row takes the focus, so the keyboard reaches its action; Enter or Space on the row, or a double-click, runs it.
   function lockTable(M, close) {
     const table = el("table", null, "ui-table"), head = el("thead"), titles = el("tr"), rows = el("tbody");
     for (const h of ["Document", "Edited by", "Also open for", ""]) { const th = el("th", h); th.scope = "col"; titles.append(th); }
@@ -426,6 +428,7 @@ globalThis.WaffleCollabPresence = (() => {
       td.append(actions); tr.append(td);
       tr.tabIndex = 0;
       tr.addEventListener("keydown", e => { if (e.target === tr && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); actions.firstChild.click(); } });
+      tr.addEventListener("dblclick", e => { if (!e.target.closest("button")) actions.firstChild.click(); });
       rows.append(tr);
     }
     return table;
@@ -1601,7 +1604,7 @@ globalThis.WaffleCollabPresence = (() => {
       strip.append(btn(waiting ? "Cancel Join" : "Leave", () => leave(), "collab-strip-leave"));
     }
     function copyButton(label, value) {
-      const b = quiet(label, async () => {
+      const b = button(label, async () => {
         try { await G.navigator.clipboard.writeText(value()); b.textContent = "Copied"; setTimeout(() => { b.textContent = label; }, 2000); }
         catch { say("Copy it from the field instead.", "warning"); }
       });
@@ -1660,25 +1663,26 @@ globalThis.WaffleCollabPresence = (() => {
       (session.pairings ||= []).push(pairing);
       return pairing;
     }
-    // Other ways to connect (the host): a pairing code per guest.
+    // Other ways to connect (the host): a pairing code per guest. Laid out as before: the code's buttons follow it.
     function otherWays(K, session) {
-      const create = button("Create pairing code", null, "secondary", "sm");
+      const create = button("Create pairing code", null, session.hub ? "primary" : "secondary");
       const code = el("textarea"), copy = copyButton("Copy code", () => code.value);
       code.readOnly = true; code.rows = 3; code.spellcheck = false;
       const codeRow = K.propRow("Pairing code", code, {help: "Send it privately, like the link: it holds the session key. It works once, for one guest."});
-      const reply = el("textarea"), connect = button("Connect", null, "secondary", "sm");
+      const reply = el("textarea"), connect = button("Connect", null, "primary");
       reply.rows = 3; reply.spellcheck = false; reply.autocomplete = "off"; reply.placeholder = "atrium-reply.…";
       const replyRow = K.propRow("Their reply", reply, {help: "Paste the reply code the guest sends back, then Connect."});
       const state = el("p", "");
       state.setAttribute("role", "status");
-      for (const n of [codeRow, replyRow, copy, connect]) n.hidden = true;
+      const actions = buttonRow(copy, connect);
+      for (const n of [codeRow, replyRow, actions]) n.hidden = true;
       let current = null;
       create.onclick = async () => {
         create.disabled = true; state.textContent = "Preparing a code…";
         try {
           current = await createPairing(session);
           code.value = current.code; reply.value = "";
-          for (const n of [codeRow, replyRow, copy, connect]) n.hidden = false;
+          for (const n of [codeRow, replyRow, actions]) n.hidden = false;
           state.textContent = "Send the code, then paste the reply here.";
           create.textContent = "Create another code";
           code.focus(); code.select();
@@ -1691,7 +1695,7 @@ globalThis.WaffleCollabPresence = (() => {
         try {
           await current.accept(reply.value);
           current = null; code.value = reply.value = "";
-          for (const n of [codeRow, replyRow, copy, connect]) n.hidden = true;
+          for (const n of [codeRow, replyRow, actions]) n.hidden = true;
           state.textContent = "Connected. They join in a moment; create another code for the next person.";
           create.focus();
         } catch (e) { state.textContent = e.message; }
@@ -1699,13 +1703,14 @@ globalThis.WaffleCollabPresence = (() => {
       };
       reply.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); connect.onclick(); } });
       // Without a server the pairing code is the way in, so the section starts open.
-      return K.section("Other ways to connect", {collapsible: true, open: !!session.hub, foot: [create, copy, connect]},
+      return K.section("Other ways to connect", {collapsible: true, open: !!session.hub}, K.section("Pairing code", {quiet: true},
         el("p", session.hub
           ? "No server: each guest gets a code from you and sends a reply back. Their computer connects to this one directly (the same network, or one of you reachable), and their edits go through this window."
           : "For someone who cannot reach the relay server: their computer connects to this one directly, and this window carries their connection to the relay."),
-        codeRow, replyRow, state);
+        create, codeRow, replyRow, actions, state));
     }
-    // The session's own view: how to invite, who is here, and how to leave. Its status line follows the session.
+    // The session's own view, as before (not redrawn): the invitation, other ways to connect, who is here, and
+    // Version history and Leave session (the primary) at its end. The footer is the builder's: Close.
     function connectedDialog(K, session) {
       const message = el("p", "");
       message.setAttribute("role", "status");
@@ -1716,11 +1721,13 @@ globalThis.WaffleCollabPresence = (() => {
         link = el("input", null, "ui-field");
         link.readOnly = true; link.value = session.invite.link || session.invite.text.split("\n").slice(0, 3).join(" · ");
         const qr = session.invite.link && qrCode(session.invite.link);
-        body.push(K.section("Invitation", {actions: [...session.invite.link ? [copyButton("Copy link", () => session.invite.link)] : [], copyButton("Copy as text", () => session.invite.text)]},
-          K.propRow("Link", link, {help: session.invite.link
-            ? "Anyone with this link can join and edit while you host. The room key is after the #, which browsers never send to a server." + (pathPref() === "auto" ? " A direct connection shows each of you the other's IP address (Preferences › Collaboration › Connection can avoid that)." : "")
-            : "This session stays on this computer. Set a relay server in Preferences › Collaboration to invite others."}),
-          ...qr ? [K.section("QR code", {collapsible: true, open: false}, qr)] : []));
+        const invite = el("div");
+        invite.append(K.propRow("Invitation", link, {help: session.invite.link
+          ? "Anyone with this link can join and edit while you host. The room key is after the #, which browsers never send to a server." + (pathPref() === "auto" ? " A direct connection shows each of you the other's IP address (Preferences › Collaboration › Connection can avoid that)." : "")
+          : "This session stays on this computer. Set a relay server in Preferences › Collaboration to invite others."}),
+        ...qr ? [K.section("QR code", {collapsible: true, open: false}, qr)] : [],
+        buttonRow(...session.invite.link ? [copyButton("Copy link", () => session.invite.link)] : [], copyButton("Copy as text", () => session.invite.text)));
+        body.push(invite);
       }
       if (isHost(session.me) && session.url !== "local") body.push(otherWays(K, session));
       if (session.lan && isHost(session.me)) {
@@ -1737,26 +1744,29 @@ globalThis.WaffleCollabPresence = (() => {
         // A second press confirms: the objects go for everyone.
         if (discard.dataset.confirm !== "1") { discard.dataset.confirm = "1"; discard.textContent = "Discard for everyone"; return; }
         discard.dataset.confirm = ""; discard.textContent = "Discard them"; discardSetAside(session);
-      }, "secondary", "sm");
+      });
       const aside = el("div");
       aside.append(asideText, discard);
-      body.push(people, explain, aside);
-      const history = {label: "Version history", role: "utility", async run(d) {
+      let d = null;
+      const history = button("Version history", async () => {
         try {
           const panel = G.WaffleHistoryPanel || await G.WaffleLazy.need("WaffleHistoryPanel");
-          if (S !== session || !session.r || !d.open) return false;
+          if (S !== session || !session.r || !d.open) return;
           d.close(); panel.openTimeline();
         } catch (err) { say(err.message, "error"); }
-        return false;
-      }};
-      const leaving = {label: "Leave session", role: "alternative", run() { leave(); }}, close = {label: "Close", role: "primary", default: false};
+      });
+      const leaveButton = button("", () => leave(), "primary"), ends = el("div");
+      ends.append(history, " ", leaveButton);
+      body.push(people, explain, aside, ends);
+      // Close keeps its secondary face beside the body's primary, Leave session; Enter in the link field presses nothing.
+      const close = {label: "Close", role: "dismiss", variant: "secondary"};
       // Focus starts on the invitation link, else on Close, as before.
-      const d = openDialog({title: "Live session", body, actions: [history, leaving, close], initialFocus: () => link || close.button});
+      d = openDialog({title: "Live session", body, actions: [close], initialFocus: () => link || close.button});
       session.refreshDialog = () => {
         if (S !== session) { d.close(); return; }
         message.textContent = session.status;
-        leaving.button.textContent = session.mode === "join" && !session.r ? "Cancel join" : "Leave session";
-        history.button.hidden = !session.r;
+        leaveButton.textContent = session.mode === "join" && !session.r ? "Cancel join" : "Leave session";
+        history.hidden = !session.r;
         // Chips are kept (and keep focus) across refreshes; only their text changes.
         const here = peers(), ids = new Set(here.map(p => p.id));
         for (const [id, chip] of chips) if (!ids.has(id)) { chip.remove(); chips.delete(id); }
@@ -1893,10 +1903,16 @@ globalThis.WaffleCollabPresence = (() => {
       reply.readOnly = true; reply.rows = 4; reply.spellcheck = false; reply.value = a.code;
       const wait = el("p", "Waiting for " + who + " to paste your reply…");
       wait.setAttribute("role", "status");
-      // The dialog's view changes to the pairing, so its one way out is Cancel, which stops it (secondary: Enter never does).
-      d.update({body: [K.section("Pairing with " + who, {actions: [copyButton("Copy reply", () => a.code)]},
+      // The view changes to the pairing; its actions are Copy reply and Cancel, as before (Cancel stops the pairing,
+      // secondary: Enter never does).
+      const copy = {label: "Copy reply", role: "alternative", async run() {
+        try { await G.navigator.clipboard.writeText(a.code); copy.button.textContent = "Copied"; setTimeout(() => { copy.button.textContent = "Copy reply"; }, 2000); }
+        catch { say("Copy it from the field instead.", "warning"); }
+        return false;
+      }};
+      d.update({body: [K.section("Pairing with " + who, {},
         K.propRow("Your reply", reply, {help: "Send it back to " + who + ". It holds no key and works only with their code."}), wait)],
-      actions: [{label: "Cancel", role: "dismiss", variant: "secondary"}]});
+      actions: [copy, {label: "Cancel", role: "dismiss", variant: "secondary"}]});
       reply.focus(); reply.select();
       d.addEventListener("close", () => { if (S?.pairing !== a) a.close(); }, {once: true});
       await a.ready;
@@ -2049,9 +2065,9 @@ globalThis.WaffleCollabPresence = (() => {
         if (!await prepare(mode)) return;
         if (await begin(mode, u, key.value, {manual: true})) opened(mode);
       });
-      const manual = K.section("Use a room key instead", {collapsible: true, open: false,
-        foot: [button("Start with this key", go("start"), "secondary", "sm"), button("Join with this key", go("join"), "secondary", "sm")]},
-      K.propRow("Relay server", url), K.propRow("Room key", K.fieldWith(key, gen), {help: "Share it privately. Anyone with it can join and edit. It is never saved."}));
+      const manual = K.section("Use a room key instead", {collapsible: true, open: false},
+        K.propRow("Relay server", url), K.propRow("Room key", K.fieldWith(key, gen), {help: "Share it privately. Anyone with it can join and edit. It is never saved."}),
+        buttonRow(button("Start with this key", go("start")), button("Join with this key", go("join"))));
       d = openDialog({title: "Live session", body: [nameRow(K), ...o.invite ? [joinBox, hostBox] : [hostBox, joinBox], manual],
         initialFocus: o.invite ? invite : start, actions: [{label: "Close", role: "primary", default: false}]});
       return d;
@@ -2072,7 +2088,7 @@ globalThis.WaffleCollabPresence = (() => {
       const h = G.WaffleCollabTransport?.parseHostInvitation(text);
       if (!h) return false;
       setPref(PREF_RELAY, h.relay); setHostInvite(h); setPref(PREF_LIVE, true);
-      say("You can now host live sessions on " + h.relay + (h.name ? " as " + h.name : "") + ". Share › Start Session.");
+      say("You can now host live sessions on " + h.relay + (h.name ? " as " + h.name : "") + ". Share › Start session.");
       return true;
     }
 

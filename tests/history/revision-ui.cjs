@@ -9,7 +9,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 const {setup} = require("../integration/integration.cjs");
 
 async function check(workers) {
-  const {window,document,ruleFiles,folders}=await setup();
+  const {window,document,ruleFiles,folders,writes}=await setup();
   const pool=globalThis.WaffleWorkerPool;
   globalThis.WaffleWorkerPool={...pool,script(name){
     const local=String(name).split("/").pop();
@@ -145,7 +145,17 @@ async function check(workers) {
   assert.deepEqual(rowValues("Value"),["Value","18 kΩ","10 kΩ"]);
   assert.ok(node('svg[role="img"]',details()).getAttribute("aria-label").includes("Before and after"));
   assert.ok(list().querySelector('[role="group"][aria-label="'+board.name+'"]'));
-  await clickAndWait("Choose project ZIP…",()=>options().length===1);assert.deepEqual(rowValues("Value"),["Value","18 kΩ","10 kΩ"]);
+  await clickAndWait("Choose project ZIP…",()=>options().length===1);
+  // Loaded, the sources are the footer's utilities (before a comparison they are the empty state's own actions).
+  assert.ok([...dialog().querySelectorAll(".ui-split-foot-start button")].some(b=>b.textContent==="Choose project ZIP…"),"the loaded table offers its sources in the footer");
+  // Each report button writes its own format under its own name.
+  for(const [label,name,head] of [["Export Markdown","design-changes.md",/^# /],["Export HTML","design-changes.html",/^<!doctype html>/i],["Export JSON","design-changes.json",/^\{/]]){
+    const before=writes.length;button(label).click();
+    await until(()=>writes.length>before,label);
+    assert.equal(writes.at(-1).name,name,label+" names its file");
+    assert.match(String(writes.at(-1).text),head,label+" writes its format");
+  }
+  assert.doesNotThrow(()=>JSON.parse(writes.at(-1).text),"Export JSON writes JSON");assert.deepEqual(rowValues("Value"),["Value","18 kΩ","10 kΩ"]);
   const recreated=WaffleParts.example();recreated.id=live.id;
   await choose(recreated,"Recreated sensor.zip");
   await clickAndWait("Choose project ZIP…",()=>status().includes("Recreated sensor.zip")&&status().includes("No differences"));
