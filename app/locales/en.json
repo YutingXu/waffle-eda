@@ -710,7 +710,6 @@
   "cmd.zoom-out-pointer-fine": "Zoom out at cursor (fine)",
   "cmdbar.cancelled": "Cancelled.",
   "cmdbar.click_or_enter_a_point_first_ix_and_iy_are_relat": "Click or enter a point first; ix and iy are relative to the last one.",
-  "cmdbar.close": "Close",
   "cmdbar.command": "Command",
   "cmdbar.coordinate_entry": "Coordinate entry",
   "cmdbar.coordinate_entry_more": "Coordinate entry…",
