@@ -143,7 +143,7 @@
   "packages/editor-tools/paste-special.js|catch": 1,
   "packages/editor-tools/paste-special.js|dependency": 4,
   "packages/editor-tools/selection-memory.js|catch": 2,
-  "packages/editor-tools/selection-memory.js|dependency": 9,
+  "packages/editor-tools/selection-memory.js|dependency": 7,
   "packages/editor-tools/signals-panel.js|.catch": 1,
   "packages/editor-tools/signals-panel.js|catch": 2,
   "packages/editor-tools/variants.js|catch": 5,

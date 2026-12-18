@@ -22,7 +22,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part, Place calculation and Edit calculation |
 | app/packages/schematic-authoring/channels.js | popover | 2 | Repeat as channels card and channel group card |
 | app/packages/collab-ui/collab-presence.js | modal | 2 | People here, Collaboration, save before joining, local network access, Live Session and host restore progress |
-| app/packages/editor-tools/command-bar.js | modeless | 1 | Coordinate entry |
 | app/packages/library/component-swap.js | modal | 1 | Swap component, library replacement and variant picker |
 | app/packages/drc/constraints.js | modeless | 1 | Constraint Manager |
 | app/packages/datasheets/datasheet-reader.js | popover | 1 | Datasheet snip preview |
@@ -111,11 +110,12 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 
 ## Tool surfaces
 
-Nine tools open on the tool surface (`WaffleShell.openTool`) instead of a dialog. A tool floats, docks beside the editor or tears off into its own window, and stays open while the design changes. Each row is an `openTool` call. Panelize has two: the tool itself, and the request a Mirror window forwards to the Writer.
+Ten tools open on the tool surface (`WaffleShell.openTool`) instead of a dialog. A tool floats, docks beside the editor or tears off into its own window, and stays open while the design changes. Each row is an `openTool` call. Panelize has two: the tool itself, and the request a Mirror window forwards to the Writer.
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
 | app/packages/eco-netlist/eco.js | tool | 1 | Update PCB from Schematics and Update Schematics from PCB |
+| app/packages/editor-tools/command-bar.js | tool | 1 | Coordinate entry |
 | app/packages/editor-tools/find-replace.js | tool | 1 | Find and replace text |
 | app/packages/panelize/panel-ui.js | tool | 2 | Panelize |
 | app/packages/pcb-editing/board-shape-ui.js | tool | 1 | Board Shape |

@@ -546,7 +546,7 @@ async function run() {
       await page.evaluate(async()=>{await WaffleLazy.need("WaffleKeymapPresets");await WaffleLazy.need("WaffleCommandBar");WaffleCommandBar.show();});
       const command=page.getByRole("textbox",{name:"Command",exact:true});
       await command.fill("x 10mil + 0.1mm, 2 mm");await command.press("Enter");
-      await page.waitForFunction(()=>document.querySelector(".cmdbar-note")?.textContent.includes("0.354 mm, 2 mm"));
+      await page.waitForFunction(()=>document.querySelector('[data-tool-surface="coordinate-entry"] .ui-prop-help')?.textContent.includes("0.354 mm, 2 mm"));
       await command.fill("ix 1 V");await command.press("Enter");
       await page.waitForFunction(()=>document.querySelector(".cmdbar-input")?.getAttribute("aria-invalid")==="true");
       assert.equal(await command.inputValue(),"ix 1 V");

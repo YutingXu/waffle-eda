@@ -13,7 +13,7 @@
 // on a board with an origin they are relative to it, like the status bar.
 globalThis.WaffleCommandBar = (() => {
   const G = globalThis, host = () => G.WaffleNavHost;
-  let bar = null, input = null, note = null, last = null, history = [], at = 0;
+  let input = null, note = null, stop = null, teardown = null, last = null, history = [], at = 0;
 
   // Typed commands, with the Allegro names Allegro users type at its console.
   const WORDS = {"done": "escape-done", "cancel": "escape-cancel", "oops": "oops", "add connect": "route", "route": "route", "slide": "drag-object",
@@ -123,59 +123,58 @@ globalThis.WaffleCommandBar = (() => {
     for (let i = 0; i < 4 && active(h); i++) h.executeKey("escape");
   }
 
-  function build() {
-    const el = (t, c, x) => WaffleNavCommon.classedElement(document, t, c, x);
-    bar = el("dialog", "cmdbar"); bar.setAttribute("aria-label", "Coordinate entry");
-    const form = el("form", "cmdbar-form"), label = el("label", "cmdbar-label", "Command");
-    input = el("input", "cmdbar-input ui-field"); input.type = "text"; input.autocomplete = "off"; input.spellcheck = false; input.id = "cmdbar-input";
-    input.placeholder = "x X Y · ix DX · iy DY · done · oops · cancel"; label.htmlFor = input.id;
-    note = el("p", "cmdbar-note"); note.setAttribute("role", "status"); note.setAttribute("aria-live", "polite");
-    const close = el("button", "cmdbar-close ui-button", "Close"); close.type = "button"; close.dataset.size = "sm"; close.onclick = () => hide();
-    form.append(label, input, close); bar.append(form, note);
-    WaffleShell.adoptDialog(bar, {body:[form, note]});
-    let timer,controller;
-    const stop=()=>{clearTimeout(timer);controller?.abort();controller=null;};
+  // A small floating tool (WaffleShell.openTool): its dock tab is its title and closes it. The Command field's help
+  // line is the syntax; a preview, a result or an error takes its place while there is one.
+  const HINT = "x X Y · ix DX · iy DY · done · oops · cancel";
+  function build(K, ctx) {
+    input = K.field({label: "Command"}); input.classList.add("cmdbar-input"); input.autocomplete = "off"; input.spellcheck = false;
+    const row = K.propRow("Command", input, {help: HINT});
+    note = row.querySelector(".ui-prop-help"); note.setAttribute("role", "status"); note.setAttribute("aria-live", "polite");
+    const say = (text, error = false) => { note.textContent = text || HINT; note.className = error ? "ui-prop-error" : "ui-prop-help"; };
+    let timer, controller, closed = false;
+    stop = () => { clearTimeout(timer); controller?.abort(); controller = null; };
     async function interpret(apply) {
-      stop();const h=host(),text=input.value,job=controller=new AbortController();
+      stop(); const h = host(), text = input.value, job = controller = new AbortController();
       try {
-        const result=await parseExpressions(text,h.units?.() || "mm",{host:h,project:h.project?.(),signal:job.signal});
-        if(job.signal.aborted || !bar.open || input.value!==text)return;
-        if(result.error) {
-          input.setAttribute("aria-invalid","true");const span=result.span || [0,text.length];
-          input.dataset.errorStart=String(span[0]);input.dataset.errorEnd=String(span[1]);
-          note.textContent=result.error+" ("+(span[0]+1)+"–"+Math.max(span[0]+1,span[1])+")";return;
+        const result = await parseExpressions(text, h.units?.() || "mm", {host: h, project: h.project?.(), signal: job.signal});
+        if (job.signal.aborted || closed || input.value !== text) return;
+        if (result.error) {
+          input.setAttribute("aria-invalid", "true"); const span = result.span || [0, text.length];
+          input.dataset.errorStart = String(span[0]); input.dataset.errorEnd = String(span[1]);
+          say(result.error + " (" + (span[0] + 1) + "–" + Math.max(span[0] + 1, span[1]) + ")", true); return;
         }
-        input.removeAttribute("aria-invalid");delete input.dataset.errorStart;delete input.dataset.errorEnd;
-        if(!apply){note.textContent=result.v?.map(v=>G.Waffle.units.format(v,h.units?.() || "mm")).join(", ") || "";return;}
-        if(text){history=[...history.filter(v=>v!==text),text].slice(-30);at=history.length;}
-        note.textContent=execute(result,h) || "";input.value="";if(bar.open)input.focus();
-      } catch(err){if(err.name!=="AbortError")note.textContent=err.message;}
+        input.removeAttribute("aria-invalid"); delete input.dataset.errorStart; delete input.dataset.errorEnd;
+        if (!apply) { say(result.v?.map(v => G.Waffle.units.format(v, h.units?.() || "mm")).join(", ")); return; }
+        if (text) { history = [...history.filter(v => v !== text), text].slice(-30); at = history.length; }
+        say(execute(result, h)); input.value = ""; if (!closed) input.focus();
+      } catch (err) { if (err.name !== "AbortError") say(err.message, true); }
     }
-    bar.addEventListener("close",stop);
-    input.addEventListener("input",()=>{stop();if(input.value.trim() && G.WaffleNumericFields?.presentationEnabled())timer=setTimeout(()=>interpret(false),60);else note.textContent="";});
-    form.onsubmit=e=>{e.preventDefault();interpret(true);};
-    bar.addEventListener("keydown", e => {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); hide(); }
-    });
+    input.addEventListener("input", () => { stop(); if (input.value.trim() && G.WaffleNumericFields?.presentationEnabled()) timer = setTimeout(() => interpret(false), 60); else say(""); });
     input.addEventListener("keydown", e => {
-      if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); interpret(true); }
+      else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         e.preventDefault(); at = Math.max(0, Math.min(history.length, at + (e.key === "ArrowUp" ? -1 : 1))); input.value = history[at] || "";
       }
     });
-    (host()?.canvas?.()?.parentElement || document.body).append(bar);
+    teardown = () => { closed = true; stop(); input = note = teardown = null; };
+    return row;
   }
   // Opened while a tool is active, the field starts with "x " selected: type over it with "ix 5", or press End and add the values.
-  function show() {
-    if (typeof document === "undefined") return null;
-    if (!bar) build();
-    if (!bar.isConnected) (host()?.canvas?.()?.parentElement || document.body).append(bar);
-    if (!bar.open) bar.show();
+  function focusField() {
+    if (!input) return;
     const h = host();
     if (!input.value && h && active(h)) input.value = "x ";
     input.focus(); input.select();
-    return bar;
   }
-  function hide() { if (bar?.open) bar.close(); host()?.canvas?.()?.focus?.(); }
+  async function show() {
+    if (typeof document === "undefined") return null;
+    const K = await G.WaffleLazy.need("WaffleUIKit");
+    const handle = await G.WaffleShell.openTool({id: "coordinate-entry", title: "Coordinate entry", scope: "any", defaultHost: "float",
+      defaultSize: {w: 560, h: 140}, minSize: {w: 320, h: 140}, className: "cmdbar-tool", build: ctx => build(K, ctx), onReuse: focusField, onClose: () => teardown?.()});
+    focusField();
+    return handle;
+  }
+  function hide() { G.WaffleToolSurface?.get("coordinate-entry")?.close(); }
   function attach(h) {
     h.registerAction("command-bar", () => show());
     h.registerAction("escape-done", done);
@@ -185,5 +184,5 @@ globalThis.WaffleCommandBar = (() => {
     G.WaffleNavCommon?.menuItem?.("edit", "command-bar", "Coordinate entry…", {after: "goto-location"});
   }
   if (typeof document !== "undefined") { if (G.WaffleNavHost) attach(G.WaffleNavHost); else G.WaffleNavCommon?.ready?.(attach); }
-  return Object.freeze({parse, parseExpressions, run, done, cancel, show, hide, attach, isOpen: () => !!bar?.open, WORDS});
+  return Object.freeze({parse, parseExpressions, run, done, cancel, show, hide, attach, isOpen: () => !!G.WaffleToolSurface?.get("coordinate-entry")?.isOpen(), WORDS});
 })();
