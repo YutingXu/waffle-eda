@@ -62,7 +62,6 @@
   "dialog | app/packages/pcb-routing/bus-route.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-routing/length-tuning.js |  | hand-built <dialog>": 2,
   "dialog | app/packages/pcb-routing/xsignals.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/pcb-stackup/stackup.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/review/design-review.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/review/revision-panel.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/schematic-authoring/blocks.js |  | hand-built <dialog>": 1,

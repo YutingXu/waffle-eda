@@ -1413,8 +1413,8 @@ globalThis.WaffleViaStack = (() => {
     from.onchange = to.onchange = setSpan;
     const spanBox = el("div", null, "vs-span");
     spanBox.append(from, el("span", "→", "vs-arrow"), to);
-    const drillRow = K.propRow("Drill", length(() => state.drill, v => {state.drill = v;}, {min:.01, placeholder:"Drill"}));
-    const diaRow = K.propRow("Pad diameter", length(() => state.diameter, v => {state.diameter = v; if (modeOf(state) !== "simple") {for (const r of Object.values(state.padStack || {})) r.diameter = v;}}, {min:.01, placeholder:"Pad"}));
+    const drillRow = K.propRow("Drill", length(() => state.drill, v => {state.drill = v;}, {min:.01, placeholder:"Drill", label:"Drill"}));
+    const diaRow = K.propRow("Pad diameter", length(() => state.diameter, v => {state.diameter = v; if (modeOf(state) !== "simple") {for (const r of Object.values(state.padStack || {})) r.diameter = v;}}, {min:.01, placeholder:"Pad", label:"Pad diameter"}));
     const simpleShape = select(SHAPES, state.shape || "round");
     simpleShape.onchange = () => {if (readOnly) return; if (simpleShape.value === "round") delete state.shape; else state.shape = simpleShape.value; changed();};
     const shapeRow = K.propRow("Pad shape", simpleShape);
@@ -1565,7 +1565,7 @@ globalThis.WaffleViaStack = (() => {
       } catch (e) {ctx.info?.(e.message); return false;}
     };
     d = WaffleShell.dialog({title:"Via stack · " + (vias.length === 1 ? vias[0].net || "(no net)" : vias.length + " vias"), size:"large", height:720, labelWidth:120, className:"vs-dialog",
-      toolbar:[K.toolbarField("Template", tplSel), saveAs, "->", library], body:[mount()],
+      toolbar:[K.toolbarField("Template", tplSel), saveAs, "->", library], body:[mount()], initialFocus:tplSel,
       actions:[{label:"Cancel", role:"dismiss"}, {label:"Apply", role:"primary", default:false, run:apply}]});
     return d;
   }

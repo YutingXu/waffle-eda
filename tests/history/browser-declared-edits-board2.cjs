@@ -47,14 +47,14 @@ const sections = {
     await act(page, "stackup");
     await dialog.getByLabel("Selected thickness in mm").fill("0.07");
     await dialog.getByLabel("Selected thickness in mm").press("Tab");
-    await step(page, "change a layer thickness", () => dialog.getByRole("button", {name: "OK"}).click());
+    await step(page, "change a layer thickness", () => dialog.getByRole("button", {name: "Save stackup"}).click());
     await pours(page, [["On top", rect(1, 1, 18, 14)]]);
     await act(page, "stackup");
     const down = dialog.getByRole("button", {name: "Move the selected layer down"});
     await down.click(); await down.click();
     await dialog.locator("tbody tr", {hasText: "Dielectric 1"}).click();
     await down.click();
-    const moved = await step(page, "swap the copper layers", () => dialog.getByRole("button", {name: "OK"}).click());
+    const moved = await step(page, "swap the copper layers", () => dialog.getByRole("button", {name: "Save stackup"}).click());
     const layers = j => JSON.parse(j).documents[1].items.filter(i => i.kind === "track").map(i => i.layer).join();
     assert.notEqual(layers(moved.after.json), layers(moved.before.json), "the tracks changed layer");
   },
@@ -63,8 +63,9 @@ const sections = {
   async viaStacks(page) {
     const stack = page.locator("dialog.stk-dialog[open]");
     await act(page, "stackup");
-    await stack.getByLabel("Apply a preset stack").selectOption("4");
-    await stack.getByRole("button", {name: "OK"}).click();
+    await stack.getByRole("button", {name: "Presets"}).click();
+    await page.getByRole("menuitem", {name: /^4 layers/}).click();
+    await stack.getByRole("button", {name: "Save stackup"}).click();
     await page.evaluate(() => { const h = WaffleNavHost, d = h.doc(), v = d.items.find(i => i.id === "viaA1"); h.edit(() => { d.items.push({id: "inner", kind: "track", net: "A1", layer: "Inner 1", width: .25, points: [[v.x, v.y], [v.x, v.y + 5]]}); }, "Set up"); });
 
     const stubs = page.locator("dialog.vstub-dialog[open]");
