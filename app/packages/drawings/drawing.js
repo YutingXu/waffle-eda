@@ -42,6 +42,13 @@ globalThis.WaffleDrawing = (() => {
   const fin = v => typeof v === "number" && Number.isFinite(v);
   const str = v => typeof v === "string";
   const fail = m => { throw Error(m); };
+  // The object an edit operation names in op[key]. A missing key is named: set_* operations take id, the rest take
+  // the kind (view, note). A note also answers to its number.
+  const named = (list, op, key, what) => {
+    const v = op[key];
+    if (v == null) fail(op.op + " needs " + key + ": the " + what + "'s ID" + (what === "note" ? " or number" : "") + ".");
+    return list.find(x => x.id === v) || what === "note" && fin(v) && list[v - 1] || fail("The drawing has no " + what + " " + v + ".");
+  };
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
   const clamp = (v, lo, hi, d) => fin(+v) && v !== null && v !== "" ? Math.min(hi, Math.max(lo, +v)) : d;
   const newId = () => globalThis.Waffle?.id?.() || "d" + Math.random().toString(36).slice(2, 11);
@@ -428,7 +435,7 @@ globalThis.WaffleDrawing = (() => {
   function applyTemplateToDrawing(project, doc, tplRaw, o = {}) {
     const DT = globalThis.WaffleDrawingTemplates;
     if (!DT) fail("Drawing templates module is not loaded.");
-    const tpl = DT.getTemplate(project, tplRaw) || fail("Unknown drawing template " + tplRaw + ".");
+    const tpl = DT.getTemplate(project, tplRaw ?? fail("A template needs its name or definition.")) || fail("Unknown drawing template " + tplRaw + ".");
     const D = doc.drawing;
     const sheet = o.sheet != null ? sheetRef(D, o.sheet) : D.sheets[0];
     const targetSize = (o.size && V()?.SIZES?.[o.size]) ? o.size : (V()?.SIZES?.[tpl.size] ? tpl.size : (sheet?.size || "A3"));
@@ -576,7 +583,7 @@ globalThis.WaffleDrawing = (() => {
       const done = (o = {}) => results.push({op: op.op, ...o});
       switch (op.op) {
         case "rename": doc.name = text(op.name, 120).trim() || doc.name; done({name: doc.name}); break;
-        case "set_board": { const b = boardsOf(project).find(d => d.id === op.board || d.name === op.board) || fail("The project has no PCB layout " + op.board + "."); D.board = b.id; done({board: b.id}); break; }
+        case "set_board": { const want = op.board ?? fail("set_board needs board: a PCB layout's ID or name."), b = boardsOf(project).find(d => d.id === want || d.name === want) || fail("The project has no PCB layout " + want + "."); D.board = b.id; done({board: b.id}); break; }
         case "set_parameters": {
           if (!plain(op.parameters)) fail("parameters must be an object of strings.");
           for (const [k, v] of Object.entries(op.parameters)) { if (!str(v) || !v.trim()) delete D.parameters[k]; else D.parameters[k] = v; }
@@ -640,7 +647,7 @@ globalThis.WaffleDrawing = (() => {
           D.views.push(v); done({id: v.id, scale: v.scale}); break;
         }
         case "set_view": {
-          const v = D.views.find(x => x.id === op.id) || fail("The drawing has no view " + op.id + ".");
+          const v = named(D.views, op, "id", "view");
           if (!VIEW_TYPES.includes(v.type) && [op.scale, op.side, op.title, op.options, op.label, op.a, op.b, op.center, op.radius].some(x => x != null)) fail("View " + op.id + " is from a newer version of Waffle: only its position and sheet can change here.");
           if (fin(op.x)) v.x = op.x; if (fin(op.y)) v.y = op.y;
           if (op.scale != null) v.scale = fin(op.scale) && op.scale > 0 ? op.scale : fail("scale must be a positive number.");
@@ -657,7 +664,7 @@ globalThis.WaffleDrawing = (() => {
           done({id: v.id}); break;
         }
         case "add_break": {
-          const v = D.views.find(x => x.id === op.view) || fail("The drawing has no view " + op.view + ".");
+          const v = named(D.views, op, "view", "view");
           if (!V().BOARD_TYPES.has(v.type)) fail("Break lines go on a board or assembly view.");
           if (op.axis !== "x" && op.axis !== "y") fail("A break needs axis x (a vertical break across a wide board) or y.");
           if (!fin(op.from) || !fin(op.to) || Math.abs(op.to - op.from) < .01) fail("A break needs from and to: the board range (mm) it removes.");
@@ -675,7 +682,7 @@ globalThis.WaffleDrawing = (() => {
           D.texts.push(x); done({id: x.id}); break;
         }
         case "set_text": {
-          const x = D.texts.find(q => q.id === op.id) || fail("The drawing has no text " + op.id + ".");
+          const x = named(D.texts, op, "id", "text");
           if (op.text != null) { const v = text(op.text, 2000); if (!v.trim()) fail("Text needs text."); x.text = v; }
           for (const k of ["x", "y", "height", "angle"]) if (fin(op[k])) x[k] = op[k];
           if (typeof op.bold === "boolean") { if (op.bold) x.bold = true; else delete x.bold; }
@@ -688,14 +695,14 @@ globalThis.WaffleDrawing = (() => {
           D.lines.push(l); done({id: l.id}); break;
         }
         case "set_line": {
-          const l = D.lines.find(q => q.id === op.id) || fail("The drawing has no line " + op.id + ".");
+          const l = named(D.lines, op, "id", "line");
           if (op.points != null) { const pts = (Array.isArray(op.points) ? op.points : []).map(q => point(q, 5000)); if (pts.length < 2 || pts.some(q => !q)) fail("A line needs at least two points."); l.points = pts; }
           if (op.weight != null) l.weight = WEIGHTS.includes(op.weight) ? op.weight : fail("weight is one of " + WEIGHTS.join(", ") + ".");
           if (op.style != null) l.style = STYLES.includes(op.style) ? op.style : fail("style is one of " + STYLES.join(", ") + ".");
           done({id: l.id}); break;
         }
         case "add_dimension": {
-          const v = D.views.find(x => x.id === op.view) || fail("The drawing has no view " + op.view + ".");
+          const v = named(D.views, op, "view", "view");
           if (!V().FRAMED.has(v.type)) fail("Dimensions go on a board, assembly or detail view.");
           if (!["linear", "radial", "ordinate"].includes(op.type)) fail("A dimension is linear, radial or ordinate.");
           const G = ctx().geometry(v), m = {id: newId(), sheet: v.sheet, view: v.id, type: op.type, a: parseAnchor(op.a, G, op.type === "radial")};
@@ -710,7 +717,7 @@ globalThis.WaffleDrawing = (() => {
           done({id: m.id, value: value.value, resolved: value.ok}); break;
         }
         case "set_dimension": {
-          const m = D.dimensions.find(x => x.id === op.id) || fail("The drawing has no dimension " + op.id + ".");
+          const m = named(D.dimensions, op, "id", "dimension");
           if (newerDimension(m)) fail("Dimension " + op.id + " is from a newer version of Waffle and can't be edited here.");
           for (const k of ["offset", "angle", "precision"]) if (fin(op[k])) m[k] = op[k];
           if (op.text != null) { if (str(op.text) && op.text) m.text = op.text; else delete m.text; }
@@ -719,13 +726,13 @@ globalThis.WaffleDrawing = (() => {
           done({id: m.id}); break;
         }
         case "add_note": { const n = {id: newId(), text: text(op.text, 2000)}; if (!n.text.trim()) fail("A note needs text."); D.notes.push(n); done({id: n.id, number: D.notes.length}); break; }
-        case "set_note": { const n = D.notes.find(x => x.id === op.id || fin(op.id) && D.notes.indexOf(x) === op.id - 1) || fail("The drawing has no note " + op.id + "."); n.text = text(op.text, 2000); done({id: n.id}); break; }
+        case "set_note": { const n = named(D.notes, op, "id", "note"); n.text = text(op.text, 2000); done({id: n.id}); break; }
         case "add_callout": {
-          const n = (fin(op.note) ? D.notes[op.note - 1] : D.notes.find(x => x.id === op.note)) || fail("The drawing has no note " + op.note + ".");
+          const n = named(D.notes, op, "note", "note");
           const c = {id: newId(), note: n.id, x: +op.x, y: +op.y, sheet: sheetRef(D, op.sheet).id};
           if (!fin(c.x) || !fin(c.y)) fail("A callout needs its balloon position x, y on the sheet.");
           if (op.view != null) {
-            const v = D.views.find(x => x.id === op.view) || fail("The drawing has no view " + op.view + ".");
+            const v = named(D.views, op, "view", "view");
             c.view = v.id; c.sheet = v.sheet;
             if (op.at != null) c.at = parseAnchor(op.at, ctx().geometry(v), false);
           } else if (Array.isArray(op.point)) c.point = op.point;
@@ -733,7 +740,7 @@ globalThis.WaffleDrawing = (() => {
         }
         case "add_revision": { const r = {id: newId(), rev: text(op.rev, 16), date: text(op.date, 32), description: text(op.description, 300), by: text(op.by, 64)}; if (!r.rev) fail("A revision needs rev."); D.revisions.push(r); done({id: r.id}); break; }
         case "remove": {
-          const k = kindOf(D, op.id) || fail("The drawing has nothing with ID " + op.id + ".");
+          const k = kindOf(D, op.id ?? fail("remove needs id: the ID of a sheet, view, dimension, callout, note, revision, text or line.")) || fail("The drawing has nothing with ID " + op.id + ".");
           if (k === "sheet") { if (D.sheets.length < 2) fail("A drawing keeps at least one sheet."); const gone = new Set(D.views.filter(v => v.sheet === op.id).map(v => v.id)); D.sheets = D.sheets.filter(s => s.id !== op.id); D.views = D.views.filter(v => !gone.has(v.id)); D.callouts = D.callouts.filter(c => c.sheet !== op.id); D.texts = D.texts.filter(x => x.sheet !== op.id); D.lines = D.lines.filter(x => x.sheet !== op.id); }
           if (k === "view") D.views = D.views.filter(v => v.id !== op.id);
           if (k === "dimension") D.dimensions = D.dimensions.filter(v => v.id !== op.id);

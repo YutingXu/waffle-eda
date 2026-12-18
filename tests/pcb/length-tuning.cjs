@@ -90,6 +90,29 @@ test("pad-to-pad path, stubs, vias, T junctions, package length and delay", () =
   assert.equal(ur.unrouted, true); assert.equal(ur.islands, 2);
 });
 
+test("a via in a pad carries its barrel from the pad's layer to its track", () => {
+  // U1 on top with a via in its pad and only a bottom track from there; U2 on the bottom.
+  const b = board([part("U1", "pad1", 0, 0, {"1": "P"}), part("U2", "pad1", 10, 0, {"1": "P"}, {layer: "Bottom"}),
+    via("P", 0, 0), track("P", "Bottom", [[0, 0], [10, 0]])]);
+  const r = L.netLength(b, defs, "P");
+  assert.equal(r.mode, "path"); assert.equal(r.unrouted, false); assert.equal(r.vias, 1);
+  close(r.track, 10, 1e-9); close(r.via, 1.6, 1e-9, "the barrel under the pad"); close(r.length, 11.6, 1e-9);
+  // A through-hole pad already has copper on the track's layer: no barrel is added for a via on it.
+  const t = board([part("J1", "th1", 0, 0, {"1": "P"}), part("U2", "pad1", 10, 0, {"1": "P"}, {layer: "Bottom"}),
+    via("P", 0, 0), track("P", "Bottom", [[0, 0], [10, 0]])]);
+  const th = extra => ({id: "th1", name: "TH", prefix: "J", footprint: {shapes: [], pads: [{number: "1", x: 0, y: 0, w: 1.2, h: 1.2, drill: .6, shape: "round", ...extra}]}});
+  close(L.netLength(t, new Map([...defs, ["th1", th({})]]), "P").via, 0, 1e-9);
+  // The same for a pad stack with one land per layer (importers write these): its bottom land carries the track.
+  const stacked = th({stackMode: "tmb", padStack: {Top: {w: 1.2, h: 1.2, shape: "round"}, Mid: {w: 1, h: 1, shape: "round"}, Bottom: {w: 1.2, h: 1.2, shape: "round"}}});
+  const s = L.netLength(t, new Map([...defs, ["th1", stacked]]), "P");
+  close(s.via, 0, 1e-9, "no barrel from a stacked pad's other lands"); assert.equal(s.transitions, 0);
+  // A blind via that does not reach the pad's layer joins nothing: the net stays open.
+  const blind = board([part("U1", "pad1", 0, 0, {"1": "P"}), part("U2", "pad1", 10, 0, {"1": "P"}, {layer: "Bottom"}),
+    {...via("P", 0, 0), fromLayer: "Inner 2", toLayer: "Bottom"}, track("P", "Bottom", [[0, 0], [10, 0]])]);
+  const o = L.netLength(blind, defs, "P");
+  assert.equal(o.unrouted, true); close(o.via, 0, 1e-9, "no barrel above the via's span");
+});
+
 // Altium's lengths are its routed copper: a track that enters a pad or via with a bend inside the land and
 // runs on to its end (the land's centre) counts in full, not only up to the first vertex inside the land.
 test("a track's entry into a pad or via counts to its end", () => {
