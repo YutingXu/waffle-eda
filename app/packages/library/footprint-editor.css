@@ -7,15 +7,23 @@
 /* The inspector scrolls; its Checks stay at its foot. Waiting on the library: the start-side border of a right-hand
    inspector, and a caption column for a tool's prop rows. */
 .ed-inspector {display:flex;flex-direction:column;min-block-size:0;border-inline-start:1px solid var(--line)}
-.ed-inspector .ui-prop-row {--ui-prop-label:120px}
+.ed-inspector .ui-prop-row {--ui-prop-label:96px} /* the standard's narrow, dense caption column; a caption that does not fit wraps at a word */
 .ed-inspector input.ui-field[title] {text-overflow:ellipsis} /* a long name, its full text the tooltip */
 .ed-inspector > .ui-workspace-controls {flex:1 1 auto;border-inline-end:0}
 .ed-inspector > .ui-workspace-controls:last-child {flex:none;max-block-size:40%}
 .ed-quick {display:flex;flex-direction:column;align-items:start;gap:var(--s-4)}
 /* The canvas hint wraps rather than being cut. */
 .ed-body .fe-hint {white-space:normal}
-/* The symbol editor's pin table scrolls sideways in its region; # to Length stay in view, names whole. */
+/* The symbol editor's pin table scrolls sideways in its region (the overlay scrollbar), # and Name frozen at its start
+   so each row stays readable while Side, Length and the rest scroll under them. Waiting on the library: frozen table
+   columns. */
 .ed-pin-table {overflow:auto;max-block-size:46vh}
+.ed-pin-table :is(th,td):is(:first-child,:nth-child(2)) {position:sticky;inset-inline-start:0}
+.ed-pin-table :is(th,td):nth-child(2) {inset-inline-start:calc(36px + 2 * var(--s-8))}
+.ed-pin-table th:is(:first-child,:nth-child(2)) {z-index:calc(var(--z-sticky) + 1)}
+.ed-pin-table tr:not([aria-selected=true]) > td:is(:first-child,:nth-child(2)) {z-index:1;background:var(--surface)}
+:root:not([data-pointer=touch]) .ed-pin-table tr:hover:not([aria-selected=true]) > td:is(:first-child,:nth-child(2)) {background:var(--hover)}
+.ed-pin-table tr[aria-selected=true] > td:is(:first-child,:nth-child(2)) {z-index:1}
 .ed-pin-table :is(th,td):not(:first-child,:last-child) {padding-inline:var(--s-2)}
 .ed-pin-table input[data-col=number] {inline-size:36px}
 .ed-pin-table input[data-col=name] {min-inline-size:56px}
