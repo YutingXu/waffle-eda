@@ -91,11 +91,13 @@ globalThis.WaffleUIGallery = (() => {
           signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); });
         })}]});
     };
-    // form:true: one Enter after typing the number applies the dialog, as a hand-built <form> dialog did.
+    // form:true: one Enter after typing the number applies the dialog, as a hand-built <form> dialog did. A specimen,
+    // like liveDialog, not a product dialog: the dialog inventory (docs/dialog-inventory.md) lists only those.
     const formDialog = () => {
       const width = k.field({type: "number", value: "0.25", unit: "mm", label: "Width"});
-      globalThis.WaffleShell.dialog({title: "Track Width", form: true, body: [k.propRow("Width", width)], initialFocus: width,
-        actions: [{label: "Cancel", role: "dismiss"}, {label: "Apply", role: "primary"}]});
+      const spec = {title: "Track Width", form: true, body: [k.propRow("Width", width)], initialFocus: width,
+        actions: [{label: "Cancel", role: "dismiss"}, {label: "Apply", role: "primary"}]};
+      globalThis.WaffleShell.dialog(spec);
     };
     const table = () => {
       const t = k.el("table", "ui-table"), head = k.el("thead"), body = k.el("tbody"), tr = k.el("tr");
