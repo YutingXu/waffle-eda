@@ -56,7 +56,6 @@
   "dialog | app/packages/pcb-autorouter/fanout.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-editing/board-shape-ui.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-editing/pin-swap.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/pcb-editing/teardrops.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-placement/autoplace.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-pours/polygon-pour.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-routing/bus-route.js |  | hand-built <dialog>": 1,

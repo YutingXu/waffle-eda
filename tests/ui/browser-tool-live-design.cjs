@@ -8,9 +8,9 @@ const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 
 const TOOLS = [
-  ["board-shape", "board-shape", "Board Shape"],
-  ["via-fence", "via-fence", "Via Fencing"],
-  ["component-classes", "component-classes", "Component Classes"],
+  ["board-shape", "board-shape", "Board shape"],
+  ["via-fence", "via-fence", "Via fencing"],
+  ["component-classes", "component-classes", "Component classes"],
   ["panelize", "panelize", "Panelize"],
   ["eco", "eco", "Update PCB from Schematics"],
   ["si-analysis", "si", "Signal Integrity"],

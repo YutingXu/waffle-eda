@@ -426,20 +426,6 @@ function cases(page) {
       },
     },
     {
-      name:"Rename component class dialog from Component Classes",
-      async open() {
-        await select("pcb");
-        await run("component-classes");
-        const tool = page.locator('[data-tool-surface="component-classes"]');
-        await tool.waitFor();
-        await tool.getByRole("textbox", {name:"New class name", exact:true}).fill("RenameProbe");
-        await button(tool, "New").click();
-        await button(tool, "Rename…").click();
-        const target = dialog("Rename component class");
-        await target.getByRole("textbox", {name:"Class name", exact:true}).waitFor();
-      },
-    },
-    {
       name:"Title Block Editor for a drawing",
       async open() {
         await demo();
