@@ -1,5 +1,5 @@
 "use strict";
-// Schematic sheet templates & custom title blocks (Design › Sheet template…).
+// Schematic sheet templates and custom title blocks (Design › Sheet template…).
 globalThis.WaffleSchTemplates = (() => {
   const STORAGE_KEY = "waffle.schTemplates.v1";
   const PER_SHEET_PARAMS = new Set(["title", "documentnumber", "sheetnumber", "sheettotal"]);
@@ -12,11 +12,11 @@ globalThis.WaffleSchTemplates = (() => {
     {label: "DRAWN BY", value: "=DrawnBy"}, {label: "SHEET", value: "=SheetNumber of =SheetTotal"}
   ]);
   const BUILTIN = Object.freeze([
-    {id: "builtin-a4-standard", name: "A4 Landscape · Standard", builtin: true, sheet: {size: "A4", orientation: "landscape", titleBlock: "standard", border: true, showZones: true}},
-    {id: "builtin-a3-iso", name: "A3 Landscape · ISO 7200", builtin: true, sheet: {size: "A3", orientation: "landscape", titleBlock: "iso", border: true, showZones: true}},
+    {id: "builtin-a4-standard", name: "A4 landscape · Standard", builtin: true, sheet: {size: "A4", orientation: "landscape", titleBlock: "standard", border: true, showZones: true}},
+    {id: "builtin-a3-iso", name: "A3 landscape · ISO 7200", builtin: true, sheet: {size: "A3", orientation: "landscape", titleBlock: "iso", border: true, showZones: true}},
     {id: "builtin-ansi-b", name: "ANSI B · ASME Y14.1", builtin: true, sheet: {size: "ANSI B", orientation: "landscape", titleBlock: "ansi", border: true, showZones: true}},
-    {id: "builtin-letter-custom", name: "Letter · Custom Title Block", builtin: true, sheet: {size: "Letter", orientation: "landscape", titleBlock: "custom", border: true, showZones: true, customTitleBlock: {width: 96, height: 24, fields: DEFAULT_CUSTOM_FIELDS}}},
-    {id: "builtin-infinite", name: "Infinite Canvas (No Border)", builtin: true, sheet: {infinite: true, titleBlock: "none"}}
+    {id: "builtin-letter-custom", name: "Letter · Custom title block", builtin: true, sheet: {size: "Letter", orientation: "landscape", titleBlock: "custom", border: true, showZones: true, customTitleBlock: {width: 96, height: 24, fields: DEFAULT_CUSTOM_FIELDS}}},
+    {id: "builtin-infinite", name: "Infinite canvas (no border)", builtin: true, sheet: {infinite: true, titleBlock: "none"}}
   ]);
 
   let memoryStore = [];
@@ -77,15 +77,14 @@ globalThis.WaffleSchTemplates = (() => {
   // ------------------------------------------------------------------ UI
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
 
+  // Three sections whose commands sit on their head rows; the custom fields are a flush table of in-cell editors whose
+  // remove action shows on the row under the pointer or focus.
   async function open(host) {
     const doc = host?.doc?.(), project = host?.project?.();
     if (!doc || doc.kind !== "schematic") { host?.info?.("Open a schematic sheet first."); return null; }
     const K = WaffleUIKit;
-    const box = (cls, ...kids) => { const b = el("div", null, cls); b.append(...kids); return b; };
     const stopEnter = e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); } };
-    let dlg = null;
 
-    const body = el("div", null, "sch-tpl-body");
     const canDelete = id => list(project).some(t => t.id === id && t.source === "user");
     const tplSel = K.select([], {label: "Sheet template", onChange: () => { delBtn.disabled = !canDelete(tplSel.value); }});
     const delBtn = K.button("Delete", {variant: "quiet", size: "sm", run: () => { if (canDelete(tplSel.value)) { deleteUserTemplate(tplSel.value); refillTemplates(); } }});
@@ -95,12 +94,11 @@ globalThis.WaffleSchTemplates = (() => {
       if (pickId && all.some(t => t.id === pickId)) tplSel.value = pickId;
       delBtn.disabled = !canDelete(tplSel.value);
     }
+    const scopeSel = K.select([["current", "This sheet (" + (doc.name || "Sheet") + ")"], ["all", "All schematic sheets"]], {value: "current"});
+    const preserveRow = K.checkbox("Preserve per-sheet title and document number", {checked: true}), preserve = preserveRow.firstElementChild;
+    const applySection = K.section("Apply template", {}, K.propRow("Template", K.fieldWith(tplSel, delBtn)), K.propRow("Apply to", scopeSel), K.propRow("", preserveRow));
 
-    const scopeSel = K.select([["current", "This sheet (" + (doc.name || "Sheet") + ")"], ["all", "All schematic sheets"]], {value: "current", label: "Apply template to"});
-    const preserveRow = K.checkbox("Preserve per-sheet Title and Document Number", {checked: true}), preserve = preserveRow.firstElementChild;
-    body.append(K.section("Apply template", {}, K.propRow("Template", box("sch-tpl-row", tplSel, delBtn)), K.propRow("Apply to", scopeSel), preserveRow));
-
-    const saveName = K.field({placeholder: "Template name (e.g. Company A3)", label: "Template name"}); saveName.spellcheck = false;
+    const saveName = K.field({placeholder: "Template name (e.g. Company A3)"}); saveName.spellcheck = false;
     const saveCurrent = () => {
       const name = saveName.value.trim();
       if (!name) { saveName.setAttribute("aria-invalid", "true"); saveName.focus(); return; }
@@ -111,28 +109,26 @@ globalThis.WaffleSchTemplates = (() => {
     };
     saveName.addEventListener("input", () => saveName.removeAttribute("aria-invalid"));
     saveName.addEventListener("keydown", e => { if (e.key === "Enter") { stopEnter(e); saveCurrent(); } });
-    body.append(K.section("Save current sheet as template", {}, K.propRow("Name", box("sch-tpl-row", saveName, K.button("Save template", {size: "sm", run: saveCurrent})))));
+    const saveSection = K.section("Save current sheet as template", {actions: [K.button("Save template", {variant: "quiet", size: "sm", run: saveCurrent})]}, K.propRow("Name", saveName));
 
-    const customFields = clone(doc.sheet?.customTitleBlock?.fields || DEFAULT_CUSTOM_FIELDS), fieldsBox = el("div", null, "sch-tpl-fields");
+    const customFields = clone(doc.sheet?.customTitleBlock?.fields || DEFAULT_CUSTOM_FIELDS);
+    const table = el("table", null, "ui-table ui-sheet-fields"), headRow = el("tr"), rows = el("tbody"), thead = el("thead");
+    headRow.append(el("th", "Caption"), el("th", "Value"), el("th"));
+    thead.append(headRow); table.append(thead, rows);
     function renderFields() {
-      fieldsBox.replaceChildren(...customFields.map((f, idx) => {
-        const li = K.field({value: f.label || "", placeholder: "Caption", label: "Field caption", onInput: v => { f.label = v; }});
+      rows.replaceChildren(...customFields.map((f, idx) => {
+        const li = K.field({value: f.label || "", label: "Field caption", onInput: v => { f.label = v; }});
         const vi = K.field({value: f.value || "", placeholder: "=Title", label: "Field value", onInput: v => { f.value = v; }});
         li.addEventListener("keydown", stopEnter); vi.addEventListener("keydown", stopEnter);
-        return box("sch-tpl-field-row", li, vi, K.closeButton(() => { customFields.splice(idx, 1); renderFields(); }, "Remove field"));
+        const actions = el("span", null, "ui-row-actions"), tr = el("tr"), cells = [el("td"), el("td"), el("td")];
+        actions.dataset.reveal = "";
+        actions.append(K.iconButton("delete", "Remove " + (f.label || "field"), {size: "sm", run: () => { customFields.splice(idx, 1); renderFields(); }}));
+        cells[0].append(li); cells[1].append(vi); cells[2].append(actions); tr.append(...cells);
+        return tr;
       }));
     }
     renderFields();
-    const useCustomBtn = K.button("Use custom title block", {size: "sm", run: () => {
-      host.edit(() => {
-        if (!plain(doc.sheet)) doc.sheet = {};
-        doc.sheet.titleBlock = "custom";
-        doc.sheet.customTitleBlock = {width: doc.sheet.customTitleBlock?.width || 96, height: Math.max(16, Math.ceil(customFields.length / 2) * 8), fields: clone(customFields)};
-      }, "Update custom title block", [{doc, items: [], fields: ["sheet"]}]);
-      host.info?.("Updated custom title block on " + doc.name + ".");
-      dlg?.close();
-    }});
-    body.append(K.section("Custom title block fields", {}, fieldsBox, box("sch-tpl-actions", K.button("Add field", {variant: "quiet", size: "sm", run: () => { customFields.push({label: "FIELD", value: "=Param"}); renderFields(); }}), useCustomBtn)));
+    const fieldsSection = K.section("Custom title block fields", {actions: [K.iconButton("plus", "Add field", {size: "sm", run: () => { customFields.push({label: "FIELD", value: "=Param"}); renderFields(); }})]}, table);
 
     refillTemplates();
     const applySelected = () => {
@@ -147,12 +143,18 @@ globalThis.WaffleSchTemplates = (() => {
         host.info?.("Applied template “" + tpl.name + "” to " + doc.name + ".");
       }
     };
-
-    dlg = WaffleShell.dialog({
-      title: "Sheet templates & title block", className: "sch-tpl-dialog", label: "Sheet templates and title blocks",
-      body: [body], actions: [{label: "Close"}, {label: "Apply template", primary: true, run: applySelected}]
+    const useCustom = () => {
+      host.edit(() => {
+        if (!plain(doc.sheet)) doc.sheet = {};
+        doc.sheet.titleBlock = "custom";
+        doc.sheet.customTitleBlock = {width: doc.sheet.customTitleBlock?.width || 96, height: Math.max(16, Math.ceil(customFields.length / 2) * 8), fields: clone(customFields)};
+      }, "Update custom title block", [{doc, items: [], fields: ["sheet"]}]);
+      host.info?.("Updated custom title block on " + doc.name + ".");
+    };
+    return WaffleShell.dialog({
+      title: "Sheet templates and title blocks", labelWidth: 120, body: [applySection, saveSection, fieldsSection],
+      actions: [{label: "Use custom title block", run: useCustom}, {label: "Cancel", role: "dismiss"}, {label: "Apply template", role: "primary", run: applySelected}]
     });
-    return dlg;
   }
 
   globalThis.WaffleNavCommon?.ready(h => h.registerAction("sch-sheet-template", () => open(h)));
