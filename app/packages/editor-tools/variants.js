@@ -656,7 +656,7 @@ globalThis.WaffleVariants = (() => {
     // Assembly: the side list under its heading, and the selected variant's detail.
     // The side list chooses the variant the detail shows: a radio group, so the arrows, Home and End choose (the
     // library's keys), as on main.
-    const sideList = K.list([], {label: "Variants", role: "radiogroup"});
+    const sideList = K.list([], {label: "Assembly variants", role: "radiogroup"});
     sideList.classList.add("ui-manager-side-list");
     const plus = K.iconButton("plus", "New variant", {size: "sm", run: () => addVariant()});
     const side = el("div", null, "ui-manager-side");

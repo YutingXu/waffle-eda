@@ -628,7 +628,7 @@ globalThis.WaffleClipHistory = (() => {
   function searchBar(onChange,{picker=false}={}) {
     // The library search field (WaffleUIKit adopts it: clear button, Escape, match count) and the Pinned toggle.
     const bar=el("div",picker?"ui-field-with":"clip-search"),input=el("input","ui-field"),pins=el("button","ui-button clip-filter","Pinned");
-    input.type="search";input.placeholder=picker?"Filter clips":"Search clipboard";input.setAttribute("aria-label",input.placeholder);
+    input.type="search";input.placeholder=picker?"Filter clips":"Search clipboard";input.setAttribute("aria-label","Search clipboard");
     const field=WaffleUI.searchField(input);
     pins.type="button";pins.dataset.size="sm";pins.setAttribute("aria-pressed","false");
     if(picker)pins.dataset.variant="quiet";
