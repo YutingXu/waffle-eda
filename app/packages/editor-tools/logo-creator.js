@@ -244,8 +244,7 @@ globalThis.WaffleLogo = (() => {
     const src = K.checkbox("Source", {checked: true, onChange: on => { state.showSource = on; draw(); }});
     const thin = K.checkbox("Thin features", {checked: true, onChange: on => { state.showThin = on; draw(); }});
     thin.querySelector("input").setAttribute("aria-label", "Highlight thin features");
-    const viewRow = el("span", null, "logo-pick"); viewRow.append(src, thin);
-    row("Show", viewRow);
+    row("Show", src); row("", thin);
 
     function sync() {
       const color = state.mode === "color", hide = (control, on) => { control.closest(".ui-prop-row").hidden = on; };
