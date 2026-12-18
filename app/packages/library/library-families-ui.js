@@ -7,12 +7,14 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
   const packageOf = d => globalThis.WaffleCatalogue?.packageOf(d) || d.footprint?.name || "";
   const componentLabel = d => [d.name, packageOf(d) || (d.symbol ? "Symbol only" : "Footprint only")].filter((t, i, all) => all.indexOf(t) === i).join(" · ");
   // A failure about the whole action goes to the footer status; the dialog stays open.
-  const failed = (d, e) => { d.update({status: K().statusLine(e.message, {tone: "danger"})}); return false; };
+  const fail = (d, e) => { d.update({status: K().statusLine(e.message, {tone: "danger"})}); return false; };
 
   // A search by name or package over the eligible definitions, shown as a select (choose) or as a list of rows (pick;
   // a press selects, a double-click or Enter runs onPick). At most 80 are offered; the search narrows the rest.
   function picker(defs, {placeholder, label, prompt, list: rows = false, onSelect, onPick}) {
     const search = K().search({placeholder});
+    // Over a list, the search spans the body, apart from the captioned fields under it.
+    if (rows) search.dataset.uiFieldColumn = "picker search";
     const labels = new Map(defs.map(d => [d.id, componentLabel(d)]));
     const sorted = defs.slice().sort((a, b) => compare(labels.get(a.id), labels.get(b.id)));
     const byId = new Map(defs.map(d => [d.id, d]));
@@ -107,7 +109,7 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
         }, ungroup ? "Ungroup component family" : "Save component family", [{fields: ["componentFamilies"]}]);
         if (!changed) return false;
         done?.(initialDef?.id || members[0]?.defId);
-      } catch (e) { return failed(dialog, e); }
+      } catch (e) { return fail(dialog, e); }
     }
     const ungroupAction = {label: "Ungroup family", role: "utility", run: dialog => save(dialog, true)};
     const saveAction = {label: "Save family", role: "primary", run: dialog => save(dialog, false)};
@@ -185,7 +187,7 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
         }, action, () => [{fields: true}, {library: [replaced, exact].filter(Boolean)}]);   // the families, a hoisted 3D model (project.blobs) and the definition added, or replaced (old and new)
         if (!exact) return false;
         done?.(exact.id);
-      } catch (e) { return failed(dialog, e); }
+      } catch (e) { return fail(dialog, e); }
     }
     const commit = {label: action, role: "primary", disabled: true, run: save};
     // The primary waits for a pair that matches (and, for a package, its name); the footer says why, a pairing problem

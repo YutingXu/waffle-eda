@@ -85,7 +85,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
   const note = s => el("p", null, s);
   const LOCAL_ONLY = "This browser cannot store a signing key. This revision will stay on this device.";
   // A failure about the whole action goes to the dialog's footer status; the dialog stays open.
-  const failed = (d, e) => { d.update({status: K().statusLine(e.message, {tone: "danger"})}); return false; };
+  const fail = (d, e) => { d.update({status: K().statusLine(e.message, {tone: "danger"})}); return false; };
   function stopSharing() {
     if (!sharing) return;
     const old = sharing; sharing = null; old.off(); old.transport.close(); old.sync.close(); view?.refresh();
@@ -192,7 +192,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
         await Local.edit(info, g => g.propose(removing ? null : def, {component: basis.component, project: p, state: stage.value,
           parents: basis.key ? [basis.key] : [], author, note: noteInput.value.trim() || (removing ? "Remove " : "Propose ") + def.name}));
         done();
-      } catch (e) { return failed(d, e); }
+      } catch (e) { return fail(d, e); }
     };
     picked();
     G.WaffleShell.dialog({title: "Propose a component revision", labelWidth: 120,
@@ -235,7 +235,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
         await Local.edit(info, g => g.proposeConventions(data,
           {author, parents: prior ? [prior.key] : [], note: noteInput.value.trim() || t("group.naming.update")}));
         done();
-      } catch (e) { return failed(d, e); }
+      } catch (e) { return fail(d, e); }
     };
     G.WaffleShell.dialog({title: t("group.naming.proposeTitle"), labelWidth: 120,
       body: [author.localOnly && note(LOCAL_ONLY), namingSummary(data, t("group.naming.source")), K().propRow("Change summary", noteInput)],
@@ -279,7 +279,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
         const author = await who();
         await Local.edit(info, g => g.decide({...review, confirmedIdentities: checked}, vote, author, choice));
         done();
-      } catch (e) { return failed(d, e); }
+      } catch (e) { return fail(d, e); }
     };
     // The identity check sits under the signers it confirms.
     if (identityChecks.length) signatures.append(K().checkbox(identityChecks.some(a => a.status === "unsigned") ?
@@ -296,7 +296,6 @@ globalThis.WaffleGroupLibraryUI = (() => {
   async function dialog(ctx, initial, {onChoose, onClose} = {}) {
     if (view?.dialog.open) { view.dialog.focus(); return view.dialog; }
     await Local.restore();
-    if (!G.WaffleUIKit) await G.WaffleLazy.need("WaffleUIKit");
     const memberName = makeInput("Display name", 80, {value: displayName() || G.WafflePref?.get?.("collab.displayName") || ""});
     const who = () => Local.member(displayName(memberName.value));
     let d = null, chosen = initial || Local.libraries()[0]?.id, limit = 40, loading = 0;

@@ -65,7 +65,7 @@ globalThis.WaffleGenericPartsUI = (() => {
   // The footer status of a dialog: one line, in the danger tone for an error.
   const statusOf = (text, error) => text ? K().statusLine(text, {tone: error ? "danger" : undefined}) : null;
   // A failure about the whole action: the footer status says why and the dialog stays open.
-  const failed = (d, e) => { d.update({status: statusOf(e.message, true)}); return false; };
+  const fail = (d, e) => { d.update({status: statusOf(e.message, true)}); return false; };
 
   // ------------------------------------------------------------------ the value field (shared)
   // An input that reads engineering notation and shows what it understood plus E-series neighbours. In a dialog the
@@ -288,8 +288,11 @@ globalThis.WaffleGenericPartsUI = (() => {
       pitchSel.onchange = () => { customRow.hidden = pitchSel.value !== "custom"; if (pitchSel.value !== "custom") set("pitch", Number(pitchSel.value)); else customInput.focus(); };
       customInput.onchange = () => { const v = globalThis.Waffle.units.parse(customInput.value, "mm"); if (Number.isFinite(v)) set("pitch", v); };
       field(connector, "Pitch", pitchSel); connector.append(customRow);
-      connector.append(K().propRow("Rows", K().stepper({value: spec.rows, min: t.rows[0], max: t.rows[1], label: "Rows", disabled: t.rows[0] === t.rows[1], onChange: v => set("rows", Number(v))})));
-      connector.append(K().propRow("Pins per row", K().stepper({value: spec.cols, min: 1, max: 100, label: "Pins per row", onInput: v => { if (v) set("cols", Number(v)); }})));
+      // The counts are steppers, their numbers end-aligned: a column of their own beside the selects' text.
+      const counts = [K().propRow("Rows", K().stepper({value: spec.rows, min: t.rows[0], max: t.rows[1], label: "Rows", disabled: t.rows[0] === t.rows[1], onChange: v => set("rows", Number(v))})),
+        K().propRow("Pins per row", K().stepper({value: spec.cols, min: 1, max: 100, label: "Pins per row", onInput: v => { if (v) set("cols", Number(v)); }}))];
+      for (const row of counts) row.dataset.uiFieldColumn = "connector counts";
+      connector.append(...counts);
       field(connector, "Numbering", select(C.NUMBERING, spec.numbering, "Numbering")).onchange = e => set("numbering", e.target.value);
       field(connector, "Gender", select([["male", "Male (pins)"], ["female", "Female (socket)"]], spec.gender, "Gender")).onchange = e => set("gender", e.target.value);
       field(connector, "Orientation", select([["vertical", "Vertical"], ["right-angle", "Right-angle"]], spec.orientation, "Orientation")).onchange = e => set("orientation", e.target.value);
@@ -307,7 +310,7 @@ globalThis.WaffleGenericPartsUI = (() => {
         if ((loss.connected.length || loss.gates.length) && !globalThis.confirm?.("Pins " + compact(loss.connected) + " of " + o.part.ref + " are connected and will be removed" + (loss.gates.length ? ", with parts " + loss.gates.join(", ") : "") + ". Apply?")) return false;
         let r = null;
         const touched = GP().touching(host.project(), o.part);
-        try { host.edit(() => { r = GP().edit(host.project(), o.part, {...spec, force: true}); }, "Edit connector", () => touched(r && !r.regenerated, r?.library)); } catch (e) { return failed(dialog, e); }
+        try { host.edit(() => { r = GP().edit(host.project(), o.part, {...spec, force: true}); }, "Edit connector", () => touched(r && !r.regenerated, r?.library)); } catch (e) { return fail(dialog, e); }
         host.select([o.part.id], o.part.id);
         host.info(o.part.ref + " regenerated" + (r?.rewired ? ", " + r.rewired + " wire end(s) followed" : "") + (r?.disconnected_pins?.length ? " · disconnected: " + compact(r.disconnected_pins) : "") + ".");
         return;
@@ -448,10 +451,10 @@ globalThis.WaffleGenericPartsUI = (() => {
     const sync = () => { library.hidden = !saving.checked; named.hidden = !saving.checked || which.value !== "@new"; };
     saving.addEventListener("change", sync); which.onchange = sync; sync();
     const go = dialog => {
-      if (!n) return failed(dialog, Error("Wire at least one pin before finalising the connector."));
+      if (!n) return fail(dialog, Error("Wire at least one pin before finalising the connector."));
       let frozen = null;
       const touched = [];
-      try { host.edit(() => { frozen = DS.freeze(host.project(), part.def, {name: name.value.trim() || undefined, touched}); }, "Finalise dynamic connector", () => touched); } catch (e) { return failed(dialog, e); }
+      try { host.edit(() => { frozen = DS.freeze(host.project(), part.def, {name: name.value.trim() || undefined, touched}); }, "Finalise dynamic connector", () => touched); } catch (e) { return fail(dialog, e); }
       let saved = "";
       if (saving.checked) {
         const all = L().sourceStore.list();
@@ -479,7 +482,7 @@ globalThis.WaffleGenericPartsUI = (() => {
       let made = null;
       const target = host.project().documents.find(x => x.id === sheet.value);
       const touched = [];
-      try { host.edit(() => { made = DS.addPart(host.project(), part.def, target, [part.x, part.y], touched); }, "Add dynamic connector part", () => touched); } catch (e) { return failed(dialog, e); }
+      try { host.edit(() => { made = DS.addPart(host.project(), part.def, target, [part.x, part.y], touched); }, "Add dynamic connector part", () => touched); } catch (e) { return fail(dialog, e); }
       dialog.close();
       if (target.id !== host.doc().id) host.selectDocument(target.id);
       host.select([made.id], made.id);
@@ -511,5 +514,5 @@ globalThis.WaffleGenericPartsUI = (() => {
   }
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});
-  return Object.freeze({install, inspect, partDialog, connectorDialog, bindDialog, finaliseDialog, addPartDialog, quickPlace, startPlace, valueInput, stages, FAMILY_ACTIONS, _ui: Object.freeze({el, button, select, field, familyRows, editPart, createPickerDialog, statusOf})});
+  return Object.freeze({install, inspect, partDialog, connectorDialog, bindDialog, finaliseDialog, addPartDialog, quickPlace, startPlace, valueInput, stages, FAMILY_ACTIONS, _ui: Object.freeze({el, button, select, field, familyRows, editPart, createPickerDialog})});
 })();

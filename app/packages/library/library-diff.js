@@ -291,6 +291,8 @@ globalThis.WaffleLibraryDiff = (() => {
       parts.push(K.checkbox("Keep the project copy", {onChange: on => { if (on) keep.add(e); else keep.delete(e); }}));
       body.push(K.section(e.def.name, {collapsible: true, open: entries.length <= 3, note: where, actions: [K.statusLine(summary)]}, ...parts));
     }
+    // A refused update says why in the footer status and keeps the review open.
+    const fail = (d, err) => { d.update({status: K.statusLine(err.message, {tone: "danger"})}); return false; };
     const apply = selectedOnly => d => {
       const chosen = entries.filter(e => !keep.has(e));
       let done = 0, lost = 0, joined = 0;
@@ -314,7 +316,7 @@ globalThis.WaffleLibraryDiff = (() => {
             done++; lost += r.disconnected?.length || 0; joined += r.joinedNets?.length || 0;
           }
         }, label, () => touched.length ? touched : [{fields: []}]);
-      } catch (err) { d.update({status: K.statusLine(err.message, {tone: "danger"})}); return false; }
+      } catch (err) { return fail(d, err); }
       ctx.info?.(done ? label + (lost ? " · ⚠ " + lost + " pin(s) now unconnected" : "") + (joined ? " · ⚠ " + joined + " net merge(s)" : "") : "Nothing was updated.");
       o.done?.();
     };
