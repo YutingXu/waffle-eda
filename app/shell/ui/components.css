@@ -29,7 +29,10 @@
    around its × (--ui-close-ink-inset). The last control of a heading row, a row's actions, a builder dialog's head, a
    workspace stage or section head, a field-with or a toolbar band (and a library panel's head and toolbars) is
    outdented by that much, so its ink is on the content edge and its hover fill reaches into the inset. A control
-   with a fill at rest (secondary, primary) keeps its box on the edge. */
+   with a fill at rest (secondary, primary) keeps its box on the edge. The leading edge is the same rule mirrored: a
+   toolbar that starts on the text edge (a body's, a popover's or a tool's, and not one placed after other parts in a
+   band) outdents its first control by its start inset (--ui-edge-outdent-start, else --ui-edge-outdent), so a quiet
+   first control's ink is on the title's text edge. */
 :root {
   --ui-glyph-inset:2.4px; /* the bank's 24-unit glyphs keep 3.2 to 4.2 units (2.1 to 2.8 px at 16 px) inside their box; one value for all */
 }
@@ -39,6 +42,8 @@
 .shell-dialog :is(.ui-dialog-head) > .ui-close:last-child,
 :is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) :is(.ui-workspace-stage-hd,.ui-workspace-sec-hd,.ui-field-with,.ui-toolbar:not([data-floating],[data-table])) > :last-child,
 :is(.ui-panel) :is(.ui-panel-head,.ui-toolbar:not([data-floating],[data-table])) > :last-child {margin-inline-end:calc(-1 * var(--ui-edge-outdent,0px))}
+:where(.shell-dialog > .ui-dialog-body,.ui-popover:has(> .ui-popover-head),.ui-tool-surface > .ui-tool-content) .ui-toolbar:where(:not([data-floating],[data-table],.ui-split *,:is(.ui-manager-bar,.ui-section-actions,.ui-split-head-actions,.ui-field-with) > :not(:first-child))) > :first-child,
+:where(.shell-dialog) > .ui-toolbar:where(:not([data-floating],[data-table])) > :first-child {margin-inline-start:calc(-1 * var(--ui-edge-outdent-start,var(--ui-edge-outdent,0px)))}
 
 /* Menu choices share the highlighted row; a trigger may supply its own indicator. */
 .action-menu-button:where(:not([data-menu-indicator=custom]))::after {content:"";display:inline-block;margin-inline-start:var(--s-6);vertical-align:middle;border-inline:3px solid transparent;border-top:4px solid currentColor}
@@ -814,6 +819,8 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
   padding:var(--s-8) var(--s-16);border-block-end:1px solid var(--line);
 }
 :is(.ui-manager-bar) :where(.ui-button:not([data-size=sm])) {min-block-size:var(--field-height)}
+/* A K.toolbar in the bar is inset by the bar: it adds no padding of its own, so its last control ends on the edge (E2). */
+:where(.ui-manager-bar) > .ui-toolbar:where(:not([data-floating],[data-table])) {padding-inline:0}
 :is(.ui-manager-table-wrap) {flex:1 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain;background:var(--field)}
 :is(.ui-table)[data-flush] {inline-size:100%;border-collapse:separate;border-spacing:0}
 :is(.ui-table)[data-flush] :where(th,td):first-child {padding-inline-start:var(--s-16)}
@@ -954,14 +961,20 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 @container ui-tool (max-width:599px) {
   :is(.ui-tool-surface) > :is(.ui-tool-head) {padding-inline:var(--s-8);gap:var(--s-4)}
   :is(.ui-tool-surface) > :is(.ui-tool-content) {padding:var(--s-8)}
+  :is(.ui-tool-surface) > :is(.ui-tool-foot) {padding-inline:var(--s-8)}
   :is(.ui-tool-surface) :is(.ui-split) {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,auto) 1px minmax(0,1fr)}
   :is(.ui-tool-surface) :is(.ui-split) > :is(.ui-splitter) {inline-size:auto;block-size:1px}
 }
 @container ui-tool (max-width:419px) {
-  :is(.ui-tool-surface) > :is(.ui-tool-head) {padding-inline:var(--s-6)}
+  :is(.ui-tool-surface) > :is(.ui-tool-head) {padding-inline:var(--s-8) var(--s-6)}
   :is(.ui-tool-surface) > :is(.ui-tool-foot) {padding:var(--s-6) var(--s-8);gap:var(--s-6)}
 }
-.dock-float :is(.ui-tool-surface) > :is(.ui-tool-foot) {padding-inline-end:var(--s-16)}
+/* The tool frame's edges (E1, E2): the title's text edge on both sides. A docked or windowed tool shows its title in
+   its own head: 12 px, 8 px when narrower than 600 px, and its body and foot keep that edge. A floating tool's title is
+   its window strip's tab, 12 px in at every width, so its body and foot start there too; its trailing edge is 16 px,
+   clear of the window's resize corner beside the foot's last button. */
+.dock-float :is(.ui-tool-surface):not(.ui-split-dialog) > :is(.ui-tool-content) {padding-inline:var(--s-12) var(--s-16)}
+.dock-float :is(.ui-tool-surface) > :is(.ui-tool-foot) {padding-inline:var(--s-12) var(--s-16)}
 
 /* ---- Splitter: a 1 px divider with a 4 px hit area that lights on hover, drag and keyboard focus - */
 :is(.ui-splitter) {position:relative;flex:none;inline-size:1px;align-self:stretch;background:var(--divider);touch-action:none;cursor:ew-resize}

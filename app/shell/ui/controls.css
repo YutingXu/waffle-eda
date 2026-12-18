@@ -69,6 +69,9 @@
   --ui-button-hover:var(--hover);
   --ui-edge-outdent:calc(var(--ctl-px) + 1px); /* padding and border: its text ends a row on the edge (components.css) */
 }
+/* A quiet button that ends (or starts) with a glyph (a menu button's chevron) has its ink a glyph inset further in. */
+:where(.ui-button[data-variant=quiet]:has(> :is(svg,.icon):last-child)) {--ui-edge-outdent:calc(var(--ctl-px) + 1px + var(--ui-glyph-inset))}
+:where(.ui-button[data-variant=quiet]:has(> :is(svg,.icon):first-child)) {--ui-edge-outdent-start:calc(var(--ctl-px) + 1px + var(--ui-glyph-inset))}
 /* A quiet toggle button (aria-pressed, one label: a lone mode or state in a toolbar the library builds, K.toolbar) shows
    its on state with the pressed face every button uses: the selection fill and the accent edge. A feature's own tool
    strip keeps its face. */

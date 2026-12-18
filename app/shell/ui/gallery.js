@@ -455,6 +455,8 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Tooltip", tooltip(false)), specimen("Hover card", tooltip(true)), specimen("Problem card", problemCard()),
         specimen("Popover", (() => { const p = k.el("div", "ui-popover ui-gallery-static ui-gallery-popover"); p.append(k.propRow("Grid", k.field({type: "number", value: "0.1", unit: "mm", label: "Grid"}))); return p; })()),
         specimen("With its head", k.popover({title: "Snap", onClose: () => {}, body: [k.checkbox("Snap to grid", {checked: true}), k.checkbox("Snap to objects")]})),
+        specimen("With a head action", (() => { const p = k.popover({title: "Repeat as channels", onClose: () => {}, headActions: [k.iconButton("fit", "Show all channels", {size: "sm"})],
+          body: [k.propRow("Prefix", k.field({value: "CH", label: "Prefix"}))], actions: [b("Repeat", {variant: "primary"})]}); p.style.inlineSize = "300px"; return p; })()),
         specimen("That commits", (() => { const p = k.popover({title: "Rename net", onClose: () => {}, body: [k.field({value: "VREF", label: "Name"})], status: "Used on 3 sheets",
           actions: [b("Rename", {variant: "primary"})]}); p.style.inlineSize = "300px"; return p; })()),
         specimen("Table", k.popover({title: "Clearances", table: true, onClose: () => {}, body: [table()]})),

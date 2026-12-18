@@ -263,6 +263,9 @@ module.exports = async function uiKit(browser) {
   await ownerDialog(browser);
   for (const platform of ["MacIntel", "Win32"]) await builderFrames(browser, platform);
   for (const touch of [false, true]) { await libraryParts(browser, touch); await alignmentScales(browser, touch); }
+  for (const touch of [false, true]) assert.deepEqual(await toolEdges(browser, touch),
+    {floating:{title:12, caption:12, toolbarLead:12, field:16, toolbarTrail:16, foot:16}, docked:{title:null, caption:8, toolbarLead:8, field:8, toolbarTrail:8, foot:8}},
+    `E2: a tool's body, toolbar and foot keep its title's edges, floating and docked (${touch ? "touch" : "desktop"})`);
   assert.deepEqual(await productListKeys(browser), {from:0, to:1}, "Drawing templates' own arrows and the kit's list keys move one row, not two");
   assert.deepEqual(await productEnter(browser), {align:{open:true, moved:false}, annotate:{open:true, renamed:false}},
     "Align objects and Positional re-annotate PCB: Enter after a number only commits it, as on main");
@@ -1243,6 +1246,78 @@ async function productListKeys(browser) {
   } finally { await page.close(); }
 }
 
+// E: a K.toolbar's ends on the frame's edges (E1, E2). A quiet first control's ink starts on the text edge (the title's
+// ink) and a quiet last control's ink ends on the trailing edge (the footer's last button box), in a plain body, in a
+// manager bar of a banded dialog (Variant management's Actions), in a section head, and in a tool's content beside its
+// foot. Returns, per case, the leading and trailing misses in px.
+async function toolbarEdges(page) {
+  await installCapProbe(page);
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), {inkEdges} = window.capProbe, box = n => n.getBoundingClientRect(), r2 = v => +v.toFixed(2);
+    const quiet = label => K.button(label, {variant:"quiet", size:"sm"});
+    const lastInk = n => n.querySelector(":scope > svg > use") ? inkEdges(n).right : inkEdges(n.querySelector(":scope > span") || n).right;
+    const firstInk = n => inkEdges(n.querySelector(":scope > span") || n).left;
+    const ends = (bar, lead, trail) => ({lead:r2(firstInk(bar.firstElementChild) - lead), trail:r2(lastInk(bar.lastElementChild) - trail)});
+    const footEnd = d => box([...d.querySelectorAll(".ui-dialog-actions button, .ui-split-foot button, .ui-tool-foot button")].filter(b => b.getClientRects().length).at(-1)).right;
+    const out = {};
+    {
+      const bar = K.toolbar([quiet("Options"), "->", quiet("Clear")], {label:"Find"});
+      const d = WaffleShell.dialog({title:"Find text", body:[bar, K.propRow("Find", K.field({value:"R1", label:"Find"}))], actions:[{label:"Close", role:"dismiss"}, {label:"Find all", role:"primary"}]});
+      out.body = ends(bar, inkEdges(d.querySelector(".ui-dialog-title")).left, footEnd(d)); d.close();
+    }
+    {
+      const bar = K.toolbar([quiet("Expand all"), "->", quiet("Collapse all")], {label:"Results"});
+      const d = WaffleShell.dialog({title:"Results", body:[K.section("Matches", {actions:[bar]}, K.propRow("Find", K.field({value:"R1", label:"Find"})))], actions:[{label:"Close", role:"dismiss"}]});
+      out.sectionHead = {trail:r2(lastInk(bar.lastElementChild) - footEnd(d))}; d.close();
+    }
+    {
+      const side = K.el("div", "ui-manager-side"); side.append(K.section("Variants", {quiet:true}, K.list([K.row({title:"Low cost"})], {label:"Variants"})));
+      const main = K.el("div", "ui-manager-main"), head = K.el("div", "ui-manager-bar"), tools = K.toolbar([quiet("Make active"), K.menuButton("Actions", [{label:"Duplicate", run() {}}])], {label:"Variant"});
+      head.append(K.el("span", null, "Low cost"), tools); main.append(head, K.section("Fitted", {}, K.propRow("Parts", "54 of 62")));
+      const split = K.el("div", "ui-split-manager"); split.append(side, main); split.style.blockSize = "300px";
+      const d = WaffleShell.dialog({title:"Variant management", size:"large", frame:"banded", body:[split], actions:[{label:"Close", role:"dismiss"}]});
+      out.managerBar = {trail:r2(lastInk(tools.lastElementChild) - footEnd(d)), box:r2(box(tools.lastElementChild).right - footEnd(d))}; d.close();
+    }
+    return out;
+  });
+}
+
+// E2: a real tool's edges, floating at 560 px (its title is the window strip's tab, 12 px in; its trailing edge clears
+// the resize corner, 16 px) and docked in the right side bar (a narrow tool: 8 px). The captions, a toolbar's quiet
+// ends, the fields and the foot's last button sit on those edges.
+async function toolEdges(browser, touch) {
+  const page = await browser.newPage({viewport:{width:1440, height:960}, reducedMotion:"reduce", hasTouch:touch});
+  try {
+    await page.goto(appURL);
+    await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
+    await installCapProbe(page);
+    return await page.evaluate(async () => {
+      const K = await WaffleLazy.need("WaffleUIKit"), T = await WaffleLazy.need("WaffleToolSurface"), {inkEdges} = window.capProbe;
+      const box = n => n.getBoundingClientRect(), r2 = v => +v.toFixed(2), wait = ms => new Promise(r => setTimeout(r, ms));
+      const quiet = label => K.button(label, {variant:"quiet", size:"sm"});
+      const bar = K.toolbar([quiet("Options"), "->", quiet("Clear")], {label:"Find"}), body = K.el("div");
+      body.append(bar, K.propRow("Find", K.field({value:"R1", label:"Find"})));
+      const handle = T.open({id:"edge-probe", title:"Find and replace", defaultSize:{w:560, h:320}, rememberPosition:false,
+        build:() => ({content:body, footer:K.button("Find all", {variant:"primary"})})});
+      const measure = async () => {
+        await wait(400);
+        const tool = document.querySelector("[data-tool-surface=edge-probe]"), t = box(tool), floating = tool.closest(".dock-float");
+        const tab = floating && [...floating.querySelectorAll(".ui-editor-tab, [role=tab]")].find(n => n.textContent.includes("Find and replace"));
+        const text = n => { const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (w.currentNode.data.trim()) { const r = document.createRange(); r.selectNodeContents(w.currentNode); return r.getBoundingClientRect(); } };
+        const foot = box([...tool.querySelectorAll(":scope > .ui-tool-foot button")].at(-1)).right;
+        return {title:tab ? r2(text(tab).left - t.left) : null, caption:r2(inkEdges(body.querySelector(".ui-prop-row > span")).left - t.left),
+          toolbarLead:r2(text(bar.firstElementChild).left - t.left), field:r2(t.right - box(body.querySelector(".ui-prop-row input")).right),
+          toolbarTrail:r2(t.right - text(bar.lastElementChild).right), foot:r2(t.right - foot)};
+      };
+      const out = {floating:await measure()};
+      handle.dock("right"); out.docked = await measure();
+      handle.close();
+      return out;
+    });
+  } finally { await page.close(); }
+}
+
 // Two builder dialogs on main that hold number fields and no form: Enter after typing a number only commits it, as on
 // main. Align objects keeps its dialog open and does not move the parts; Positional re-annotate PCB keeps its dialog
 // open and renames nothing.
@@ -1710,6 +1785,11 @@ async function libraryParts(browser, touch) {
     assert.deepEqual(await captionTables(page), {96:[0, 0], 120:[0, 0], 160:[0, 0]}, "a caption table's second column stands on the dialog's caption line");
     assert.deepEqual(await cadWells(page), Object.fromEntries(["light", "dark"].map(p => [p, Object.fromEntries(["canvas", "paper"].map(f => [f,
       {positioned:true, labelInCorner:true, drawingReads:true, labelReads:true}]))])), "a CAD well holds an overlay label and gives its drawing the face's ink");
+    {
+      const edges = await toolbarEdges(page), near = v => Math.abs(v) <= .5;
+      assert.ok(near(edges.body.lead) && near(edges.body.trail) && near(edges.sectionHead.trail) && near(edges.managerBar.trail),
+        `E1/E2: a toolbar's quiet ends sit on the title's text edge and the footer's trailing edge (body, section head, manager bar): ${JSON.stringify(edges)}`);
+    }
     const segSteps = {start:{focus:"net", checked:"net", stops:1}, right:{focus:"connection", checked:"connection", stops:1}, end:{focus:"component", checked:"component", stops:1},
       wrap:{focus:"all", checked:"all", stops:1}, home:{focus:"all", checked:"all", stops:1}, left:{focus:"component", checked:"component", stops:1},
       changes:["connection", "component", "all", "all", "component", "net", "radiogroup", true]};
