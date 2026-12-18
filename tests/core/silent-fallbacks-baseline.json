@@ -259,8 +259,6 @@
   "packages/library/generic-parts-ui.js|dependency": 8,
   "packages/library/generic-parts.js|catch": 2,
   "packages/library/library-diff.js|dependency": 1,
-  "packages/library/library-editor.js|catch": 3,
-  "packages/library/library-editor.js|dependency": 2,
   "packages/library/library-families-ui.js|catch": 2,
   "packages/library/library-import-dblib.js|.catch": 2,
   "packages/library/library-import-dblib.js|catch": 2,

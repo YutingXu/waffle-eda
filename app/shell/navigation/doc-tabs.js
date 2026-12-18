@@ -141,7 +141,7 @@ globalThis.WaffleDocTabs = (() => {
     const body = [el("p", t(one ? "tabs.lost_one" : "tabs.lost_n", {name}))], boxes = [];
     if (!one) {
       // The documents as option rows on the text edge: the box, the name, and the kind as the row's meta.
-      const K = globalThis.WaffleUIKit || await globalThis.WaffleLazy.need("WaffleUIKit"), list = el("div");
+      const K = await WaffleLazy.need("WaffleUIKit"), list = el("div");
       for (const d of docs) {
         const row = K.checkbox(d.name || "Untitled", {checked: true, meta: kindName(d.kind)}), box = row.querySelector("input");
         box.dataset.doc = d.id; list.append(row); boxes.push(box);

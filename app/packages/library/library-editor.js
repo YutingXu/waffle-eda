@@ -98,7 +98,7 @@ globalThis.WaffleLibraryEditor = (() => {
   // New component: a rail of fields beside the Symbol / Footprint preview and, for a new pin-mapped component, its pin
   // or pad table. One size and frame for every source and view.
   async function open({library,target,commit}){
-    const K=globalThis.WaffleUIKit||await WaffleLazy.need("WaffleUIKit");
+    const K=await WaffleLazy.need("WaffleUIKit");
     const el=(tag,t,cls)=>WaffleNavCommon.el(tag, t, cls);
     let source=null,d=draft(null),tab="schematic",page=0,frame=0,dlg=null;
     const drafts=new Map(),size=12;
@@ -107,6 +107,7 @@ globalThis.WaffleLibraryEditor = (() => {
     const views=K.tabs([["schematic","Symbol"],["pcb","Footprint"]],{value:tab,label:"View",onChange:activate});
     stage.append(views,well,region);
     const status=text=>dlg?.update({status:text&&K.statusLine(text,{tone:"danger"})});
+    /** @param {any} value @param {(v:string)=>void} write @param {{label?:string, unit?:string, short?:boolean}} [o] */
     const entry=(value,write,{label,unit,short}={})=>{
       const node=K.field({type:unit?"number":"text",value,label,unit,short,onInput:v=>{write(v);schedule();}});
       if(unit){const input=node.querySelector("input");input.step="any";input.dataset.numericUnit=unit;}
