@@ -216,7 +216,7 @@ globalThis.WaffleWelcome = (() => {
   }
   // The dialog's radio rows: the library's radio group, each option a label and its sentence.
   function radioRows(step, part, label, options) {
-    return choose_(G.WaffleUIKit.radioGroup(options.map(o => ({value: o.value, label: o.title, detail: o.help})), {label}), step, part, options);
+    return choose_(kit.radioGroup(options.map(o => ({value: o.value, label: o.title, detail: o.help})), {label}), step, part, options);
   }
   // Wire a group's radios to the step: a choice applies through its owner, and stays in step with the setting.
   function choose_(g, step, part, options) {
@@ -242,7 +242,7 @@ globalThis.WaffleWelcome = (() => {
   }
   // A captioned select; with row, the library's property row.
   function select(step, part, label, options, row) {
-    const s = el("select", "ui-field"), w = row ? G.WaffleUIKit.propRow(label, s) : el("label", "wl-field");
+    const s = el("select", "ui-field"), w = row ? kit.propRow(label, s) : el("label", "wl-field");
     if (!row) w.append(el("span", null, label), s);
     const fill = () => {
       const v = String(value(step, part) ?? ""), list = typeof options === "function" ? options() : options;
@@ -296,12 +296,11 @@ globalThis.WaffleWelcome = (() => {
     b.append(fine, preview("Keys with this preset", keys));
   }
   function dialogFrom(b, options, presets, wheels) {
-    const Kit = G.WaffleUIKit, keys = Kit.section("Keys with this preset");
+    const Kit = kit, keys = Kit.section("Keys with this preset");
     const fill = () => {
       // Each key in its keycaps, its command in the value column.
       keys.replaceChildren(keys.firstChild, ...KEY_PREVIEW.map(([id, kind, text]) => {
-        let k = ""; try { k = K()?.hintKey?.(id, kind) || ""; } catch {}
-        const row = Kit.propRow("", text);
+        const k = K()?.hintKey?.(id, kind) || "", row = Kit.propRow("", text);
         row.firstChild.append(k ? G.WaffleShortcut.render(k, {variant: "keycap"}) : "—");
         return row;
       }));
@@ -739,10 +738,11 @@ globalThis.WaffleWelcome = (() => {
   const focus = () => !!ui?.focus();
 
   // ---- Help › Customise Waffle: a dialog with the steps listed beside the open one
-  let setupDialog;
+  // The kit, loaded by the dialog before it builds anything (the start page's cards need none).
+  let setupDialog, kit = null;
   async function reopen() {
     if (setupDialog?.open) { focus(); return setupDialog; }
-    const Kit = await L().need("WaffleUIKit");
+    const Kit = kit = await L().need("WaffleUIKit");
     G.WaffleStartPage?.close();
     const host = G.WaffleNavHost, lead = "Choices apply immediately. Open another step or choose Next to keep the settings shown.";
     const side = el("div", "ui-manager-side"), main = el("div", "ui-manager-main wl-main"), split = el("div", "ui-split-manager");
