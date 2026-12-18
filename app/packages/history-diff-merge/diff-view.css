@@ -32,7 +32,7 @@
 /* body */
 .dv-body{display:grid;grid-template-columns:184px minmax(0,1fr) var(--dv-side-w,340px);min-height:0}
 .dv-docs{overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:var(--s-6) 0}
-.dv-docs-h,.dv-recents h3{margin:0 var(--s-8) var(--s-4);font-size:var(--fs-11);font-weight:var(--fw-medium);color:var(--muted);text-transform:none}
+.dv-docs-h{margin:0 var(--s-8) var(--s-4);font-size:var(--fs-11);font-weight:var(--fw-medium);color:var(--muted);text-transform:none}
 .dv-doc{display:flex;align-items:center;gap:var(--s-6);width:100%;border:0;background:transparent;color:var(--text);padding:var(--s-4) var(--s-8);text-align:left}
 .dv-doc:hover{background:var(--hover)}
 .dv-doc[aria-current="true"]{background:var(--selection);color:var(--selection-ink);box-shadow:inset 2px 0 0 var(--sel-bar)}
@@ -130,8 +130,6 @@
 .dv-pop{position:absolute;z-index:var(--z-popover);max-height:60%;overflow:auto}
 .dv-matches th,.dv-matches td:not(:last-child){white-space:nowrap}
 .dv-matches td.is-review{color:var(--warn-ink)}
-.dv-route td.is-up{color:var(--warning)}
-.dv-route td.is-down{color:var(--success)}
 
 @media (max-width: 1100px){.dv-body{grid-template-columns:140px minmax(0,1fr) min(var(--dv-side-w,300px),40vw)}}
 @media (max-width: 900px){

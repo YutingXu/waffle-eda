@@ -197,7 +197,10 @@ async function run() {
     const sheet = path.join(path.dirname(info.manifest), "Power.wsch"), ownerPath = path.relative(repo, sheet);
     const unrelatedPath = path.join(path.dirname(ownerPath), "team-notes.txt");
     await fs.writeFile(path.join(repo, unrelatedPath), "An independent staged change\n");
-    await git("add", "--", ownerPath, unrelatedPath);
+    // A second staged project file that stays unticked, so Commit must take only the ticked one.
+    const support = path.join(path.dirname(info.manifest), "Support.wsch"), supportPath = path.relative(repo, support);
+    await fs.appendFile(support, "\n");
+    await git("add", "--", ownerPath, unrelatedPath, supportPath);
     const staged = await fs.readFile(sheet, "utf8"), working = staged.replace("WORKING", "UNSTAGED");
     assert.notEqual(staged, working);
     await fs.writeFile(sheet, working);
@@ -212,7 +215,7 @@ async function run() {
     };
     const beforeCommit = reads.filter(({op}) => op.startsWith("commit")).length;
     await openCommit();
-    assert.equal(await dialog.getByRole("checkbox").count(), 1);
+    assert.equal(await dialog.getByRole("checkbox").count(), 2);
     assert.equal(await dialog.getByRole("button", {name: "Commit", exact: true}).isEnabled(), false);
     await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
     await dialog.waitFor({state: "detached"});
@@ -227,9 +230,11 @@ async function run() {
       ["commitPlan", "commitPlan", "commitStaged"]);
     assert.equal((await git("rev-parse", "HEAD^")).trim(), info.merge);
     assert.equal(await git("show", "HEAD:" + ownerPath), staged);
+    assert.equal(await git("show", "HEAD:" + supportPath), await git("show", "HEAD^:" + supportPath), "the unticked file is not committed");
     assert.equal(await fs.readFile(sheet, "utf8"), working);
     assert.deepEqual(await fs.readFile(indexPath), index);
-    assert.equal(await git("diff", "--cached", "--name-only", "-z"), unrelatedPath + "\0");
+    assert.deepEqual((await git("diff", "--cached", "--name-only", "-z")).split("\0").filter(Boolean).sort(), [supportPath, unrelatedPath].sort(),
+      "the unticked project file and the unrelated file stay staged");
     assert.deepEqual(errors, []);
     console.log("Folder Open, merge driver consent, Project history, merge Compare, Changes since last save and explicit staged Commit passed in Chrome.");
   } finally {

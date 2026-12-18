@@ -189,7 +189,7 @@
   "packages/history-diff-merge/file-history.js|catch": 1,
   "packages/history-diff-merge/format-2-git.js|catch": 1,
   "packages/history-diff-merge/git-picker.js|.catch": 2,
-  "packages/history-diff-merge/git-picker.js|catch": 7,
+  "packages/history-diff-merge/git-picker.js|catch": 6,
   "packages/history-diff-merge/git-picker.js|dependency": 6,
   "packages/history-diff-merge/history-artwork.js|catch": 1,
   "packages/history-diff-merge/history-artwork.js|dependency": 3,

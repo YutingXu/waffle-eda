@@ -42,7 +42,7 @@ globalThis.WaffleDiffView = (() => {
   const raf = f => (G.requestAnimationFrame || (g => setTimeout(() => g(now()), 16)))(f);
   const store = {get(k, d) { try { const v = JSON.parse(G.localStorage?.getItem(k) || "null"); return v ?? d; } catch { return d; } },
     set(k, v) { try { G.localStorage?.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } }};
-  let host = null, S = null, outdated = null;
+  let host = null, S = null, outdated = null, kit = null; // kit: WaffleUIKit, loaded by start()
   // i18n (docs/translating.md): plain text is extracted into "diff" and translated where it is
   // rendered (the scope below); text with values goes through T(), model labels through tx().
   // Headless tests run without i18n.js: the stand-in formats the English table itself.
@@ -343,7 +343,7 @@ globalThis.WaffleDiffView = (() => {
     if (!b?.project || !a?.project) throw Error("Both revisions are needed.");
     if (o.active?.() === false) return null;
     if (a.working && G.WaffleImportReports) b = {...b, project:await G.WaffleImportReports.comparison(b.project)};
-    if (!G.WaffleUIKit) await G.WaffleLazy.need("WaffleUIKit");
+    kit = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit");
     if (o.active?.() === false) return null;
     if (!o.doc && pendingDoc) o = {...o, doc: pendingDoc};
     pendingDoc = null;
@@ -534,7 +534,7 @@ globalThis.WaffleDiffView = (() => {
       S.reviewButton.disabled = true;
       acts.append(S.reviewButton);
     }
-    const exporter = G.WaffleUIKit.menuButton("Export", exportItems, {title: "Export the comparison as a PDF or HTML review report"});
+    const exporter = kit.menuButton("Export", exportItems, {title: "Export the comparison as a PDF or HTML review report"});
     exporter.classList.add("dv-export");
     acts.append(exporter, btn("Close", () => close(), "dv-close ui-button", "Close the comparison (Esc)"));
     const viewbar = el("div", null, "dv-viewbar");
@@ -1494,10 +1494,9 @@ globalThis.WaffleDiffView = (() => {
     const wrap = el("figure", null, "dv-topo-wrap"); wrap.append(svg); return wrap;
   }
   // Each chip opens its popover (K.popover: the title and ×, no footer), placed under the chip, one at a time.
-  async function togglePop(kind) {
+  function togglePop(kind) {
     if (!S.pop.hidden && S.pop.dataset.kind === kind) { hidePop(); return; }
-    const K = await G.WaffleLazy.need("WaffleUIKit"); // loaded with the comparison: this settles at once
-    if (!S) return;
+    const K = kit;
     const anchor = kind === "matches" ? S.matchBtn : kind === "drc" ? S.drcBtn : kind === "warnings" ? S.warnBtn : S.routeBtn;
     const show = (title, body, table) => {
       const switching = !S.pop.hidden, r = anchor.getBoundingClientRect(), rr = S.root.getBoundingClientRect();
@@ -1555,8 +1554,8 @@ globalThis.WaffleDiffView = (() => {
     if (kind === "warnings") {
       const warnings = S.model.warnings || [], src = S.model.stats?.netlistSource;
       const notes = warnings.map(text => K.notice({tone: "warning", text}));
-      // The sources line, unless a warning already names them.
-      if (src && !warnings.some(w => w.includes(src.before) && w.includes(src.after))) notes.push(el("p", T("diff.view.netlist_source", {before: src.before, after: src.after})));
+      // The sources line, unless the sources differ: then a warning names them.
+      if (src && src.before === src.after) notes.push(el("p", T("diff.view.netlist_source", {before: G.WaffleDiff.sourceLabel(src.before), after: G.WaffleDiff.sourceLabel(src.after)})));
       show("Comparison warnings", notes);
       return;
     }
@@ -1667,7 +1666,9 @@ globalThis.WaffleDiffView = (() => {
         if (name) say(T(printing ? "diff.view.printed" : "diff.view.exported", {file: name}));
       } catch (e) { say(T(printing ? "diff.view.print_failed" : "diff.view.export_failed", {error: e.message})); }
     };
-    return [{label: "Print…", run: run("print")}, {label: "Export PDF…", run: run("pdf")}, {label: "HTML report…", run: run("html")}];
+    return [{label: "Print…", title: "Print the PDF report: the system print panel picks the printer", run: run("print")},
+      {label: "Export PDF…", title: "A PDF with the summary, change list and before/after thumbnails", run: run("pdf")},
+      {label: "HTML report…", title: "A self-contained HTML page with the summary, change list and thumbnails", run: run("html")}];
   }
   function setPop(open, instant = false) {
     const surface = G.WaffleSurfaceMotion;

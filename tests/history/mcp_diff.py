@@ -136,6 +136,9 @@ class DiffDesigns(unittest.TestCase):
             git(self.tmp, "update-ref", "refs/heads/main", orphan)
         stats = self.tool({"before": "HEAD~1"})["stats"]
         self.assertNotIn("documents", stats["confidence"], "document ids are design text")
+        # The netlist source is the engine's stored value, not the comparison view's wording.
+        for side in ("before", "after"):
+            self.assertRegex(stats["netlistSource"][side], r"^(none|compiled|pinNets|compiled\+pinNets|pinNets \(compile failed\))$")
         self.tool({"before": "HEAD", "mode": "write"}, error=True)  # a read tool takes no write mode
 
     def test_difftool(self):

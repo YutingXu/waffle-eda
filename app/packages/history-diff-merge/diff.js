@@ -74,7 +74,7 @@ globalThis.WaffleDiff = (() => {
   // Net tags are named as the schematic names them (WaffleSchObjects.LABELS).
   const typeName = t => TYPE_NAMES[t] || globalThis.WaffleSchObjects?.kindLabel?.(t);
   // Where a schematic netlist came from, in words ("compiled+pinNets" is "compiled with pin nets").
-  const sourceLabel = s => s ? s.replace("+pinNets", " with pin nets").replace("pinNets", "pin nets") : "none";
+  const sourceLabel = s => s.replace("+pinNets", " with pin nets").replace("pinNets", "pin nets");
 
   // ------------------------------------------------------------------ small helpers
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
@@ -2059,8 +2059,9 @@ globalThis.WaffleDiff = (() => {
       components: M.componentStats, componentWork:M.componentWork || {scored:0,largestPool:0},
       prepared:{before:{signatures:IA.prepared.signatures-previously.signatures,footprints:IA.prepared.footprints-previously.footprints},after:IB.prepared},
       confidence: matchConfidence(M), suppressed, options: publicOptions(o),
-      netlistSource: {before: sourceLabel(netLists.a.schematic.source), after: sourceLabel(netLists.b.schematic.source)}, warnings: []};
-    if (stats.netlistSource.before !== stats.netlistSource.after) stats.warnings.push("The schematic netlists come from different sources (before: " + stats.netlistSource.before + ", after: " + stats.netlistSource.after + "), so connectivity changes may reflect that.");
+      netlistSource: {before: netLists.a.schematic.source || "none", after: netLists.b.schematic.source || "none"}, warnings: []};
+    const {before: from, after: to} = stats.netlistSource;
+    if (from !== to) stats.warnings.push("The schematic netlists come from different sources (before: " + sourceLabel(from) + ", after: " + sourceLabel(to) + "), so connectivity changes may reflect that.");
     const routing = changes.filter(c => c.kind === "routing.changed").map(c => ({net: c.target.net, doc: c.target.doc, docName: c.target.docName,
       lengthBefore: c.before.length, lengthAfter: c.after.length, viasBefore: c.before.vias, viasAfter: c.after.vias, areaBefore: c.before.area, areaAfter: c.after.area, change: c.id}));
     const result = {summary, changes, byObject, byNet, stats, routing, components: M.components};
@@ -2511,7 +2512,7 @@ globalThis.WaffleDiff = (() => {
       "<p class=\"meta\">Waffle diff v" + VERSION + " · matched " + r.stats.matched.total + " objects · " + r.stats.ms + " ms</p></main></body></html>\n";
   }
 
-  return Object.freeze({VERSION, DEFAULTS, SEVERITIES, CATEGORIES, get AUTO_NET() { return A()?.AUTO_NET_NAME; }, compare, compareAsync, warm, compareSteps: (a, b, o) => compareSteps(a, b, o, null), session, match, remap,
+  return Object.freeze({VERSION, DEFAULTS, SEVERITIES, CATEGORIES, sourceLabel, get AUTO_NET() { return A()?.AUTO_NET_NAME; }, compare, compareAsync, warm, compareSteps: (a, b, o) => compareSteps(a, b, o, null), session, match, remap,
     toMarkdown, toJSON, toHTML, filter: filterChanges, shapeOf, isMove, fieldDiff, same: (a, b, o) => same(a, b, o?.ignore ? o : options(o)), escapeMarkdown: mdEsc, escapeHTML: htmlEsc});
 })();
 if (typeof module === "object" && module && module.exports) module.exports = globalThis.WaffleDiff;

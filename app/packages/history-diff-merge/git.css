@@ -3,15 +3,19 @@
 /* ---- Revision picker: a builder dialog with a manager split. Layout only; the parts are the library's. ---- */
 /* The slots keep one width whatever revision they hold (the library has no slot field yet). */
 .gp-slot {inline-size:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* The merge-base option and its detail line take the rest of the toolbar and wrap. */
+/* The merge-base option and its detail line take the rest of the toolbar and wrap.
+   To remove when the library change lands: a checkbox with a detail in a toolbar band wraps. */
 .gp-dialog .gp-base {flex:1 1 0;min-inline-size:0}
 .gp-base .ui-row-detail {white-space:normal}
 .gp-base[hidden] {display:none}
-/* Several groups in the side column scroll as one; the filter fills the bar; the commit list scrolls under it. */
+/* The filter fills the bar; the commit list scrolls under it. */
+.gp-dialog .ui-manager-bar > .ui-search {flex:1 1 auto}
+.gp-list {flex:1 1 auto;min-block-size:0;overflow:auto}
+/* To remove when the library change lands: several side sections scroll as one column, and the main pane's list
+   has its inset. */
 .gp-side {overflow:auto}
 .gp-side > .ui-section {flex:none}
-.gp-dialog .ui-manager-bar > .ui-search {flex:1 1 auto}
-.gp-list {flex:1 1 auto;min-block-size:0;overflow:auto;padding:var(--s-4) var(--s-8)}
+.gp-list {padding:var(--s-4) var(--s-8)}
 /* The graph cell is as tall as the row, through the row's padding, so lanes meet. */
 .gp-graph {overflow:visible;margin-block:calc(-1 * var(--s-2))}
 .gp-row:not(.touches) .gp-subject {color:var(--muted)}
@@ -56,11 +60,14 @@
 .blame-link:hover {text-decoration:underline}
 .blame-subject {color:var(--muted)}
 /* ---- Three-way merge: a builder dialog with a manager split. Layout only. ---- */
-/* The conflicts and the merged changes share the side column, which scrolls as one. */
+/* The detail pane stacks its parts at their own height, however long the field table is. */
+.mg-detail {display:grid;grid-auto-rows:max-content;align-content:start;justify-items:start;gap:var(--s-12);overflow:auto}
+/* To remove when the library change lands: the conflicts and the merged changes share the side column, which
+   scrolls as one; the main pane's inset; the flush field table's text ends on that inset. */
 .mg-side {overflow:auto}
 .mg-side > .ui-section {flex:none}
-/* The library has no inset for a detail pane in a manager's main column. */
-.mg-detail {display:grid;align-content:start;justify-items:start;gap:var(--s-12);padding:var(--s-16);overflow:auto}
+.mg-detail {padding:var(--s-16)}
+.mg-cols > .mg-fields {margin-inline-end:calc(-1 * var(--s-16))}
 .mg-about {margin:0;color:var(--muted)}
 .mg-cols {display:flex;flex-wrap:wrap;gap:var(--s-12);align-items:flex-start;justify-self:stretch}
 .mg-cols > .mg-fields {flex:1 1 240px;inline-size:auto}
@@ -76,4 +83,6 @@
 .mg-sketch text {fill:var(--ink-bright)}
 .mg-base text {fill:var(--muted)}
 .mg-fields td.is-changed {color:var(--ink-strong);font-weight:var(--fw-semibold)}
+/* A field changed on both sides (the library table has no state for it). */
+.mg-fields tr.is-conflict {background:var(--tint-warning)}
 .mg-canvas {display:flex;gap:var(--s-8)}

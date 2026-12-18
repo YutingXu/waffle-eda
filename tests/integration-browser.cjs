@@ -966,6 +966,7 @@ async function main(){
     await require("./history/browser-history-refs.js")(browser);
     await require("./history/browser-butter-history.cjs")(browser);
     await require("./history/browser-compare-release.js")(browser);
+    await require("./history/browser-history-dialogs.cjs")(browser);
     await require("./editor/browser-inspector-layout.js")(browser);
     await require("./checks/browser-class-filter.js")(browser);
     await require("./formats/browser-bom-ui.js")(browser);

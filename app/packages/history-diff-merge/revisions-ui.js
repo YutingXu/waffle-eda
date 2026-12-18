@@ -95,11 +95,9 @@ globalThis.WaffleRevisionsUI = (() => {
   }
 
   // ------------------------------------------------------------ dialog
-  // The kit is lazy: a builder waits for it the first time.
-  const withKit = fn => G.WaffleUIKit ? fn(G.WaffleUIKit) : G.WaffleLazy.need("WaffleUIKit").then(fn);
-  function open(ctx = {}, options = {}) {
+  async function open(ctx = {}, options = {}) {
     if (!hasDOM()) throw Error("Board revisions need a window.");
-    return withKit(K => build(K, ctx, options));
+    return build(G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit"), ctx, options);
   }
   // One frame for every view: the overview (the working revision and the frozen revisions) and the release flow.
   function build(K, ctx, options) {
@@ -132,7 +130,8 @@ globalThis.WaffleRevisionsUI = (() => {
     function start(p) {
       const letter = K.field({value: R.nextLetter(p), label: "First revision", short: true});
       letter.maxLength = 8;
-      const go = {label: "Start Rev " + R.nextLetter(p), role: "primary", run() {
+      // As on main, Enter in a field of this dialog presses nothing: every action here writes or runs the checks.
+      const go = {label: "Start Rev " + R.nextLetter(p), role: "primary", default: false, run() {
         run(q => R.start(q, {letter: letter.value}), "Start revision " + letter.value, r => "Rev " + r.letter + " started as a draft.", REVISION);
         return false;
       }};
@@ -181,7 +180,7 @@ globalThis.WaffleRevisionsUI = (() => {
         tr.setAttribute("aria-rowindex", String(i + 1));
         const fails = (r.checks || []).filter(x => x.status === "fail").length, over = (r.overrides || []).length;
         const checks = !r.checks?.length ? "—" : fails ? (over ? plural(over, "override") : plural(fails, "failure")) : "Passed";
-        const action = (label, fn, title) => { const b = K.button(label, {size: "sm", run: fn}); b.setAttribute("aria-label", title); return b; };
+        const action = (label, fn, title) => { const b = K.button(label, {size: "sm", run: fn, title}); b.setAttribute("aria-label", title); return b; };
         const cmp = action("Compare", () => startDiff(ctx, r.id, "working"), "Compare Rev " + r.letter + " with the working design");
         const from = action("Start from", () => { newFrom(ctx, r.id); paint(); }, "Start the next revision from Rev " + r.letter);
         const flip = action(r.status === "obsolete" ? "Reinstate" : "Obsolete", () => run(q => R.setStatus(q, r.id, r.status === "obsolete" ? "released" : "obsolete"),
@@ -227,10 +226,11 @@ globalThis.WaffleRevisionsUI = (() => {
         K.section("Release Rev " + letter, {quiet: true}, K.propRow("Job set", job), K.propRow("Variants", vs), K.propRow("", outs)),
         K.section("Checks", {}, rel.checks ? checksTable(rel.checks) : K.empty({text: "Not run yet."}))];
       const back = {label: "Back", role: "utility", run: () => { view = "overview"; paint(); return false; }};
-      const checks = {label: rel.checks ? "Run checks again" : "Run checks", role: rel.checks ? "alternative" : "primary", disabled: rel.busy, run: () => { runChecks(); return false; }};
-      const go = {label: "Release Rev " + letter, role: rel.checks && !rel.files ? "primary" : "alternative", disabled: rel.busy || !rel.checks, run: () => { doRelease(letter); return false; }};
+      const checks = {label: rel.checks ? "Run checks again" : "Run checks", role: rel.checks ? "alternative" : "primary", default: false, disabled: rel.busy, run: () => { runChecks(); return false; }};
+      // Release freezes the design and writes the outputs: never from Enter in the reason field.
+      const go = {label: "Release Rev " + letter, role: rel.checks && !rel.files ? "primary" : "alternative", default: false, disabled: rel.busy || !rel.checks, run: () => { doRelease(letter); return false; }};
       const actions = [back, checks, go, {label: rel.files ? "Close" : "Cancel", role: "dismiss"}];
-      if (rel.files) actions.push({label: "Save outputs (.zip)", role: "primary", run: () => { saveOutputs(); return false; }});
+      if (rel.files) actions.push({label: "Save outputs (.zip)", role: "primary", default: false, run: () => { saveOutputs(); return false; }});
       return [body, actions];
     }
     // Each check with its result; a failed one asks for the reason to release anyway.
@@ -351,42 +351,41 @@ globalThis.WaffleRevisionsUI = (() => {
     return open(ctx, {view: w ? "release" : "overview"});
   }
   // A small list dialog: choose a frozen revision (and, to start a new revision, the working design).
-  function pick(ctx, title, prompt, withWorking, done) {
+  async function pick(ctx, title, prompt, withWorking, done) {
     if (!hasDOM()) throw Error("Board revisions need a window.");
-    return withKit(K => {
-      const c = ctxOf(ctx), R = RV(), p = c.live(), revs = R.list(p).slice().reverse(), w = R.working(p);
-      const opts = [];
-      if (withWorking && w && w.status !== "draft") opts.push({id: "working", text: "Rev " + w.letter + " (working, " + R.statusLabel(w.status).toLowerCase() + ")"});
-      for (const r of revs) opts.push({id: r.id, text: "Rev " + r.letter + " · " + R.statusLabel(r.status) + " · " + r.date + (r.notes ? " — " + r.notes.slice(0, 60) : "")});
-      let d, body, actions, list = null;
-      if (!opts.length && !(withWorking && w)) {
-        body = [K.el("p", null, "No frozen revisions yet. Release the working revision first (Project › Release revision…).")];
-        actions = [{label: "Close", role: "dismiss"}, {label: "Open board revisions", role: "primary", run: () => { d.close(); open(ctx); }}];
-      } else {
-        let at = 0;
-        const rows = opts.map((o, i) => {
-          const row = K.row({title: o.text, selected: i === at});
-          row.id = "rev-pick-" + i;
-          row.onclick = () => { at = i; go(); };
-          return row;
-        });
-        list = K.list(rows, {label: title, fixed: true});
-        list.tabIndex = 0;
-        const paint = () => { rows.forEach((row, i) => row.setAttribute("aria-selected", String(i === at))); list.setAttribute("aria-activedescendant", "rev-pick-" + at); };
-        const go = () => { const o = opts[at]; d.close(); if (o) done(o.id); };
-        list.onkeydown = e => {
-          if (e.key === "ArrowDown") { e.preventDefault(); at = Math.min(opts.length - 1, at + 1); paint(); }
-          else if (e.key === "ArrowUp") { e.preventDefault(); at = Math.max(0, at - 1); paint(); }
-          else if (e.key === "Enter") { e.preventDefault(); go(); }
-        };
-        paint();
-        body = [K.el("p", null, prompt + ":"), list];
-        actions = [{label: "Cancel", role: "dismiss"}, {label: "Choose", role: "primary", run: go}];
-      }
-      d = G.WaffleShell.dialog({title, body, actions, initialFocus: list});
-      d.dataset.noCutTooltip = "";
-      return d;
-    });
+    const K = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit");
+    const c = ctxOf(ctx), R = RV(), p = c.live(), revs = R.list(p).slice().reverse(), w = R.working(p);
+    const opts = [];
+    if (withWorking && w && w.status !== "draft") opts.push({id: "working", text: "Rev " + w.letter + " (working, " + R.statusLabel(w.status).toLowerCase() + ")"});
+    for (const r of revs) opts.push({id: r.id, text: "Rev " + r.letter + " · " + R.statusLabel(r.status) + " · " + r.date + (r.notes ? " — " + r.notes.slice(0, 60) : "")});
+    let d, body, actions, list = null;
+    if (!opts.length && !(withWorking && w)) {
+      body = [K.el("p", null, "No frozen revisions yet. Release the working revision first (Project › Release revision…).")];
+      actions = [{label: "Close", role: "dismiss"}, {label: "Open board revisions", role: "primary", run: () => { d.close(); open(ctx); }}];
+    } else {
+      let at = 0;
+      const rows = opts.map((o, i) => {
+        const row = K.row({title: o.text, selected: i === at});
+        row.id = "rev-pick-" + i;
+        row.onclick = () => { at = i; go(); };
+        return row;
+      });
+      list = K.list(rows, {label: title, fixed: true});
+      list.tabIndex = 0;
+      const paint = () => { rows.forEach((row, i) => row.setAttribute("aria-selected", String(i === at))); list.setAttribute("aria-activedescendant", "rev-pick-" + at); };
+      const go = () => { const o = opts[at]; d.close(); if (o) done(o.id); };
+      list.onkeydown = e => {
+        if (e.key === "ArrowDown") { e.preventDefault(); at = Math.min(opts.length - 1, at + 1); paint(); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); at = Math.max(0, at - 1); paint(); }
+        else if (e.key === "Enter") { e.preventDefault(); go(); }
+      };
+      paint();
+      body = [K.el("p", null, prompt + ":"), list];
+      actions = [{label: "Cancel", role: "dismiss"}, {label: "Choose", role: "primary", run: go}];
+    }
+    d = G.WaffleShell.dialog({title, body, actions, initialFocus: list});
+    d.dataset.noCutTooltip = "";
+    return d;
   }
 
   function install(h) {

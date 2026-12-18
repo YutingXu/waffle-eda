@@ -341,6 +341,7 @@ globalThis.WaffleGitPicker = (() => {
       const slotField = (key, caption) => {
         const b = K.button("", {run: () => { slot = key; paintSlots(); search.focus(); }});
         b.classList.add("gp-slot");
+        b.dataset.slot = key;
         slotButton[key] = b;
         return K.toolbarField(caption, b);
       };
@@ -461,7 +462,13 @@ globalThis.WaffleGitPicker = (() => {
       }
       function addBadges(title, revision) {
         const labels = tips.get(revision) || [];
-        const badges = labels.map(r => { const b = K.badge(r.short, REF_TONES[r.kind]); b.classList.add("gp-chip"); return b; });
+        // The current branch's badge takes the outline face.
+        const badges = labels.map(r => {
+          const b = K.badge(r.short, REF_TONES[r.kind]);
+          b.classList.add("gp-chip");
+          if (r.name === refs.ref) b.dataset.outline = "";
+          return b;
+        });
         if (revision === refs.head && !labels.some(r => r.name === refs.ref)) badges.push(K.badge("HEAD", REF_TONES.head));
         title.prepend(...badges.flatMap(b => [b, " "]));
       }
@@ -511,7 +518,11 @@ globalThis.WaffleGitPicker = (() => {
             row.svg = graphCell(page.cells[i], page, commit.touches);
             page.cells[i] = null;
           }
-          row.node.replaceChildren(graph ? row.svg : row.dot ??= graphCell(NODE, {width: 12, height: rowHeight}, commit.touches), row.text);
+          if (!graph && !row.dot) {
+            row.dot = graphCell(NODE, {width: 12, height: rowHeight}, commit.touches);
+            row.dot.dataset.tooltip = commit.touches ? "Changed this file" : "Did not change this file";
+          }
+          row.node.replaceChildren(graph ? row.svg : row.dot, row.text);
         }
         return row;
       }
@@ -787,7 +798,7 @@ globalThis.WaffleGitPicker = (() => {
     await compareSpecs(before, {type: "working"}, {active});
   }
   async function setupMergeDriver() {
-    const K = await G.WaffleLazy.need("WaffleUIKit");
+    const K = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit");
     const intro = K.el("p", null, "Once it is set up, Git uses record IDs to combine independent Waffle edits. Review competing changes in Project › Git › Resolve merge conflicts.");
     const close = [{label: "Close", role: "dismiss"}];
     if (!GIT.available()) {
@@ -810,7 +821,7 @@ globalThis.WaffleGitPicker = (() => {
       return false;
     }};
     const d = G.WaffleShell.dialog({title: "Set up the Waffle merge driver", labelWidth: 120, body: [intro],
-      actions: [{label: "Cancel", role: "dismiss"}, setUp]});
+      actions: [{label: "Cancel", role: "dismiss", focus: true}, setUp]});
     GIT.q("mergeDriverPlan").then(p => {
       if (!d.open) return;
       plan = p;
@@ -819,12 +830,11 @@ globalThis.WaffleGitPicker = (() => {
       d.update({body: [intro, K.section("Changes", {quiet: true},
         K.propRow(p.config, "Sets merge.waffle.name and merge.waffle.driver (this clone only)."), K.propRow(p.attributes, entries))]});
       setUp.button.disabled = false;
-      setUp.button.focus();
     }, e => { if (d.open) d.update({actions: close, status: K.statusLine(e.message, {tone: "danger"})}); });
   }
   async function commitProject() {
     const active = GIT.bound();
-    const [K, preview] = await Promise.all([G.WaffleLazy.need("WaffleUIKit"), GIT.q("commitPlan")]);
+    const [K, preview] = await Promise.all([G.WaffleUIKit || G.WaffleLazy.need("WaffleUIKit"), GIT.q("commitPlan")]);
     if (!active()) return;
     if (!preview.paths.length) {
       say("Stage the project files you want to commit in Git, then open Commit again.");
@@ -840,8 +850,12 @@ globalThis.WaffleGitPicker = (() => {
     message.maxLength = 256;
     const choose = () => selections.filter(({input}) => input.checked).map(({path}) => path);
     const why = "Choose at least one file and enter a commit message.";
+    // A failure stays in the status until the next attempt.
+    let failed = false;
+    const fail = (d, text) => { failed = true; d.update({status: K.statusLine(text, {tone: "danger"})}); return false; };
     const commit = {label: "Commit", role: "primary", default: false, async run(d) {
-      if (!active()) { d.update({status: K.statusLine("The active project changed. Open Commit again.", {tone: "danger"})}); return false; }
+      failed = false;
+      if (!active()) return fail(d, "The active project changed. Open Commit again.");
       const paths = choose(), subject = message.value.trim();
       if (!paths.length || paths.length > 256 || !subject) return false;
       try {
@@ -849,10 +863,7 @@ globalThis.WaffleGitPicker = (() => {
         GIT.reset();
         say("Committed " + count(result.paths.length, "staged project file", "staged project files") + " as " + GIT.short(result.commit) + ".");
         return true;
-      } catch (error) {
-        d.update({status: K.statusLine(error.message, {tone: "danger"})});
-        return false;
-      }
+      } catch (error) { return fail(d, error.message); }
     }};
     const dialog = G.WaffleShell.dialog({title: "Commit staged project files", labelWidth: 120, status: why,
       body: [K.propRow("Branch", preview.branch.replace(/^refs\/heads\//, ""), {clip: true}),
@@ -862,7 +873,7 @@ globalThis.WaffleGitPicker = (() => {
     const update = () => {
       const n = choose().length, ready = n && n <= 256 && message.value.trim();
       commit.button.disabled = !ready;
-      dialog.update({status: ready ? null : why});
+      if (!failed) dialog.update({status: ready ? null : why});
     };
     files.addEventListener("change", update);
     message.addEventListener("input", update);
@@ -871,25 +882,24 @@ globalThis.WaffleGitPicker = (() => {
   // Create Git branch, from the History panel and the History view: its name and the commit it starts at.
   // query runs the Git operation (the caller's bound source); active says the chosen commit is still current.
   async function createBranch(commit, {query = GIT.q, active = () => true, done} = {}) {
-    const K = await G.WaffleLazy.need("WaffleUIKit");
-    const field = K.field({label: "Branch name"}), at = GIT.short(commit.revision);
+    const K = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit");
+    const field = K.field({label: "Branch name"}), at = GIT.short(commit.revision), name = K.propRow("Name", field);
     field.autocomplete = "off";
-    const rows = error => [K.propRow("Name", field, {error}), K.propRow("At", at + (commit.subject ? " · " + commit.subject : ""), {clip: true}),
-      K.el("p", null, "The branch is local; your current checkout stays open.")];
-    let invalid = false;
-    field.addEventListener("input", () => { if (invalid) { invalid = false; field.removeAttribute("aria-invalid"); d.update({body: rows()}); } });
+    // An empty name is said under the field, in place, so the field keeps the focus and what was typed.
+    const error = K.el("span", "ui-prop-error", "Enter a branch name.");
+    field.addEventListener("input", () => { error.remove(); field.removeAttribute("aria-invalid"); });
     const create = {label: "Create branch", role: "primary", async run(dialog) {
-      const name = field.value.trim();
-      if (!name) { invalid = true; dialog.update({body: rows("Enter a branch name.")}); return false; }
+      const value = field.value.trim();
+      if (!value) { name.append(error); field.setAttribute("aria-invalid", "true"); field.focus(); return false; }
       if (!active()) return false;
       try {
-        const r = await query("createBranch", {name, revision: commit.revision, confirm: true});
-        say("Created branch " + (r?.branch || name) + " at " + at + ".");
+        const r = await query("createBranch", {name: value, revision: commit.revision, confirm: true});
+        say("Created branch " + (r?.branch || value) + " at " + at + ".");
         done?.();
       } catch (error) { dialog.update({status: K.statusLine(error.message, {tone: "danger"})}); return false; }
     }};
-    const d = G.WaffleShell.dialog({title: "Create Git branch", labelWidth: 120, body: rows(), initialFocus: field, actions: [{label: "Cancel", role: "dismiss"}, create]});
-    return d;
+    return G.WaffleShell.dialog({title: "Create Git branch", labelWidth: 120, initialFocus: field, actions: [{label: "Cancel", role: "dismiss"}, create],
+      body: [name, K.propRow("At", at + (commit.subject ? " · " + commit.subject : ""), {clip: true}), K.el("p", null, "The branch is local; your current checkout stays open.")]});
   }
   const run = (fn) => () => Promise.resolve().then(fn).catch(e => say(e.message));
   function attach(h) {

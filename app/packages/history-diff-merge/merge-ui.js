@@ -102,22 +102,24 @@ globalThis.WaffleMergeUI = (() => {
   const noun = c => NOUNS[c.noun] || (c.noun ? c.noun[0].toUpperCase() + c.noun.slice(1) : "");
   // A field's caption and its values with their unit (lengths in mm, angles in degrees).
   const LENGTHS = new Set(["x", "y", "width", "height", "drill", "diameter", "clearance", "size", "length", "radius"]), ANGLES = new Set(["angle", "rotation"]);
-  const caption = k => k[0].toUpperCase() + k.slice(1);
   const valueOf = (k, v) => typeof v === "number" ? show(v) + (LENGTHS.has(k) ? " mm" : ANGLES.has(k) ? "°" : "") : show(v);
-  function open(host, o) {
-    const K = G.WaffleUIKit;
-    if (!K) return G.WaffleLazy.need("WaffleUIKit").then(() => open(host, o));
+  async function open(host, o) {
+    const K = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit");
+    // Field captions as Compare shows them.
+    const {fieldLabel} = G.WaffleDiffModel || await G.WaffleLazy.need("WaffleDiffModel");
     const result = M().merge(o.base, o.ours, o.theirs, {nativeConflicts:o.nativeConflicts});
     const labels = {base: "Base", ours: "Ours", theirs: "Theirs", ...(o.labels || {})};
     const choices = {};
     const conflictCount = result.conflicts.length;
+    // When every conflict is of one kind the section says it once; otherwise each row says its own.
+    const kinds = new Set(result.conflicts.map(c => c.status)), oneKind = kinds.size === 1 ? STATUS[[...kinds][0]] : null;
     // The conflicts with all ours and all theirs on their heading, and the note that is true of every one of them.
     const conflictList = K.list([], {label: "Conflicts"});
     conflictList.classList.add("ui-manager-side-list");
     conflictList.tabIndex = 0;
     const all = side => K.button("All " + side, {variant: "quiet", size: "sm", run: () => { for (const c of result.conflicts) choices[c.id] = side; repaint(); }});
     const conflicts = K.section("Conflicts", {quiet: true, actions: conflictCount ? [all("ours"), all("theirs")] : [],
-      note: conflictCount ? "Each was changed on both sides." : null}, conflictList);
+      note: oneKind && (kinds.has("modified-both") ? "Each was changed on both sides." : oneKind + ".")}, conflictList);
     const renames = Object.entries({...result.renames.ours, ...result.renames.theirs}), renum = result.renumbered || [];
     if (renames.length) conflicts.querySelector(".ui-section-head").after(el("p", "Net renames carried into the other side's new objects: " + renames.map(([a, b]) => a + " → " + b).join(", "), "ui-section-note"));
     if (renum.length) conflicts.querySelector(".ui-section-head").after(el("p", "Both sides added the same designator; theirs renumbered: " + renum.slice(0, 12).map(r => r.from + " → " + r.to).join(", ") + (renum.length > 12 ? " …" : ""), "ui-section-note"));
@@ -151,7 +153,7 @@ globalThis.WaffleMergeUI = (() => {
     function paintList() {
       if (!conflictCount) { conflictList.replaceChildren(K.empty({text: "No conflicts: every change merged by itself."})); return; }
       conflictList.replaceChildren(...result.conflicts.map((c, i) => {
-        const r = K.row({title: c.name, detail: [noun(c), c.docName].filter(Boolean).join(" · "), meta: badge(c), selected: i === selected});
+        const r = K.row({title: c.name, detail: [noun(c), c.docName, oneKind ? "" : STATUS[c.status] || c.status].filter(Boolean).join(" · "), meta: badge(c), selected: i === selected});
         r.classList.add("mg-row"); r.id = "mg-opt-" + i;
         r.onclick = () => { selected = i; repaint(); };
         return r;
@@ -201,8 +203,8 @@ globalThis.WaffleMergeUI = (() => {
         const vals = [raw.base?.[k], raw.ours?.[k], raw.theirs?.[k]];
         const differ = JSON.stringify(vals[1]) !== JSON.stringify(vals[0]) || JSON.stringify(vals[2]) !== JSON.stringify(vals[0]);
         if (!differ && !conflicting.has(k)) continue;
-        const r = el("tr");
-        r.append(el("td", caption(k)));
+        const r = el("tr", null, conflicting.has(k) ? "is-conflict" : null);
+        r.append(el("td", fieldLabel(k)));
         vals.forEach((v, n) => r.append(el("td", raw[["base", "ours", "theirs"][n]] === undefined ? (n ? "deleted" : "—") : valueOf(k, v),
           "is-number" + (n && JSON.stringify(v) !== JSON.stringify(vals[0]) ? " is-changed" : ""))));
         tb.append(r);
