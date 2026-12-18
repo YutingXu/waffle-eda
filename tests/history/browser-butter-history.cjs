@@ -405,7 +405,7 @@ async function functional(browser, server) {
     await (await reveal(page, view, "Update regulator")).click();
     await details.getByRole("button", {name: "Restore as copy"}).click();
     // The rotated R2 is unsaved: the usual Replace prompt asks first; the copy never touches the project file.
-    await page.getByRole("button", {name: "Don’t Save"}).click();
+    await page.getByRole("button", {name: "Don’t save"}).click();
     await page.waitForFunction(short => WaffleNavHost.project().name.endsWith("(" + short + ")") && WaffleNavHost.isDirty(), regulator.revision.slice(0, 7));
 
     // The shortcut and compatibility commands reopen History for a detached copy.

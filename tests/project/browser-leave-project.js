@@ -69,7 +69,7 @@ const state = page => page.evaluate(() => ({
 async function switchWith(page, answers, projectChoice) {
   await page.evaluate(answers => { __asked.length = 0; __answers = answers; globalThis.__switch = WaffleNavHost.replaceProject(__other()); }, answers);
   if (projectChoice) {
-    const prompt = page.locator("dialog[open]").filter({has: page.getByRole("button", {name: "Don’t Save", exact: true})});
+    const prompt = page.locator("dialog[open]").filter({has: page.getByRole("button", {name: "Don’t save", exact: true})});
     // The keyboard: a click outside the open note would finish it (rich-text-editor.js), which is not under test here.
     await prompt.getByRole("button", {name: projectChoice, exact: true}).press("Space");
   }
@@ -130,7 +130,7 @@ module.exports = async function leaveProject(browser) {
     assert.equal(r.switched, false, "a project edited while the destination loaded asks to save before it goes");
     assert.ok(r.name.endsWith("(edited while loading)") && r.project === "Sensor interface");
     // Accepting every prompt switches, and the tab and the editors close with the old project.
-    r = await switchWith(page, [], "Don’t Save");
+    r = await switchWith(page, [], "Don’t save");
     assert.deepEqual(r, {switched: true, asked: []});
     assert.equal(await page.evaluate(() => WaffleNavHost.project().name), "Other project");
     assert.deepEqual(page.errors, []);

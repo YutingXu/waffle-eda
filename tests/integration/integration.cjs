@@ -238,8 +238,8 @@ async function run(){
     node(row).click();
     await openPanel("properties");
   }
-  // Opening into this window: "Replace project" for a saved project, "Don’t Save" for one with unsaved changes.
-  const replaceChoice=()=>[...document.querySelectorAll("dialog[open] button")].find(n=>["Replace project","Don’t Save"].includes(n.textContent));
+  // Opening into this window: "Replace project" for a saved project, "Don’t save" for one with unsaved changes.
+  const replaceChoice=()=>[...document.querySelectorAll("dialog[open] button")].find(n=>["Replace project","Don’t save"].includes(n.textContent));
   function button(selector,label){const buttons=[...document.querySelectorAll(selector)],b=buttons.find(n=>n.textContent.includes(label));assert.ok(b,selector+" "+label+"; available: "+buttons.map(n=>n.textContent.trim()).join(", "));b.click();}
   function change(label,value){const input=node('[aria-label="'+label+'"]');input.value=value;input.dispatchEvent(new window.Event("change",{bubbles:true}));}
   function key(k){const e=new window.Event("keydown",{bubbles:true,cancelable:true});Object.assign(e,{key:k,code:k});node("#canvas").dispatchEvent(e);}

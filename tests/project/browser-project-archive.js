@@ -263,6 +263,15 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
       h.edit(()=>{track.width+=0.1;},"Change track width",[track.id],{documents:[doc.id],items:[track.id]});
     });
     const version=page.locator('dialog[open][aria-label="Use saved project"]');
+    // Alternatives, the dismiss, then the primary; focus starts on Cancel, so Enter and Escape both cancel.
+    await action("save-project-zip");
+    assert.deepEqual(await version.getByRole("button").allTextContents(),["Zip Last Saved","Cancel","Save All and Zip"]);
+    for(const key of ["Enter","Escape"]){
+      if(!await version.isVisible())await action("save-project-zip");
+      assert.equal(await version.getByRole("button",{name:"Cancel",exact:true}).evaluate(b=>b===document.activeElement),true);
+      await page.keyboard.press(key);await version.waitFor({state:"hidden"});
+      assert.equal(exportCount,2,key+" leaves the project unzipped");assert.equal(await page.evaluate(()=>WaffleNavHost.isDirty()),true);
+    }
     await action("save-project-zip");await version.getByRole("button",{name:"Cancel",exact:true}).click();
     await version.waitFor({state:"hidden"});assert.equal(exportCount,2);
     await action("save-project-zip");await version.getByRole("button",{name:"Zip Last Saved",exact:true}).click();

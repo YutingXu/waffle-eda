@@ -143,7 +143,7 @@ globalThis.__uiProbes = {async run() {
       const shared = h.doc().id;
       const files = await WaffleHost.openRecent({path: expected.sibling});
       const opened = h.openFiles(files);
-      const replace = await until(() => nodes(".message-dialog button").find(b => ["Don’t Save", "Replace project"].includes(b.textContent)), "Confirm Open here");
+      const replace = await until(() => nodes(".message-dialog button").find(b => ["Don’t save", "Replace project"].includes(b.textContent)), "Confirm Open here");
       replace.click(); await opened;
       await check(h.project().name === "SNES-Tap previous" && h.project().documents.some(d => d.id === shared)
         && h.folderProject()?.manifestPath === expected.sibling.split(/[\\/]/).pop(), "Open here binds a different saved copy with the same document IDs");

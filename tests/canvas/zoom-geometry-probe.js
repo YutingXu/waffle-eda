@@ -137,7 +137,7 @@ globalThis.waffleZoomGeometry = async function ({fixtures = [], renderers = ["gp
     const opening = H.openFiles([file]);
     const accept = setInterval(() => {
       const draft = document.querySelector('dialog.foreign-import-close[open] button[data-choice="discard"]:not(:disabled)');
-      const replace = [...document.querySelectorAll("dialog[open] button")].find(b => ["Open here", "Replace project", "Don’t Save"].includes(b.textContent.trim()));
+      const replace = [...document.querySelectorAll("dialog[open] button")].find(b => ["Open here", "Replace project", "Don’t save"].includes(b.textContent.trim()));
       (draft || replace)?.click();
     }, 60);
     try {

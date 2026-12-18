@@ -168,7 +168,8 @@ globalThis.WaffleProjectArchiveUI = (() => {
     rows?.forEach((r,i)=>select.add(new Option(r,String(i))));
     let list=select;
     if(caption){list=document.createElement("label");list.className="ui-prop-row";list.append(document.createElement("span"),select);list.firstChild.textContent=caption;}
-    const actions=choices.map(([id,label])=>({label,value:id,variant:id==="discard"?"danger":undefined,
+    // Without a list, focus starts on Cancel, so Enter changes nothing; with one, on the list.
+    const actions=choices.map(([id,label])=>({label,value:id,variant:id==="discard"?"danger":undefined,focus:id==="cancel"&&!rows?.length,
       role:id==="cancel"?"dismiss":["all","open","discard"].includes(id)?"primary":"alternative"}));
     const d=WaffleShell.dialog({title,label:title,size,labelWidth:caption?120:undefined,body:[desc,...(rows?.length?[list]:[])],actions});
     return d.done.then(id=>id&&{id,index:Number(select.value)||0});

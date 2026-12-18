@@ -99,7 +99,7 @@ async function main(){
   async function ready(fn,timeout=4000){const until=Date.now()+timeout;while(!fn()){if(Date.now()>until)assert.fail("Editor did not settle: "+get("#status").textContent);await new Promise(r=>setTimeout(r,5));}}
   async function openInThisWindow(source){
     act("open");
-    const replace=()=>all("dialog[open] button").find(n=>["Replace project","Don’t Save"].includes(n.textContent));
+    const replace=()=>all("dialog[open] button").find(n=>["Replace project","Don’t save"].includes(n.textContent));
     const opened=()=>globalThis.WaffleImportReports?.sourceDocument(WaffleNavHost.doc()).sourceName===source;
     await ready(()=>replace()||opened(),30000);replace()?.click();
     await ready(opened,30000);

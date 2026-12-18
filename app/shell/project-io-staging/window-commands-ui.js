@@ -77,8 +77,9 @@ globalThis.WaffleWindowsUI = (() => {
       const expanded = state.expanded.has(win.id);
       const detail = pending ? "Opening…" : main && status.writer === "unavailable" ? "Reconnecting…"
         : [plural(win.tabs.length, "tab"), names.slice(0, 3).join(", ") + (names.length > 3 ? " +" + (names.length - 3) : "")].filter(Boolean).join(" · ");
-      const meta = pending ? K.spinner({size:"sm", label:"Opening window"}) : K.el?.("span") ?? document.createElement("span");
-      if (!pending) { meta.className = "ui-row-meta"; meta.textContent = win.bounds?.display || ""; }
+      // Every meta here (the display, Showing, a layout's badge) is the row's own meta part, so it lines up once the
+      // library lends a tree its columns.
+      const meta = pending ? K.spinner({size:"sm", label:"Opening window"}) : win.bounds?.display || "";
       const actions = main ? [] : [K.button("Return", {variant:"quiet", size:"sm", disabled:busy || pending,
         title:"Move these tabs back to the main window", run:act("Returning tabs", () => source.returnTabs({window:win.id}))})];
       const row = K.row({title:main ? "Main window" : "Window " + (index + 1), detail, icon:kindIcon(first?.kind),

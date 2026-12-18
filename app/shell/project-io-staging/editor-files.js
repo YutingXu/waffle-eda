@@ -89,11 +89,10 @@ globalThis.WaffleEditorFiles = (() => {
     b.type = "button"; b.className = "ui-button"; b.onclick = run;
     return b;
   }
-  function dialog({title, body, actions, form, initialFocus}) {
+  function dialog({title, body, actions, initialFocus}) {
     const d = element("dialog");
-    if (!form) actions.classList.add("ui-sticky-actions");
-    (form || d).append(title, ...body, actions);
-    if (form) d.append(form);
+    actions.classList.add("ui-sticky-actions");
+    d.append(title, ...body, actions);
     WaffleShell.adoptDialog(d, {title, body, actions, sheet:true, initialFocus});
     document.body.append(d);
     return d;
@@ -123,27 +122,17 @@ globalThis.WaffleEditorFiles = (() => {
     const d = WaffleShell.dialog({title:label, size:"small", body:[value], initialFocus:input, actions:[{label:"Cancel", role:"dismiss"}, take]});
     input.select();
   }
-  function confirmReplace({name, dirty, save, isDirty}) {
-    return new Promise(resolve => {
-      let choice;
-      const pick = value => () => {choice = value; d.close();};
-      const title = element("h2", dirty ? "Save changes to “" + name + "” before closing?" : "Replace current project?");
-      const detail = element("p", dirty ? "Your changes to “" + name + "” are lost if you close it without saving."
-        : "Opening this file here will close " + name + ". Use File › Open to keep both projects open.");
-      const actions = element("div"), cancel = button("Cancel",pick(null));
-      const accept = button(dirty ? "Save" : "Replace project",pick(dirty ? "save" : "replace"));
-      accept.dataset.variant = "primary";
-      actions.append(cancel);
-      if (dirty) {
-        const discard = button("Don’t Save",pick("discard"));
-        discard.dataset.variant = "danger";
-        actions.append(discard);
-      }
-      actions.append(accept);
-      const d = dialog({title, body:[detail], actions, initialFocus:cancel});
-      d.onclose = async () => {d.remove(); resolve(choice === "save" ? await save() !== false && !isDirty() : !!choice);};
-      d.showModal();
-    });
+  // Leaving the project for another (Open here, import, restore). A changed project asks the one save-changes question
+  // (WaffleLeaveProject.confirmSave, as Close project does); a clean one, when the caller asks, whether to replace it.
+  // Resolves true when the project may go, after saving it when the answer was Save.
+  async function confirmReplace({name, dirty, save, isDirty}) {
+    if (dirty) {
+      const choice = await globalThis.WaffleLeaveProject.confirmSave(name);
+      return choice === "Save" ? await save() !== false && !isDirty() : choice === "Don’t Save";
+    }
+    const detail = element("p", "Opening this file here will close " + name + ". Use File › Open to keep both projects open.");
+    return WaffleShell.dialog({title:"Replace current project?", body:[detail], actions:[
+      {label:"Cancel", role:"dismiss", focus:true}, {label:"Replace project", role:"primary", value:"replace"}]}).done.then(choice => choice === "replace");
   }
   async function newProject({before,units,fab,show,info}) {
     promptValue("New project",globalThis.WaffleProjectSession.untitledName(),async name => {
