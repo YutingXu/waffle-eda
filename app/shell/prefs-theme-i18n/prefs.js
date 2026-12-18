@@ -281,13 +281,14 @@ globalThis.WafflePrefs = (() => {
     container.append(r);
     return r;
   }
-  // A row whose one control is a button. A launch button says Open; it is named with its caption ("Open Extensions").
-  /** @param {{help?:string, search?:string}} [options] */
+  // A row whose one control is a button. A button whose label does not name its object (Open, Import…) is named with
+  // the row's caption too ("Open Extensions"), as several sit on one page.
+  /** @param {{help?:string, search?:string, named?:boolean}} [options] */
   function actionRow(container, caption, label, run, options = {}) {
-    const {help, search} = options, b = kit().button(label, {run}), r = setting(container, caption, b, {help, search});
-    if (label === "Open") {
+    const {help, search, named} = options, b = kit().button(label, {run}), r = setting(container, caption, b, {help, search});
+    if (named) {
       const name = r.querySelector(".ui-settings-label");
-      b.id = "prf-open-" + ++uid; name.id = b.id + "-caption";
+      b.id = "prf-action-" + ++uid; name.id = b.id + "-caption";
       b.setAttribute("aria-labelledby", b.id + " " + name.id);
     }
     return r;
@@ -340,7 +341,7 @@ globalThis.WafflePrefs = (() => {
   const headAction = (label, run, title) => kit().button(label, {variant: "quiet", size: "sm", run, title});
   // Destinations: one row each, its caption naming the window and an Open button.
   function links(container, items) {
-    for (const [caption, action, help] of items) actionRow(container, caption, "Open", () => act(action), {help});
+    for (const [caption, action, help] of items) actionRow(container, caption, "Open", () => act(action), {help, named: true});
   }
 
   registerPage({id: "general", title: "General", order: 0, keywords: "units startup autosave increment start page", render(c) {
@@ -440,7 +441,7 @@ globalThis.WafflePrefs = (() => {
     row(group(c, "Cheat sheet"), "keyboard.peekCheatsheet", "Peek the cheat sheet while holding the primary modifier", "Hold Command or Ctrl for about half a second.");
     const shortcuts = group(c, "Shortcuts");
     links(shortcuts, [["Keyboard shortcuts", "keyboard-shortcuts", "Rebind, import or export keyboard shortcuts."], ["Shortcut reference", "shortcuts", "Look up keys and command sequences."]]);
-    actionRow(shortcuts, "VS Code keybindings", "Import…", () => vscode("keysDialog"), {help: "Review conflicts before assigning matching shortcuts.", search: "vs code vscode keybindings json import"});
+    actionRow(shortcuts, "VS Code keybindings", "Import…", () => vscode("keysDialog"), {help: "Review conflicts before assigning matching shortcuts.", search: "vs code vscode keybindings json import", named: true});
   }});
   registerPage({id: "extensions", title: "Extensions and tools", order: 5, keywords: "extensions plugins ai mcp assistant scripting", render(c) {
     links(group(c, "Integrations", {note: "API keys stay with each integration and never appear in a preferences export."}),

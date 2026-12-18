@@ -206,6 +206,58 @@ async function checkExternalToolsFirstOpen(browser) {
   } finally { await page.close(); }
 }
 
+// Restore defaults… resets exactly the keys each page owns (its resetKeys, else its id's prefix, with its sections'), as
+// on main: every key below is set away from its default, then each page's Restore defaults is confirmed.
+const RESET_KEYS = {
+  general: ["clipboard.example", "clipboard.historySize", "clipboard.keepHistory", "general.autoIncrement", "general.autosave", "general.autosaveMinutes", "general.example", "general.language", "general.layoutByKind", "general.startPage", "general.units", "history.example", "history.undoBudgetMB"],
+  schematic: ["schematic.afterUpdatePcb", "schematic.autoJunctions", "schematic.autoSplitWire", "schematic.convertSpecialStrings", "schematic.electricalGrid", "schematic.electricalGridOn", "schematic.example", "schematic.grid", "schematic.hopOvers", "schematic.orientation", "schematic.sheetSize", "schematic.singleNegation", "schematic.titleBlock", "schematic.visibleGrid", "schematic.visibleGridStyle"],
+  pcb: ["pcb.designatorsFollow", "pcb.example", "pcb.grid", "pcb.hud", "pcb.importRules", "pcb.livePourDrag", "pcb.livePours", "pcb.showRatsnest", "pcb.smartGuides", "pcb.snapGrid", "pcb.snapObjects", "pcb.snapRadius", "pcb.trackWidth", "pcb.viaDiameter", "pcb.viaDrill"],
+  routing: ["route-suggestions.example", "routing.conflictMode", "routing.cornerGlyph", "routing.cornerStyle", "routing.dragReroute", "routing.dragRerouteCap", "routing.dragRerouteDepth", "routing.example", "routing.glossEffort", "routing.habits", "routing.jitterTolerance", "routing.liveReturnPath", "routing.neckDown", "routing.padEntry", "routing.pushVias", "routing.snapLabels", "routing.spaceCyclesCorner", "routing.suggest"],
+  checks: ["checks.courtyard", "checks.example"],
+  insights: ["insights.example"],
+  adaptive: ["adaptive.contextualSearch", "adaptive.enabled", "adaptive.example", "adaptive.namingPrior", "adaptive.prewarm", "adaptive.suppression", "adaptive.timing"],
+  appearance: ["appearance.example"],
+  display: ["display.example", "energy.example", "general.efficiency"],
+  mouse: ["camera.animate", "camera.edgeScroll", "camera.minimap", "camera.momentum", "camera.panSpeed", "camera.rotate", "mouse.invertZoom", "mouse.wheel", "mouse.zoomAt", "mouse.zoomSpeed"],
+  keyboard: ["keyboard.example", "keyboard.peekCheatsheet", "search.commandAliases", "search.quicklinks"],
+  toolbars: ["workbench.barFaces", "workbench.bars", "workbench.statusBar"],
+  extensions: ["extension-dev.example", "extensions.developerMode", "extensions.example", "external-tools.example"],
+  library: ["library.example", "library.starterInNewProjects"],
+  collaboration: ["collab.displayName", "collab.locking", "collab.path", "collab.realtime", "collab.relay"],
+};
+async function checkRestoreKeys(browser) {
+  const page = await browser.newPage({viewport:{width:1250,height:850}, reducedMotion:"reduce"});
+  page.setDefaultTimeout(8000);
+  try {
+    await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+    await openDemo(page);
+    await page.evaluate(async providers => { await WaffleLazy.need("WafflePrefs"); await Promise.all(providers.map(module => WaffleLazy.need(module))); WafflePrefs.open("general"); }, providers);
+    const seed = () => page.evaluate(keys => {
+      const D = WafflePrefs.DEFAULTS, C = globalThis.WaffleCamera.DEFAULTS, away = {"general.units":"mil", "general.startPage":"never", "general.language":"en",
+        "schematic.orientation":"portrait", "schematic.titleBlock":"iso", "schematic.visibleGridStyle":"dots", "schematic.afterUpdatePcb":"stay", "schematic.sheetSize":"A3",
+        "schematic.visibleGrid":2.54, "pcb.importRules":"keep", "pcb.livePours":"manual", "pcb.livePourDrag":"drop", "routing.padEntry":"edge", "routing.dragReroute":"shift",
+        "routing.cornerStyle":"90", "routing.conflictMode":"push", "routing.glossEffort":"strong"};
+      for (const key of keys) {
+        const d = key in D ? D[key] : C[key];
+        WafflePrefs.set(key, key in away ? away[key] : typeof d === "boolean" ? !d : typeof d === "number" ? d * 2 || 1 : typeof d === "string" ? d + "x" : {set:key});
+      }
+      return Object.keys(WafflePrefs.changed()).sort();
+    }, [...new Set(Object.values(RESET_KEYS).flat())]);
+    for (const [id, keys] of Object.entries(RESET_KEYS)) {
+      const before = await seed();
+      await page.evaluate(id => WafflePrefs.open(id), id);
+      await page.locator(`.prf-page[data-shown="${id}"]`).waitFor();
+      await page.getByRole("dialog", {name:"Preferences", exact:true}).getByRole("button", {name:"Restore defaults…", exact:true}).click();
+      const prompt = page.getByRole("dialog", {name:/^Restore defaults for /});
+      await prompt.getByRole("button", {name:"Restore defaults", exact:true}).click();
+      await prompt.waitFor({state:"hidden"});
+      const after = await page.evaluate(() => Object.keys(WafflePrefs.changed()));
+      assert.deepEqual(before.filter(key => !after.includes(key)), keys, id + " restores exactly its own keys");
+    }
+    console.log("PASS Restore defaults resets exactly each page's keys on all " + Object.keys(RESET_KEYS).length + " pages");
+  } finally { await page.close(); }
+}
+
 // The shared switch slides and crossfades over --motion-toggle, never on first paint, and changes at once under reduced motion.
 async function checkSwitchMotion(browser) {
   const page = await browser.newPage({viewport:{width:1250,height:850}, reducedMotion:"no-preference"});
@@ -284,6 +336,7 @@ async function checkDrag(page, dialog) {
 
 module.exports = async function preferencesLayout(browser) {
   await checkExternalToolsFirstOpen(browser);
+  await checkRestoreKeys(browser);
   await checkSwitchMotion(browser);
   const evidence = process.env.WAFFLE_PREFS_SHOTS;
   if (evidence) await fs.mkdir(evidence, {recursive:true});
@@ -502,7 +555,7 @@ module.exports = async function preferencesLayout(browser) {
         return row.getBoundingClientRect().right - pick.getBoundingClientRect().right;
       });
       closeEnough(keyboardEdge,0,"Keyboard right control edge");
-      for (const name of ["Open Keyboard shortcuts", "Import…"]) {
+      for (const name of ["Open Keyboard shortcuts", "Import… VS Code keybindings"]) {
         const edge = await dialog.getByRole("button", {name,exact:true}).evaluate(action => {
           const row = action.closest(".prf-row");
           return row.getBoundingClientRect().right - action.getBoundingClientRect().right;
