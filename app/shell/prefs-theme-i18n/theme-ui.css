@@ -40,7 +40,6 @@
 .the-value > .ui-field {inline-size:104px}
 .the-reset:disabled {visibility:hidden}
 .the-list .ui-prop-row[data-own] > span:first-child {font-weight:var(--fw-semibold)}
-.the-sub {display:block;color:var(--muted);font-size:var(--fs-11)}
 .the-side p {margin:0}
 .the-side p + p {margin-block-start:var(--s-8)}
 .the-side .the-muted {color:var(--muted)}

@@ -562,6 +562,17 @@ module.exports = async function preferencesLayout(browser) {
         });
         closeEnough(edge,0,name + " right edge");
       }
+      if (name === "light") {
+        // Each launch row's Open runs its own destination (Preferences closes first, as on main).
+        await page.evaluate(() => { const act = WaffleNavHost.act; globalThis.__launched = []; WaffleNavHost.act = id => { __launched.push(id); return id === "keyboard-shortcuts" ? true : act.call(WaffleNavHost, id); }; });
+        for (const [route, label, action] of [["extensions", "Open Extensions", "extensions"], ["extensions", "Open AI integration", "mcp"], ["extensions", "Open Scripting console", "scripting-console"],
+          ["keyboard", "Open Keyboard shortcuts", "keyboard-shortcuts"], ["keyboard", "Open Shortcut reference", "shortcuts"], ["library", "Open Library sources (.atrlib)", "library-sources"], ["library", "Open Library panel", "library-panel"]]) {
+          await page.evaluate(route => { for (const d of document.querySelectorAll("dialog[open]:not(.prf-dialog)")) d.close(); WafflePrefs.open(route); }, route);
+          await dialog.getByRole("button", {name:label, exact:true}).click();
+          await page.waitForFunction(action => __launched.at(-1) === action, action);
+        }
+        await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]:not(.prf-dialog)")) d.close(); WafflePrefs.open("keyboard"); });
+      }
       await show("Routing");
       const routeGap = await dialog.locator('[data-prf-section="route-suggestions"]').evaluate(section => {
         const preceding = section.previousElementSibling;
@@ -629,6 +640,30 @@ module.exports = async function preferencesLayout(browser) {
         await close.click();
         await page.evaluate(() => WaffleNavHost.act("theme-editor"));
         const editor = page.locator("dialog.the-dialog[open]");
+        await editor.getByRole("heading", {name:"Customise theme",exact:true}).waitFor();
+        // Customise theme: Cancel and Escape put the theme back, Restore defaults drops the customised colours, Save
+        // keeps the named theme with its colours as one of yours.
+        const appHex = editor.getByRole("textbox", {name:"--app hex",exact:true}), applied = () => page.evaluate(() => WaffleTheme.tokensFor().app);
+        const appBefore = await applied(), userThemes = () => page.evaluate(() => WaffleThemes.list().filter(x => x.source === "user").map(x => x.name));
+        assert.equal(await editor.getByRole("textbox", {name:"Theme name",exact:true}).evaluate(node => document.activeElement === node), true, "the name field has focus");
+        await appHex.fill("#123456"); await appHex.press("Tab");
+        await page.waitForFunction(() => WaffleTheme.tokensFor().app === "#123456");
+        await editor.getByRole("button", {name:"Restore defaults",exact:true}).click();
+        assert.equal(await appHex.inputValue(), appBefore, "Restore defaults drops the customised colour");
+        await appHex.fill("#123456"); await appHex.press("Tab");
+        await editor.getByRole("button", {name:"Cancel",exact:true}).click();
+        await editor.waitFor({state:"hidden"});
+        assert.equal(await applied(), appBefore, "Cancel puts the theme back");
+        assert.deepEqual(await userThemes(), [], "Cancel saves nothing");
+        await page.evaluate(() => WaffleNavHost.act("theme-editor"));
+        await editor.getByRole("textbox", {name:"Theme name",exact:true}).fill("Ink test");
+        await appHex.fill("#123456"); await appHex.press("Tab");
+        await editor.getByRole("button", {name:"Save",exact:true}).click();
+        await editor.waitFor({state:"hidden"});
+        assert.deepEqual(await userThemes(), ["Ink test"], "Save keeps the theme by its name");
+        assert.equal(await applied(), "#123456", "the saved theme is applied with its colour");
+        await page.evaluate(() => { for (const x of WaffleThemes.list()) if (x.source === "user") WaffleThemes.removeUser(x.id); WaffleTheme.setPreset("dark"); });
+        await page.evaluate(() => WaffleNavHost.act("theme-editor"));
         await editor.getByRole("heading", {name:"Customise theme",exact:true}).waitFor();
         await page.keyboard.press("Escape");
         await editor.waitFor({state:"hidden"});

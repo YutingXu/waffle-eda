@@ -44,6 +44,7 @@ globalThis.WafflePrefsControls = (() => {
     });
     boxes[0].querySelector("input").autofocus = true;
     const note = doc.createElement("p"), accept = t("prefs.turn_on");
+    note.className = "prf-note";
     note.textContent = t("prefs.the_imported_file_also_asks_to_turn_on_these_set");
     const dialog = WaffleShell.dialog({title:t("prefs.turn_these_on"), label:t("prefs.imported_settings"),
       className:"prf-held", body:[note, ...boxes],

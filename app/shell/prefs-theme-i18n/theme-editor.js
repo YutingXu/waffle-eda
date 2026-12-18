@@ -93,8 +93,8 @@ globalThis.WaffleThemeEditor = (() => {
     reset.title = t("Use the base theme's colour"); reset.classList.add("the-reset");
     const value = el("span", "the-value");
     value.append(well, text, badge, reset);
-    const r = k.propRow(label, value);
-    if (sub) r.firstElementChild.append(el("small", "the-sub", sub));
+    // A canvas colour's stored key is its muted line, under the value.
+    const r = k.propRow(label, value, {help: sub});
     r.dataset.search = (label + " " + key + " " + (sub || "")).toLowerCase(); r.dataset.key = key;
     const show = () => { const own = get(), v = own || def(); well.value = C.hex(v) || "#000000"; if (doc.activeElement !== text) text.value = v || ""; reset.disabled = !own; r.toggleAttribute("data-own", !!own); };
     const changed = () => { state.dirty = true; show(); preview(); };
