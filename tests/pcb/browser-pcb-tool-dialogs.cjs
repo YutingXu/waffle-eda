@@ -196,9 +196,9 @@ async function test(browser) {
     await thickness.fill("0.07"); await thickness.press("Tab");
     // Escape on a changed stack asks; answering no keeps the dialog.
     await page.evaluate(() => { globalThis.confirm = () => (globalThis.asked = true, false); });
-    // (A tooltip under the pointer takes the first Escape, so the pointer leaves the tabs first.)
-    await page.mouse.move(2, 790);
-    await page.waitForFunction(() => !document.querySelector(".ui-tooltip:not([hidden])")?.getClientRects().length);
+    // (A tooltip takes the first Escape: the pointer rests on the title, which has none, and any tooltip goes.)
+    await dialog.locator("h2").hover();
+    await page.evaluate(() => WaffleTooltip.dismiss());
     await dialog.getByLabel("Selected layer name", {exact: true}).focus();
     await page.keyboard.press("Escape");
     assert.equal(await page.evaluate(() => globalThis.asked), true, "Escape asks before dropping the changes");
