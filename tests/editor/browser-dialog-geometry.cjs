@@ -576,7 +576,7 @@ async function shortcuts(page, session, profile, report) {
   report.sequence = sequence;
   report.controls.push(await G.changesByPixel(row.locator(shortcut).first(), "column-gap",
     async () => distance(await renderedShortcut(row.locator(shortcut).first(), "Perturbed gap")), "shortcut sequence gap"));
-  await editor.getByRole("button", {name:"Done", exact:true}).click();
+  await editor.getByRole("button", {name:"Close", exact:true}).click();
 }
 
 async function actions(page, kind) {

@@ -11,7 +11,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
 | app/shell/workbench/about.js | modal | 1 | About Waffle EDA and Licenses and notices |
-| app/packages/ai-assistant/ai.js | modal | 1 | AI integration and proposed edit review |
 | app/packages/import-export-altium/altium-project-export.js | modal | 1 | Export Altium project |
 | app/packages/schematic-authoring/blocks.js | modal | 1 | Save layout block and Place layout block |
 | app/packages/bom/bom.js | shell | 1 | Bill of materials |
@@ -23,13 +22,9 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/review/design-review.js | modal | 1 | Export Design |
 | app/packages/drc/drc-fixes.js | popover | 1 | Suggested fixes |
 | app/shell/project-io-staging/editor-files.js | modal | 1 | Import report, text prompt and file compatibility confirmation |
-| app/shell/commands-keymap/editor-key-dialogs.js | modal | 1 | Grid picker |
 | app/packages/erc/erc.js | modal | 1 | Project options |
-| app/shell/extension-host/extension-dev.js | modal | 1 | Set up an extension development server |
-| app/shell/extension-host/extension-dev.js | modeless | 1 | Extension development console |
-| app/shell/extension-host/extension-registry.js | modal | 1 | Extension gallery |
-| app/shell/extension-host/extensions.js | modal | 2 | Extension UI prompts and extension manager |
-| app/shell/extension-host/extensions.js | modeless | 1 | Extension-contributed dialogs |
+| app/shell/extension-host/extension-dev.js | modeless | 1 | Extension console |
+| app/shell/extension-host/extensions.js | modal | 1 | Extension UI prompts (input, pick, confirm, write and review) |
 | app/packages/fab-outputs/fab-outputs.js | modal | 1 | Fabrication outputs |
 | app/packages/fab-outputs/fab-presets.js | modal | 1 | Fab preset |
 | app/packages/fab-outputs/fab-profiles.js | modal | 1 | Fab profiles |
@@ -38,7 +33,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input Diagnostics (Help › Troubleshooting) |
 | app/index.html | modal | 2 | Command palette in palette.js and Component library in editor.js |
 | app/packages/insights/insights-ui.js | popover | 1 | Insight details |
-| app/shell/commands-keymap/keymap-editor.js | modal | 1 | Keyboard shortcuts editor |
 | app/packages/library/library-editor.js | shell | 1 | New component |
 | app/packages/library/library-panel.js | factory | 2 | Editors, wizards, library sources and component management listed below, and the Symbol and Footprint Editor tabs (a non-modal dialog in a document view) |
 | app/packages/library/library-ui.js | popover | 1 | Library parameter filters (the Library panel and the Library tab) |
@@ -60,7 +54,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/drc/rules.js | modal | 1 | Rules and Constraints Editor |
 | app/packages/schematic-authoring/sch-object-forms.js | modal | 1 | Place sheet symbol and Add sheet entry |
 | app/packages/schematic-authoring/sch-place.js | popover | 1 | Placement properties when a dock is unavailable |
-| app/shell/commands-keymap/scripting.js | modal | 1 | Save script |
 | app/shell/workbench/start-page.js | modal | 1 | New project and project templates |
 | app/packages/mcad-dxf/step-export.js | modal | 1 | Export 3D model |
 | app/packages/stress/stress.js | shell | 1 | Component stress |
@@ -125,6 +118,13 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/pcb-stackup/via-stubs.js | shell | 1 | Via stub report |
 | app/packages/pcb-stackup/viastack.js | shell | 2 | Via stack and Via templates |
 | app/packages/macros/macros-ui.js | shell | 4 | Macros: delete, import, run parameters and export |
+| app/packages/ai-assistant/ai.js | shell | 1 | AI integration and proposed edit review |
+| app/shell/commands-keymap/editor-key-dialogs.js | shell | 1 | PCB and schematic snap grid |
+| app/shell/commands-keymap/keymap-editor.js | shell | 1 | Keyboard shortcuts editor |
+| app/shell/commands-keymap/scripting.js | shell | 1 | Save script |
+| app/shell/extension-host/extension-dev.js | shell | 1 | New extension |
+| app/shell/extension-host/extension-registry.js | shell | 1 | Browse extensions |
+| app/shell/extension-host/extensions.js | shell | 2 | Extensions manager and install or activate consent |
 | app/packages/query/query-ui.js | shell | 2 | Query: save or rename a saved group and delete it |
 | app/shell/project-io-staging/window-commands-ui.js | shell | 2 | Windows (butter.windows) and Pending edit review |
 | app/shell/workbench/context-menu.js | shell | 1 | DRC rule explanation |

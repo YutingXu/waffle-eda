@@ -40,7 +40,7 @@ async function within(promise, operation) {
 async function install(page, name) {
   await Promise.all([
     within(page.evaluate(files => WaffleExtensions.install(files), pkg(name)), "Installing " + name),
-    page.locator("dialog.ext-prompt").getByRole("button", {name:"Install", exact:true}).click(),
+    page.locator("dialog.ext-consent").getByRole("button", {name:"Install", exact:true}).click(),
   ]);
 }
 

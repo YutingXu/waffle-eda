@@ -28,7 +28,6 @@
 .intel-proposal-state {margin-block-start:var(--s-6)}
 
 /* Review sheet shared by AI suggestions and macro replays */
-.intel-review-dialog {inline-size:min(34rem,var(--dialog-avail-w,92vw))}
 .intel-review {display:grid;gap:var(--s-8);min-inline-size:0}
 .intel-review-list {max-block-size:min(18rem,40vh);overflow:auto;overscroll-behavior:contain;grid-auto-rows:max-content}
 .intel-review-message:empty {display:none}
