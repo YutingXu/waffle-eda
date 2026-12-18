@@ -11,7 +11,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
 | app/shell/workbench/about.js | modal | 1 | About Waffle EDA and Licenses and notices |
-| app/packages/import-export-altium/altium-project-export.js | modal | 1 | Export Altium project |
 | app/packages/schematic-authoring/blocks.js | modal | 1 | Save layout block and Place layout block |
 | app/packages/bom/bom.js | shell | 1 | Bill of materials |
 | app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part, Place calculation and Edit calculation |
@@ -23,24 +22,17 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/erc/erc.js | modal | 1 | Project options |
 | app/shell/extension-host/extension-dev.js | modeless | 1 | Extension console |
 | app/shell/extension-host/extensions.js | modal | 1 | Extension UI prompts (input, pick, confirm, write and review) |
-| app/packages/fab-outputs/fab-outputs.js | modal | 1 | Fabrication outputs |
-| app/packages/fab-outputs/fab-presets.js | modal | 1 | Fab preset |
-| app/packages/fab-outputs/fab-profiles.js | modal | 1 | Fab profiles |
 | app/shell/project-io-staging/foreign-draft-ui.js | modal | 1 | Close or restore a foreign project draft |
-| app/packages/translator-worker/import-worker-client.js | modal | 1 | Choose design files |
 | app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input Diagnostics (Help › Troubleshooting) |
 | app/index.html | modal | 2 | Command palette in palette.js and Component library in editor.js |
 | app/packages/insights/insights-ui.js | popover | 1 | Insight details |
 | app/packages/library/library-editor.js | shell | 1 | New component |
 | app/packages/library/library-panel.js | factory | 2 | Editors, wizards, library sources and component management listed below, and the Symbol and Footprint Editor tabs (a non-modal dialog in a document view) |
 | app/packages/library/library-ui.js | popover | 1 | Library parameter filters (the Library panel and the Library tab) |
-| app/packages/mcad-dxf/mcad-panel.js | modal | 1 | Mechanical collaboration prompts |
 | app/packages/schematic-authoring/multichannel.js | modal | 1 | Copy room formats |
 | app/packages/editor-tools/paste-special.js | modal | 1 | Smart paste |
 | app/packages/pcb-pours/polygon-pour.js | modal | 1 | Polygon pour |
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
-| app/packages/fab-outputs/print.js | modal | 1 | Print and Export PDF |
-| app/packages/fab-outputs/print-report.js | modal | 1 | Print and Export PDF for reports (BOM, Messages, comparison) |
 | app/shell/project-io-staging/project-archive-ui.js | modal | 2 | Archive and project file selection |
 | app/shell/project-io-staging/project-windows.js | modal | 1 | Project window location |
 | app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work, Recover and Crash Diagnostics |
@@ -51,7 +43,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/schematic-authoring/sch-object-forms.js | modal | 1 | Place sheet symbol and Add sheet entry |
 | app/packages/schematic-authoring/sch-place.js | popover | 1 | Placement properties when a dock is unavailable |
 | app/shell/workbench/start-page.js | modal | 1 | New project and project templates |
-| app/packages/mcad-dxf/step-export.js | modal | 1 | Export 3D model |
 | app/packages/stress/stress.js | shell | 1 | Component stress |
 | app/packages/library/symbols.js | modal | 1 | Symbol styles and skipped mappings report |
 | app/shell/prefs-theme-i18n/theme-editor.js | modal | 1 | Theme editor and customization |
@@ -170,6 +161,15 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/history-diff-merge/merge-ui.js | shell | 2 | Resolve merge conflicts, merge conflict guidance and exact saved versions |
 | app/packages/history-diff-merge/revisions-ui.js | shell | 2 | Board revisions and the revision pickers |
 | app/packages/review/review-comments.js | shell | 1 | Add comment to a review |
+| app/packages/import-export-altium/altium-project-export.js | shell | 1 | Export Altium project (ASCII) |
+| app/packages/fab-outputs/fab-outputs.js | shell | 1 | Fabrication outputs |
+| app/packages/fab-outputs/fab-presets.js | shell | 1 | Apply fab profile |
+| app/packages/fab-outputs/fab-profiles.js | shell | 1 | Fab profiles |
+| app/packages/translator-worker/import-worker-client.js | shell | 1 | Open Altium project (choose its folder or documents) |
+| app/packages/mcad-dxf/mcad-panel.js | shell | 1 | Export IDX changes and Export IDX response prompts |
+| app/packages/fab-outputs/print.js | shell | 1 | Print and Export PDF |
+| app/packages/fab-outputs/print-report.js | shell | 1 | Print and Export PDF for reports (BOM, Messages, comparison) |
+| app/packages/mcad-dxf/step-export.js | shell | 1 | Export 3D model |
 | app/packages/library/generic-parts-ui.js | shell | 5 | Place generic component and Place placeholder (one picker), Connector and header generator or Edit connector, Bind to a manufacturer part, Finalise and Add a part of a dynamic connector |
 | app/packages/group-library/group-library-ui.js | shell | 5 | Group library, Propose a component revision, Propose naming conventions, Review proposal and Component history |
 | app/packages/library/library-diff.js | shell | 1 | Update a component from its library |

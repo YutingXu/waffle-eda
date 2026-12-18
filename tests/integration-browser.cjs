@@ -621,6 +621,7 @@ async function main(){
     await require("./project/browser-collab-review-dialogs.js")(browser);
     await require("./notebook/browser-notebook-integration.js")(browser);
     await require("./formats/browser-print-unify.js")(browser);
+    await require("./formats/browser-outputs-dialogs.js")(browser);
     await require("./motion/diff-blink-browser.cjs")(browser);
     await require("./analysis/browser-calculators.js")(browser);
     await importSurfaces(browser);

@@ -9,7 +9,7 @@ const {projectZIP,openProjectZIP} = require("../support/browser-native-project.c
 async function coldFrameExports(browser) {
   for (const [action,dialogTitle,ext,includesBoard] of [
     ["export","Export design","kicad_sch",false],
-    ["export-altium","Export Altium Project (ASCII)","SchDoc",true]
+    ["export-altium","Export Altium project (ASCII)","SchDoc",true]
   ]) {
     const page = await browser.newPage({viewport:{width:1400,height:900},acceptDownloads:true}), errors = [];
     page.on("pageerror",error=>errors.push(error.message));

@@ -152,7 +152,7 @@ globalThis.__uiProbes = {async run(only, input) {
     const writer = WaffleIO.exportFile;
     WaffleIO.exportFile = async (_name, bytes) => {
       const {names, ...summary} = trace.timed("test-zip-crc", () => zipContents(bytes));
-      const planned = [...dialog.querySelectorAll(".fab-files .review-line strong")].map(n => n.textContent);
+      const planned = [...dialog.querySelectorAll('[aria-label="Files"] .ui-row-title')].map(n => n.textContent);
       check(sameDesign(planned, names), "ZIP members match every planned filename and order");
       const warnings = [...dialog.querySelectorAll(".fab-warnings li")].map(li => li.textContent);
       report.fabricationWarnings = input.private ? warnings.length : warnings;
@@ -160,11 +160,11 @@ globalThis.__uiProbes = {async run(only, input) {
     };
     try {
       h.act("fab-outputs");
-      dialog = await wait(() => $('dialog[aria-label="Fabrication outputs"][open]'), "Fabrication dialog failed to open");
+      dialog = await wait(() => $("dialog.fab-dialog[open]"), "Fabrication dialog failed to open");
       button(dialog, "Files").click();
-      await wait(() => dialog.querySelectorAll(".fab-files .review-line").length, "Fabrication plan is empty");
-      inspectText(); mark("fabrication-generate"); button(dialog, "Download all (.zip)").click();
-      await wait(() => captured || (!dialog.querySelector(".work-actions button:last-child")?.disabled && dialog.querySelector(".fab-status")?.textContent && (() => {throw Error("Fabrication generation failed");})()), "No ZIP returned from Generate", 180000);
+      await wait(() => dialog.querySelectorAll('[aria-label="Files"] .ui-row').length, "Fabrication plan is empty");
+      inspectText(); mark("fabrication-generate"); button(dialog, "Export fab ZIP").click();
+      await wait(() => captured || (dialog.open && !dialog.querySelector(".ui-split-foot[aria-busy]") && (() => {throw Error("Fabrication generation failed: " + dialog.querySelector(".ui-dialog-status")?.textContent);})()), "No ZIP returned from Generate", 180000);
       report.output.push(captured); await paint();
     } finally { WaffleIO.exportFile = writer; }
   }

@@ -266,7 +266,6 @@ const CLIPPED_FIELDS = [
   ["Bill of materials · Sensor interface", "Manufacturer part number"],
   ["Bill of materials · Sensor interface", "Supplier part number"],
   ["Constraint Manager", "Filter Status"],
-  ["Fabrication outputs", "Origin"],
   ["Panelize", "Check against"],
   ["To-do list", "Linked object"],
 ];

@@ -488,7 +488,7 @@ async function queryConsumers(page,requested) {
   });
   await bom.getByRole("button",{name:"Export PDF…",exact:true}).click();
   const print = page.locator(".print-report-dialog[open]");
-  await print.locator(".print-thumb").first().waitFor();
+  await print.locator(".ui-thumb").first().waitFor();
   const report = await page.evaluate(() => window.queryBOMReport);
   assert.equal(report.sections[0].rows.length,1);
   assert.ok(report.sections[0].rows[0].includes("R1"));
@@ -504,7 +504,7 @@ async function queryConsumers(page,requested) {
     assert.match(text,/\bR1\b/);
     assert.doesNotMatch(text,/\b(?:R2|C1|R9)\b/);
   } finally { await document.destroy(); }
-  await print.getByRole("button",{name:"Close",exact:true}).click();
+  await print.getByRole("button",{name:"Cancel",exact:true}).click();
   await input.fill("R2");
   await page.waitForFunction(() => {
     const tbody = document.querySelector(".bom-dialog .ui-sheet-grid tbody");

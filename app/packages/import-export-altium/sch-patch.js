@@ -610,7 +610,7 @@ globalThis.WaffleSchPatch = (() => {
       const allow=part?["ref","value","x","y","angle","mirror"]:wire?["points"]:point?(kind==="junction"?["x","y"]:["x","y","text"]):port?["text"]:[];
       const bad=fields.find(k=>!allow.includes(k));
       const label=globalThis.WafflePCBPatch?.describeItem?.(before)||(before.ref||kind);
-      if(bad)throw Error(label+" · "+bad+" cannot be transferred to this Altium schematic record. Undo this edit, or export as KiCad / Save as Waffle Project.");
+      if(bad)throw Error(label+" · "+bad+" cannot be transferred to this Altium schematic record. Undo this edit, or export as KiCad / Save as Waffle project.");
       if(part&&(fields.includes("x")||fields.includes("y")||fields.includes("angle")||fields.includes("mirror")))transformOwned(index,before,after);
       for(const field of fields){
         let target=index;
