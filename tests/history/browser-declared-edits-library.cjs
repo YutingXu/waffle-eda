@@ -286,14 +286,14 @@ async function dockDialogs(page) {
   await step(page, "save a component family", async () => {
     await more(page, DOCK, /^Group component/);
     await top().getByLabel("Family name").fill("Passives");
-    await top().getByLabel("Component to add").selectOption({index: 1});
-    await top().getByRole("button", {name: "Add component"}).click();
+    await top().getByLabel("Component", {exact: true}).selectOption({index: 1});
+    await top().getByRole("button", {name: "Add", exact: true}).click();
     await top().getByRole("button", {name: "Save family"}).click();
   });
   await choose(page, DOCK, "Capacitor");
   await step(page, "add a package to a component", async () => {
     await more(page, DOCK, /^Add package/);
-    await top().getByLabel("Footprint to use").selectOption({index: 1});
+    await top().getByRole("listbox", {name: "Footprints"}).getByRole("option").first().click();
     await top().getByLabel("Component name").fill("Capacitor large");
     await top().getByRole("button", {name: "Add package"}).click();
   });

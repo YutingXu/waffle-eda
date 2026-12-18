@@ -1,16 +1,18 @@
 "use strict";
 // Family membership and package choices operate on exact project definitions.
 globalThis.WaffleLibraryFamiliesUI = (() => {
-  const F = WaffleComponentFamilies, {el, dialog, show, button, label} = WaffleLibrary.ui;
+  const F = WaffleComponentFamilies, K = () => globalThis.WaffleUIKit;
   const compare = new Intl.Collator(undefined, {numeric: true}).compare;
   const projectOf = ctx => ctx.currentProject ? ctx.currentProject() : ctx.project;
   const packageOf = d => globalThis.WaffleCatalogue?.packageOf(d) || d.footprint?.name || "";
   const componentLabel = d => [d.name, packageOf(d) || (d.symbol ? "Symbol only" : "Footprint only")].filter((t, i, all) => all.indexOf(t) === i).join(" · ");
+  // A failure about the whole action goes to the footer status; the dialog stays open.
+  const failed = (d, e) => { d.update({status: K().statusLine(e.message, {tone: "danger"})}); return false; };
 
-  function picker(defs, searchLabel, chooseLabel, onSelect) {
-    const search = el("input"), select = el("select"), container = el("div", null, "lib-family-picker");
-    search.type = "search"; search.placeholder = searchLabel; search.spellcheck = false;
-    search.setAttribute("aria-label", searchLabel);
+  // A search by name or package over the eligible definitions, shown as a select (choose) or as a list of rows (pick;
+  // a press selects, a double-click or Enter runs onPick). At most 80 are offered; the search narrows the rest.
+  function picker(defs, {placeholder, label, prompt, list: rows = false, onSelect, onPick}) {
+    const search = K().search({placeholder});
     const labels = new Map(defs.map(d => [d.id, componentLabel(d)]));
     const sorted = defs.slice().sort((a, b) => compare(labels.get(a.id), labels.get(b.id)));
     const byId = new Map(defs.map(d => [d.id, d]));
@@ -23,46 +25,75 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
       const key = labels.get(id);
       return nameCounts.get(key) > 1 ? key + " · " + id : key;
     };
-    const selected = () => byId.get(select.value);
+    const select = rows ? null : K().select([], {label});
+    const list = rows ? K().list([], {label, fixed: true}) : null, none = rows ? K().empty({text: "No matching entries"}) : null;
+    let chosen = "";
+    const selected = () => byId.get(select ? select.value : chosen);
     const matches = (def, q) => !q || (globalThis.WaffleCatalogue?.matches(def, q) ?? WaffleLibrary.search([def], q).length > 0) || def.id === q;
     let eligible = () => true;
-    function refresh(filter = eligible) {
-      eligible = filter;
-      const before = select.value, q = search.value.trim(), limit = 80;
-      const options = sorted.filter(def => eligible(def) && matches(def, q));
-      select.replaceChildren(new Option(options.length ? chooseLabel : "No matching entries", ""));
-      select.disabled = !options.length;
-      for (const def of options.slice(0, limit)) select.add(new Option(optionLabel(def.id), def.id));
-      if (options.length > limit) {
-        const more = new Option("Search to see more entries", ""); more.disabled = true; select.add(more);
-      }
-      select.value = [...select.options].some(o => o.value === before) ? before : "";
+    function choose(id) {
+      chosen = id;
+      for (const row of list.children) if (row.dataset.def) { row.setAttribute("aria-selected", String(row.dataset.def === id)); row.tabIndex = row.dataset.def === id ? 0 : -1; }
       onSelect(selected());
     }
-    search.oninput = () => refresh(); select.onchange = () => onSelect(selected());
-    container.append(WaffleUI.searchField(search), label(chooseLabel, select));
-    return {container, search, selected, refresh, optionLabel};
+    function row(def) {
+      const r = K().row({title: optionLabel(def.id), detail: def.footprint?.name || "", icon: def.footprint ? "chip" : "schematic", selected: def.id === chosen});
+      r.dataset.def = def.id; r.tabIndex = def.id === chosen ? 0 : -1;
+      r.addEventListener("click", () => choose(def.id));
+      r.addEventListener("dblclick", () => onPick?.());
+      return r;
+    }
+    function refresh(filter = eligible) {
+      eligible = filter;
+      const q = search.input.value.trim(), limit = 80;
+      const options = sorted.filter(def => eligible(def) && matches(def, q)), shown = options.slice(0, limit);
+      if (select) {
+        const before = select.value;
+        select.replaceChildren(new Option(options.length ? prompt : "No matching entries", ""));
+        select.disabled = !options.length;
+        for (const def of shown) select.add(new Option(optionLabel(def.id), def.id));
+        if (options.length > limit) {
+          const more = new Option("Search to see more entries", ""); more.disabled = true; select.add(more);
+        }
+        select.value = [...select.options].some(o => o.value === before) ? before : "";
+      } else {
+        if (!shown.some(def => def.id === chosen)) chosen = "";
+        list.replaceChildren(...shown.map(row));
+        if (options.length > limit) {
+          const more = K().row({title: "Search to see more entries"}); more.setAttribute("aria-disabled", "true"); list.append(more);
+        }
+        list.hidden = !options.length; none.hidden = !!options.length;
+      }
+      onSelect(selected());
+    }
+    search.input.addEventListener("input", () => refresh());
+    if (select) select.onchange = () => onSelect(selected());
+    else list.addEventListener("keydown", e => {
+      if (e.key === "Enter" && chosen) { e.preventDefault(); onPick?.(); return; }
+      const step = {ArrowDown: 1, ArrowUp: -1}[e.key], items = [...list.children].filter(r => r.dataset.def);
+      const next = items[items.indexOf(e.target) + step] || (step && !e.target.dataset?.def ? items[0] : null);
+      if (!step || !next) return;
+      e.preventDefault(); choose(next.dataset.def); next.focus();
+    });
+    return {search, select, list, none, selected, refresh, optionLabel};
   }
 
   function manage(ctx, {initial, done} = {}) {
     const owner = projectOf(ctx), defs = owner.library.filter(d => !d.mirrorOf && (d.symbol || d.footprint));
     const definitions = new Map(defs.map(d => [d.id, d])), membership = F.memberships(owner);
     const families = F.browse(owner, defs.filter(d => membership.has(d.id))).filter(row => row.kind === "family");
-    const dlg = dialog("Component families", "lib-small lib-family-dialog"), body = el("div", null, "lib-family-body");
-    const family = el("select"), name = el("input"), entries = el("div", null, "lib-family-members");
-    const error = el("p", null, "lib-error"), footer = el("div", null, "lib-actions");
-    error.setAttribute("role", "alert"); name.autocomplete = "off";
-    family.add(new Option("New family…", ""));
-    for (const f of families) family.add(new Option(f.name, f.id));
+    const family = K().select([["", "New family…"], ...families.map(f => [f.id, f.name])], {label: "Family"});
+    const name = K().field({label: "Family name"}), entries = K().el("tbody");
+    name.autocomplete = "off";
     const drafts = new Map(families.map(f => [f.id, {name: f.name, members: new Map(f.parts.flatMap(p => p.options.map(v => [v.id, p.name])))}]));
     const fresh = {name: "", members: new Map()};
     const initialDef = definitions.get(initial);
     if (initialDef && !membership.has(initial)) fresh.members.set(initial, initialDef.name);
     drafts.set("", fresh);
     family.value = membership.get(initial)?.id || (initialDef ? "" : families[0]?.id || "");
-    let draft = drafts.get(family.value);
+    let draft = drafts.get(family.value), d = null;
 
-    function save(ungroup) {
+    function save(dialog, ungroup) {
       try {
         if (projectOf(ctx) !== owner) throw Error("Open the component families for the current project.");
         const id = family.value;
@@ -74,65 +105,74 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
           else F.create(owner, name.value.trim(), members);
           changed = true;
         }, ungroup ? "Ungroup component family" : "Save component family", [{fields: ["componentFamilies"]}]);
-        if (!changed) return;
-        dlg.close();
+        if (!changed) return false;
         done?.(initialDef?.id || members[0]?.defId);
-      } catch (e) { error.textContent = e.message; }
+      } catch (e) { return failed(dialog, e); }
     }
-    const saveButton = button("Save family", () => save(false), "lib-primary");
-    const ungroupButton = button("Ungroup family", () => save(true), "lib-ungroup");
-    const validity = () => { saveButton.disabled = !name.value.trim() || !draft.members.size || [...draft.members.values()].some(s => !s.trim()); };
+    const ungroupAction = {label: "Ungroup family", role: "utility", run: dialog => save(dialog, true)};
+    const saveAction = {label: "Save family", role: "primary", run: dialog => save(dialog, false)};
+    const actions = () => [...family.value ? [ungroupAction] : [], {label: "Cancel", role: "dismiss"}, saveAction];
+    // Save family waits for a name, a member and every member's chip model; the footer says which is missing.
+    const validity = () => {
+      const why = !name.value.trim() ? "Name the family to save it." : !draft.members.size ? "Add a member to save the family." :
+        [...draft.members.values()].some(s => !s.trim()) ? "Enter the chip model of every member." : null;
+      if (saveAction.button) saveAction.button.disabled = !!why;
+      d?.update({status: why});
+    };
+    // The members: the component, its chip model in a field, and Remove on the row's end (shown on hover and focus).
     function memberRows() {
-      entries.replaceChildren();
-      for (const [id, part] of draft.members) {
-        const row = el("div", null, "lib-family-member"), input = el("input");
-        input.value = part; input.autocomplete = "off";
-        const title = addPicker.optionLabel(id), display = el("strong", title); display.title = title;
-        input.setAttribute("aria-label", "Chip model for " + title);
+      entries.replaceChildren(...[...draft.members].map(([id, part]) => {
+        const title = addPicker.optionLabel(id), input = K().field({value: part, label: "Chip model for " + title});
+        input.autocomplete = "off";
         input.oninput = () => { draft.members.set(id, input.value); validity(); };
-        const remove = button("Remove", () => { draft.members.delete(id); refresh(); addPicker.search.focus(); });
-        remove.setAttribute("aria-label", "Remove " + title + " from this family");
-        const chip = label("Chip model", input);
-        chip.dataset.uiFieldColumn = "family chip models";
-        row.append(display, chip, remove); entries.append(row);
-      }
+        const remove = K().iconButton("delete", "Remove " + title + " from this family", {size: "sm",
+          run: () => { draft.members.delete(id); refresh(); addPicker.search.input.focus(); }});
+        const tr = K().el("tr"), chip = K().el("td"), end = K().el("td"), actions = K().el("span", "ui-row-actions");
+        actions.dataset.reveal = ""; actions.append(remove); chip.append(input); end.append(actions);
+        tr.append(K().el("td", null, title), chip, end);
+        return tr;
+      }));
+      members.hidden = !draft.members.size;
     }
-    const add = button("Add component", () => {
+    const add = K().button("Add", {size: "sm", run: () => {
       const def = addPicker.selected(); if (!def) return;
       draft.members.set(def.id, membership.get(def.id)?.part || def.name); refresh();
       entries.lastElementChild?.querySelector("input")?.focus();
-    });
-    const addPicker = picker(defs, "Find a component by name or package", "Component to add", def => { add.disabled = !def; });
-    const pickRow = el("div", null, "lib-family-pick-row"); pickRow.append(addPicker.container, add);
+    }});
+    const addPicker = picker(defs, {placeholder: "Filter components", label: "Component", prompt: "Choose a component", onSelect: def => { add.disabled = !def; }});
+    const table = K().el("table", "ui-table"), head = K().el("thead"), heads = K().el("tr");
+    for (const text of ["Component", "Chip model", ""]) { const th = K().el("th", null, text); th.scope = "col"; heads.append(th); }
+    head.append(heads); table.append(head, entries);
+    const members = K().section("Members", {}, table);
     function refresh() {
       memberRows();
       addPicker.refresh(d => !draft.members.has(d.id) && (!membership.has(d.id) || membership.get(d.id).id === family.value));
       validity();
     }
     family.onchange = () => {
-      draft = drafts.get(family.value); name.value = draft.name; ungroupButton.hidden = !family.value;
-      error.textContent = ""; refresh();
+      draft = drafts.get(family.value); name.value = draft.name;
+      d?.update({actions: actions()}); refresh();
     };
     name.oninput = () => { draft.name = name.value; validity(); };
-    footer.append(ungroupButton, button("Cancel", () => dlg.close()), saveButton);
-    body.append(label("Family", family), label("Family name", name), entries, pickRow, error);
-    dlg.append(body, footer); family.onchange(); show(dlg);
-    if (!family.value) name.focus();
-    return dlg;
+    name.value = draft.name;
+    d = WaffleShell.dialog({title: "Component families", frame: "banded", labelWidth: 120, actions: actions(),
+      initialFocus: () => family.value ? null : name,
+      body: [K().propRow("Family", family), K().propRow("Family name", name), members,
+        K().section("New member", {}, K().propRow("Find", addPicker.search), K().propRow("Component", K().fieldWith(addPicker.select, add)))]});
+    refresh();
+    return d;
   }
 
   function attach(ctx, def, {variant = false, done} = {}) {
     const owner = projectOf(ctx), selectFootprint = !!def.symbol;
     const assets = owner.library.filter(d => d.id !== def.id && !d.mirrorOf && (selectFootprint ? d.footprint : d.symbol && !d.footprint));
     const noun = selectFootprint ? "footprint" : "symbol", action = variant ? "Add package" : "Attach " + noun;
-    const dlg = dialog(action + " to " + def.name, "lib-small lib-family-dialog"), body = el("div", null, "lib-family-body");
-    const preview = el("div"), name = el("input"), mpn = el("input"), status = el("p", null, "lib-error"), footer = el("div", null, "lib-actions");
-    status.setAttribute("role", "alert");
-    let valid = false;
-    function save() {
+    const preview = K().el("div"), name = K().field({label: "Component name"}), mpn = K().field({label: "Manufacturer part number", placeholder: "Optional"});
+    let valid = false, problem = "", d = null;
+    function save(dialog) {
       try {
         const asset = assetPicker.selected();
-        if (!valid || !asset) return;
+        if (!valid || !asset) return false;
         if (projectOf(ctx) !== owner) throw Error("Open the component in the current project.");
         let exact, replaced = null;
         ctx.edit(() => {
@@ -143,20 +183,27 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
             exact = F.bindFootprint(owner, symbolId, selectFootprint ? asset.id : def.id);
           }
         }, action, () => [{fields: true}, {library: [replaced, exact].filter(Boolean)}]);   // the families, a hoisted 3D model (project.blobs) and the definition added, or replaced (old and new)
-        if (!exact) return;
-        dlg.close(); done?.(exact.id);
-      } catch (e) { status.textContent = e.message; }
+        if (!exact) return false;
+        done?.(exact.id);
+      } catch (e) { return failed(dialog, e); }
     }
-    const commit = button(action, save, "lib-primary");
-    function validity() { commit.disabled = !valid || (variant && !name.value.trim()); }
+    const commit = {label: action, role: "primary", disabled: true, run: save};
+    // The primary waits for a pair that matches (and, for a package, its name); the footer says why, a pairing problem
+    // in the danger tone.
+    function validity() {
+      const asset = assetPicker.selected(), unnamed = variant && !name.value.trim();
+      const why = !asset ? "Choose a " + noun + (unnamed ? " and enter a component name." : ".") : problem || (unnamed ? "Enter a component name." : null);
+      if (commit.button) commit.button.disabled = !valid || unnamed;
+      d?.update({status: why && K().statusLine(why, {tone: problem ? "danger" : undefined})});
+    }
     function inspect(asset) {
-      preview.replaceChildren(); valid = false; status.textContent = "";
+      preview.replaceChildren(); valid = false; problem = "";
       if (asset) {
         const symbol = selectFootprint ? def : asset, footprint = selectFootprint ? asset : def;
         const result = F.pairing(symbol, footprint);
         valid = result.ok;
         const numbers = vals => vals.slice(0, 10).map(n => n || "unnumbered").join(", ") + (vals.length > 10 ? "…" : "");
-        if (!valid) status.textContent = [
+        if (!valid) problem = [
           result.missingPins.length ? "Missing pads for pins " + numbers(result.missingPins) + "." : "",
           result.extraPads.length ? "No matching pins for pads " + numbers(result.extraPads) + "." : ""
         ].filter(Boolean).join(" ") || "The symbol and footprint need numbered pins and pads.";
@@ -164,14 +211,16 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
       }
       validity();
     }
-    const assetPicker = picker(assets, "Find " + noun + " by name or package", selectFootprint ? "Footprint to use" : "Symbol to use", inspect);
+    const assetPicker = picker(assets, {placeholder: "Find " + noun + " by name or package", label: selectFootprint ? "Footprints" : "Symbols",
+      list: true, onSelect: inspect, onPick: () => commit.button?.click()});
     name.oninput = validity;
-    footer.append(button("Cancel", () => dlg.close()), commit);
-    body.append(assetPicker.container, preview);
-    if (variant) body.append(el("p", "Uses the symbol and pin numbers from " + def.name + ".", "fe-note"), label("Component name", name), label("Manufacturer part number (optional)", mpn));
-    body.append(status);
-    dlg.append(body, footer); assetPicker.refresh(); show(dlg);
-    return dlg;
+    assetPicker.refresh();
+    d = WaffleShell.dialog({title: action + " to " + def.name, labelWidth: 120,
+      body: [variant && K().el("p", null, "Uses the symbol and pin numbers from " + def.name + "."), assetPicker.search, assetPicker.list, assetPicker.none, preview,
+        ...variant ? [K().propRow("Component name", name), K().propRow("Manufacturer part number", mpn)] : []],
+      actions: [{label: "Cancel", role: "dismiss"}, commit]});
+    validity();
+    return d;
   }
 
   return Object.freeze({manage, attach});

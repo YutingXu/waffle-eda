@@ -262,9 +262,9 @@ function cases(page) {
     await selectDefinition("std-r", "Resistor");
     await componentCommand("Group component…");
     const target = dialog("Component families");
-    await target.getByRole("combobox", {name:"Component to add", exact:true}).selectOption("std-c");
-    await button(target, "Add component").click();
-    await target.locator(".lib-family-member input").nth(1).waitFor();
+    await target.getByRole("combobox", {name:"Component", exact:true}).selectOption("std-c");
+    await button(target, "Add").click();
+    await target.getByRole("textbox", {name:/^Chip model for /}).nth(1).waitFor();
   });
   add("Attach a real footprint to an unpaired symbol", async () => {
     const {id, name} = await page.evaluate(() => {
@@ -278,13 +278,13 @@ function cases(page) {
     await selectDefinition(id, name);
     await componentCommand("Attach footprint…");
     const target = dialog("Attach footprint to " + name);
-    await target.getByRole("combobox", {name:"Footprint to use", exact:true}).selectOption("std-r");
+    await target.getByRole("listbox", {name:"Footprints", exact:true}).locator('[data-def="std-r"]').click();
     await target.getByRole("button", {name:"Attach footprint", exact:true}).waitFor();
   });
   add("Add a package to a library component", async () => {
     await selectDefinition("std-r", "Resistor");
     await componentCommand("Add package…");
-    await dialog("Add package to Resistor").getByRole("combobox").first().waitFor();
+    await dialog("Add package to Resistor").getByRole("listbox", {name:"Footprints", exact:true}).waitFor();
   });
   add("Add an alternate footprint to a library component", async () => {
     await selectDefinition("std-r", "Resistor");

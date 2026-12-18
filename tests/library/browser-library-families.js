@@ -83,8 +83,8 @@ module.exports = async function libraryFamilies(browser) {
     await manager.getByLabel("Family name", {exact: true}).fill("Bench Devices");
     for (const [id, chip] of [["family-qfn", "MX100"], ["family-bga", "MX100"], ["family-sibling", "MX110"]]) {
       await manager.getByRole("searchbox").fill(id);
-      await manager.getByLabel("Component to add", {exact: true}).selectOption(id);
-      await manager.getByRole("button", {name: "Add component", exact: true}).click();
+      await manager.getByLabel("Component", {exact: true}).selectOption(id);
+      await manager.getByRole("button", {name: "Add", exact: true}).click();
       await manager.getByLabel(/^Chip model for /).last().fill(chip);
     }
     await manager.getByRole("button", {name: "Save family", exact: true}).click();
@@ -329,10 +329,11 @@ module.exports = async function libraryFamilies(browser) {
     assert.equal(await details.getByRole("button", {name: "Place", exact: true}).getAttribute("data-tooltip"), "Place symbol on sheet");
     await command("Attach footprint…");
     const attach = page.getByRole("dialog", {name: "Attach footprint to Loose symbol test", exact: true});
-    await attach.getByLabel("Footprint to use", {exact: true}).selectOption("family-bad");
+    const footprints = scope => scope.getByRole("listbox", {name: "Footprints", exact: true});
+    await footprints(attach).locator('[data-def="family-bad"]').click();
     assert.equal(await attach.getByRole("button", {name: "Attach footprint", exact: true}).isDisabled(), true);
-    assert.match(await attach.getByRole("alert").textContent(), /Missing pads for pins 1/);
-    await attach.getByLabel("Footprint to use", {exact: true}).selectOption("family-land");
+    assert.match(await attach.locator(".ui-dialog-status").textContent(), /Missing pads for pins 1/);
+    await footprints(attach).locator('[data-def="family-land"]').click();
     await attach.getByRole("button", {name: "Attach footprint", exact: true}).click();
     await attach.waitFor({state: "hidden"});
     assert.deepEqual(await page.evaluate(() => {
@@ -345,7 +346,7 @@ module.exports = async function libraryFamilies(browser) {
     await row("family-qfn").click();
     await command("Add package…");
     const add = page.getByRole("dialog", {name: "Add package to MX100-P", exact: true});
-    await add.getByLabel("Footprint to use", {exact: true}).selectOption("family-land");
+    await footprints(add).locator('[data-def="family-land"]').click();
     await add.getByLabel("Component name", {exact: true}).fill("MX100-L");
     await add.getByRole("button", {name: "Add package", exact: true}).click();
     await add.waitFor({state: "hidden"});
