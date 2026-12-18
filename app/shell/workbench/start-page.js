@@ -377,10 +377,15 @@ globalThis.WaffleStartPage = (() => {
   const pend = fn => { if (openingRecent) return; awaiting = true; fn(host()); };
   let guidePanel;
   globalThis.WaffleLazy?.register("WaffleGettingStartedGuide", {scripts:["getting-started-guide.js"]});
-  // A span of the generated guide: text, a key sequence or chord (inline keycaps), code, bold or italic.
-  const guideSpan = span => typeof span === "string" ? span
-    : span.key ? WaffleShortcut.render(span.key, {variant:"inline-keycap"})
-    : span.code ? el("code", "ui-code", span.code) : span.strong ? el("strong", null, span.strong) : el("em", null, span.em);
+  // A span of the generated guide: text, a key sequence or chord (inline keycaps), code, or bold or italic spans.
+  const guideSpan = span => {
+    if (typeof span === "string") return span;
+    if (span.key) return WaffleShortcut.render(span.key, {variant:"inline-keycap"});
+    if (span.code) return el("code", "ui-code", span.code);
+    const n = el(span.strong ? "strong" : "em");
+    n.append(...(span.strong || span.em).map(guideSpan));
+    return n;
+  };
   async function openGuide() {
     if (openingRecent) return;
     const opened = generation;

@@ -280,7 +280,8 @@ async function preferenceGeometry(page, {narrow = false} = {}) {
       const rectangles = [], walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const text = walker.currentNode;
-        if (!text.data.trim() || !visible(text.parentElement)) continue;
+        // Text for assistive technology only (a shortcut's spoken words) is not drawn.
+        if (!text.data.trim() || !visible(text.parentElement) || text.parentElement.closest(".visually-hidden")) continue;
         const start = text.data.search(/\S/), end = text.data.trimEnd().length;
         const range = document.createRange(); range.setStart(text, start); range.setEnd(text, end);
         rectangles.push(...[...range.getClientRects()].filter(rect => rect.width && rect.height));

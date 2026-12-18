@@ -583,7 +583,8 @@ globalThis.WaffleCamera = (() => {
     const rtsControl = el("span", "prf-control"), rtsCaption = el("span", "prf-label", "RTS camera keys");
     rtsControl.append(rb);
     rts.append(rtsCaption, rtsControl);
-    helpText(rts, rb, caps("{pan} pans. {align} aligns. {select} selects.", {pan:["W","A","S","D"], align:"E G", select:"E S"}));
+    // Inline keys here: a help line that starts with a keycap would start left of its caption.
+    helpText(rts, rb, WaffleNavCommon.shortcutParts("{pan} pans. {align} aligns. {select} selects.", {pan:["W","A","S","D"], align:"E G", select:"E S"}));
     const kg = group("Camera keys");
     const kind = host()?.doc()?.kind;
     table(kg, ["Key", "Action"], CAMERA_KEYS.map(([id, text]) => {

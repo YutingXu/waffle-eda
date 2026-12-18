@@ -449,7 +449,7 @@ module.exports = async function homeProjects(browser) {
     const close = home.getByRole("button",{name:"Continue to editor",exact:true});
     await close.scrollIntoViewIfNeeded();
     const box = await close.boundingBox();
-    assert.deepEqual([box.width,box.height],[28,24]);
+    assert.deepEqual([box.width,box.height],[24,24]);
     await mobile.touchscreen.tap(box.x+box.width+5,box.y+box.height/2);
     await home.waitFor({state:"hidden"});
   } finally { await touch.close(); }

@@ -127,9 +127,9 @@ def render_guide():
             elif code is not None:
                 spans.append({"code": code})
             elif strong is not None:
-                spans.append({"strong": strong})
+                spans.append({"strong": text_spans(strong)})
             elif em is not None:
-                spans.append({"em": em})
+                spans.append({"em": text_spans(em)})
             else:
                 spans.extend(text_spans(link))
             end = match.end()

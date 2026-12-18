@@ -168,7 +168,7 @@ function cases(page, profile = "light") {
       const menu = page.getByRole("menu",{name:/^Project actions for /});
       await menu.getByRole("menuitem",{name:/^Connections: /}).press("Enter");
       const target = dialog("Cross-sheet connections");
-      await target.getByRole("combobox",{name:"Net identifier scope"}).waitFor();
+      await target.getByRole("group",{name:"Net identifier scope"}).waitFor();
       await button(target,"Apply").waitFor();
     }},
     {name:"Close project with an unsaved design edit",async open() {

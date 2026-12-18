@@ -812,7 +812,8 @@ async function toolbarsFitsTouch(browser) {
     await page.waitForFunction(() => document.querySelector(".prf-page [role=tree] .ui-row"), null, {timeout:15000});
     await settle(page);
     const fit = await page.evaluate(() => {
-      const p = document.querySelector(".prf-page"), bar = p.querySelector(".ui-toolbar"), out = [...bar.children].filter(n => n.getBoundingClientRect().right > p.getBoundingClientRect().right + 1);
+      const p = document.querySelector(".prf-page"), parts = p.querySelectorAll(".ui-settings-group-head > *, .ui-settings-row > *");
+      const out = [...parts].filter(n => n.getBoundingClientRect().right > p.getBoundingClientRect().right + 1);
       return {client:p.clientWidth, scroll:p.scrollWidth, out:out.map(n => n.textContent || n.className)};
     });
     assert.ok(fit.client >= fit.scroll - 1, `Preferences › Toolbars fits 390 px: ${fit.scroll} px of content in ${fit.client} px (${fit.out.join(", ")})`);

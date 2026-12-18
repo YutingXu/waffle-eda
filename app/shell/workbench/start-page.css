@@ -146,4 +146,10 @@
 }
 @media(any-pointer:coarse) {
   .sp-dialog {--sp-ctl-height:var(--ctl-h-touch)}
+  /* Keep the title-row close aligned while extending its touch target (its glyph is its ::before). */
+  .sp-right-head > .ui-close {position:relative}
+  .sp-right-head > .ui-close::after {
+    content:"";position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);
+    width:var(--ctl-h-touch);height:var(--ctl-h-touch)
+  }
 }
