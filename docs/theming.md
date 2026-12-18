@@ -43,7 +43,7 @@ Share a theme by publishing the JSON file. A theme cannot contain code.
 ## VS Code® themes and keybindings
 
 - **Preferences → Appearance → Import VS Code theme…** accepts a theme `.json` (comments allowed) or a `.vsix`. Workbench colours map onto Waffle tokens, text is checked for WCAG contrast, and you can also take its colours for the canvas. Colours with no Waffle counterpart (editor syntax, terminal, minimap) are listed and skipped.
-- **Preferences → Keyboard → Import VS Code keybindings…** accepts your `keybindings.json`. Commands with a Waffle equivalent are added on top of your key map. Nothing changes until you apply, and VS Code `when` clauses are ignored.
+- **Preferences → Keyboard → Import VS Code keybindings…** accepts your `keybindings.json`. Commands with a Waffle equivalent are added on top of your key map. Nothing changes until you import, and VS Code `when` clauses are ignored.
 
 ## Keyboard
 
