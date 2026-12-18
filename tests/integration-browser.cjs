@@ -486,7 +486,7 @@ async function firstUseDialogs(browser){
         await waitFor(symbol.getByLabel("Child sheet"));await symbol.getByRole("button",{name:"Cancel"}).click();
         await page.evaluate(()=>WaffleNavHost.act("sch-text"));
         const form=page.getByRole("dialog",{name:"Place text"});await form.getByLabel("Text",{exact:true}).fill("Cold form text");
-        await form.getByRole("button",{name:"OK"}).click();
+        await form.getByRole("button",{name:"Place"}).click();
         await page.locator("#canvas").click({position:{x:180,y:120}});
         assert.ok(await page.evaluate(()=>WaffleNavHost.doc().items.some(i=>i.text==="Cold form text")));
       }

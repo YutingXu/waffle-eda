@@ -2626,8 +2626,8 @@ globalThis.WaffleSchChannels = (() => {
       title: chLabel + " is linked to " + masterLabel,
       body: [p],
       actions: [
-        {label: "Cancel", focus: true},
-        {label: "Unlink and " + verb.toLowerCase() + " here", run: () => {
+        {label: "Cancel", role: "dismiss", focus: true},
+        {label: "Unlink and " + verb.toLowerCase() + " here", role: "alternative", run: () => {
           choice = () => {
             copy();
             const targetIds = new Set(targets.map(t => t.id));
@@ -2643,7 +2643,7 @@ globalThis.WaffleSchChannels = (() => {
             HOST.select?.([], null);
           };
         }},
-        {label: verb + " in all channels", variant: "danger", run: () => {
+        {label: verb + " in all channels", role: "primary", variant: "danger", run: () => {
           choice = () => {
             copy();
             // A channel frame goes in every channel; any other object goes from the master and settles out of the rest.

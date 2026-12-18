@@ -201,7 +201,7 @@ async function commands(page) {
     await page.mouse.click(...await screen(page, at));
     const form = dialog(page, "Add sheet entry");
     await form.getByLabel("Name").fill("EXTRA");
-    await form.getByRole("button", {name: "OK"}).click();
+    await form.getByRole("button", {name: "Add"}).click();
     await page.waitForFunction(() => WaffleNavHost.doc().items.find(i => i.id === "sym").entries.some(e => e.name === "EXTRA"));
     await act(page, "select");
   });
@@ -211,7 +211,7 @@ async function commands(page) {
     const form = dialog(page, "Place sheet symbol");
     await form.getByLabel("Child sheet").selectOption("*new");
     await form.getByLabel("New sheet name").fill("Amplifier");
-    await form.getByRole("button", {name: "OK"}).click();
+    await form.getByRole("button", {name: "Place"}).click();
     await page.waitForFunction(() => WaffleNavHost.project().documents.some(d => d.name === "Amplifier"));
     await page.keyboard.press("Escape");
     await act(page, "select");
