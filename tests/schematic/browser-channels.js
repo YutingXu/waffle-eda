@@ -103,7 +103,7 @@ async function browserChannels(browser) {
 
     // 2. Test interactive controls: switch to Grid layout, toggle a net chip, switch back to 4 channels
     await card.locator('.ui-segment:has-text("Grid")').click();
-    assert.equal(await card.locator('.ui-segment:has-text("Grid")').getAttribute("aria-pressed"), "true");
+    assert.equal(await card.locator('.ui-segment:has-text("Grid")').getAttribute("aria-checked"), "true");
 
     const vinChip = card.locator('.ui-chips .ui-chip').first();
     if (await vinChip.count()) {

@@ -108,8 +108,11 @@ async function fields(page, session, scope) {
       node.dataset.geometryField = index;
       const box = node.getBoundingClientRect(), style = getComputedStyle(node);
       const stepper = node.closest(".ui-stepper,.prf-stepper");
-      // In a property row the unit sits inside the field, so the measure draws the box and the input has none.
-      const boxed = stepper || node.closest(".ui-prop-row > .ui-field-measure, .ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > .ui-field-measure");
+      // Where the unit sits inside the field (a property row, a toolbar field, a table cell, a settings or option row:
+      // components.css, R15), the measure draws the field's box and the input has none. Read that from the rendered
+      // face rather than a copy of the library's selector, so the probe measures the box wherever the library draws it.
+      const measure = node.closest(".ui-field-measure"), drawn = n => parseFloat(getComputedStyle(n).borderLeftWidth) > 0;
+      const boxed = stepper || (measure && drawn(measure) && !drawn(node) ? measure : null);
       const visualField = boxed ? boxed.getBoundingClientRect() : box;
       const visualBorder = boxed ? parseFloat(getComputedStyle(boxed).borderLeftWidth) : parseFloat(style.borderLeftWidth);
       const valueEnd = stepper ? (style.direction === "rtl" ? box.left : box.right) : null;
@@ -216,12 +219,12 @@ function fieldResults(items) {
       const end = item.direction === "rtl" ? item.text?.x : item.text?.x + item.text?.width;
       metrics.push({kind:"stepper text end", label:item.name, actual:end, expected:item.valueEnd});
     }
-    const column = columns.get(item.column);
+    // A stepper's value is end-aligned by design (its number sits before its − / +), so it is no text column member.
+    const column = item.valueEnd === null ? columns.get(item.column)?.filter(entry => entry.valueEnd === null) : null;
     const columnX = entry => entry?.text == null ? null : entry.direction === "rtl"
       ? entry.text.x + entry.text.width + (entry.search ? 20 : 0)
       : entry.text.x - (entry.search ? 20 : 0);
-    // A stepper's value is end-aligned (its own check is the stepper text end above), so it has no start column.
-    if (column?.length > 1 && item.valueEnd === null) metrics.push({kind:"field text column", label:item.name, actual:columnX(item), expected:columnX(column[0]),
+    if (column?.length > 1) metrics.push({kind:"field text column", label:item.name, actual:columnX(item), expected:columnX(column[0]),
       column:item.column});
     if (item.unitNumber) metrics.push({kind:"number with external unit", label:item.name, actual:item.width, expected:80});
   }

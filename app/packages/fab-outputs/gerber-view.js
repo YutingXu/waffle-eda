@@ -173,9 +173,7 @@ globalThis.WaffleGerberViewer = (() => {
 
     const syncSeg = (seg, values, activeValue) => {
       if (!seg) return;
-      [...seg.children].forEach((b, i) => {
-        b.setAttribute("aria-pressed", String(values[i] === activeValue));
-      });
+      seg.select(values.includes(activeValue) ? activeValue : null);
     };
 
     const setMode = m => {
