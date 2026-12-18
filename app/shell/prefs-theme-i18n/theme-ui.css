@@ -46,5 +46,5 @@
 .the-side .the-muted {color:var(--muted)}
 .the-side [data-tone=warning] {color:var(--warning)}
 .the-pair {display:inline-flex}
-.the-pair i {inline-size:12px;block-size:12px;border-radius:var(--r-sm);box-shadow:inset 0 0 0 1px var(--swatch-edge)}
+.the-pair i {box-sizing:border-box;inline-size:12px;block-size:12px;border:1px solid var(--swatch-edge);border-radius:var(--r-sm)}
 .the-pair i + i {margin-inline-start:-6px}

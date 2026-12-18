@@ -229,7 +229,7 @@ globalThis.WaffleAdaptivePrefs = (() => {
     const list = el("ul", "ui-list");
     list.dataset.layout = "stacked";
     list.setAttribute("role", "list");
-    const none = globalThis.WaffleUIKit.empty({title: "Nothing learned yet", text: "Local timing and workflow habits appear here as you work."});
+    const none = api.kit().empty({title: "Nothing learned yet", text: "Local timing and workflow habits appear here as you work."});
     learnedGroup.append(list, none);
 
     const refresh = () => {

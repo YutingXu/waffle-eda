@@ -413,7 +413,7 @@ globalThis.WafflePalettePersonal = (() => {
     field(formEl,t("personal.template"),template,{help:t("personal.linkHint",{example:token}),act:saveButton});
     quicklinks.append(formEl,list); paintLinks();
 
-    const snippets = group(groups,t("personal.snippets")), items = el("div","ui-list palette-personal-list"), help = G.WaffleUIKit.empty({text:t("personal.snippetHint")});
+    const snippets = group(groups,t("personal.snippets")), items = el("div","ui-list palette-personal-list"), help = P.kit().empty({text:t("personal.snippetHint")});
     items.setAttribute("role","list");
     snippets.dataset.search = "snippet selection clipboard saved group reusable";
     const paintSnippets = () => {

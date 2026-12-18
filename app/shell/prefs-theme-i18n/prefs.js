@@ -266,8 +266,10 @@ globalThis.WafflePrefs = (() => {
   // the window opens (open()), so pages build with it synchronously.
   const kit = () => globalThis.WaffleUIKit;
   let uid = 0;
-  // One settings row a page builds: caption, help and control, found by the search.
-  function setting(container, caption, control, {help, search, id, ...o} = {}) {
+  // One settings row a page builds: caption, help and control, found by the search; o passes K.settingRow's options.
+  /** @param {{help?:string, search?:string, id?:string, [option:string]:any}} [options] */
+  function setting(container, caption, control, options = {}) {
+    const {help, search, id, ...o} = options;
     const r = kit().settingRow(caption, control, {id, help, ...o});
     // The .prf-* names mark Preferences rows for the search, the tests and the caption's cap-height rule (controls.css),
     // as rows other modules still build by hand carry them.
@@ -280,8 +282,9 @@ globalThis.WafflePrefs = (() => {
     return r;
   }
   // A row whose one control is a button. A launch button says Open; it is named with its caption ("Open Extensions").
-  function actionRow(container, caption, label, run, {help, search} = {}) {
-    const b = kit().button(label, {run}), r = setting(container, caption, b, {help, search});
+  /** @param {{help?:string, search?:string}} [options] */
+  function actionRow(container, caption, label, run, options = {}) {
+    const {help, search} = options, b = kit().button(label, {run}), r = setting(container, caption, b, {help, search});
     if (label === "Open") {
       const name = r.querySelector(".ui-settings-label");
       b.id = "prf-open-" + ++uid; name.id = b.id + "-caption";
@@ -325,8 +328,9 @@ globalThis.WafflePrefs = (() => {
   }
   // A group: its heading names the section; actions are quiet small buttons on the heading row, note its intro.
   // A group without a title is the only one under a heading that already names it (a tab).
-  function group(container, title, {actions, note} = {}) {
-    const section = kit().settingGroup(title || "", {actions, note}), heading = section.querySelector(".ui-settings-group-title");
+  /** @param {{actions?:HTMLElement[], note?:string}} [options] */
+  function group(container, title, options = {}) {
+    const {actions, note} = options, section = kit().settingGroup(title || "", {actions, note}), heading = section.querySelector(".ui-settings-group-title");
     if (title) { heading.id = "prf-group-" + ++uid; section.setAttribute("aria-labelledby", heading.id); }
     else heading.remove();
     container.append(section);
@@ -825,7 +829,7 @@ globalThis.WafflePrefs = (() => {
   function newProject() { openStartPage({focus: "templates"}); return true; }
 
   // ------------------------------------------------------------------ boot
-  const api = {get, set, on, reset, changed, row, group, links, setting, actionRow, headAction, el, button, act};
+  const api = {get, set, on, reset, changed, row, group, links, setting, actionRow, headAction, kit, el, button, act};
   load();
   globalThis.WaffleLabs?.bind(api);
   function syncDropPreference() {

@@ -177,7 +177,7 @@ globalThis.WaffleExtensionDev = (() => {
   function prefsPage(P) {
     P.registerPage({id: "extension-dev", title: "Extension Development", order: 5.5, keywords: "developer mode extension unpacked folder reload console scaffold new extension sdk", render(c, api) {
       const g = api.group(c, "Developer mode"), caption = "Developer mode: load unpacked extensions from a folder";
-      const mode = globalThis.WaffleUIKit.switchRow(caption, {checked: P.get(PREF) === true, hideLabel: true, onChange: on => P.set(PREF, on)});
+      const mode = api.kit().switchRow(caption, {checked: P.get(PREF) === true, hideLabel: true, onChange: on => P.set(PREF, on)});
       mode.querySelector("input").id = "prf-ext-dev";
       api.setting(g, caption, mode, {id: "prf-ext-dev", help: "Load temporary extensions with the usual permission prompts.", search: "developer mode unpacked load folder reload console"})
         .querySelector(".ui-settings-help").title = "Unpacked extensions are sandboxed and removed when Waffle quits or Developer mode ends.";

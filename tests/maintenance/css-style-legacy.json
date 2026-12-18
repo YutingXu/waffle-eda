@@ -142,7 +142,6 @@
     [".layer-dot", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"]
   ],
   "app/shell/prefs-theme-i18n/theme-ui.css": [
-    [".the-pairs i", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"],
     [".thg-thumb", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"],
     [".thq-strip", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"]
   ],

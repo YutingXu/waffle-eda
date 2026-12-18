@@ -36,7 +36,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/schematic-authoring/sch-place.js | popover | 1 | Placement properties when a dock is unavailable |
 | app/shell/workbench/start-page.js | modal | 1 | New project and project templates |
 | app/packages/stress/stress.js | shell | 1 | Component stress |
-| app/shell/prefs-theme-i18n/theme-editor.js | modal | 1 | Theme editor and customization |
 | app/shell/prefs-theme-i18n/theme-picker.js | modal | 1 | Quick theme picker |
 | app/shell/ui/dialog.js | factory | 1 | Shared dialog builder for the shell workflows listed below |
 | app/shell/ui/kit.js | popover | 1 | Shared popover frame (K.popover); each feature places it |
@@ -138,7 +137,8 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/shell/project-io-staging/project-archive-ui.js | shell | 2 | Archive and project file selection |
 | app/shell/project-io-staging/project-windows.js | shell | 1 | Project window location |
 | app/shell/project-io-staging/recover.js | shell | 2 | Recover and Crash diagnostics |
-| app/shell/prefs-theme-i18n/prefs-controls.js | shell | 2 | Confirm Restore Defaults and enable selected settings from imports |
+| app/shell/prefs-theme-i18n/prefs-controls.js | shell | 2 | Confirm Restore defaults and enable selected settings from imports |
+| app/shell/prefs-theme-i18n/theme-editor.js | shell | 1 | Customise theme |
 | app/shell/prefs-theme-i18n/prefs-storage.js | shell | 1 | Confirm Reset all settings |
 | app/shell/navigation/project-connections.js | shell | 1 | Project connections |
 | app/packages/fab-outputs/release-odb.js | shell | 1 | ODB++ fidelity report (butter.odb) |

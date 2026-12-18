@@ -7,9 +7,10 @@ module.exports = function fakePrefsApi(container, P) {
   const doc = container.ownerDocument;
   const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = String(text); return n; };
   const button = (label, run, title) => { const b = el("button", "ui-button", label); b.type = "button"; b.onclick = run; if (title) b.title = title; return b; };
-  globalThis.WaffleUIKit = {empty({title, text}) { const e = el("div", "ui-empty"); e.append(el("p", "ui-empty-title", title), el("p", null, text)); return e; }};
+  const kit = {empty({title, text}) { const e = el("div", "ui-empty"); e.append(el("p", "ui-empty-title", title), el("p", null, text)); return e; }};
   return {
     el,
+    kit: () => kit,
     headAction(label, run, title) { const b = button(label, run, title); b.dataset.variant = "quiet"; return b; },
     group(parent, title, {actions = [], note} = {}) {
       const sec = el("section", "ui-settings-group"), h = el("h3", "ui-settings-group-title", title);
