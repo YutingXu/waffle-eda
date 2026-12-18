@@ -370,14 +370,15 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
   declared(q,()=>B.saveView(q,{name:"Purchasing",columns:["designator"]}),{hint:VIEWS,label:"save over a BOM view"});
   declared(q,()=>B.deleteView(q,"Purchasing"),{hint:VIEWS,label:"delete a BOM view"});
 }
-// Regressions (#4 live() after project rename/replace, #5 ResizeObserver + RAF cleanup on close, #6 WAI-ARIA tablist keys).
+// Regressions (#4 live() after project rename/replace, #5 ResizeObserver + RAF cleanup on close). The dialog's frame,
+// tabs and keys are the builder's (WaffleShell.dialog), stubbed here.
 require("../support/async-suite.cjs")(async () => {
   const saved = {
     document: globalThis.document, Option: globalThis.Option, ResizeObserver: globalThis.ResizeObserver,
     requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame,
     WaffleNavCommon: globalThis.WaffleNavCommon, WaffleUI: globalThis.WaffleUI, WaffleShell: globalThis.WaffleShell,
     WafflePartChoices: globalThis.WafflePartChoices, WaffleShortcut: globalThis.WaffleShortcut,
-    WaffleBOMOptimiser: globalThis.WaffleBOMOptimiser
+    WaffleBOMOptimiser: globalThis.WaffleBOMOptimiser, WaffleUIKit: globalThis.WaffleUIKit
   };
   let focused = null, roDisconnected = 0, nextRaf = 1;
   const scheduledRafs = [], cancelledRafs = [];
@@ -420,7 +421,25 @@ require("../support/async-suite.cjs")(async () => {
     globalThis.cancelAnimationFrame = id => cancelledRafs.push(id);
     globalThis.WaffleNavCommon = {el: (tag, text, cls) => mkNode(tag, text, cls || "")};
     globalThis.WaffleUI = {searchField: input => input};
-    globalThis.WaffleShell = {adoptDialog() {}};
+    let dialogOptions = null;
+    globalThis.WaffleShell = {dialog(o) {
+      dialogOptions = o;
+      const d = mkNode("dialog"), title = mkNode("h2", o.title), status = mkNode("div", "", "ui-dialog-status"), text = mkNode("span", o.status, "ui-status-text");
+      status.append(text);
+      d.append(title, ...o.toolbar, ...o.body, ...o.footStart, status);
+      d.update = () => d;
+      d.open = true;
+      d.close = () => { d.open = false; o.onClose?.(); };
+      for (const a of o.actions) a.button = mkNode("button", a.label);
+      return d;
+    }};
+    // The kit's builders: a node of their own, a checkbox row holding its box.
+    globalThis.WaffleUIKit = new Proxy({checkbox(label, {onChange} = {}) {
+      const row = mkNode("label", label, "ui-checkbox-row"), box = mkNode("input", "", "ui-checkbox");
+      box.onchange = () => onChange?.(box.checked);
+      row.append(box);
+      return row;
+    }}, {get: (k, name) => k[name] || (() => mkNode("div"))});
     globalThis.WafflePartChoices = {resolve: () => [], primary: () => null, formatSummary: () => "", formatAlternates: () => "", renderEditor() {}};
     globalThis.WaffleShortcut = {render: k => k};
     let liveProj = WaffleParts.example();
@@ -441,36 +460,23 @@ require("../support/async-suite.cjs")(async () => {
       exportFile: async name => { exportedName = name; return true; }
     });
     const allNodes = walk(d);
-    const tabs = allNodes.find(n => n.attrs?.role === "tablist");
-    const tabLines = allNodes.find(n => n.id === "bom-tab-lines");
-    const tabOpt = allNodes.find(n => n.id === "bom-tab-optimise");
-    const summary = allNodes.find(n => (n.className || "").includes("bom-summary"));
+    const title = allNodes.find(n => n.tag === "h2");
     const gridWrap = allNodes.find(n => (n.className || "").includes("ui-sheet-wrap"));
-    const exportBtn = allNodes.find(n => n.tag === "button" && n.textContent === "Export");
-    assert.ok(tabs && tabLines && tabOpt && summary && gridWrap && exportBtn);
+    const exporter = dialogOptions.actions.find(a => a.role === "primary");
+    assert.ok(title && gridWrap && exporter);
+    assert.equal(exporter.label, "Export…");
+    assert.match(allNodes.find(n => (n.className || "").includes("ui-status-text")).textContent, /lines? · /, "the status counts the lines");
 
-    // #4: live() project name flows to summary and export filename after project replacement.
+    // #4: live() project name flows to the title and export filename after project replacement.
     liveProj = {...A.clone(liveProj), name: "Renamed Board"};
     const dnpCheck = allNodes.find(n => n.id === "bom-show-dnp");
     assert.equal(scheduledRafs.length, 0, "no RAF queued before post-measure repaint");
     dnpCheck.checked = true; dnpCheck.onchange();
     assert.equal(scheduledRafs.length, 1, "measureFrame queued after repaint");
     const measureRafId = scheduledRafs[0];
-    assert.ok(summary.children.some(x => typeof x === "string" && x.includes("Renamed Board")), "summary reads live() project name");
-    await exportBtn.onclick();
+    assert.equal(title.textContent, "Bill of materials · Renamed Board", "the title reads live() project name");
+    assert.equal(await exporter.run(), false, "Export keeps the dialog open");
     assert.ok(exportedName.startsWith("Renamed Board"), "export filename reads live() project name");
-
-    // #6: WAI-ARIA tablist keyboard navigation moves selection and focus.
-    tabs.onkeydown({key: "ArrowRight", preventDefault() {}});
-    assert.equal(tabOpt.attrs["aria-selected"], "true");
-    assert.equal(focused, tabOpt);
-    tabs.onkeydown({key: "Home", preventDefault() {}});
-    assert.equal(tabLines.attrs["aria-selected"], "true");
-    assert.equal(focused, tabLines);
-    tabs.onkeydown({key: "End", preventDefault() {}});
-    assert.equal(tabOpt.attrs["aria-selected"], "true");
-    tabs.onkeydown({key: "ArrowLeft", preventDefault() {}});
-    assert.equal(tabLines.attrs["aria-selected"], "true");
 
     // #5: closing the dialog disconnects ResizeObserver and cancels both measureFrame and scrollFrame.
     const rafsBeforeScroll = scheduledRafs.length;

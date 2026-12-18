@@ -1476,35 +1476,28 @@ globalThis.WaffleBOMOptimiser = (() => {
     const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
     // A proposal's confidence is a library badge: safe in success, check in warning, advice neutral.
     const tagBadge = (text, kind) => { const b = el("span", text, "ui-badge bomopt-tag"); const tone = {safe: "success", check: "warning"}[kind]; if (tone) b.dataset.tone = tone; return b; };
-    const button = (text, fn, cls) => {
-      const b = el("button", text, cls); b.type = "button"; b.onclick = fn;
-      b.classList.add("ui-button");
-      if (cls === "bomopt-primary") b.dataset.variant = "primary";
-      if (cls === "bomopt-link") { b.dataset.variant = "quiet"; b.dataset.size = "sm"; }
-      return b;
-    };
+    const K = globalThis.WaffleUIKit;
     const settings = loadSettings();
     const catalogue = {value: null, name: ""};
     let analysis = null, chosen = new Set(), pricing = null, costing = null, busy = null;
-    const root = el("div", null, "bomopt");
-    const bar = el("div", null, "ui-sheet-toolbar");
-    const metrics = el("div", null, "bomopt-metrics"); metrics.setAttribute("role", "status");
-    const all = button("Select safe", () => { chosen = new Set(analysis.proposals.filter(p => p.applicable && p.confidence === "safe").map(p => p.id)); paint(); });
-    const none = button("Clear", () => { chosen.clear(); paint(); });
-    const applyBtn = button("Apply selected", applySelected, "bomopt-primary");
-    bar.append(metrics, all, none, applyBtn);
-    const main = el("div", null, "ui-sheet-body bomopt-main");
+    // The proposals and checks beside the suppliers and cost; the splitter between them sets the cost side's width.
+    const root = el("div", null, "ui-split bomopt");
+    const quiet = (text, run) => K.button(text, {variant: "quiet", size: "sm", run});
+    const all = quiet("Select safe", () => { chosen = new Set(analysis.proposals.filter(p => p.applicable && p.confidence === "safe").map(p => p.id)); paint(); });
+    const none = quiet("Clear", () => { chosen.clear(); paint(); });
+    const applyBtn = K.button("Apply selected", {size: "sm", run: applySelected});
     const left = el("div", null, "bomopt-left"), right = el("aside", null, "bomopt-cost");
     right.setAttribute("aria-label", "Suppliers and cost");
-    main.append(left, right);
-    root.append(bar, main);
-    const say = text => { if (host.status) host.status.textContent = text; };
+    root.append(left, K.splitter({label: "Suppliers and cost width", onResize: dx => root.style.setProperty("--ui-split-list", left.getBoundingClientRect().width + dx + "px")}), right);
+    const say = text => host.say?.(text);
+    // A section head's title with its count.
+    const counted = (title, n, opts, ...content) => { const sec = K.section(title, opts, ...content); sec.querySelector(".ui-section-title").append(" ", K.count(n)); return sec; };
 
     // `pre`: an analysis the caller already has for this `collected` (bom.js shares the Lines hints' one).
     function update(collected, pre) {
       try {
         analysis = pre || analyse(host.project(), {collected, source: collected?.source, board: collected?.board?.id});
-      } catch (e) { left.replaceChildren(el("p", e.message, "ui-empty bomopt-empty")); return; }
+      } catch (e) { left.replaceChildren(K.empty({text: e.message})); return; }
       chosen = new Set(analysis.proposals.filter(p => p.selected).map(p => p.id));
       costing = null;
       paint(); paintCost();
@@ -1512,42 +1505,35 @@ globalThis.WaffleBOMOptimiser = (() => {
     }
     function paint() {
       const s = after(analysis, [...chosen]);
-      metrics.replaceChildren();
-      const metric = (label, a, b) => { const m = el("span", null, "bomopt-metric"); m.append(el("span", label), el("strong", a === b ? String(a) : a + " → " + b)); metrics.append(m); };
-      if (analysis.variant) {
-        const vb = el("span", "Variant: " + analysis.variant.name, "ui-badge");
-        vb.dataset.tone = "accent";
-        metrics.append(vb);
-      }
-      metric("Line items", analysis.summary.lineItems, s.lineItemsAfter);
-      metric("Feeder slots", analysis.summary.feederSlots, s.feederSlotsAfter);
-      metric("Parts", analysis.summary.parts, analysis.summary.parts);
+      // The counts before and after the chosen proposals: the footer's status (bom.js).
+      const metric = (a, b, one) => (a === b ? "" : a + " → ") + plural(b, one);
+      host.metrics?.([...(analysis.variant ? ["Variant " + analysis.variant.name] : []), metric(analysis.summary.lineItems, s.lineItemsAfter, "line item"),
+        metric(analysis.summary.feederSlots, s.feederSlotsAfter, "feeder slot"), plural(analysis.summary.parts, "part")].join(" · "));
       const n = analysis.proposals.filter(p => p.applicable && chosen.has(p.id)).length;
       applyBtn.textContent = n ? "Apply " + plural(n, "change set") : "Apply selected";
       applyBtn.disabled = !n;
-      left.replaceChildren();
+      all.disabled = none.disabled = !analysis.proposals.some(p => p.applicable);
       const props = analysis.proposals;
-      const head = el("h3", "Proposals"); head.append(el("span", " " + props.length, "bomopt-count"));
-      left.append(head);
-      if (!props.length) left.append(el("p", "No consolidation found. Every passive line is already distinct by value, package or rating.", "ui-empty bomopt-empty"));
       const list = el("ul", null, "bomopt-list");
       for (const p of props.slice(0, 300)) list.append(proposalRow(p));
       if (props.length > 300) list.append(el("li", "Showing 300 of " + props.length + ".", "bomopt-more"));
-      left.append(list);
-      const ch = el("h3", "Checks"); ch.append(el("span", " " + analysis.checks.length, "bomopt-count"));
-      left.append(ch);
-      if (!analysis.checks.length) left.append(el("p", "No issues found.", "ui-empty bomopt-empty"));
-      for (const c of analysis.checks) {
-        const box = el("details", null, "bomopt-check sev-" + c.severity);
+      const checks = analysis.checks.map(c => {
+        const box = el("details", null, "bomopt-check");
         box.dataset.id = c.id;
-        const sum = el("summary");
-        sum.append(el("span", c.severity === "error" ? "Error" : c.severity === "warning" ? "Warning" : "Info", "bomopt-sev"), el("strong", c.title), el("span", " · " + c.count, "bomopt-count"));
+        const sum = el("summary", null, "ui-disclosure-marker");
+        sum.append(K.badge(c.severity === "error" ? "Error" : c.severity === "warning" ? "Warning" : "Info", c.severity === "error" ? "danger" : c.severity === "warning" ? "warning" : "info"),
+          el("span", c.title, "bomopt-title"), K.count(c.count));
         box.append(sum, el("p", c.message, "bomopt-note"));
         const ul = el("ul");
         for (const it of c.items.slice(0, 200)) { const li = el("li"); if (it.refs) li.append(el("code", it.refs)); li.append(document.createTextNode(" " + it.text)); ul.append(li); }
         if (c.items.length > 200) ul.append(el("li", "Showing 200 of " + c.items.length + "."));
-        box.append(ul); left.append(box);
-      }
+        box.append(ul);
+        return box;
+      });
+      left.replaceChildren(
+        counted("Proposals", props.length, {actions: [all, none, applyBtn]},
+          props.length ? list : K.empty({title: "No consolidation found", text: "Every passive line is already distinct by value, package or rating."})),
+        counted("Checks", analysis.checks.length, {}, ...(checks.length ? checks : [K.empty({text: "No issues found."})])));
     }
     function proposalRow(p) {
       const li = el("li", null, "bomopt-prop" + (p.applicable ? "" : " advisory"));
@@ -1557,6 +1543,7 @@ globalThis.WaffleBOMOptimiser = (() => {
       box.setAttribute("aria-label", p.title);
       box.onchange = () => { if (box.checked) chosen.add(p.id); else chosen.delete(p.id); paint(); if (pricing) repriceFromCache(); };
       const tag = p.applicable ? (p.confidence === "safe" ? "Safe" : "Check") : "Advice";
+      box.className = "ui-checkbox";
       label.append(box, el("span", p.title, "bomopt-title"), tagBadge(tag, p.applicable ? p.confidence : "advice"),
         el("span", "−" + plural(p.savings.lines, "line") + (p.savings.feeders ? " · −" + plural(p.savings.feeders, "feeder") : ""), "bomopt-save"));
       li.append(label);
@@ -1577,7 +1564,7 @@ globalThis.WaffleBOMOptimiser = (() => {
       // Hidden from the Lines grid (bom.js hints): say so, and offer it back.
       if (host.dismissed?.has?.(p.id)) {
         const row = el("p", null, "bomopt-note bomopt-dismissed");
-        row.append(el("span", host.text?.hidden || "Hidden in Lines"), button(host.text?.restore || "Show again", () => { host.restore?.(p.id); row.remove(); }, "bomopt-link"));
+        row.append(el("span", host.text?.hidden || "Hidden in Lines"), quiet(host.text?.restore || "Show again", () => { host.restore?.(p.id); row.remove(); }));
         li.append(row);
       }
       return li;
@@ -1598,58 +1585,45 @@ globalThis.WaffleBOMOptimiser = (() => {
 
     // ---------------------------------------------------------- cost side
     function paintCost() {
-      right.replaceChildren();
-      right.append(el("h3", "Suppliers and cost"));
-      const privacy = el("p", "Only manufacturer part numbers, supplier codes or a value and package (such as “10kΩ 0603 resistor 1%”) are sent, and only to suppliers you enable. Designators, net names, the project and its files never leave this computer. Keys stay in this app's local storage, not in the project.", "bomopt-privacy");
-      right.append(privacy);
-      const form = el("div", null, "bomopt-form");
-      const qty = el("input"); qty.type = "number"; qty.min = "1"; qty.step = "1"; qty.value = String(settings.quantity || 10); qty.setAttribute("aria-label", "Build quantity");
+      const qty = K.field({type: "number", value: String(settings.quantity || 10), label: "Build quantity"}); qty.min = "1"; qty.step = "1";
       qty.onchange = () => { settings.quantity = Math.max(1, Math.floor(Number(qty.value) || 1)); qty.value = settings.quantity; saveSettings(settings); recost(); };
-      const ql = el("label", null, "bomopt-field"); ql.append(el("span", "Boards"), qty);
-      const jlcBox = el("input"); jlcBox.type = "checkbox"; jlcBox.checked = !!settings.jlc.enabled;
-      const fee = el("input"); fee.type = "number"; fee.min = "0"; fee.step = "0.5"; fee.value = String(settings.jlc.extendedFee); fee.setAttribute("aria-label", "Fee per unique extended part");
-      jlcBox.onchange = () => { settings.jlc.enabled = jlcBox.checked; saveSettings(settings); recost(); };
+      const jlc = K.checkbox("JLC assembly · extended fee", {checked: !!settings.jlc.enabled, onChange: on => { settings.jlc.enabled = on; saveSettings(settings); recost(); }});
+      const fee = K.field({type: "number", value: String(settings.jlc.extendedFee), label: "Fee per unique extended part"}); fee.min = "0"; fee.step = "0.5";
       fee.onchange = () => { settings.jlc.extendedFee = Math.max(0, Number(fee.value) || 0); saveSettings(settings); recost(); };
-      const jl = el("label", null, "bomopt-field"); jl.append(jlcBox, el("span", "JLC assembly · extended fee"), fee);
-      form.append(ql, jl);
-      right.append(form);
-      const sup = el("fieldset", null, "bomopt-suppliers"); sup.append(el("legend", "Suppliers"));
-      for (const def of registry.values()) {
+      const fees = el("div", null, "bomopt-fee"); fees.append(jlc, fee);
+      const suppliers = [...registry.values()].map(def => {
         const conf = settings.providers[def.id] || (settings.providers[def.id] = {});
         if (def.id === "jlc-library") conf.catalogue = catalogue.value;
-        const row = el("div", null, "bomopt-supplier");
-        const on = el("input"); on.type = "checkbox"; on.checked = !!conf.enabled && !def.stub; on.disabled = !!def.stub;
-        on.onchange = () => { conf.enabled = on.checked; saveSettings(settings); paintCost(); };
-        const name = el("label"); name.append(on, el("span", def.name));
-        row.append(name);
         const ready = def.configured(conf);
-        row.append(el("span", def.stub ? "Unavailable" : !def.network ? (catalogue.value ? catalogue.value.kept + " parts" : "No file") : ready ? "Key set" : "Needs key", "bomopt-state"));
-        if (def.stub && def.note) row.append(el("p", def.note, "bomopt-note"));
+        const state = def.stub ? "Unavailable" : !def.network ? (catalogue.value ? catalogue.value.kept + " parts" : "No file") : ready ? "Key set" : "Needs key";
+        const row = el("div", null, "bomopt-supplier");
+        row.append(K.checkbox(def.name, {checked: !!conf.enabled && !def.stub, disabled: !!def.stub, detail: def.stub ? def.note : undefined, meta: state,
+          onChange: on => { conf.enabled = on; saveSettings(settings); paintCost(); }}));
         if (conf.enabled && def.fields.length) {
           const keys = el("div", null, "bomopt-keys");
           for (const f of def.fields) {
-            const input = el("input"); input.type = /secret|key/i.test(f.key) ? "password" : "text"; input.autocomplete = "off"; input.spellcheck = false;
-            input.value = conf[f.key] || ""; input.placeholder = f.label; input.setAttribute("aria-label", def.name + " " + f.label);
+            const input = K.field({type: /secret|key/i.test(f.key) ? "password" : "text", value: conf[f.key] || "", placeholder: f.label, label: def.name + " " + f.label});
+            input.autocomplete = "off";
             input.onchange = () => { conf[f.key] = input.value.trim(); saveSettings(settings); };
             keys.append(input);
           }
-          keys.append(button("Forget key", () => { for (const f of def.fields) delete conf[f.key]; saveSettings(settings); paintCost(); }, "bomopt-link"));
+          keys.append(quiet("Forget key", () => { for (const f of def.fields) delete conf[f.key]; saveSettings(settings); paintCost(); }));
           row.append(keys);
         }
-        if (def.id === "jlc-library" && conf.enabled) row.append(button(catalogue.value ? "Replace CSV…" : "Import CSV…", importCatalogue, "bomopt-link"));
-        sup.append(row);
-      }
-      right.append(sup);
-      const actions = el("div", null, "bomopt-actions");
-      const go = button(busy ? "Cancel" : "Get prices", () => busy ? busy.abort() : getPrices(), "bomopt-primary");
+        if (def.id === "jlc-library" && conf.enabled) row.append(quiet(catalogue.value ? "Replace CSV…" : "Import CSV…", importCatalogue));
+        return row;
+      });
       const enabled = activeProviders();
-      go.disabled = !busy && !enabled.length;
-      if (!enabled.length) go.title = "Enable and configure a supplier first.";
-      actions.append(go, button("Clear cache", () => { clearCache(sessionStore()); pricing = null; costing = null; paintCost(); }, "bomopt-link"));
-      right.append(actions);
+      const go = K.button(busy ? "Cancel" : "Get prices", {size: "sm", disabled: !busy && !enabled.length, title: enabled.length ? undefined : "Enable and configure a supplier first.",
+        run: () => busy ? busy.abort() : getPrices()});
+      const actions = el("div", null, "bomopt-actions");
+      actions.append(go, quiet("Clear cache", () => { clearCache(sessionStore()); pricing = null; costing = null; paintCost(); }));
       const out = el("div", null, "bomopt-results");
       out.setAttribute("aria-live", "polite");
-      right.append(out);
+      right.replaceChildren(K.section("Suppliers and cost", {},
+        K.notice({tone: "info", text: "Only manufacturer part numbers, supplier codes or a value and package (such as “10kΩ 0603 resistor 1%”) are sent, and only to suppliers you enable. Designators, net names, the project and its files never leave this computer. Keys stay in this app's local storage, not in the project."}),
+        K.propRow("Boards", qty), K.propRow("", fees)),
+        K.section("Suppliers", {}, ...suppliers), actions, out);
       paintResults(out);
     }
     function sessionStore() { try { return settings.sessionCache ? globalThis.sessionStorage : null; } catch { return null; } }
@@ -1706,7 +1680,7 @@ globalThis.WaffleBOMOptimiser = (() => {
     const fmt = (n, cur) => (cur ? cur + " " : "") + (n >= 100 ? n.toFixed(2) : n >= 1 ? n.toFixed(3) : n.toFixed(4));
     function paintResults(out) {
       out.replaceChildren();
-      if (!costing) { out.append(el("p", activeProviders().length ? "Choose Get prices to look up the optimised BOM." : "No supplier is enabled. Waffle stays offline until you set one up.", "ui-empty bomopt-empty")); return; }
+      if (!costing) { out.append(K.empty({text: activeProviders().length ? "Choose Get prices to look up the optimised BOM." : "No supplier is enabled. Waffle stays offline until you set one up."})); return; }
       const c = costing;
       const t = el("table", null, "ui-table bomopt-table");
       const h = el("tr"); for (const x of ["Supplier", "Lines", "Per build", "Per board"]) h.append(el("th", x));
@@ -1742,7 +1716,7 @@ globalThis.WaffleBOMOptimiser = (() => {
       try { plan = assignments(host.project(), analysis, c); } catch { plan = null; }
       if (plan) {
         const box = el("div", null, "bomopt-assign");
-        const go = button(plan.changes.length ? "Assign part numbers to " + plural(plan.lines.length, "line") : "Part numbers are up to date", () => {
+        const go = K.button(plan.changes.length ? "Assign part numbers to " + plural(plan.lines.length, "line") : "Part numbers are up to date", {size: "sm", run: () => {
           try {
             let r;
             const touched = [], run = () => { r = assign(host.project(), plan, touched); };
@@ -1751,7 +1725,7 @@ globalThis.WaffleBOMOptimiser = (() => {
             ctx.info?.("Supplier part numbers assigned");
             host.onApplied?.();
           } catch (e) { say(e.message || String(e)); }
-        }, "bomopt-primary");
+        }});
         go.disabled = !plan.changes.length;
         box.append(go, el("p", "Writes the supplier part each line was matched to (LCSC # for LCSC / JLCPCB parts, with Basic or Extended when known). Only part numbers this lookup returned are used." +
           (plan.skipped.length ? " Skipped: " + plan.skipped.slice(0, 6).map(x => x.refs + " (" + x.reason + ")").join("; ") + (plan.skipped.length > 6 ? " …" : "") + "." : ""), "bomopt-note"));

@@ -1,16 +1,9 @@
-/* Bill of Materials: an ActiveBOM-style editor grid. Colours come from theme tokens. */
-.work-dialog.bom-dialog {
-  width:min(1280px,var(--dialog-avail-w));height:min(88vh,900px,var(--dialog-avail-h));max-height:var(--dialog-avail-h);
-  padding:0;overflow:hidden;border-radius:var(--r-lg);background:var(--paper);color:var(--ink);
-}
-.work-dialog.bom-dialog[open] {display:flex;flex-direction:column}
+/* Bill of materials: an ActiveBOM-style editor grid on the banded workspace dialog. Colours come from theme tokens. */
 .work-dialog.bom-dialog [hidden] {display:none !important}
-.bom-head {display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:12px 12px 8px 16px;border-bottom:1px solid var(--line)}
-.bom-head > div:first-child {flex:1;min-width:0}
-.work-dialog.bom-dialog .bom-summary {margin:2px 0 0;font-size:var(--fs-11);color:var(--muted)}
-.bom-tabs {align-self:center}
-.bom-field {display:flex;align-items:center;gap:6px;font-size:var(--fs-11);color:var(--muted)}
 .bom-dialog .ui-sheet-toolbar > .ui-search {flex:1 1 200px;min-width:110px;max-width:340px}
+/* The lines over the detail and notes; the detail keeps the height of its content up to the splitter's. */
+.bom-split {--ui-split-detail:200px;block-size:100%}
+.bom-below {display:flex;flex-direction:column;min-block-size:0;overflow:auto}
 .bom-dialog .ui-sheet-grid thead tr.ui-sheet-filter-row th {top:calc(26px*var(--fs-scale))}
 .bom-dialog .ui-sheet-grid th.pin {z-index:3}
 .bom-dialog .ui-sheet-grid th.drop-before {box-shadow:inset 2px 0 var(--focus)}
@@ -20,7 +13,6 @@
 .bom-dialog .ui-sheet-sort[data-dir]::after {content:attr(data-dir) attr(data-rank);flex:none}
 .bom-dialog .ui-sheet-sort.grouped::before {content:"";width:3px;height:11px;border-radius:var(--r-sm);background:var(--primary);flex:none}
 .bom-dialog .ui-sheet-grid td {height:calc(23px + var(--d-row));padding:2px 8px}
-.bom-dialog .ui-sheet-grid td.refs {font-family:var(--mono);font-size:var(--fs-11)}
 .bom-dialog .ui-sheet-grid .num {text-align:right}
 .bom-dialog .ui-sheet-grid tbody tr:hover td {background:color-mix(in srgb,var(--selection) 30%,var(--paper))}
 .bom-dialog .ui-sheet-grid tbody tr.bom-part td {color:var(--muted)}
@@ -43,10 +35,7 @@
 .bom-columns.collapsed {width:24px;cursor:default}
 .bom-panel-head {flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;height:32px;padding:0 4px 0 12px;border-bottom:1px solid var(--line);box-sizing:border-box}
 .bom-panel-title {font-size:var(--fs-12);font-weight:600;overflow:hidden;white-space:nowrap}
-.work-dialog.bom-dialog .bom-panel-fold {flex:none;width:24px;min-height:24px;height:24px;padding:0;border-radius:var(--chrome-control-radius);background:transparent;border-color:transparent;color:var(--muted)}
-.work-dialog.bom-dialog .bom-panel-fold:hover {background:var(--soft);color:var(--ink)}
-.bom-panel-fold::before {content:"";display:block;width:6px;height:6px;margin:0 auto;border:solid currentColor;border-width:1.5px 1.5px 0 0;rotate:45deg;translate:-1px 0}
-.bom-columns.collapsed .bom-panel-fold::before {rotate:-135deg;translate:1px 0}
+.bom-columns.collapsed .bom-panel-fold .icon {rotate:180deg}
 .bom-columns.collapsed .bom-panel-head {flex-direction:column;justify-content:flex-start;height:auto;padding:4px 0;border-bottom:0}
 .bom-columns.collapsed .bom-panel-title {order:1;writing-mode:vertical-rl;padding-top:4px;color:var(--muted);font-weight:500}
 .bom-panel-body {flex:1;min-height:0;overflow:auto;padding:8px 8px 12px}
@@ -61,18 +50,19 @@
 .bom-column.drop-before {box-shadow:inset 0 2px var(--focus)}
 .bom-column.drop-after {box-shadow:inset 0 -2px var(--focus)}
 .bom-column-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:4px}
-.work-dialog.bom-dialog .bom-move {min-height:22px;width:22px;padding:0;background:transparent;border-color:transparent;color:var(--muted)}
+.bom-move[data-role=up] .icon {rotate:-90deg}
+.bom-move[data-role=down] .icon {rotate:90deg}
 .work-dialog.bom-dialog .bom-reset {margin-top:8px;width:100%}
 .bom-panel-row {display:flex;align-items:center;gap:6px;margin-top:8px}
+.bom-panel-body > .ui-prop-row {margin-top:8px}
 .bom-panel-row input {flex:1;min-width:0}
 .bom-views {margin-top:12px;padding-top:8px;border-top:1px solid var(--line);font-size:var(--fs-12)}
 .bom-views p {margin:4px 0 0}
-.bom-detail {display:flex;align-items:flex-start;gap:16px;min-height:40px;max-height:24vh;overflow:auto;padding:6px 16px;border-top:1px solid var(--line);font-size:var(--fs-12)}
+.bom-detail {display:flex;align-items:flex-start;gap:16px;min-height:40px;padding:12px 16px;font-size:var(--fs-12)}
 .bom-sol-parts {flex:1 1 50%;min-width:0;display:flex;flex-direction:column;gap:4px}
 .bom-sol-head {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .bom-sol-head strong {font-weight:600}
 .bom-solutions {flex:1 1 50%;min-width:0;display:flex;flex-direction:column;gap:4px;padding-left:12px;border-left:1px solid var(--line)}
-.bom-sol-mpn {display:flex;flex-direction:column;gap:1px}
 .bom-offers {margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px}
 .bom-offers li {display:grid;grid-template-columns:minmax(80px,1fr) minmax(70px,1fr) auto auto auto auto;align-items:center;gap:8px}
 .bom-offers li.short {opacity:.65}
@@ -80,34 +70,23 @@
 .bom-offer-sup {font-weight:560}
 .bom-hint {color:var(--muted);font-size:var(--fs-11)}
 .bom-chips {display:flex;flex-wrap:wrap;gap:4px;max-height:54px;overflow:auto}
-.bom-chip {font-family:var(--mono)}
-.bom-notes {max-height:20vh;overflow:auto;padding:0 16px;border-top:1px solid var(--line);font-size:var(--fs-12)}
-.work-dialog.bom-dialog .bom-notes summary {margin:6px 0;color:var(--ink)}
+.bom-notes {padding:var(--s-8) 16px;border-top:1px solid var(--line);font-size:var(--fs-12)}
 .bom-notes ul {margin:0 0 8px;padding-left:18px;color:var(--muted)}
 .bom-notes li {margin:2px 0;line-height:1.45}
 .bom-notes li strong {color:var(--ink);font-weight:560}
 .bom-mismatches {list-style:none;padding-left:4px}
-.work-dialog.bom-dialog .bom-actions {margin:0;padding:8px 16px;border-top:1px solid var(--line);align-items:center;background:var(--soft)}
-/* Primary action matches every other dialog (.work-actions default). */
-.bom-status {margin-right:auto;font-size:var(--fs-12);color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bom-check {display:flex;align-items:center;gap:4px;font-size:var(--fs-12);color:var(--muted)}
 @media(max-width:680px){
-  .work-dialog.bom-dialog {width:calc(100vw - 16px);height:92vh}
-  .bom-dialog .ui-sheet-toolbar,.bom-head {flex-wrap:wrap}
+  .bom-dialog .ui-sheet-toolbar {flex-wrap:wrap}
   .bom-columns:not(.collapsed) {position:absolute;inset:0 0 0 auto;height:100%;--ui-drawer-shadow:var(--elev-sheet-drawer)}
   .bom-dialog .ui-sheet-body {position:relative}
-  .bom-check {display:none}
   .bom-detail {flex-direction:column}
   .bom-solutions {padding-left:0;border-left:0}
 }
-.bom-solutions > .bom-find-offers {align-self:flex-start}
 /* Optimiser hints in the Lines grid: quiet markers, a strip under the line, the header chip. Click and
    keyboard only (no hover pop-ups); the strip animates once on open and follows the Animations preference. */
-.bom-title-row {display:flex;align-items:center;gap:8px;min-width:0}
 .bom-hint-chip {font-variant-numeric:tabular-nums}
 .bom-hint-chip:not([hidden]) {animation:atrium-pop var(--motion-fast) var(--ease-decelerate)}
-.work-dialog.bom-dialog .bom-opt-button {margin-left:auto;display:inline-flex;align-items:center;gap:6px}
-.bom-opt-count {flex:none}
 .bom-hint-mark {display:inline-grid;place-items:center;width:14px;height:16px;vertical-align:middle;cursor:default;border-radius:var(--r-sm)}
 .bom-hint-mark::before {content:"";width:6px;height:6px;rotate:45deg;border:1.5px solid var(--focus);border-radius:1px;opacity:.7}
 .bom-hint-mark:hover::before {opacity:1}
@@ -141,10 +120,7 @@
 .work-dialog.bom-dialog .bom-hint-detail.sev-warning {color:var(--warn-ink);border-color:var(--warn-line)}
 .work-dialog.bom-dialog .bom-hint-detail.sev-error {color:var(--bad-ink);border-color:var(--bad-line)}
 .bom-hint-settings label {margin-top:6px}
-/* DNP: a labelled toggle with the count, a description for assistive tech, and summary links. */
-.bom-sr {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.work-dialog.bom-dialog .bom-dnp-toggle {flex:none;min-height:24px;color:var(--ink);cursor:default;white-space:nowrap}
-.bom-count {flex:none}
+/* The excluded list's Show in the lines link. */
 .work-dialog.bom-dialog .bom-link {display:inline;min-height:0;height:auto;padding:0;border:0;border-radius:var(--r-sm);background:transparent;color:var(--focus);font:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--focus) 40%,transparent);text-underline-offset:2px;cursor:default}
 .work-dialog.bom-dialog .bom-link:hover {text-decoration-color:currentColor}
 .bom-notes p.bom-hint {margin:0 0 6px}

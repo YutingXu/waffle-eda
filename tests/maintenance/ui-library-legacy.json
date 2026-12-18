@@ -6,7 +6,6 @@
   "dialog | app/packages/ai-assistant/ai.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/annotate/annotate.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/annotate/pcb-annotate.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/bom/bom.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/calculations/calculation-sheet.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/collab-ui/collab-presence.js |  | hand-built <dialog>": 2,
   "dialog | app/packages/drawings/drawing-titleblock-ui.js |  | hand-built <dialog>": 2,
