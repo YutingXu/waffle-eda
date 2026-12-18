@@ -3,7 +3,7 @@
 // an editor shows its unsaved mark in all four forms (footprint and symbol editor, as a dialog and as a document tab),
 // and every way of leaving an editor with unsaved changes asks the app's save question once, while a clean editor
 // leaves without asking: the dialog's Cancel and Escape, the tab's × and Escape, Re-open in IPC wizard… and a project
-// switch. Node: node tests/library/browser-library-editors.js
+// switch with an editor tab open. Node: node tests/library/browser-library-editors.js
 
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -98,8 +98,8 @@ module.exports = async function libraryEditors(browser) {
       "project switch": async () => page.evaluate(() => { window.tx = WaffleLeaveProject.begin(WaffleNavHost, {settled: true}); window.leaving = tx.ask(); })
     };
     const plans = [
-      ["Footprint editor", false, ["Cancel", "Escape", "project switch"]],
-      ["Symbol editor", false, ["Cancel", "Escape", "project switch"]],
+      ["Footprint editor", false, ["Cancel", "Escape"]], // a dialog editor is modal: no project switch asks it, as on main
+      ["Symbol editor", false, ["Cancel", "Escape"]],
       ["Footprint editor", true, ["tab ×", "Escape", "project switch"]],
       ["Symbol editor", true, ["tab ×", "Escape", "project switch"]]
     ];

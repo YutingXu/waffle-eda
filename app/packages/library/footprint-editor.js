@@ -83,11 +83,16 @@ globalThis.WaffleFootprintEditor = (() => {
       return choice === "discard";
     };
     const tryClose = async () => { if (await settle()) { if (unsaved()) return tryClose(); dlg.close(); } };
-    const leave = WaffleLeaveProject.register("library-editor:" + ++editors, {order: "tabs",
-      unsaved: t => !t.sameProject && !t.inactive && unsaved(),
-      ask: t => t.sameProject || t.inactive || !unsaved() || (reveal?.(), settle()),
+    // A tab editor is asked by every project switch through this participant (the tab's own synchronous check,
+    // WaffleDocViews' "editor-tabs", passes: mayDiscard below). It answers only while the editor is live: closing
+    // the tab removes it and closes it at once, and its "close" event comes a task later. A dialog editor is modal
+    // and is no participant, as on main.
+    const live = () => dlg.open && dlg.isConnected;
+    const leave = reveal && WaffleLeaveProject.register("library-editor:" + ++editors, {order: "tabs",
+      unsaved: t => !t.sameProject && !t.inactive && live() && unsaved(),
+      ask: t => t.sameProject || t.inactive || !live() || !unsaved() || (reveal(), settle()),
       keep: () => { discarded = null; }});
-    dlg.addEventListener("close", leave, {once: true});
+    if (leave) dlg.addEventListener("close", leave, {once: true});
     dlg.requestClose = () => tryClose();
     // A tab's own project-switch check (the Library's mayDiscard) passes: the participant above asks instead.
     Object.assign(dlg, {unsaved, mayDiscard: () => true, keepDraft: () => { discarded = null; }});
