@@ -57,7 +57,7 @@ globalThis.WafflePDNView = (() => {
     }
     return globalThis.WaffleShell.openTool({
       id: "pdn",
-      title: "PDN Analyzer",
+      title: "PDN analyser",
       scope: "pcb",
       defaultHost: "float",
       preferredDockArea: "right",
@@ -70,30 +70,30 @@ globalThis.WafflePDNView = (() => {
         isOpen = true;
         load(doc);
         const tDoc = () => sctx.doc(), tWin = () => sctx.win();
-        ui = {tDoc, tWin, strip: null, headBadge: null, headMeta: null, status: null, setupBox: null, resultBox: null, run: null, msgs: null, readout: null, canvas: null};
+        ui = {tDoc, tWin, strip: null, headBadge: null, status: null, setupBox: null, resultBox: null, run: null, msgs: null, readout: null, canvas: null};
 
         const headBadge = el("span", "Ready", "ui-badge");
-        const headMeta = el("span", "", "ui-split-meta");
         sctx.setBadge(headBadge);
 
-        const strip = el("div", null, "pdn-strip");
+        // The rail being set up: a captioned field in the tool's toolbar band, with Add net and Remove.
+        const strip = el("div", null, "ui-sheet-toolbar", {role: "toolbar", "aria-label": "Rail"});
         const body = el("div", null, "ui-split-workspace");
         const setupBox = el("section", null, "ui-workspace-controls pdn-form", {"aria-label": "Setup"});
         const resultBox = el("section", null, "ui-workspace-stage pdn-results", {"aria-label": "Results"});
         body.append(setupBox, resultBox);
 
-        const status = el("span", "", "pdn-status", {role: "status", "aria-live": "polite"});
+        const status = WaffleUIKit.statusLine("");
+        status.setAttribute("aria-live", "polite");
         const footStart = el("div", null, "ui-split-foot-start");
-        const msgs = button("Send to Messages", () => toMessages(true), "ui-button", "List the PDN findings in the Messages panel");
+        const msgs = button("Send to messages", () => toMessages(true), "ui-button", "List the PDN findings in the Messages panel");
         footStart.append(msgs, status);
-        const actions = el("div", null, "work-actions ui-split-foot-end");
-        const runAll = button("Analyse All", () => analyseSystem(), "ui-button", "Solve all enabled rails together with upstream stages and shared ground");
+        const actions = el("div", null, "ui-split-foot-end");
+        const runAll = button("Analyse all rails", () => analyseSystem(), "ui-button", "Solve all enabled rails together with upstream stages and shared ground");
         const run = button("Analyse", () => analyse(), "ui-button", "Solve the power net, series parts, return net and AC impedance");
         run.dataset.variant = "primary";
         actions.append(runAll, run);
-        globalThis.WaffleUI?.orderActions?.(actions);
 
-        ui = {tDoc, tWin, strip, headBadge, headMeta, status, setupBox, resultBox, run, runAll, msgs, readout: null, canvas: null};
+        ui = {tDoc, tWin, strip, headBadge, status, setupBox, resultBox, run, runAll, msgs, readout: null, canvas: null};
         paintSetup(); paintResults();
         (tWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => paintMap());
         if (results.get(netSetup()?.id)) say("Showing last result for " + netSetup().net + ".");
@@ -127,28 +127,27 @@ globalThis.WafflePDNView = (() => {
       },
     });
   }
-  const say = (t, kind) => { if (!ui) return; ui.status.textContent = t; ui.status.dataset.kind = kind || ""; };
+  const TONE = {error: "danger", warn: "warning", ok: "success"};
+  const say = (t, kind) => {
+    if (!ui) return;
+    ui.status.querySelector(".ui-status-text").textContent = t;
+    if (TONE[kind]) ui.status.dataset.tone = TONE[kind]; else delete ui.status.dataset.tone;
+  };
 
   const numInput = (value, onValue, opts) => globalThis.WaffleUIKit.nullableNumber(value, onValue, {...opts, doc: activeDoc()});
+  // A caption and its field; a number shows its unit inside the field's box.
   function propRow(label, control, unit) {
     control.classList.add("ui-field");
-    if (unit) control.classList.add("ui-field-number");
-    const r = el("label", null, "ui-prop-row");
-    r.append(el("span", label));
-    if (unit) {
-      const m = el("span", null, "ui-field-measure");
-      m.append(control, el("span", unit, "ui-field-unit"));
-      r.append(m);
-    } else r.append(control);
-    return r;
+    if (!unit) return WaffleUIKit.propRow(label, control);
+    control.classList.add("ui-field-number");
+    const m = el("span", null, "ui-field-measure");
+    m.append(control, el("span", unit, "ui-field-unit"));
+    return WaffleUIKit.propRow(label, m);
   }
+  const quiet = (text, run, title) => WaffleUIKit.button(text, {variant: "quiet", size: "sm", run, title});
   function updateHeadSummary() {
     if (!ui) return;
-    const N = netSetup(), res = N && results.get(N.id), doc = board();
-    const stopNets = new Set((setup?.nets || []).filter(x => x.enabled && x.net && x.net !== N?.net).map(x => x.net));
-    const nKey = N ? JSON.stringify(P().normalizeNet(N).loads) : "";
-    const totalI = !N ? 0 : (res && res.loadsKey === nKey ? res.report.current : (doc ? P().netCurrent(doc, H.defs(), N, {project: H.project(), stopNets}) : 0));
-    ui.headMeta.textContent = N ? [N.net || "No net", N.voltage != null ? N.voltage + " V" : "", totalI ? fmtA(totalI) : "", N.returnNet ? "Return " + N.returnNet : ""].filter(Boolean).join(" · ") : "";
+    const N = netSetup(), res = N && results.get(N.id);
     if (!res) { ui.headBadge.textContent = "Ready"; delete ui.headBadge.dataset.tone; return; }
     const v = res.report.violations.length;
     ui.headBadge.textContent = v ? v + " finding" + (v === 1 ? "" : "s") : "Within limits";
@@ -156,21 +155,21 @@ globalThis.WafflePDNView = (() => {
   }
   function paintSetup() {
     const box = ui.setupBox, strip = ui.strip, doc = board(), defs = H.defs(), S = setup, N = netSetup();
+    const limitsOpen = !!box.querySelector("details.ui-section")?.open; // an edit inside Limits and model keeps it open
     box.replaceChildren(); strip.replaceChildren();
     if (!doc) { box.append(el("p", "Open a board layout.", "ui-tool-empty")); return; }
     const nets = P().nets(doc, defs);
     updateHeadSummary();
 
-    // Rail strip
-    const stripLeft = el("div", null, "pdn-strip-left");
+    // Rail toolbar
     const pick = el("select", null, "ui-field", {"aria-label": "Net setup"});
     S.nets.forEach((n, i) => option(pick, String(i), (n.net || "(no net)") + (n.voltage != null ? " · " + n.voltage + " V" : ""), i === cur));
     pick.onchange = () => { cur = +pick.value; paintSetup(); paintResults(); H.invalidate(); };
-    const add = button("Add net", () => {
+    const add = quiet("Add net", () => {
       const used = new Set(S.nets.map(n => n.net)), next = nets.find(n => P().isSupply(n) && !used.has(n)) || nets.find(n => !P().isGround(n) && !used.has(n)) || nets[0];
       S.nets.push(P().guess(doc, defs, next, {project: H.project()})); cur = S.nets.length - 1; paintSetup(); paintResults(); H.invalidate();
-    }, "ui-button", "Add a setup for another power net");
-    const del = button("Remove", () => {
+    }, "Add a setup for another power net");
+    const del = quiet("Remove", () => {
       if (S.nets.length <= 1) return;
       const removedNet = N.net;
       results.delete(N.id);
@@ -180,19 +179,12 @@ globalThis.WafflePDNView = (() => {
       }
       cur = Math.max(0, cur - 1);
       paintSetup(); paintResults(); H.invalidate();
-    }, "ui-button", "Remove this net setup");
-    del.dataset.variant = "quiet"; del.disabled = S.nets.length <= 1;
-    stripLeft.append(el("span", "Rail setup", "pdn-kicker"), pick, add, del);
-    const stripRight = el("div", null, "pdn-strip-right");
-    const limSummary = el("span", "Max " + (N?.maxDropPct ?? 5) + "% drop · " + (N?.maxDensity ?? 100) + " A/mm² · " + (S.temperature ?? 25) + " °C", "ui-split-meta");
-    stripRight.append(ui.headMeta, limSummary);
-    strip.append(stripLeft, stripRight);
+    }, "Remove this net setup");
+    del.disabled = S.nets.length <= 1;
+    strip.append(WaffleUIKit.toolbarField("Rail", pick), add, del);
     if (!N) return;
 
-    // Section 1: Source & Return
-    const secSrc = el("section", null, "ui-workspace-sec");
-    secSrc.append(el("div", null, "ui-workspace-sec-hd"));
-    secSrc.firstChild.append(el("span", "Source & Return"));
+    // Section 1: Source and return
     const netSel = el("select", null, "ui-field", {"aria-label": "Power net"});
     if (!nets.includes(N.net)) option(netSel, N.net, N.net || "Choose…", true);
     for (const n of nets) option(netSel, n, n, n === N.net);
@@ -239,45 +231,32 @@ globalThis.WafflePDNView = (() => {
       else N.upstream = {net: upSel.value, ref: N.source.ref || "", topology: N.upstream?.topology || "buck", efficiency: N.upstream?.efficiency ?? .88, iq: N.upstream?.iq ?? 0};
       paintSetup();
     };
-    const row1 = el("div", null, "pdn-two"); row1.append(propRow("Power net", netSel), propRow("Voltage", volt, "V"));
-    const row2 = el("div", null, "pdn-two"); row2.append(propRow("Source", srcSel), propRow("Pins", srcPins));
-    const row3 = el("div", null, "pdn-two"); row3.append(propRow("Return net", retSel), propRow("Upstream", upSel));
-    secSrc.append(row1, row2, row3);
+    const source = [propRow("Power net", netSel), propRow("Voltage", volt, "V"), propRow("Source", srcSel), propRow("Pins", srcPins),
+      propRow("Return net", retSel), propRow("Upstream", upSel)];
     if (N.upstream?.net) {
       const topoSel = el("select", null, "ui-field", {"aria-label": "Regulator stage topology"});
       option(topoSel, "buck", "DC-DC", N.upstream.topology !== "ldo");
       option(topoSel, "ldo", "LDO", N.upstream.topology === "ldo");
       topoSel.onchange = () => { N.upstream.topology = topoSel.value; paintSetup(); };
       const effIn = numInput(Math.round((N.upstream.efficiency ?? .88) * 100), v => { N.upstream.efficiency = Math.max(.05, Math.min(1, (v ?? 88) / 100)); }, {min: "5", max: "100", label: "Stage efficiency (%)"});
-      const rowUp = el("div", null, "pdn-two");
-      rowUp.append(propRow("Stage", topoSel), N.upstream.topology === "ldo"
+      source.push(propRow("Stage", topoSel), N.upstream.topology === "ldo"
         ? propRow("Iq", numInput((N.upstream.iq || 0) * 1000, v => { N.upstream.iq = Math.max(0, (v ?? 0) / 1000); }, {min: "0", label: "Quiescent current (mA)"}), "mA")
         : propRow("Efficiency", effIn, "%"));
-      secSrc.append(rowUp);
     }
-    box.append(secSrc);
+    box.append(WaffleUIKit.section("Source and return", {}, ...source));
 
     // Section 2: Loads
-    const secLoads = el("section", null, "ui-workspace-sec");
-    const loadsHd = el("div", null, "ui-workspace-sec-hd");
-    const loadsTitle = el("span"); loadsTitle.append("Loads ", el("span", String(N.loads.length), "ui-count"));
-    const loadActs = el("div", null, "pdn-load-acts");
-    const addLoadBtn = button("Add load", () => {
+    const addLoadBtn = quiet("Add load", () => {
       const p = parts.find(q => q.ref !== N.source.ref && !N.loads.some(l => l.ref === q.ref));
       N.loads.push({ref: p?.ref || "", pins: [], current: .1, mode: "total"}); paintSetup(); paintMap();
-    }, "ui-button");
-    addLoadBtn.dataset.variant = "quiet"; addLoadBtn.dataset.size = "sm";
-    const addSelBtn = button("Add selected", () => {
+    });
+    const addSelBtn = quiet("Add selected", () => {
       const ids = new Set(H.selection()), refs = doc.items.filter(i => ids.has(i.id) && i.kind === "part" && parts.some(p => p.ref === i.ref) && i.ref !== N.source.ref && !N.loads.some(l => l.ref === i.ref)).map(i => i.ref);
       if (!refs.length) { say("Select parts with a pin on " + N.net + " first."); return; }
       for (const r of refs) N.loads.push({ref: r, pins: [], current: .1, mode: "total"});
       paintSetup(); paintMap();
-    }, "ui-button", "Add the selected components as loads");
-    addSelBtn.dataset.variant = "quiet"; addSelBtn.dataset.size = "sm";
-    loadActs.append(addLoadBtn, addSelBtn);
-    loadsHd.append(loadsTitle, loadActs);
+    }, "Add the selected components as loads");
 
-    const frame = el("div", null, "pdn-tbl-frame");
     const lt = el("table", null, "ui-table pdn-loads"), th = el("thead"), hr = el("tr"), tb = el("tbody");
     for (const c of ["Part", "Pins", "Current", "Mode", ""]) hr.append(el("th", c, null, {scope: "col"}));
     th.append(hr); lt.append(th, tb);
@@ -291,30 +270,27 @@ globalThis.WafflePDNView = (() => {
       ref.onchange = () => { ld.ref = ref.value; ld.pins = []; pin.value = ""; updateHeadSummary(); paintMap(); };
       const amps = numInput(ld.current, v => { ld.current = Math.max(0, v ?? 0); updateHeadSummary(); }, {min: "0", unit: "A", label: "Load " + (i + 1) + " current (A)"});
       amps.classList.add("ui-field", "ui-field-number");
+      // The unit sits inside the field's box only in a property row (the library has no cell face for it yet).
       const amtRow = el("div", null, "ui-prop-row pdn-loads-amt");
       const amtMeasure = el("span", null, "ui-field-measure"); amtMeasure.append(amps, el("span", "A", "ui-field-unit"));
       amtRow.append(amtMeasure);
       const mode = el("select", null, "ui-field", {"aria-label": "Load " + (i + 1) + " current applies to"});
       option(mode, "total", "Total", ld.mode !== "per-pin"); option(mode, "per-pin", "Each pin", ld.mode === "per-pin");
       mode.onchange = () => { ld.mode = mode.value; updateHeadSummary(); };
-      const rm = el("button", null, "ui-icon-button", {type: "button", title: "Remove load", "aria-label": "Remove load " + (ld.ref || i + 1)});
-      rm.dataset.size = "sm";
-      if (globalThis.WaffleUIKit?.icon) rm.append(WaffleUIKit.icon("delete", activeDoc())); else rm.textContent = "×";
-      rm.onclick = () => { N.loads.splice(i, 1); paintSetup(); paintMap(); };
+      // Removing the load is a row action: shown on hover and focus, always on touch.
+      const rm = el("span", null, "ui-row-actions", {"data-reveal": ""});
+      rm.append(WaffleUIKit.iconButton("delete", "Remove load " + (ld.ref || i + 1), {size: "sm", doc: activeDoc(), run: () => { N.loads.splice(i, 1); paintSetup(); paintMap(); }}));
       for (const node of [ref, pin, amtRow, mode, rm]) { const td = el("td"); td.append(node); tr.append(td); }
       tb.append(tr);
     });
     if (!N.loads.length) { const tr = el("tr"), td = el("td", "No loads yet — add parts that draw current.", "ui-tool-empty", {colspan: "5"}); tr.append(td); tb.append(tr); }
-    frame.append(lt);
-    secLoads.append(loadsHd, frame);
-    box.append(secLoads);
+    const loads = WaffleUIKit.section("Loads", {actions: [addLoadBtn, addSelBtn]}, lt);
+    loads.querySelector(".ui-section-title").append(" ", WaffleUIKit.count(N.loads.length));
+    box.append(loads);
 
-    // Section 3: Limits & Model (collapsible)
-    const secLim = el("section", null, "ui-workspace-sec");
-    const more = el("details", null, "pdn-more");
-    more.append(el("summary", "Limits & model", "ui-disclosure-marker"));
-    const lim = el("div", null, "pdn-lim-grid");
-    lim.append(
+    // Section 3: Limits and model (collapsible), its limits on the head
+    const limits = "Max " + (N.maxDropPct ?? 5) + " % drop · " + (N.maxDensity ?? 100) + " A/mm² · " + (S.temperature ?? 25) + " °C";
+    box.append(WaffleUIKit.section("Limits and model", {collapsible: true, open: limitsOpen, actions: [el("span", limits, "ui-split-meta")]},
       propRow("Max drop", numInput(N.maxDropPct, v => { N.maxDropPct = v ?? 5; paintSetup(); }, {min: "0", label: "Maximum drop (%)"}), "%"),
       propRow("Max density", numInput(N.maxDensity, v => { N.maxDensity = v ?? 100; paintSetup(); }, {min: "0", label: "Maximum current density (A/mm²)"}), "A/mm²"),
       propRow("Via limit", numInput(N.viaCurrent, v => { N.viaCurrent = v; }, {min: "0", label: "Via current limit (A)", placeholder: "IPC-2221"}), "A"),
@@ -324,11 +300,8 @@ globalThis.WafflePDNView = (() => {
       propRow("Copper temp", numInput(S.temperature, v => { S.temperature = v ?? 25; paintSetup(); }, {label: "Copper temperature (°C)"}), "°C"),
       propRow("Via plating", numInput(r4(S.plating * 1000), v => { S.plating = (v ?? 25) / 1000; }, {min: "1", label: "Via barrel plating (µm)"}), "µm"),
       propRow("Grid pitch", numInput(S.pitch, v => { S.pitch = v; }, {min: "0", label: "Grid pitch (mm)", placeholder: "auto"}), "mm"),
-      propRow("Cell cap", numInput(S.maxCells / 1e6, v => { S.maxCells = Math.round((v ?? 4) * 1e6); }, {min: "0.01", label: "Grid cell cap (millions)"}), "M")
-    );
-    more.append(lim, el("p", "DC 2D sheet model (with series parts, shared ground and current vectors) plus AC Z(f) target impedance across VRM, decaps and inter-plane capacitance.", "pdn-note"));
-    secLim.append(more);
-    box.append(secLim);
+      propRow("Cell cap", numInput(S.maxCells / 1e6, v => { S.maxCells = Math.round((v ?? 4) * 1e6); }, {min: "0.01", label: "Grid cell cap (millions)"}), "M"),
+      el("p", "DC 2D sheet model (with series parts, shared ground and current vectors) plus AC Z(f) target impedance across VRM, decaps and inter-plane capacitance.", "pdn-note")));
   }
   const pins = t => String(t || "").split(/[\s,;]+/).map(s => s.trim()).filter(Boolean);
 
@@ -575,7 +548,7 @@ globalThis.WafflePDNView = (() => {
       all.push({class: "Info", source: "PDN", text: "PDN " + rp.net + ": " + rp.loads.length + " load" + (rp.loads.length === 1 ? "" : "s") + ", worst drop " +
         (Math.max(0, ...rp.loads.map(l => l.dropPct || 0))).toFixed(2) + " %, peak density " + Math.max(0, ...rp.density.map(x => x.jMax || 0)).toFixed(1) + " A/mm²", document: name, documentId: res.docId});
     }
-    if (showPanel || all.some(m => m.class === "Error")) M.show(H.messageContext?.(), {title: "PDN Analyzer", group: "PDN", messages: all, focus: !!showPanel});
+    if (showPanel || all.some(m => m.class === "Error")) M.show(H.messageContext?.(), {title: "PDN analyser", group: "PDN", messages: all, focus: !!showPanel});
     else M.set("PDN", all);
   }
 
@@ -622,7 +595,7 @@ globalThis.WafflePDNView = (() => {
       }
       ctl.append(show);
     } else {
-      ctl.append(el("span", (N?.loads?.length || 0) + " load" + (N?.loads?.length === 1 ? "" : "s") + " · pre-solve", "ui-badge"));
+      ctl.append(el("span", (N?.loads?.length || 0) + " load" + (N?.loads?.length === 1 ? "" : "s") + " · pre-solve", "ui-split-meta"));
     }
     shd.append(ctl);
 

@@ -14,7 +14,7 @@ const TOOLS = [
   ["panelize", "panelize", "Panelize"],
   ["eco", "eco", "Update PCB from Schematics"],
   ["si-analysis", "si", "Signal Integrity"],
-  ["pdn-analysis", "pdn", "PDN Analyzer"],
+  ["pdn-analysis", "pdn", "PDN analyser"],
   ["thermal-map", "thermal", "Thermal analysis"],
 ];
 

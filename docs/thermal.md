@@ -56,7 +56,7 @@ Each Current Capacity rule has these fields:
 | Required current (A) | The current every conductor in scope must carry. 0 uses the rule file's Net currents or Class currents. |
 | Allowed temperature rise (°C) | The rise each conductor may reach; default 10. |
 | Method | IPC-2152 chart + modifiers, Brooks & Adam, or IPC-2221. |
-| Current | **Required current**, **PDN Analyzer currents** (the current each track and via actually carries in the saved PDN setups), or the larger of the two. |
+| Current | **Required current**, **PDN analyser currents** (the current each track and via actually carries in the saved PDN setups), or the larger of the two. |
 | Check via barrels / Check pads (necks) | Whether vias and pads are checked too. |
 | Via plating (µm) | The barrel plating thickness. |
 

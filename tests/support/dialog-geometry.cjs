@@ -253,7 +253,7 @@ const CLIPPED_FIELDS = [
   ["HDI Via Setup", "Build-up"],
   ["IPC-7351B Footprint Wizard", "Package family"],
   ["Layer Stack Manager", "Copper roughness model"],
-  ["PDN Analyzer", "Upstream rail"],
+  ["PDN analyser", "Upstream rail"],
   ["Panelize", "Check against"],
   ["Sheet templates and title blocks", "Template name"],
 ];
