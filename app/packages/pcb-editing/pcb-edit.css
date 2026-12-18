@@ -6,9 +6,7 @@
 .pcb-edit-check input[type=number]{width:4.5em}
 .pcb-edit-similar-grid{display:grid;grid-template-columns:auto 1fr auto;gap:4px 8px;align-items:center;margin:6px 0 8px;font-size:var(--fs-12)}
 .pcb-edit-similar-grid strong{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:16em}
-.pcb-edit-snap-pop{position:fixed;z-index:var(--z-popover);display:flex;flex-direction:column;gap:2px;min-width:210px;padding:8px 12px;border-radius:var(--r-lg);
-  background:var(--panel);color:var(--text);border:1px solid var(--line);box-shadow:var(--elev-2);font-size:var(--fs-12)}
-.pcb-edit-snap-pop small{opacity:.7;margin-top:6px}
+.pcb-edit-snap-pop{position:fixed;z-index:var(--z-popover);inline-size:340px}
 .teardrop-field{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);align-items:center;gap:var(--s-8)}
 .teardrop-field > select{inline-size:100%;min-inline-size:0}
 .pcb-edit-overlay{position:absolute;left:0;top:0;pointer-events:none;z-index:3}
