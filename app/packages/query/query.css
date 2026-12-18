@@ -57,9 +57,8 @@
 .navp-row:hover {background:var(--hover)}
 .navp-row[aria-selected=true] {background:var(--selection);color:var(--selection-ink)}
 .navp-scroll:focus .navp-row[aria-selected=true] {outline:1px solid var(--focus);outline-offset:-1px}
-.navp-row[data-type=group] {font-weight:600;color:var(--head-ink);background:var(--panel-head);border-bottom:1px solid var(--soft)}
-.navp-row[data-type=group]:hover {background:var(--hover)}
-.navp-row[data-type=group][aria-selected=true] {background:var(--selection);color:var(--selection-ink)}
+/* A group head is a section head: semibold in the head ink over a hairline, no band (hover and selection are a row's). */
+.navp-row[data-type=group] {font-weight:600;color:var(--head-ink);border-bottom:1px solid var(--line)}
 .navp-twisty {flex:none;width:12px;text-align:center;color:var(--muted);font-size:var(--fs-10);cursor:default;position:relative;align-self:stretch}
 .navp-icon {flex:none;width:14px;text-align:center;color:var(--muted);font-size:var(--fs-11);display:none}
 .navp-row[data-type=group] .navp-icon {display:none}
