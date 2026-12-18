@@ -2713,7 +2713,6 @@ globalThis.WaffleExtensions = (() => {
       }
       if (e.writeTarget !== writeTarget()) syncPerms(e);
       const m = e.manifest, c = m.contributes || {};
-      // An extension that is only installed shows Activate; Disable stays in its row's menu.
       // The bar shows the actions that apply to the state (an extension that is only installed shows Activate, not
       // Disable beside it); its More menu holds every action, as the row's context menu does, so none needs a right-click.
       const shown = actionsOf(e).filter(([label]) => !(label === "Disable" && e.status === "inactive"));
