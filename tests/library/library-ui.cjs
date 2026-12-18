@@ -56,7 +56,8 @@ async function run() {
   // Library › Check….
   WaffleLibrary.checkLibrary(ctx); await tick();
   const chk = open("Check project library");
-  assert.match(chk.textContent, /error\(s\)/);
+  // The counts are the footer's status: plurals, zero counts left out.
+  assert.match(chk.querySelector(".ui-dialog-status").textContent, /^(\d+ (errors?|warnings?|notes?)( · )?)+ in \d+ components?$/);
   button(chk, "Close").click();
 
   // Inspector pin table distinguishes De Morgan pin.alt views while keeping ordinary parts unchanged.

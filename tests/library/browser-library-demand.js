@@ -115,8 +115,11 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
       await panel.getByRole("button", {name: "Library commands", exact: true}).click();
       await page.getByRole("menuitem", {name: "Check library…", exact: true}).click();
       const report = page.getByRole("dialog", {name: "Check " + name});
-      await report.getByText(/error\(s\), .*warning\(s\)/).waitFor();
-      assert.match(await report.textContent(), new RegExp(cold.healthErrors + " error\\(s\\)"));
+      // The counts are the footer's status; a count of zero is left out.
+      const counts = report.getByRole("status").filter({hasText: / in \d+ components?$/});
+      await counts.waitFor();
+      if (cold.healthErrors) assert.match(await counts.textContent(), new RegExp("^" + cold.healthErrors + " errors? "));
+      else assert.doesNotMatch(await counts.textContent(), /error/);
       await report.getByRole("button", {name: "Close", exact: true}).last().click();
       const revisions = files ? await page.evaluate(async () => {
         const S = WaffleLibrarySources, L = WaffleLibrary, lib = S.library(demand.rec.id), copies = demand.project.library;
@@ -285,7 +288,7 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
           await S.scan(rec, {provider: S.providers.memory(new Map([[path, {data, mtime}]]))});
         }, await page.evaluate(() => demand.peerEdit));
         await page.bringToFront();
-        await saveDialog.getByRole("button", {name: "Save and export .atrlib"}).click();
+        await saveDialog.getByRole("button", {name: "Save and export…"}).click();
         await saveDialog.getByText(/changed in another window/).waitFor();
         assert.equal(await page.evaluate(() => WaffleLibrary.sourceStore.list()[0].defs[0].value), "approved in peer");
         const conflict = await page.evaluate(async () => {
@@ -331,7 +334,7 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
       }};
       const ctx = {info: message => infos.push(message)};
       globalThis.registryFixture = {L, reports, infos, restore: () => {
-        document.querySelector('dialog[aria-label="Library sources"]')?.close();
+        [...document.querySelectorAll("dialog[open]")].find(d => d.querySelector(".ui-dialog-title")?.textContent === "Library sources")?.close();
         globalThis.WaffleNavHost = host; globalThis.WaffleHost = native;
       }, set: kind => {
         next = kind === "foreign" ? file({id: "different-library", name: "Wrong", defs: [keep]}) :
@@ -347,6 +350,7 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
       const table = page.getByRole("dialog", {name: "Library sources", exact: true});
       for (const [index, kind, name, family, reports] of [[1,"good","Reloaded fixture",null,2],[2,"foreign","Reloaded fixture",null,2],[3,"stale","Stale session","registry-kept",2]]) {
         await page.evaluate(kind => registryFixture.set(kind), kind);
+        await table.getByRole("option").filter({hasText: "/fixture/catalogue.atrlib"}).hover(); // a source's actions show on hover, focus and selection
         await table.getByRole("button", {name: "Reload", exact: true}).click();
         await page.waitForFunction(index => registryReloads === index, index);
         const state = await page.evaluate(() => {

@@ -279,8 +279,9 @@ globalThis.WaffleLibrarySourcesUI = (() => {
   async function review(ctx, {library, componentFamilies = [], report, translations = []}, o = {}) {
     const K = await kit(), el = ui().el;
     const owner = ctx.currentProject ? ctx.currentProject() : ctx.project, revision = ctx.revision?.();
-    const missing = report.unmatched.length ? [K.notice({tone: "warning", title: n(report.unmatched.length, "footprint") + (report.unmatched.length === 1 ? " is" : " are") + " not in the selected files.",
-      text: report.unmatched.slice(0, 8).map(u => u.symbol + " → " + u.footprint).join("; ") + (report.unmatched.length > 8 ? "…" : "") + "."})] : [];
+    const unmatched = report.unmatched || [];
+    const missing = unmatched.length ? [K.notice({tone: "warning", title: n(unmatched.length, "footprint") + (unmatched.length === 1 ? " is" : " are") + " not in the selected files.",
+      text: unmatched.slice(0, 8).map(u => u.symbol + " → " + u.footprint).join("; ") + (unmatched.length > 8 ? "…" : "") + "."})] : [];
     const notes = report.notes.filter(t => !/^Paired \d|^Footprints not in the selected /.test(t)).map(t => el("p", t));
     const checks = [], mismatch = new Map(report.mismatches.map(m => [m.name, m]));
     const table = K.analysisTable(["", "Component", "Symbol", "Footprint", "Pins / pads"], library.slice(0, 2000), def => {

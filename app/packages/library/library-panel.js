@@ -2082,20 +2082,20 @@ globalThis.WaffleLibrary = (() => {
     if (ctx.currentProject && ctx.currentProject() !== owner || revision !== ctx.revision?.()) return;
     const sel = K.select([...list.map(l => [l.id, l.name + " (" + l.defs.length + ")"]), ["@new", "New library"]], {label: "Target library"});
     if (def.libraryRef && list.some(l => l.id === def.libraryRef.library)) sel.value = def.libraryRef.library;
-    const name = K.field({value: "My parts", label: "New library name"}), nameRow = K.propRow("Library name", name), box = ui.el("div");
+    const name = K.field({value: "My parts", label: "New library name"}), rows = [K.propRow("Library", sel), K.propRow("Library name", name)];
     let reviewed;
     const target = () => sel.value === "@new" ? null : sourceStore.sources().find(l => l.id === sel.value);
-    // A new entry is one sentence; a library's own copy lists what saving changes in it.
-    function show() {
-      nameRow.hidden = sel.value !== "@new";
+    // The body for the chosen library: a new entry is one sentence; a library's own copy lists what saving changes in it.
+    function body() {
+      rows[1].hidden = sel.value !== "@new";
       const lib = target(), ref = def.libraryRef, old = lib?.defs.find(x => x.id === (sameLibrary(lib, ref) ? ref.id : def.id));
       reviewed = lib;
-      box.replaceChildren(old ? K.section("Changes to the library's copy", {quiet: true}, K.list(diffDefs(old, portable).slice(0, 300).map(c => K.row({title: c, role: "listitem"})), {role: "list", label: "Changes"}))
-        : ui.el("p", "Adds " + def.name + " to " + (lib ? lib.name : "a new library") + "."));
+      return [...rows, old ? K.section("Changes to the library's copy", {quiet: true}, K.list(diffDefs(old, portable).slice(0, 300).map(c => K.row({title: c, role: "listitem"})), {role: "list", label: "Changes"}))
+        : ui.el("p", "Adds " + def.name + " to " + (lib ? lib.name : "a new library") + ".")];
     }
+    const show = () => d.update({body: body()});
     sel.addEventListener("change", show);
-    show();
-    const d = WaffleShell.dialog({title: "Save " + def.name + " to a library", labelWidth: 120, body: [K.propRow("Library", sel), nameRow, box],
+    const d = WaffleShell.dialog({title: "Save " + def.name + " to a library", labelWidth: 120, body: body(),
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Save and export…", role: "primary", run: async () => {
         try {
           const lib = await writeSources(all => {

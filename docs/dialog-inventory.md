@@ -23,7 +23,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/editor-tools/clip-history.js | modal | 1 | Clipboard history |
 | app/packages/collab-ui/collab-presence.js | modal | 2 | People here, Collaboration, save before joining, local network access, Live Session and host restore progress |
 | app/packages/editor-tools/command-bar.js | modeless | 1 | Coordinate entry |
-| app/packages/library/component-swap.js | modal | 1 | Swap component, library replacement and variant picker |
 | app/packages/drc/constraints.js | modeless | 1 | Constraint Manager |
 | app/packages/review/design-review.js | modal | 1 | Export Design |
 | app/packages/drc/drc-fixes.js | popover | 1 | Suggested fixes |
@@ -51,8 +50,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/editor-tools/find-similar-dialog.js | modal | 1 | Find Similar Objects on boards and schematics |
 | app/shell/commands-keymap/keymap-editor.js | modal | 1 | Keyboard shortcuts editor |
 | app/packages/library/library-editor.js | shell | 1 | New component |
-| app/packages/library/library-panel.js | factory | 2 | Editors, wizards, library sources and component management listed below, and the Symbol and Footprint Editor tabs (a non-modal dialog in a document view) |
-| app/packages/library/library-ui.js | popover | 1 | Library parameter filters (the Library panel and the Library tab) |
+| app/packages/library/library-panel.js | factory | 1 | The Symbol and Footprint editor tabs (a non-modal dialog in a document view) |
 | app/packages/editor-tools/logo-creator.js | modal | 1 | Logo Creator |
 | app/packages/mcad-dxf/mcad-panel.js | modal | 1 | Mechanical collaboration prompts |
 | app/packages/schematic-authoring/multichannel.js | modal | 1 | Multichannel Manager and Copy Room Formats |
@@ -64,7 +62,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/shell/project-io-staging/project-archive-ui.js | modal | 2 | Archive and project file selection |
 | app/shell/project-io-staging/project-windows.js | modal | 1 | Project window location |
 | app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work, Recover and Crash Diagnostics |
-| app/packages/library/related-parts.js | modal | 1 | Related components |
 | app/shell/project-io-staging/release-ui.js | modal | 1 | Release |
 | app/packages/review/review-annotate.js | popover | 1 | Add comment on canvas |
 | app/packages/review/revision-panel.js | modal | 1 | Change table |
@@ -79,7 +76,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/mcad-dxf/step-export.js | modal | 1 | Export 3D model |
 | app/packages/stress/stress.js | shell | 1 | Component stress |
 | app/packages/pcb-placement/support-placement.js | popover | 1 | Support component placement |
-| app/packages/library/symbols.js | modal | 1 | Symbol styles and skipped mappings report |
 | app/shell/prefs-theme-i18n/theme-editor.js | modal | 1 | Theme editor and customization |
 | app/shell/prefs-theme-i18n/theme-picker.js | modal | 1 | Quick theme picker |
 | app/shell/ui/dialog.js | factory | 1 | Shared dialog builder for the shell workflows listed below |
@@ -175,6 +171,9 @@ Nine CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a di
 | app/packages/library/library-diff.js | shell | 1 | Update a component from its library |
 | app/packages/library/library-families-ui.js | shell | 2 | Component families, and Add package or Attach footprint or symbol |
 | app/packages/library/placeholder-ui.js | shell | 2 | Resolve a placed placeholder, and Resolve placeholder when there is none to resolve |
+| app/packages/library/component-swap.js | shell | 1 | Replace a component, and Choose footprint |
+| app/packages/library/related-parts.js | shell | 1 | Related components |
+| app/packages/library/symbols.js | shell | 1 | Symbol styles and its skipped symbols report |
 
 ## Library dialog workflows
 
@@ -182,8 +181,9 @@ Nine CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a di
 | --- | --- | ---: | --- |
 | app/packages/library/footprint-editor.js | shell | 1 | Footprint editor and Symbol editor (as dialogs; as document tabs they are Library editor surfaces) |
 | app/packages/library/footprint-wizard.js | shell | 2 | IPC-7351B footprint wizard and Batch footprints |
-| app/packages/library/library-panel.js | library | 8 | Symbol Editor and Footprint Editor (as dialogs, through editorSurface), update placed parts, check a library file or project, manage family memberships, Save to a library, Library sources and Add alternate footprint |
-| app/packages/library/library-sources-ui.js | library | 4 | Save to folder, KiCad 3D model folders, Import library components and Get KiCad libraries |
+| app/packages/library/library-panel.js | library | 1 | Symbol editor and Footprint editor as dialogs when no document view hosts their tab (editorSurface) |
+| app/packages/library/library-panel.js | shell | 7 | Update parts from, Check library (its progress and result), Save to a library, Library sources, Add alternate footprint, and the editors' dialog above |
+| app/packages/library/library-sources-ui.js | shell | 4 | Save to folder, KiCad 3D model folders, Import library components and Get KiCad libraries |
 | app/packages/library/symbol-wizard.js | shell | 1 | Symbol wizard |
 
 ## System-owned prompts and pickers

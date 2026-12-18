@@ -305,7 +305,7 @@ async function dockDialogs(page) {
   await choose(page, DOCK, "Capacitor");
   await step(page, "save a component to a library", async () => {
     await more(page, DOCK, /^Save to library/);
-    await top().getByRole("button", {name: "Save and export .atrlib"}).click();
+    await top().getByRole("button", {name: "Save and export…"}).click();
     await page.waitForFunction(() => !!WaffleNavHost.project().library.find(d => d.id === "std-c").libraryRef);
   });
   await choose(page, DOCK, "Capacitor");
