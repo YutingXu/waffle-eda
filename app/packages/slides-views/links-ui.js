@@ -302,8 +302,8 @@ globalThis.WaffleLinksUI = (() => {
 
   // ------------------------------------------------------------------ open a pasted link
   async function openPrompt() {
-    // One field: the title names it. The placeholder is a whole address as WaffleLinkRecord.format writes one.
-    const field = K.field({label:"Waffle link", placeholder:"waffle://0193a5c2-7d41-7a3e-9b2f-4c8d1e6f0a12/0193a5c2-8e10-7b4c-8d3a-5f2e9c7b1d34"});
+    // One field: the title names it. (A whole example address is longer than the field, so the placeholder says what to paste.)
+    const field = K.field({label:"Waffle link", placeholder:"Paste a Waffle link"});
     const message = K.el("div");
     const d = G.WaffleShell.dialog({title:"Open link", size:"small", body:[field, message], actions:[{label:"Cancel", role:"dismiss"}, {label:"Open", role:"primary", run:async () => {
       const result = await U.probe({url:field.value.trim()}, {focus:true});

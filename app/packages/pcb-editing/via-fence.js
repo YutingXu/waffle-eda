@@ -1321,8 +1321,7 @@ globalThis.WaffleViaFence = (() => {
         const check = (key, label) => K.propRow("", K.checkbox(label, {checked:!!state.P[key], onChange:on => { state.P[key] = on; schedule(); }}));
         const section = (titleText, ...kids) => K.section(titleText, {}, ...kids.filter(Boolean));
         const note = text => vel("p", {class:"ui-section-note", text});
-        // Rows: a stepper of whole rows.
-        const rowsRow = rowsInput => { rowsInput.classList.add("ui-field"); return K.propRow("Rows", K.adoptStepper(rowsInput, {label:"Rows"})); };
+        const rowsRow = rowsInput => propRow("Rows", rowsInput, "row");
         function netSelect(value, onChange, auto, ariaLabel) {
           const s = vel("select", {class:"ui-field"});
           if (ariaLabel) s.setAttribute("aria-label", ariaLabel);
