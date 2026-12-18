@@ -791,7 +791,7 @@ async function main(){
     await action("undo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await value.inputValue(),orig);assert.equal(await readComment(),orig);
     await action("redo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await value.inputValue(),updatedComment);assert.equal(await readComment(),updatedComment);
     await action("eco");
-    await page.getByRole("button",{name:/^Execute \d+ Changes?$/}).click();
+    await page.getByRole("button",{name:/^Execute \d+ changes?$/}).click();
     const confirm=page.getByRole("button",{name:"Execute anyway",exact:true});
     if(await confirm.isVisible())await confirm.click();
     await waitForFunction(page,()=>globalThis.WaffleNavHost.doc().kind==="pcb");
