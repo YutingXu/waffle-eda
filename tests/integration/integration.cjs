@@ -141,11 +141,17 @@ async function setup({demo=true,coldScripts=[]}={}) {
     pickFile:async()=>ruleFiles.shift()||null,exportFile:write,open:async()=>Array.from(files,([name,bytes])=>new File([bytes],name)),setDirty(){}
   };
   const interval=globalThis.setInterval;
+  // LinkeDOM hands attribute records to an observer that asked only for childList, so an observer that sets an
+  // attribute in its callback (K.list's tab stop) would call itself for ever. A browser delivers only what was asked.
+  class MutationObserver extends window.MutationObserver{
+    constructor(callback){let options={};super((records,observer)=>{const kept=records.filter(r=>r.type!=="attributes"||options.attributes||options.attributeFilter);if(kept.length)callback(kept,observer);});this.options=o=>{options=o;};}
+    observe(target,options={}){this.options(options);return super.observe(target,options);}
+  }
   Object.assign(globalThis,{
     window,self:window,document,location:new URL(pathToFileURL(path.join(app,"index.html"))),WaffleHost:host,
     Option:class {constructor(name,value){const o=document.createElement("option");o.value=value;o.textContent=name;return o;}},
     addEventListener:window.addEventListener,removeEventListener:window.removeEventListener,dispatchEvent:window.dispatchEvent,
-    Event:window.Event,CustomEvent:window.CustomEvent,MutationObserver:window.MutationObserver,HTMLElement:window.HTMLElement,
+    Event:window.Event,CustomEvent:window.CustomEvent,MutationObserver,HTMLElement:window.HTMLElement,
     CSS:{escape:s=>Array.from(String(s),c=>"\\"+(c.codePointAt(0)||0xfffd).toString(16)+" ").join("")},
     requestAnimationFrame:cb=>setTimeout(()=>cb(performance.now()),0),cancelAnimationFrame:clearTimeout,
     requestIdleCallback:cb=>setTimeout(()=>cb({didTimeout:false,timeRemaining:()=>8}),0),cancelIdleCallback:clearTimeout,
