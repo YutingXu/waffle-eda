@@ -68,7 +68,7 @@ async function launch(browser, theme, touch = false) {
         await prefs.getByRole("button",{name:"Edit shortcut…"}).click();
         const keys = page.getByRole("dialog",{name:"Keyboard shortcuts editor"});
         const grid = keys.locator('tr[data-command="grid"]');
-        await grid.getByRole("button",{name:/Add a key/}).click();
+        await grid.hover();await grid.getByRole("button",{name:/Add a key/}).click();
         await page.keyboard.press("Control+Alt+Shift+G");
         await page.keyboard.press("Enter");
         assert.ok(await page.evaluate(()=>WaffleKeymap.bindingsFor("grid").some(b=>b.source==="user"&&b.key.endsWith("+G"))));
@@ -81,7 +81,7 @@ async function launch(browser, theme, touch = false) {
         await prefs.getByRole("button",{name:"Save aliases"}).click();
         await prefs.getByRole("button",{name:"Edit shortcut…"}).click();
         const extension = keys.locator('tr[data-command="tests.local-extension"]');
-        await extension.getByRole("button",{name:/Add a key/}).click();
+        await extension.hover();await extension.getByRole("button",{name:/Add a key/}).click();
         await page.keyboard.press("Control+Alt+Shift+G");
         await page.keyboard.press("Enter");
         await keys.getByRole("status").filter({hasText:"in the same context"}).waitFor();
@@ -100,7 +100,7 @@ async function launch(browser, theme, touch = false) {
         await prefs.getByRole("button",{name:"Save aliases"}).click();
         await prefs.getByRole("button",{name:"Edit shortcut…"}).click();
         const ground = keys.locator('tr[data-command="power:GND"]');
-        await ground.getByRole("button",{name:/Add a key/}).click();
+        await ground.hover();await ground.getByRole("button",{name:/Add a key/}).click();
         await page.keyboard.press("Control+Alt+Shift+J");
         await page.keyboard.press("Enter");
         await keys.getByRole("button",{name:"Close",exact:true}).click();

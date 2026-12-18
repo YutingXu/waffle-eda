@@ -98,7 +98,7 @@ run("motion", async ({browser, profile, shot}) => {
     await inspector.getByText("Always lands at once").waitFor();
     await close();
     await manage();
-    await manager.locator(".ext-detail").getByRole("heading",{name:"Motion Inspector",exact:true}).waitFor();
+    await manager.locator(".ui-manager-bar").getByRole("heading",{name:"Motion Inspector",exact:true}).waitFor();
     await manager.getByRole("button",{name:"Disable",exact:true}).click();
     await manager.getByRole("button",{name:"Enable",exact:true}).waitFor();
     await page.waitForFunction(id=>!WaffleExtensions.workers.some(w=>w.pool==="ext:"+id),id);

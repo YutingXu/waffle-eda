@@ -43,7 +43,9 @@ async function setupShortcut(page) {
   await prefs.getByText(alias + " already belongs to another command.").waitFor(); await target.selectOption(key);
   await prefs.getByRole("button", {name: "Edit shortcut…"}).click();
   const keys = page.getByRole("dialog", {name: "Keyboard shortcuts editor"});
-  await keys.locator('tr[data-command="' + key + '"]').getByRole("button", {name: /Add a key/}).click();
+  // A row's + shows on hover and keyboard focus (always on touch).
+  const command = keys.locator('tr[data-command="' + key + '"]'); await command.hover();
+  await command.getByRole("button", {name: /Add a key/}).click();
   await page.keyboard.press(chord); await page.keyboard.press("Enter"); await keys.getByRole("button", {name: "Close", exact: true}).click();
 }
 async function checkShortcuts(page) {
