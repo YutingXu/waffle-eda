@@ -103,7 +103,7 @@ async function bom({page,repeat,measure,workload}) {
   await filter.fill("TRACE-BANK");
   const variant=dialog.getByRole("combobox",{name:"Assembly variant"});
   const check=({quantity,value,total,variant})=>()=>{
-    const rows=document.querySelectorAll("tr.bom-line"),summary=document.querySelector(".bom-summary")?.textContent;
+    const rows=document.querySelectorAll("tr.bom-line"),summary=document.querySelector(".bom-dialog .ui-dialog-status")?.textContent;
     if(rows.length!==25 || !rows[0].getClientRects().length || !summary?.includes(total.toLocaleString("en-US")+" parts") || !summary.includes("25 shown"))return;
     const r=Array.from(rows).find(row=>row.querySelector(".refs")?.textContent.startsWith("RB"));
     if(!r)return;
@@ -113,7 +113,7 @@ async function bom({page,repeat,measure,workload}) {
     if(variant!==summary.includes("Variant Eight fitted") || !Array.from(rows).every(row=>row===r || row.querySelector(".num")?.textContent.trim()==="4"))return;
     return {quantity,total,shown:rows.length,refs:r.querySelector(".refs").textContent};
   };
-  await page.evaluate(()=>window.waffleDebug=()=>({summary:document.querySelector(".bom-summary").textContent,headers:[...document.querySelectorAll("th[data-key]")].map(e=>e.dataset.key),row:document.querySelector("tr.bom-line").innerText}));
+  await page.evaluate(()=>window.waffleDebug=()=>({summary:document.querySelector(".bom-dialog .ui-dialog-status").textContent,headers:[...document.querySelectorAll("th[data-key]")].map(e=>e.dataset.key),row:document.querySelector("tr.bom-line").innerText}));
   const cell=dialog.locator("tr.bom-line").filter({has:page.locator(".refs",{hasText:/^RB/})}).locator("td").filter({hasText:/^TRACE-BANK/});
   let value="TRACE-BANK A";
   for(let i=0;i<repeat;i++){
