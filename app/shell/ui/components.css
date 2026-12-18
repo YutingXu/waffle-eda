@@ -760,12 +760,11 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 .shell-dialog.ui-split-dialog > .ui-dialog-body > .ui-list:not([data-layout]):only-child > .ui-row {padding-inline:var(--s-16)}
 .shell-dialog.ui-split-dialog > .ui-dialog-body > .ui-table:only-child :where(th,td):first-child {padding-inline-start:var(--s-16)}
 .shell-dialog.ui-split-dialog > .ui-dialog-body > .ui-table:only-child :where(th,td):last-child {padding-inline-end:var(--s-16)}
-/* The parts of a plain dialog's body (the builder marks each .ui-dialog-body) stand 12 px apart whatever they are: a
-   section and a row, a row and a section, a list and a row. Two property rows in a row are one group and keep the
-   rows' own rhythm, as they do in a section. One class of weight, after the parts' own rules (a list's margin:0), so a
-   feature's own margin for its part still wins. */
-:where(.shell-dialog > .ui-dialog-body) + .ui-dialog-body:where(:not(.ui-prop-row)),
-:where(.shell-dialog > .ui-dialog-body:not(.ui-prop-row)) + .ui-dialog-body {margin-block-start:var(--s-12)}
+/* A section in a plain dialog's body (the builder marks each body part .ui-dialog-body) stands 12 px from the part
+   before and after it, whatever that part is, as two sections do. The other parts keep their own rhythm. One class of
+   weight, after the parts' own rules, so a feature's own margin for its part still wins. */
+:where(.shell-dialog > .ui-dialog-body) + .ui-section:where(.ui-dialog-body),
+:where(.shell-dialog > .ui-section.ui-dialog-body) + .ui-dialog-body {margin-block-start:var(--s-12)}
 :is(.ui-split-dialog) > :is(.ui-tabs)[data-strip],
 :is(.ui-tool-surface).ui-split-dialog > :is(.ui-tool-content) > :is(.ui-tabs)[data-strip] {flex:none;padding-inline:var(--s-8)}
 

@@ -996,13 +996,14 @@ async function migrationGaps(page) {
       res.update = [d.querySelector(".ui-split-meta")?.textContent, d.querySelector(".ui-split-head-main .ui-badge")?.textContent,
         d.querySelector(".ui-close") === closer, document.activeElement === closer]; d.close();
     }
-    // 14: the parts of a plain body stand 12 px apart whatever they are; two property rows keep the rows' rhythm.
+    // 14: a section in a plain body stands 12 px from the part before and after it, whatever it is; two property rows
+    // keep the rows' rhythm.
     {
       const sec = () => K.section({title:"Scope", body:[K.propRow("Prefix", K.field({value:"R", label:"Prefix"}))]});
       const row = () => K.propRow("Change summary", K.field({value:"Rename", label:"Change summary"})), list = () => K.list([K.row({title:"R1"})], {label:"Parts"});
       res.bodyRhythm = {};
       for (const [name, body] of [["sectionRow", [sec(), row()]], ["rowSection", [row(), sec()]], ["sectionSection", [sec(), sec()]],
-        ["listRow", [list(), row()]], ["rowList", [row(), list()]], ["rowRow", [row(), row()]]]) {
+        ["sectionList", [sec(), list()]], ["listSection", [list(), sec()]], ["rowRow", [row(), row()]]]) {
         const d = WaffleShell.dialog({title:"Propose naming conventions", body, actions:[{label:"Close", role:"dismiss"}]});
         res.bodyRhythm[name] = r2(box(body[1]).top - box(body[0]).bottom); d.close();
       }
@@ -1515,7 +1516,7 @@ async function libraryParts(browser, touch) {
         height:{free:300, dockedOwn:true}, sizes:{compact:20, dot:8, check:14}, stackedCaption:"none", labelWidth:{popover:120, tool:160},
         dimmed:["0.45", "0.45"], wraps:true, icons:[true, true, true], update:["5 commits", "Draft", true, true], emptyMenu:{inMenu:true, menuClosed:true, dialogOpen:true},
         emptySub:{inSub:"Move to", subClosed:true, menuOpen:true, focus:"Move to", dialogOpen:true},
-        lead:{narrower:true, x:0, y:true}, bodyRhythm:{sectionRow:12, rowSection:12, sectionSection:12, listRow:12, rowList:12, rowRow:0},
+        lead:{narrower:true, x:0, y:true}, bodyRhythm:{sectionRow:12, rowSection:12, sectionSection:12, sectionList:12, listSection:12, rowRow:0},
         menuTips:{hovered:tip, plainHover:"", sameHover:"", sameDescription:null, markedFocus:"", keyed:"Report (HTML) | " + tip, description:tip}},
         "the migrations' defects and options (items 14 and 18 to 32)");
     }
