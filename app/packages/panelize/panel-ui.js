@@ -477,7 +477,9 @@ globalThis.WafflePanelUI = (() => {
         name.onchange = () => { host.edit(() => { const t = docById(pid); if (t) t.name = name.value.trim() || "Panel"; }, undefined, () => { const t = docById(pid); return t ? [{doc: t, items: [], fields: ["name"]}] : []; }); };
         const board = pSel(boards.map(b => [b.id, b.name]), p0.board); board.onchange = () => set(p => { p.board = board.value; });
         const [rowsBox, rows] = pStepper(p0.rows, 1, 30, "Rows"), [colsBox, cols] = pStepper(p0.cols, 1, 30, "Columns");
-        rows.onchange = () => set(p => { p.rows = +rows.value; }); cols.onchange = () => set(p => { p.cols = +cols.value; });
+        // A stepper sends change on Enter as well; an unchanged count is not an edit.
+        rows.onchange = () => { if (+rows.value !== P().rows) set(p => { p.rows = +rows.value; }); };
+        cols.onchange = () => { if (+cols.value !== P().cols) set(p => { p.cols = +cols.value; }); };
         const [sxBox, sx] = pNum(p0.spacing, .1, 0, 50, "Column gap"), [syBox, sy] = pNum(p0.spacingY ?? p0.spacing, .1, 0, 50, "Row gap"), [linkRow, link] = pSwitch(p0.spacingY == null, "Same X and Y gap");
         sx.onchange = () => set(p => { p.spacing = +sx.value; if (link.checked) delete p.spacingY; });
         sy.onchange = () => set(p => { if (link.checked) { p.spacing = +sy.value; delete p.spacingY; } else p.spacingY = +sy.value; });
