@@ -143,7 +143,7 @@ module.exports=async function(browser){
     const paletteInput=page.locator("#palette").getByRole("combobox");
     await paletteInput.fill(">table");
     // Wait for the filtered results: an ordinary command whose title also matches "table" is listed.
-    await page.locator("#palette").getByRole("option",{name:/^Compare: Change Table/}).waitFor();
+    await page.locator("#palette").getByRole("option",{name:/^Compare: Change table/}).waitFor();
     const paletteRows=await page.locator("#palette [role=option]").evaluateAll(rows=>rows.map(r=>r.textContent.trim()));
     assert.deepEqual(paletteRows.filter(t=>paletteCheck.titles.some(title=>t.toLowerCase().includes(title.toLowerCase()))),[],
       "argument-only table commands stay out of Quick Search: "+paletteRows.join(", "));
