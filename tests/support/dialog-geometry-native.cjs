@@ -47,7 +47,7 @@ function cases(page) {
     }
     return button(page.locator(".import-save-hint"),saveImport);
   };
-  const saveImport = /^Save as Waffle Project…?$/;
+  const saveImport = /^Save as Waffle project…?$/;
   const firstSave = /^Save “.+” as a Waffle project\?$/;
   const openClose = async multi => {
     await restoreDemo();
@@ -196,7 +196,7 @@ function cases(page) {
     {name:"First Save portable ZIP confirmation",async open() {
       await (await withImport()).click();
       await button(modal(firstSave),saveImport).click();
-      await button(modal(/^Download “.+” as a Waffle project ZIP\?$/),"Download Format 2 ZIP").waitFor();
+      await button(modal(/^Download “.+” as a Waffle project ZIP\?$/),"Download ZIP").waitFor();
     }},
     {name:"Close an unsaved imported design",async open() {
       await withImport();

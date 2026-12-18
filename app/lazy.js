@@ -75,7 +75,7 @@ globalThis.WaffleLazy = (() => {
     WaffleDesignReader: {scripts: ["shell/project-io-staging/design-reader.js"], deps: ["WaffleTranslatorClient"]},
     WaffleEditorFiles: {scripts: ["shell/project-io-staging/editor-files.js"]},
     WaffleNativeMemberUI: {scripts:["shell/project-io-staging/native-member-ui.js"],deps:["WaffleFormat2Closure"]},
-    WaffleImportSaveView: {scripts:["shell/project-io-staging/import-save-view.js"],css:["shell/project-io-staging/import-save-view.css"]},
+    WaffleImportSaveView: {scripts:["shell/project-io-staging/import-save-view.js"],css:["shell/project-io-staging/import-save-view.css"],deps:["WaffleUIKit"]},
     WaffleImportExport: {scripts:["shell/project-io-staging/import-export.js"],deps:["WaffleTranslatorRegistry"]},
     WaffleFolderDrafts: {scripts:["shell/project-io-staging/folder-drafts.js"],deps:["WaffleBase64"]},
     WaffleForeignDrafts: {scripts:["shell/project-io-staging/foreign-draft-ui.js","shell/project-io-staging/foreign-drafts.js"],deps:["WaffleFolderProjectUI","WaffleProjectArchiveUI","WaffleFormat2Closure","WaffleUIKit"]},

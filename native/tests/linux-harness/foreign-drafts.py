@@ -47,7 +47,7 @@ class ForeignDraftProbe(Probe):
         )
         assert self.on_gtk(lambda: panel.get_response_for_widget(panel.get_default_widget())) == Gtk.ResponseType.ACCEPT
         confirm = self.on_gtk(lambda: panel.get_widget_for_response(Gtk.ResponseType.ACCEPT).get_label())
-        assert confirm.replace("_", "") == "Save as Waffle Project…"
+        assert confirm.replace("_", "") == "Save as Waffle project…"
         return panel
 
     def run(self):

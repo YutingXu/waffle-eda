@@ -625,7 +625,7 @@ extension Desktop {
             const hint = document.querySelector('#editor-area > .editor-tabbar + .import-save-hint');
             return pending?.translator === 'altium' && pending.state === 'unsaved' &&
                 hint?.querySelector('.import-save-source')?.textContent === 'Imported from ' + pending.formatLabel &&
-                hint.querySelector('button')?.textContent === 'Save as Waffle Project…' &&
+                hint.querySelector('button')?.textContent === 'Save as Waffle project…' &&
                 !h.folderProject() && !WaffleHost.folderGitGrant && !document.querySelector('dialog[open]');
             """) }
         log(banner && w.window.representedURL == nil && noSiblingWrites(),
@@ -637,7 +637,7 @@ extension Desktop {
         }
 
         _ = await probe.js("document.querySelector('.import-save-hint button').click(); return true")
-        let nativeChoice = "Save as Waffle Project…"
+        let nativeChoice = "Save as Waffle project…"
         let exportChoice = "Export to \(format)…"
         guard let first = await probe.sheet(), let cancel = findButton("Cancel", in:first.contentView) else {
             log(false, "the import Save link opens the native first Save sheet"); return
@@ -771,8 +771,8 @@ extension Desktop {
         export.performClick(nil)
         let ready = await until(22) { await self.truthy("""
             const dialog = document.querySelector('dialog.import-save-sheet[open]');
-            return !!dialog?.querySelector('.import-save-group li') &&
-                dialog.querySelector('.import-save-remember')?.textContent.trim() === 'Remember for this project';
+            return !!dialog?.querySelector('.ui-section .ui-row') &&
+                dialog.querySelector('.ui-checkbox-row')?.textContent.trim() === 'Remember for this project';
             """) }
         log(ready, "the export report lists actual fidelity and offers Remember for this project",
             await js("return document.querySelector('dialog.import-save-sheet[open]')?.textContent.slice(0,240)"))
@@ -784,7 +784,7 @@ extension Desktop {
         UserDefaults.standard.set(out.path,forKey:"NSNavLastRootDirectory")
         _ = await js("""
             const d = document.querySelector('dialog.import-save-sheet[open]');
-            d.querySelector('.import-save-remember input').click();
+            d.querySelector('.ui-checkbox-row input').click();
             [...d.querySelectorAll('button')].find(b => b.textContent === 'Export').click();
             return true;
             """)

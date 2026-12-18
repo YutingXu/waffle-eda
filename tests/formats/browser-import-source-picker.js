@@ -120,9 +120,9 @@ async function run(browser) {
   }
   async function downloadWaffle(page) {
     await saveButton(page).click();
-    await firstSave(page).getByRole("button",{name:"Save as Waffle Project…",exact:true}).click();
+    await firstSave(page).getByRole("button",{name:"Save as Waffle project…",exact:true}).click();
     const [archive]=await Promise.all([page.waitForEvent("download"),
-      page.getByRole("button",{name:"Download Format 2 ZIP",exact:true}).click()]);
+      page.getByRole("button",{name:"Download ZIP",exact:true}).click()]);
     await page.waitForFunction(()=>WaffleNavHost.folderProject()?.temporary && !WaffleNavHost.importSession());
     return fs.readFile(await archive.path());
   }
