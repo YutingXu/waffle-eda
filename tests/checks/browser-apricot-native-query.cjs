@@ -292,7 +292,7 @@ function compareScopeSave(before,after,scope){
 async function ruleEditor(page,source=targetScope){
   await selectDoc(page,"analog");
   await menuAction(page,"design","Rules…");
-  const dialog=page.getByRole("dialog",{name:"Rules and Constraints Editor"});
+  const dialog=page.getByRole("dialog",{name:"Rules and constraints"});
   await dialog.waitFor();
   const item=dialog.getByRole("treeitem",{name:/Analog guard threshold/});
   await item.click();
@@ -307,9 +307,9 @@ async function ruleEditor(page,source=targetScope){
   try{
     await page.waitForFunction(source=>WaffleNavHost.project().rules.list.some(r=>r.id==="local-rail" && r.scope?.source===source),source);
   }catch(e){
-    throw Error("Rules Apply did not update the project. "+await dialog.locator(".rules-feedback").textContent(),{cause:e});
+    throw Error("Rules Apply did not update the project. "+await dialog.locator(".rules-footer .ui-status-text").textContent(),{cause:e});
   }
-  await dialog.getByRole("button",{name:"Close",exact:true}).click();
+  await dialog.getByRole("button",{name:"Save",exact:true}).click();
 }
 async function boundScope(browser,page,dir,commits,folder){
   const source="track near origin of U3 within 1 mm";

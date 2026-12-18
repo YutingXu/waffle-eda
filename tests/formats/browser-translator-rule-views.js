@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"), path=require("node:path"), {pathToFileURL}=require("node:url");
 
 const startup=page=>page.locator("dialog.sp-dialog[open]");
-const editor=page=>page.getByRole("dialog",{name:"Rules and Constraints Editor",exact:true});
+const editor=page=>page.getByRole("dialog",{name:"Rules and constraints",exact:true});
 async function openRules(page){
   const item=page.locator('details[data-menu="design"]');
   await item.locator(":scope > summary").click();
@@ -64,13 +64,13 @@ async function eagleRules(browser){
     assert.deepEqual(before.nets,{GND:{clearance:.3,trackWidth:.5,viaDrill:.4}});
     await openRules(page);
     const rules=editor(page), defaults={...before.defaults,trackWidth:.31};
-    await chooseFile(page,rules.getByRole("button",{name:"Import rules",exact:true}),
+    await chooseFile(page,rules.getByRole("button",{name:"Import rules…",exact:true}),
       {name:"Workshop.waffle-rules",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({
         format:"atrium-rules",version:1,units:"mm",defaults,nets:before.nets
       }))},".waffle-rules");
     await rules.getByRole("status").filter({hasText:/Imported Workshop\.waffle-rules/}).waitFor();
     assert.deepEqual(await read(),before);
-    await rules.getByRole("button",{name:"OK",exact:true}).click();
+    await rules.getByRole("button",{name:"Save",exact:true}).click();
     await rules.waitFor({state:"hidden"});
     const changed=await read();
     assert.deepEqual(changed.defaults,defaults);
@@ -113,11 +113,11 @@ module.exports=async function sourceRuleViews(browser){
         await messageAction(page,"Keep Waffle defaults");
         assert.deepEqual(await check(),kept);
         await openRules(page);
-        await editor(page).getByRole("treeitem",{name:/^Altium Source Rules\b/}).click();
+        await editor(page).getByRole("treeitem",{name:/^Altium source rules\b/}).click();
       }else{
         await messageAction(page,"Review…");
         await search.waitFor();
-        await rules.getByRole("button",{name:"Close",exact:true}).click();
+        await page.evaluate(() => WaffleDocViews.close("rules")); // the tab's ×, without saving
         await rules.waitFor({state:"hidden"});
 
         const grid=page.locator(".msg-grid");
@@ -127,7 +127,7 @@ module.exports=async function sourceRuleViews(browser){
         assert.equal(await rules.isVisible(),false,"a single click selects the imported-rule message");
         await row.dblclick();
         await search.waitFor();
-        await rules.getByRole("button",{name:"Close",exact:true}).click();
+        await page.evaluate(() => WaffleDocViews.close("rules")); // the tab's ×, without saving
         await rules.waitFor({state:"hidden"});
 
         await grid.press("Enter");
@@ -140,9 +140,9 @@ module.exports=async function sourceRuleViews(browser){
       await sourceRow.getByText("PREFEREDWIDTH",{exact:true}).waitFor();
       if(theme==="light"){
         await rules.getByRole("button",{name:"Replace with supported rules",exact:true}).click();
-        await rules.getByRole("button",{name:"OK",exact:true}).click();
+        await rules.getByRole("button",{name:"Save",exact:true}).click();
       }else{
-        await rules.getByRole("button",{name:"Close",exact:true}).click();
+        await page.evaluate(() => WaffleDocViews.close("rules")); // the tab's ×, without saving
         await rules.waitFor({state:"hidden"});
         await messageAction(page,"Use the board's rules");
       }
@@ -162,14 +162,14 @@ module.exports=async function sourceRuleViews(browser){
         return WaffleAltiumRules.write(WaffleImportReports.sourceDocument(board).sourceRules.filter(line=>["Width_1A","BoardOutlineClearance"].includes(WaffleAltiumRules.describe(line).name)));
       });
       await openRules(page);
-      const trigger=rules.getByRole("button",{name:"Import rules",exact:true});
+      const trigger=rules.getByRole("button",{name:"Import rules…",exact:true});
       await trigger.waitFor();
       if(theme==="dark") await openRules(page);
       await chooseFile(page,trigger,{name:"Selected.RUL",mimeType:"application/octet-stream",buffer:Buffer.from(replacement)},".rul");
       await rules.getByRole("status").filter({hasText:/2 source rules loaded/}).waitFor();
-      assert.equal(await page.getByRole("tab",{name:"Rules and Constraints",exact:true}).count(),1);
+      assert.equal(await page.getByRole("tab",{name:"Rules and constraints",exact:true}).count(),1);
       assert.deepEqual(await check(),{...kept,adopted:28,linked:28,checks:true});
-      await rules.getByRole("button",{name:"OK",exact:true}).click();
+      await rules.getByRole("button",{name:"Save",exact:true}).click();
       await rules.waitFor({state:"hidden"});
       assert.deepEqual(await check(),{...kept,count:2,adopted:2,linked:2,checks:true});
       assert.equal(await page.evaluate(()=>WaffleNavHost.project().documents.find(d=>d.kind==="pcb").sourceRulesReplaced),true);

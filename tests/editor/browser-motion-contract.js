@@ -339,7 +339,7 @@ async function ruleCloseKeepsMenu(page) {
   const design = page.locator('.work-menu[data-menu="design"]');
   await design.locator("summary").click();
   await design.locator('[data-action="rules"]').click();
-  const close = page.getByRole("dialog",{name:"Rules and Constraints Editor"}).getByRole("button",{name:"Close",exact:true});
+  const close = page.getByRole("dialog",{name:"Rules and constraints"}).getByRole("button",{name:"Save",exact:true});
   const opened = await close.evaluate(async button => {
     const dialog = button.closest("dialog");
     await Promise.all(dialog.getAnimations().map(animation => animation.finished.catch(() => {})));
