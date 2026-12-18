@@ -9,7 +9,7 @@
 
 /* Variant management: the detail bar's name and count, the form a command opens over the table, and a compared
    row that differs. The frame, side list, table and footer are the library's. */
-.variants-dialog textarea {inline-size:100%}
+:is(.variants-dialog,.variant-description) textarea {inline-size:100%}
 .vr-bar-left {display:flex;align-items:baseline;gap:var(--s-8);min-inline-size:0}
 .variants-panel {
   display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:var(--s-8) var(--s-12);align-items:start;

@@ -688,6 +688,7 @@ globalThis.WaffleVariants = (() => {
       return v ? [makeActive,
         {label: "Duplicate", run: () => run(pr => { const copy = duplicate(pr, v.id); state.selectedId = copy.id; state.selRows.clear(); return "Duplicated as " + copy.name + "."; })},
         {label: "Rename", run: () => renameVariant(v)},
+        {label: "Edit description…", run: () => describeVariant(v)},
         "-",
         {label: "Delete", run: () => { state.selectedId = v.id; state.selRows.clear(); paint_(); showPanel("delete"); }},
       ] : isAct ? [] : [makeActive];
@@ -716,6 +717,17 @@ globalThis.WaffleVariants = (() => {
       const name = await K.nameRow(row, {label: "Variant name", validate: n => refused(v.id, n)});
       state.naming = false;
       if (name != null && name !== v.name) run(p => { rename(p, v.id, {name}); return "Renamed to " + clean(name) + "."; });
+    }
+
+    // The description, the one value its small dialog asks for (no caption: the title names the variant). An empty
+    // value clears it. It goes through rename(), as the name does.
+    function describeVariant(v) {
+      const text = el("textarea", null, "ui-field");
+      text.rows = 4; text.maxLength = LIMIT.description; text.value = v.description || ""; text.setAttribute("aria-label", "Description");
+      WaffleShell.dialog({title: "Description · " + v.name, size: "small", className: "variant-description", body: [text], initialFocus: text,
+        actions: [{label: "Cancel", role: "dismiss"}, {label: "Save", role: "primary", run: () => {
+          run(p => { rename(p, v.id, {description: text.value}); return find(p, v.id)?.description ? "Description of " + v.name + " saved." : "Description of " + v.name + " cleared."; });
+        }}]});
     }
 
     let model = {rows: [], variants: [], resolvedBase: {}, resolvedById: new Map(), shown: []};

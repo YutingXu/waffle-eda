@@ -200,6 +200,22 @@ async function records(browser) {
       await name.fill("Lite"); await name.press("Enter");
     });
     await step(page, "variants: not fitted in a variant", async () => { await page.locator(vr + ' input[aria-label="Select R2"]').check(); await press(page, "Not fitted", vr); });
+    // A variant's description: its own small dialog, from the row's context menu and from the Actions menu. Set,
+    // changed, then cleared by saving it empty; the dialog shows the stored value each time it opens.
+    const describe = async (open, value, before) => {
+      await open();
+      const dialog = page.getByRole("dialog", {name: "Description · Lite", exact: true}), box = dialog.getByRole("textbox", {name: "Description"});
+      assert.equal(await box.inputValue(), before, "the dialog shows the stored description");
+      await box.fill(value);
+      await dialog.getByRole("button", {name: "Save", exact: true}).click();
+      await dialog.waitFor({state: "detached"});
+      assert.equal(await page.evaluate(() => WaffleNavHost.project().variants.find(v => v.name === "Lite").description), value || undefined);
+    };
+    const fromRow = async () => { await page.locator(vr + " .ui-manager-side .ui-row").filter({hasText: "Lite"}).click({button: "right"}); await menuItem(page, "Edit description…"); };
+    const fromActions = async () => { await page.locator(vr).getByRole("button", {name: "Actions"}).click(); await menuItem(page, "Edit description…"); };
+    await step(page, "variants: set a description", () => describe(fromRow, "Assembly without the display", ""));
+    await step(page, "variants: change a description", () => describe(fromActions, "Assembly without the LCD", "Assembly without the display"));
+    await step(page, "variants: clear a description", () => describe(fromRow, "", "Assembly without the LCD"));
     await closeDialogs(page);
     // Bill of materials: a view saved in the project, then deleted.
     const bom = "dialog.bom-dialog[open]";
