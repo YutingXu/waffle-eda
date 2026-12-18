@@ -69,7 +69,9 @@ function checkUnits(rows, profile) {
   const coarse = profile.startsWith("touch") || profile === "narrow translated unit";
   for (const row of rows) {
     assert.ok(row.visible && row.valueFits && row.linksUnit, `${profile} ${JSON.stringify(row)}`);
-    closeEnough(row.width,coarse ? 172 : 132,row.id + " stepper");
+    // A unit longer than a symbol (connections) takes the wider stepper.
+    const wide = row.unit.length > 4 && row.lines === 1;
+    closeEnough(row.width,(coarse ? 172 : 132) + (wide ? 56 : 0),row.id + " stepper");
     assert.equal(row.fontSize,13,row.id + " readable system text size");
     closeEnough(row.inset,8,row.id + " value inset");
     if (row.lines === 1) {
@@ -225,6 +227,20 @@ const RESET_KEYS = {
   library: ["library.example", "library.starterInNewProjects"],
   collaboration: ["collab.displayName", "collab.locking", "collab.path", "collab.realtime", "collab.relay"],
 };
+// Every control on every page writes exactly the storage entries and keys it wrote on main, and each page's Restore
+// defaults… takes back exactly what it did, the theme, the key map and atrium.snap.v1 included (tests/editor/prefs-storage-walk.json).
+async function checkStorageWalk(browser) {
+  const expected = JSON.parse(await fs.readFile(path.join(__dirname, "prefs-storage-walk.json"), "utf8"));
+  const actual = await require("../support/prefs-storage-walk.cjs").walk(browser, pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+  assert.deepEqual(actual.errors, []);
+  for (const [id, page] of Object.entries(expected)) if (id !== "errors") {
+    assert.deepEqual(actual[id]?.edits, page.edits, id + ": each control writes what it wrote on main");
+    assert.deepEqual(actual[id]?.restore, page.restore, id + ": Restore defaults… takes back what it did on main");
+  }
+  assert.deepEqual(Object.keys(actual).sort(), Object.keys(expected).sort(), "the same pages");
+  console.log("PASS every control's storage writes and every page's Restore defaults match main (" +
+    Object.values(expected).reduce((n, page) => n + (page.edits?.length || 0), 0) + " controls)");
+}
 async function checkRestoreKeys(browser) {
   const page = await browser.newPage({viewport:{width:1250,height:850}, reducedMotion:"reduce"});
   page.setDefaultTimeout(8000);
@@ -337,6 +353,7 @@ async function checkDrag(page, dialog) {
 module.exports = async function preferencesLayout(browser) {
   await checkExternalToolsFirstOpen(browser);
   await checkRestoreKeys(browser);
+  await checkStorageWalk(browser);
   await checkSwitchMotion(browser);
   const evidence = process.env.WAFFLE_PREFS_SHOTS;
   if (evidence) await fs.mkdir(evidence, {recursive:true});
@@ -398,7 +415,7 @@ module.exports = async function preferencesLayout(browser) {
       }
       for (const [id,visible,accessible] of [
         ["prf-general-autosaveMinutes","min","min"], ["prf-pcb-grid","mm","mm"],
-        ["prf-routing-dragRerouteCap","conn.","connections"], ["prf-routing-dragRerouteDepth","mm","mm"]
+        ["prf-routing-dragRerouteCap","connections","connections"], ["prf-routing-dragRerouteDepth","mm","mm"]
       ]) {
         assert.equal(units.get(id)?.unit,visible);
         assert.equal(units.get(id)?.description,accessible);
@@ -555,7 +572,7 @@ module.exports = async function preferencesLayout(browser) {
         return row.getBoundingClientRect().right - pick.getBoundingClientRect().right;
       });
       closeEnough(keyboardEdge,0,"Keyboard right control edge");
-      for (const name of ["Open Keyboard shortcuts", "Import… VS Code keybindings"]) {
+      for (const name of ["Open Keyboard shortcuts", "Import VS Code keybindings…"]) {
         const edge = await dialog.getByRole("button", {name,exact:true}).evaluate(action => {
           const row = action.closest(".prf-row");
           return row.getBoundingClientRect().right - action.getBoundingClientRect().right;

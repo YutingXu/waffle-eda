@@ -4,6 +4,7 @@
 /* Quick pick: Quick search's palette frame (nav.css, search.css) at the medium width, its utilities at the foot's start. */
 .thq-dialog.nav-palette.ui-dialog {--ui-dialog-width:min(560px,calc(var(--palette-w,100vw) - 28px))}
 .thq-dialog .nav-palette-body {grid-template-columns:minmax(0,1fr)}
+.thq-current {text-transform:capitalize}
 .thq-strip {display:inline-flex;flex:none;border-radius:var(--r-sm);overflow:hidden;box-shadow:inset 0 0 0 1px var(--swatch-edge)}
 .thq-strip i {display:block;width:9px;height:14px}
 .thq-foot-links {display:flex;align-items:center;gap:var(--s-2);flex-wrap:wrap}

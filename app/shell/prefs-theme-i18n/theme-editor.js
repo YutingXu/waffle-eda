@@ -68,7 +68,9 @@ globalThis.WaffleThemeEditor = (() => {
     body.append(list, k.splitter({label: t("Resize the contrast pane"), onResize: dx => {
       width = Math.max(200, Math.min(480, width - dx)); body.style.setProperty("--ui-split-list", "calc(100% - " + (width + 1) + "px)");
     }}), side);
-    const d = WaffleShell.dialog({title: t("Customise theme"), size: "large", height: 640, labelWidth: 160, className: "the-dialog",
+    // One status line for the dialog's life: a live region is announced only if it exists before its text arrives.
+    const line = k.statusLine("");
+    const d = WaffleShell.dialog({title: t("Customise theme"), size: "large", status: line, height: 640, labelWidth: 160, className: "the-dialog",
       toolbar: [k.toolbarField(t("Name"), name), k.toolbarField(t("Based on"), base), "->", searchWrap], body: [body],
       initialFocus: () => name,
       actions: [
@@ -82,9 +84,14 @@ globalThis.WaffleThemeEditor = (() => {
     name.addEventListener("input", () => { state.doc.name = name.value || t("Untitled theme"); state.dirty = true; });
     base.addEventListener("change", () => { const keep = state.doc; state.doc = {...keep, extends: base.value, type: Lib().get(base.value).doc.type}; state.dirty = true; render(); preview(); });
     search.addEventListener("input", () => filter(search.value));
-    ui = {d, name, base, search, searchWrap, list, side};
+    // The band holds the theme's name, base and filter; it does not repeat the dialog's name.
+    d.querySelector(".ui-sheet-toolbar").removeAttribute("aria-label");
+    ui = {d, name, base, search, searchWrap, list, side, line};
   }
-  const status = (text, error) => ui.d.update({status: text ? K().statusLine(text, {tone: error ? "danger" : undefined}) : ""});
+  const status = (text, error) => {
+    ui.line.querySelector(".ui-status-text").textContent = text || "";
+    if (error) ui.line.dataset.tone = "danger"; else delete ui.line.dataset.tone;
+  };
   // One row: the colour's name, its well and hex, the worst contrast it has (text tokens) and a reset when customised.
   function row(label, key, get, set, def, sub) {
     const k = K(), well = k.colorWell({label}), text = k.field({label: label + " " + t("themes.hex")}), badge = k.badge("");

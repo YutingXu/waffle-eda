@@ -102,27 +102,9 @@ globalThis.WafflePrefsControls = (() => {
         input.title = input.placeholder;
         input.placeholder = input.dataset.defaultValue;
       }
-      const abbreviate = unit?.textContent === "connections";
-      const box = WaffleUIKit.adoptStepper(input, {
-        unit: abbreviate ? null : unit,
-        label,
-        boxClass: "prf-stepper",
-        valueClass: "prf-step-value",
-        buttonClass: "prf-step-button"
-      });
-      if (abbreviate) {
-        const description = doc.createElement("span");
-        description.className = "visually-hidden";
-        description.textContent = unit.textContent;
-        description.id = input.id + "-unit";
-        unit.title = unit.textContent;
-        unit.textContent = "conn.";
-        unit.setAttribute("aria-hidden", "true");
-        unit.classList.add("ui-field-unit");
-        const described = (input.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
-        if (!described.includes(description.id)) input.setAttribute("aria-describedby", [description.id, ...described].join(" "));
-        box.querySelector(".ui-stepper-value").append(description, unit);
-      }
+      const box = WaffleUIKit.adoptStepper(input, {unit, label, boxClass: "prf-stepper", valueClass: "prf-step-value", buttonClass: "prf-step-button"});
+      // A unit longer than a symbol (connections) gets the stepper's wider width, its word whole inside the field.
+      if (unit?.textContent.length > 4) box.dataset.wide = "";
     }
   }
   function makeMovable(dialog, handle) {

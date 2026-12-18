@@ -1,0 +1,2735 @@
+{
+ "general": {
+  "edits": [
+   [
+    "#prf-general-language",
+    [
+     [
+      "atrium.prefs › format",
+      "atrium-prefs"
+     ],
+     [
+      "atrium.prefs › values › general.language",
+      "en"
+     ],
+     [
+      "atrium.prefs › version",
+      1
+     ]
+    ]
+   ],
+   [
+    "#prf-general-startPage",
+    [
+     [
+      "atrium.prefs › values › general.startPage",
+      "always"
+     ]
+    ]
+   ],
+   [
+    "#prf-general-units",
+    [
+     [
+      "atrium.prefs › values › general.units",
+      "mil"
+     ]
+    ]
+   ],
+   [
+    "#prf-general-autoIncrement",
+    [
+     [
+      "atrium.prefs › values › general.autoIncrement",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-general-autosave",
+    [
+     [
+      "atrium.prefs › values › general.autosave",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-general-autosaveMinutes",
+    [
+     [
+      "atrium.prefs › values › general.autosaveMinutes",
+      6
+     ]
+    ]
+   ],
+   [
+    "#prf-general-layoutByKind",
+    [
+     [
+      "atrium.prefs › values › general.layoutByKind",
+      true
+     ]
+    ]
+   ],
+   [
+    "#prf-clip-size",
+    [
+     [
+      "atrium.prefs › values › clipboard.historySize",
+      21
+     ]
+    ]
+   ],
+   [
+    "#prf-clip-keep",
+    [
+     [
+      "atrium.prefs › values › clipboard.keepHistory",
+      true
+     ]
+    ]
+   ],
+   [
+    "#prf-undo-mb",
+    [
+     [
+      "atrium.prefs › values › history.undoBudgetMB",
+      72
+     ]
+    ]
+   ]
+  ],
+  "restore": [
+   [
+    "atrium.prefs › format",
+    null
+   ],
+   [
+    "atrium.prefs › values › clipboard.historySize",
+    null
+   ],
+   [
+    "atrium.prefs › values › clipboard.keepHistory",
+    null
+   ],
+   [
+    "atrium.prefs › values › general.autoIncrement",
+    null
+   ],
+   [
+    "atrium.prefs › values › general.autosave",
+    null
+   ],
+   [
+    "atrium.prefs › values › general.autosaveMinutes",
+    null
+   ],
+   [
+    "atrium.prefs › values › general.language",
+    null
+   ],
+   [
+    "atrium.prefs › values › general.layoutByKind",
+    null
+   ],
+   [
+    "atrium.prefs › values › general.startPage",
+    null
+   ],
+   [
+    "atrium.prefs › values › general.units",
+    null
+   ],
+   [
+    "atrium.prefs › values › history.undoBudgetMB",
+    null
+   ],
+   [
+    "atrium.prefs › version",
+    null
+   ]
+  ]
+ },
+ "schematic": {
+  "edits": [
+   [
+    "#prf-schematic-singleNegation",
+    [
+     [
+      "atrium.prefs › format",
+      "atrium-prefs"
+     ],
+     [
+      "atrium.prefs › values › schematic.singleNegation",
+      false
+     ],
+     [
+      "atrium.prefs › version",
+      1
+     ]
+    ]
+   ],
+   [
+    "#prf-schematic-convertSpecialStrings",
+    [
+     [
+      "atrium.prefs › values › schematic.convertSpecialStrings",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-schematic-grid",
+    [
+     [
+      "atrium.prefs › values › schematic.grid",
+      0.254
+     ]
+    ]
+   ],
+   [
+    "#prf-schematic-visibleGrid",
+    [
+     [
+      "atrium.prefs › values › schematic.visibleGrid",
+      1.27
+     ]
+    ]
+   ],
+   [
+    "#prf-schematic-visibleGridStyle",
+    [
+     [
+      "atrium.prefs › values › schematic.visibleGridStyle",
+      "dots"
+     ]
+    ]
+   ],
+   [
+    "#prf-schematic-electricalGridOn",
+    [
+     [
+      "atrium.prefs › values › schematic.electricalGridOn",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-schematic-electricalGrid",
+    [
+     [
+      "atrium.prefs › values › schematic.electricalGrid",
+      0.508
+     ]
+    ]
+   ],
+   [
+    "#prf-schematic-sheetSize",
+    [
+     [
+      "atrium.prefs › values › schematic.sheetSize",
+      "A4"
+     ]
+    ]
+   ],
+   [
+    "#prf-schematic-orientation",
+    [
+     [
+      "atrium.prefs › values › schematic.orientation",
+      "portrait"
+     ]
+    ]
+   ],
+   [
+    "#prf-schematic-titleBlock",
+    [
+     [
+      "atrium.prefs › values › schematic.titleBlock",
+      "ansi"
+     ]
+    ]
+   ],
+   [
+    "#prf-schematic-autoJunctions",
+    [
+     [
+      "atrium.prefs › values › schematic.autoJunctions",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-schematic-autoSplitWire",
+    [
+     [
+      "atrium.prefs › values › schematic.autoSplitWire",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-schematic-hopOvers",
+    [
+     [
+      "atrium.prefs › values › schematic.hopOvers",
+      true
+     ]
+    ]
+   ],
+   [
+    "#prf-schematic-afterUpdatePcb",
+    [
+     [
+      "atrium.prefs › values › schematic.afterUpdatePcb",
+      "stay"
+     ]
+    ]
+   ]
+  ],
+  "restore": [
+   [
+    "atrium.prefs › format",
+    null
+   ],
+   [
+    "atrium.prefs › values › schematic.afterUpdatePcb",
+    null
+   ],
+   [
+    "atrium.prefs › values › schematic.autoJunctions",
+    null
+   ],
+   [
+    "atrium.prefs › values › schematic.autoSplitWire",
+    null
+   ],
+   [
+    "atrium.prefs › values › schematic.convertSpecialStrings",
+    null
+   ],
+   [
+    "atrium.prefs › values › schematic.electricalGrid",
+    null
+   ],
+   [
+    "atrium.prefs › values › schematic.electricalGridOn",
+    null
+   ],
+   [
+    "atrium.prefs › values › schematic.grid",
+    null
+   ],
+   [
+    "atrium.prefs › values › schematic.hopOvers",
+    null
+   ],
+   [
+    "atrium.prefs › values › schematic.orientation",
+    null
+   ],
+   [
+    "atrium.prefs › values › schematic.sheetSize",
+    null
+   ],
+   [
+    "atrium.prefs › values › schematic.singleNegation",
+    null
+   ],
+   [
+    "atrium.prefs › values › schematic.titleBlock",
+    null
+   ],
+   [
+    "atrium.prefs › values › schematic.visibleGrid",
+    null
+   ],
+   [
+    "atrium.prefs › values › schematic.visibleGridStyle",
+    null
+   ],
+   [
+    "atrium.prefs › version",
+    null
+   ]
+  ]
+ },
+ "pcb": {
+  "edits": [
+   [
+    "#prf-pcb-grid",
+    [
+     [
+      "atrium.prefs › format",
+      "atrium-prefs"
+     ],
+     [
+      "atrium.prefs › values › pcb.grid",
+      0.255
+     ],
+     [
+      "atrium.prefs › version",
+      1
+     ]
+    ]
+   ],
+   [
+    "#prf-pcb-snapGrid",
+    [
+     [
+      "atrium.prefs › values › pcb.snapGrid",
+      false
+     ],
+     [
+      "atrium.snap.v1 › grid",
+      false
+     ],
+     [
+      "atrium.snap.v1 › objects",
+      true
+     ],
+     [
+      "atrium.snap.v1 › outline",
+      true
+     ],
+     [
+      "atrium.snap.v1 › pads",
+      true
+     ],
+     [
+      "atrium.snap.v1 › radius",
+      8
+     ],
+     [
+      "atrium.snap.v1 › tracks",
+      true
+     ],
+     [
+      "atrium.snap.v1 › vias",
+      true
+     ]
+    ]
+   ],
+   [
+    "#prf-pcb-snapObjects",
+    [
+     [
+      "atrium.prefs › values › pcb.snapObjects",
+      false
+     ],
+     [
+      "atrium.snap.v1 › objects",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-pcb-snapRadius",
+    [
+     [
+      "atrium.prefs › values › pcb.snapRadius",
+      9
+     ],
+     [
+      "atrium.snap.v1 › radius",
+      9
+     ]
+    ]
+   ],
+   [
+    "#prf-pcb-rerouteOnDrag",
+    [
+     [
+      "atrium.prefs › values › pcb.rerouteOnDrag",
+      false
+     ],
+     [
+      "atrium.prefs › values › routing.dragReroute",
+      "off"
+     ]
+    ]
+   ],
+   [
+    "#prf-pcb-smartGuides",
+    [
+     [
+      "atrium.prefs › values › pcb.smartGuides",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-pcb-hud",
+    [
+     [
+      "atrium.prefs › values › pcb.hud",
+      true
+     ]
+    ]
+   ],
+   [
+    "#prf-pcb-showRatsnest",
+    [
+     [
+      "atrium.prefs › values › pcb.showRatsnest",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-pcb-designatorsFollow",
+    [
+     [
+      "atrium.prefs › values › pcb.designatorsFollow",
+      true
+     ]
+    ]
+   ],
+   [
+    "#prf-pcb-livePours",
+    [
+     [
+      "atrium.prefs › values › pcb.livePours",
+      "manual"
+     ]
+    ]
+   ],
+   [
+    "#prf-pcb-livePourDrag",
+    [
+     [
+      "atrium.prefs › values › pcb.livePourDrag",
+      "drop"
+     ]
+    ]
+   ],
+   [
+    "#prf-pcb-trackWidth",
+    [
+     [
+      "atrium.prefs › values › pcb.trackWidth",
+      0.26
+     ]
+    ]
+   ],
+   [
+    "#prf-pcb-viaDiameter",
+    [
+     [
+      "atrium.prefs › values › pcb.viaDiameter",
+      0.61
+     ]
+    ]
+   ],
+   [
+    "#prf-pcb-viaDrill",
+    [
+     [
+      "atrium.prefs › values › pcb.viaDrill",
+      0.31
+     ]
+    ]
+   ],
+   [
+    "#prf-pcb-importRules",
+    [
+     [
+      "atrium.prefs › values › pcb.importRules",
+      "ask"
+     ]
+    ]
+   ]
+  ],
+  "restore": [
+   [
+    "atrium.prefs › format",
+    null
+   ],
+   [
+    "atrium.prefs › values › pcb.designatorsFollow",
+    null
+   ],
+   [
+    "atrium.prefs › values › pcb.grid",
+    null
+   ],
+   [
+    "atrium.prefs › values › pcb.hud",
+    null
+   ],
+   [
+    "atrium.prefs › values › pcb.importRules",
+    null
+   ],
+   [
+    "atrium.prefs › values › pcb.livePourDrag",
+    null
+   ],
+   [
+    "atrium.prefs › values › pcb.livePours",
+    null
+   ],
+   [
+    "atrium.prefs › values › pcb.rerouteOnDrag",
+    null
+   ],
+   [
+    "atrium.prefs › values › pcb.showRatsnest",
+    null
+   ],
+   [
+    "atrium.prefs › values › pcb.smartGuides",
+    null
+   ],
+   [
+    "atrium.prefs › values › pcb.snapGrid",
+    null
+   ],
+   [
+    "atrium.prefs › values › pcb.snapObjects",
+    null
+   ],
+   [
+    "atrium.prefs › values › pcb.snapRadius",
+    null
+   ],
+   [
+    "atrium.prefs › values › pcb.trackWidth",
+    null
+   ],
+   [
+    "atrium.prefs › values › pcb.viaDiameter",
+    null
+   ],
+   [
+    "atrium.prefs › values › pcb.viaDrill",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.dragReroute",
+    null
+   ],
+   [
+    "atrium.prefs › version",
+    null
+   ],
+   [
+    "atrium.snap.v1 › grid",
+    true
+   ],
+   [
+    "atrium.snap.v1 › objects",
+    true
+   ],
+   [
+    "atrium.snap.v1 › radius",
+    8
+   ]
+  ]
+ },
+ "routing": {
+  "edits": [
+   [
+    "#prf-routing-cornerStyle",
+    [
+     [
+      "atrium.prefs › format",
+      "atrium-prefs"
+     ],
+     [
+      "atrium.prefs › values › routing.cornerStyle",
+      "45"
+     ],
+     [
+      "atrium.prefs › version",
+      1
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-conflictMode",
+    [
+     [
+      "atrium.prefs › values › routing.conflictMode",
+      "walkaround"
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-glossEffort",
+    [
+     [
+      "atrium.prefs › values › routing.glossEffort",
+      "strong"
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-pushVias",
+    [
+     [
+      "atrium.prefs › values › routing.pushVias",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-neckDown",
+    [
+     [
+      "atrium.prefs › values › routing.neckDown",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-jitterTolerance",
+    [
+     [
+      "atrium.prefs › values › routing.jitterTolerance",
+      110
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-spaceCyclesCorner",
+    [
+     [
+      "atrium.prefs › values › routing.spaceCyclesCorner",
+      true
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-padEntry",
+    [
+     [
+      "atrium.prefs › values › routing.padEntry",
+      "edge"
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-snapLabels",
+    [
+     [
+      "atrium.prefs › values › routing.snapLabels",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-cornerGlyph",
+    [
+     [
+      "atrium.prefs › values › routing.cornerGlyph",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-liveReturnPath",
+    [
+     [
+      "atrium.prefs › values › routing.liveReturnPath",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-dragReroute",
+    [
+     [
+      "atrium.prefs › values › routing.dragReroute",
+      "shift"
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-dragRerouteCap",
+    [
+     [
+      "atrium.prefs › values › routing.dragRerouteCap",
+      33
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-dragRerouteDepth",
+    [
+     [
+      "atrium.prefs › values › routing.dragRerouteDepth",
+      2.1
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-suggest",
+    [
+     [
+      "atrium.prefs › values › routing.suggest",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-suggestOn",
+    [
+     [
+      "atrium.prefs › values › routing.suggestOn",
+      "start"
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-suggestTab",
+    [
+     [
+      "atrium.prefs › values › routing.suggestTab",
+      "altium"
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-suggestNext",
+    [
+     [
+      "atrium.prefs › values › routing.suggestNext",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-habits",
+    [
+     [
+      "atrium.prefs › values › routing.habits",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-routing-habitsScope",
+    [
+     [
+      "atrium.prefs › values › routing.habitsScope",
+      "project"
+     ]
+    ]
+   ]
+  ],
+  "restore": [
+   [
+    "atrium.prefs › format",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.conflictMode",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.cornerGlyph",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.cornerStyle",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.dragReroute",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.dragRerouteCap",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.dragRerouteDepth",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.glossEffort",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.habits",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.habitsScope",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.jitterTolerance",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.liveReturnPath",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.neckDown",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.padEntry",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.pushVias",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.snapLabels",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.spaceCyclesCorner",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.suggest",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.suggestNext",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.suggestOn",
+    null
+   ],
+   [
+    "atrium.prefs › values › routing.suggestTab",
+    null
+   ],
+   [
+    "atrium.prefs › version",
+    null
+   ]
+  ]
+ },
+ "checks": {
+  "edits": [
+   [
+    "#prf-checks-live-erc",
+    [
+     [
+      "atrium.prefs › format",
+      "atrium-prefs"
+     ],
+     [
+      "atrium.prefs › values › checks.liveErc",
+      false
+     ],
+     [
+      "atrium.prefs › version",
+      1
+     ]
+    ]
+   ],
+   [
+    "#prf-checks-live-severity",
+    [
+     [
+      "atrium.prefs › values › checks.liveSeverity",
+      "real"
+     ]
+    ]
+   ],
+   [
+    "#prf-checks-courtyard",
+    [
+     [
+      "atrium.prefs › values › checks.courtyard",
+      true
+     ]
+    ]
+   ]
+  ],
+  "restore": [
+   [
+    "atrium.prefs › format",
+    null
+   ],
+   [
+    "atrium.prefs › values › checks.courtyard",
+    null
+   ],
+   [
+    "atrium.prefs › values › checks.liveErc",
+    null
+   ],
+   [
+    "atrium.prefs › values › checks.liveSeverity",
+    null
+   ],
+   [
+    "atrium.prefs › version",
+    null
+   ]
+  ]
+ },
+ "insights": {
+  "edits": [
+   [
+    "#prf-insights-enabled",
+    [
+     [
+      "atrium.prefs › format",
+      "atrium-prefs"
+     ],
+     [
+      "atrium.prefs › values › insights.enabled",
+      false
+     ],
+     [
+      "atrium.prefs › version",
+      1
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-expand",
+    [
+     [
+      "atrium.prefs › values › insights.expand",
+      "hover"
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-sensitivity",
+    [
+     [
+      "atrium.prefs › values › insights.sensitivity",
+      "low"
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-allSignals",
+    [
+     [
+      "atrium.prefs › values › insights.allSignals",
+      true
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-neck",
+    [
+     [
+      "atrium.prefs › values › insights.check.neck",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-neck-width",
+    [
+     [
+      "atrium.prefs › values › insights.neck.width",
+      0.05
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-returnPlane",
+    [
+     [
+      "atrium.prefs › values › insights.check.returnPlane",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-returnPlane-viaDistance",
+    [
+     [
+      "atrium.prefs › values › insights.returnPlane.viaDistance",
+      0.2
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-returnPlane-capDistance",
+    [
+     [
+      "atrium.prefs › values › insights.returnPlane.capDistance",
+      0.5
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-acuteAngle",
+    [
+     [
+      "atrium.prefs › values › insights.check.acuteAngle",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-acuteAngle-angle",
+    [
+     [
+      "atrium.prefs › values › insights.acuteAngle.angle",
+      10
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-stub",
+    [
+     [
+      "atrium.prefs › values › insights.check.stub",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-stub-length",
+    [
+     [
+      "atrium.prefs › values › insights.stub.length",
+      0.1
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-widthCurrent",
+    [
+     [
+      "atrium.prefs › values › insights.check.widthCurrent",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-widthCurrent-margin",
+    [
+     [
+      "atrium.prefs › values › insights.widthCurrent.margin",
+      5
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-widthCurrent-rise",
+    [
+     [
+      "atrium.prefs › values › insights.widthCurrent.rise",
+      1
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-thermalCurrent",
+    [
+     [
+      "atrium.prefs › values › insights.check.thermalCurrent",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-viaInPad",
+    [
+     [
+      "atrium.prefs › values › insights.check.viaInPad",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-decap",
+    [
+     [
+      "atrium.prefs › values › insights.check.decap",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-decap-distance",
+    [
+     [
+      "atrium.prefs › values › insights.decap.distance",
+      0.5
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-diffPair",
+    [
+     [
+      "atrium.prefs › values › insights.check.diffPair",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-diffPair-uncoupled",
+    [
+     [
+      "atrium.prefs › values › insights.diffPair.uncoupled",
+      0.5
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-diffPair-skew",
+    [
+     [
+      "atrium.prefs › values › insights.diffPair.skew",
+      0.05
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-crosstalk",
+    [
+     [
+      "atrium.prefs › values › insights.check.crosstalk",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-crosstalk-next",
+    [
+     [
+      "atrium.prefs › values › insights.crosstalk.next",
+      0.5
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-crosstalk-length",
+    [
+     [
+      "atrium.prefs › values › insights.crosstalk.length",
+      0.5
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-silk",
+    [
+     [
+      "atrium.prefs › values › insights.check.silk",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-ringMin",
+    [
+     [
+      "atrium.prefs › values › insights.check.ringMin",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-ringMin-margin",
+    [
+     [
+      "atrium.prefs › values › insights.ringMin.margin",
+      0.005
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-deadCopper",
+    [
+     [
+      "atrium.prefs › values › insights.check.deadCopper",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-pourFailed",
+    [
+     [
+      "atrium.prefs › values › insights.check.pourFailed",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-edgeCopper",
+    [
+     [
+      "atrium.prefs › values › insights.check.edgeCopper",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-edgeCopper-margin",
+    [
+     [
+      "atrium.prefs › values › insights.edgeCopper.margin",
+      0.05
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-creepage",
+    [
+     [
+      "atrium.prefs › values › insights.check.creepage",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-isolationBridgeBoard",
+    [
+     [
+      "atrium.prefs › values › insights.check.isolationBridgeBoard",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-openSheetTodo",
+    [
+     [
+      "atrium.prefs › values › insights.check.openSheetTodo",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-netTypo",
+    [
+     [
+      "atrium.prefs › values › insights.check.netTypo",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-decoupling",
+    [
+     [
+      "atrium.prefs › values › insights.check.decoupling",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-i2cPullup",
+    [
+     [
+      "atrium.prefs › values › insights.check.i2cPullup",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-wireNearPin",
+    [
+     [
+      "atrium.prefs › values › insights.check.wireNearPin",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-wireNearPin-distance",
+    [
+     [
+      "atrium.prefs › values › insights.wireNearPin.distance",
+      0.05
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-singlePin",
+    [
+     [
+      "atrium.prefs › values › insights.check.singlePin",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-floatingInput",
+    [
+     [
+      "atrium.prefs › values › insights.check.floatingInput",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-placeholder",
+    [
+     [
+      "atrium.prefs › values › insights.check.placeholder",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-pairSwap",
+    [
+     [
+      "atrium.prefs › values › insights.check.pairSwap",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-pairOrphan",
+    [
+     [
+      "atrium.prefs › values › insights.check.pairOrphan",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-railConflict",
+    [
+     [
+      "atrium.prefs › values › insights.check.railConflict",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-railPinMismatch",
+    [
+     [
+      "atrium.prefs › values › insights.check.railPinMismatch",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-capRating",
+    [
+     [
+      "atrium.prefs › values › insights.check.capRating",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-capRating-derate",
+    [
+     [
+      "atrium.prefs › values › insights.capRating.derate",
+      1
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-busGap",
+    [
+     [
+      "atrium.prefs › values › insights.check.busGap",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-isolationBridge",
+    [
+     [
+      "atrium.prefs › values › insights.check.isolationBridge",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-isolationRating",
+    [
+     [
+      "atrium.prefs › values › insights.check.isolationRating",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-insights-check-nameSuggestion",
+    [
+     [
+      "atrium.prefs › values › insights.check.nameSuggestion",
+      false
+     ]
+    ]
+   ]
+  ],
+  "restore": [
+   [
+    "atrium.prefs › format",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.acuteAngle.angle",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.allSignals",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.capRating.derate",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.acuteAngle",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.busGap",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.capRating",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.creepage",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.crosstalk",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.deadCopper",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.decap",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.decoupling",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.diffPair",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.edgeCopper",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.floatingInput",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.i2cPullup",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.isolationBridge",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.isolationBridgeBoard",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.isolationRating",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.nameSuggestion",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.neck",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.netTypo",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.openSheetTodo",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.pairOrphan",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.pairSwap",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.placeholder",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.pourFailed",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.railConflict",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.railPinMismatch",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.returnPlane",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.ringMin",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.silk",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.singlePin",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.stub",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.thermalCurrent",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.viaInPad",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.widthCurrent",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.check.wireNearPin",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.crosstalk.length",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.crosstalk.next",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.decap.distance",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.diffPair.skew",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.diffPair.uncoupled",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.edgeCopper.margin",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.enabled",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.expand",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.neck.width",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.returnPlane.capDistance",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.returnPlane.viaDistance",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.ringMin.margin",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.sensitivity",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.stub.length",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.widthCurrent.margin",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.widthCurrent.rise",
+    null
+   ],
+   [
+    "atrium.prefs › values › insights.wireNearPin.distance",
+    null
+   ],
+   [
+    "atrium.prefs › version",
+    null
+   ]
+  ]
+ },
+ "adaptive": {
+  "edits": [
+   [
+    "#prf-adaptive-enabled",
+    [
+     [
+      "atrium.prefs › format",
+      "atrium-prefs"
+     ],
+     [
+      "atrium.prefs › values › adaptive.enabled",
+      false
+     ],
+     [
+      "atrium.prefs › version",
+      1
+     ]
+    ]
+   ],
+   [
+    "#prf-adaptive-timing",
+    []
+   ],
+   [
+    "#prf-adaptive-prewarm",
+    []
+   ],
+   [
+    "#prf-adaptive-suppression",
+    []
+   ],
+   [
+    "#prf-adaptive-namingPrior",
+    []
+   ],
+   [
+    "#prf-adaptive-contextualSearch",
+    []
+   ]
+  ],
+  "restore": [
+   [
+    "atrium.prefs › format",
+    null
+   ],
+   [
+    "atrium.prefs › values › adaptive.enabled",
+    null
+   ],
+   [
+    "atrium.prefs › version",
+    null
+   ]
+  ]
+ },
+ "appearance": {
+  "edits": [
+   [
+    "radio:thg-theme=dark",
+    [
+     [
+      "atrium.theme › accent",
+      ""
+     ],
+     [
+      "atrium.theme › canvas › follow",
+      true
+     ],
+     [
+      "atrium.theme › canvas › pcbBackground",
+      ""
+     ],
+     [
+      "atrium.theme › canvas › schBackground",
+      ""
+     ],
+     [
+      "atrium.theme › canvas › schSheet",
+      ""
+     ],
+     [
+      "atrium.theme › density",
+      "default"
+     ],
+     [
+      "atrium.theme › followSystem",
+      false
+     ],
+     [
+      "atrium.theme › fontSize",
+      12
+     ],
+     [
+      "atrium.theme › motion",
+      "system"
+     ],
+     [
+      "atrium.theme › preset",
+      "dark"
+     ],
+     [
+      "atrium.theme › systemDark",
+      "dark"
+     ],
+     [
+      "atrium.theme › systemLight",
+      "light"
+     ]
+    ]
+   ],
+   [
+    "radio:thg-theme=light",
+    [
+     [
+      "atrium.theme › preset",
+      "light"
+     ]
+    ]
+   ],
+   [
+    "radio:thg-theme=hc",
+    [
+     [
+      "atrium.theme › preset",
+      "hc"
+     ],
+     [
+      "atrium.theme › systemDark",
+      "hc"
+     ]
+    ]
+   ],
+   [
+    "radio:thg-theme=classic",
+    [
+     [
+      "atrium.theme › preset",
+      "classic"
+     ],
+     [
+      "atrium.theme › systemLight",
+      "classic"
+     ]
+    ]
+   ],
+   [
+    "radio:thg-theme=ember",
+    [
+     [
+      "atrium.theme › preset",
+      "ember"
+     ],
+     [
+      "atrium.theme › systemDark",
+      "ember"
+     ]
+    ]
+   ],
+   [
+    "radio:thg-theme=fjord",
+    [
+     [
+      "atrium.theme › preset",
+      "fjord"
+     ],
+     [
+      "atrium.theme › systemDark",
+      "fjord"
+     ]
+    ]
+   ],
+   [
+    "radio:thg-theme=obsidian",
+    [
+     [
+      "atrium.theme › preset",
+      "obsidian"
+     ],
+     [
+      "atrium.theme › systemDark",
+      "obsidian"
+     ]
+    ]
+   ],
+   [
+    "radio:thg-theme=haze",
+    [
+     [
+      "atrium.theme › preset",
+      "haze"
+     ],
+     [
+      "atrium.theme › systemLight",
+      "haze"
+     ]
+    ]
+   ],
+   [
+    "radio:thg-theme=vellum",
+    [
+     [
+      "atrium.theme › preset",
+      "vellum"
+     ],
+     [
+      "atrium.theme › systemLight",
+      "vellum"
+     ]
+    ]
+   ],
+   [
+    "radio:thg-theme=clearview",
+    [
+     [
+      "atrium.theme › preset",
+      "clearview"
+     ],
+     [
+      "atrium.theme › systemDark",
+      "clearview"
+     ]
+    ]
+   ],
+   [
+    "radio:thg-theme=hc-light",
+    [
+     [
+      "atrium.theme › preset",
+      "hc-light"
+     ],
+     [
+      "atrium.theme › systemLight",
+      "hc-light"
+     ]
+    ]
+   ],
+   [
+    "radio:thg-theme=soldermask",
+    [
+     [
+      "atrium.theme › preset",
+      "soldermask"
+     ],
+     [
+      "atrium.theme › systemDark",
+      "soldermask"
+     ]
+    ]
+   ],
+   [
+    "checkbox:Follow the operating system's light/dark setting",
+    [
+     [
+      "atrium.theme › followSystem",
+      true
+     ]
+    ]
+   ],
+   [
+    "select-one:Preferred light theme",
+    [
+     [
+      "atrium.theme › systemLight",
+      "light"
+     ]
+    ]
+   ],
+   [
+    "select-one:Preferred dark theme",
+    [
+     [
+      "atrium.theme › systemDark",
+      "dark"
+     ]
+    ]
+   ],
+   [
+    "radio:thp-accent=",
+    "checked"
+   ],
+   [
+    "radio:thp-accent=#f0a32e",
+    [
+     [
+      "atrium.theme › accent",
+      "#f0a32e"
+     ]
+    ]
+   ],
+   [
+    "radio:thp-accent=#3794ff",
+    [
+     [
+      "atrium.theme › accent",
+      "#3794ff"
+     ]
+    ]
+   ],
+   [
+    "radio:thp-accent=#2bb3a3",
+    [
+     [
+      "atrium.theme › accent",
+      "#2bb3a3"
+     ]
+    ]
+   ],
+   [
+    "radio:thp-accent=#3fb950",
+    [
+     [
+      "atrium.theme › accent",
+      "#3fb950"
+     ]
+    ]
+   ],
+   [
+    "radio:thp-accent=#a371f7",
+    [
+     [
+      "atrium.theme › accent",
+      "#a371f7"
+     ]
+    ]
+   ],
+   [
+    "radio:thp-accent=#e05d9b",
+    [
+     [
+      "atrium.theme › accent",
+      "#e05d9b"
+     ]
+    ]
+   ],
+   [
+    "radio:thp-accent=#f05349",
+    [
+     [
+      "atrium.theme › accent",
+      "#f05349"
+     ]
+    ]
+   ],
+   [
+    "color:Custom accent colour",
+    [
+     [
+      "atrium.theme › accent",
+      "#123456"
+     ]
+    ]
+   ],
+   [
+    "radio:thp-density=compact",
+    [
+     [
+      "atrium.theme › density",
+      "compact"
+     ]
+    ]
+   ],
+   [
+    "radio:thp-density=default",
+    [
+     [
+      "atrium.theme › density",
+      "default"
+     ]
+    ]
+   ],
+   [
+    "radio:thp-density=comfortable",
+    [
+     [
+      "atrium.theme › density",
+      "comfortable"
+     ]
+    ]
+   ],
+   [
+    "radio:thp-font=11",
+    [
+     [
+      "atrium.theme › fontSize",
+      11
+     ]
+    ]
+   ],
+   [
+    "radio:thp-font=12",
+    [
+     [
+      "atrium.theme › fontSize",
+      12
+     ]
+    ]
+   ],
+   [
+    "radio:thp-font=13",
+    [
+     [
+      "atrium.theme › fontSize",
+      13
+     ]
+    ]
+   ],
+   [
+    "radio:thp-font=14",
+    [
+     [
+      "atrium.theme › fontSize",
+      14
+     ]
+    ]
+   ],
+   [
+    "radio:thp-motion=system",
+    "checked"
+   ],
+   [
+    "radio:thp-motion=full",
+    [
+     [
+      "atrium.theme › motion",
+      "full"
+     ]
+    ]
+   ],
+   [
+    "radio:thp-motion=reduce",
+    [
+     [
+      "atrium.theme › motion",
+      "reduce"
+     ]
+    ]
+   ],
+   [
+    "radio:thp-motion=off",
+    [
+     [
+      "atrium.theme › motion",
+      "off"
+     ]
+    ]
+   ],
+   [
+    "checkbox:Canvas colours follow the colour theme",
+    [
+     [
+      "atrium.theme › canvas › follow",
+      false
+     ]
+    ]
+   ],
+   [
+    "color:PCB background",
+    [
+     [
+      "atrium.theme › canvas › pcbBackground",
+      "#123456"
+     ]
+    ]
+   ],
+   [
+    "color:Schematic workspace",
+    [
+     [
+      "atrium.theme › canvas › schBackground",
+      "#123456"
+     ]
+    ]
+   ],
+   [
+    "color:Schematic sheet",
+    []
+   ]
+  ],
+  "restore": [
+   [
+    "atrium.theme › accent",
+    null
+   ],
+   [
+    "atrium.theme › canvas › follow",
+    null
+   ],
+   [
+    "atrium.theme › canvas › pcbBackground",
+    null
+   ],
+   [
+    "atrium.theme › canvas › schBackground",
+    null
+   ],
+   [
+    "atrium.theme › canvas › schSheet",
+    null
+   ],
+   [
+    "atrium.theme › density",
+    null
+   ],
+   [
+    "atrium.theme › followSystem",
+    null
+   ],
+   [
+    "atrium.theme › fontSize",
+    null
+   ],
+   [
+    "atrium.theme › motion",
+    null
+   ],
+   [
+    "atrium.theme › preset",
+    null
+   ],
+   [
+    "atrium.theme › systemDark",
+    null
+   ],
+   [
+    "atrium.theme › systemLight",
+    null
+   ]
+  ]
+ },
+ "display": {
+  "edits": [
+   [
+    "#prf-display-renderer",
+    [
+     [
+      "atrium.prefs › format",
+      "atrium-prefs"
+     ],
+     [
+      "atrium.prefs › values › display.renderer",
+      "gpu"
+     ],
+     [
+      "atrium.prefs › version",
+      1
+     ]
+    ]
+   ],
+   [
+    "#prf-energy-efficiency",
+    [
+     [
+      "atrium.prefs › values › general.efficiency",
+      "always"
+     ]
+    ]
+   ]
+  ],
+  "restore": [
+   [
+    "atrium.prefs › format",
+    null
+   ],
+   [
+    "atrium.prefs › values › display.renderer",
+    null
+   ],
+   [
+    "atrium.prefs › values › general.efficiency",
+    null
+   ],
+   [
+    "atrium.prefs › version",
+    null
+   ]
+  ]
+ },
+ "mouse": {
+  "edits": [
+   [
+    "#cam-mouse-wheel",
+    [
+     [
+      "atrium.prefs › format",
+      "atrium-prefs"
+     ],
+     [
+      "atrium.prefs › values › mouse.wheel",
+      "altium"
+     ],
+     [
+      "atrium.prefs › version",
+      1
+     ]
+    ]
+   ],
+   [
+    "#cam-mouse-zoomSpeed",
+    [
+     [
+      "atrium.prefs › values › mouse.zoomSpeed",
+      1.1
+     ]
+    ]
+   ],
+   [
+    "#cam-mouse-invertZoom",
+    [
+     [
+      "atrium.prefs › values › mouse.invertZoom",
+      true
+     ]
+    ]
+   ],
+   [
+    "#cam-mouse-zoomAt",
+    [
+     [
+      "atrium.prefs › values › mouse.zoomAt",
+      "centre"
+     ]
+    ]
+   ],
+   [
+    "#cam-camera-animate",
+    [
+     [
+      "atrium.prefs › values › camera.animate",
+      false
+     ]
+    ]
+   ],
+   [
+    "#cam-camera-momentum",
+    [
+     [
+      "atrium.prefs › values › camera.momentum",
+      false
+     ]
+    ]
+   ],
+   [
+    "#cam-camera-rotate",
+    [
+     [
+      "atrium.prefs › values › camera.rotate",
+      true
+     ]
+    ]
+   ],
+   [
+    "#cam-camera-panSpeed",
+    [
+     [
+      "atrium.prefs › values › camera.panSpeed",
+      1.1
+     ]
+    ]
+   ],
+   [
+    "#cam-camera-edgeScroll",
+    [
+     [
+      "atrium.prefs › values › camera.edgeScroll",
+      "on"
+     ]
+    ]
+   ]
+  ],
+  "restore": [
+   [
+    "atrium.prefs › format",
+    null
+   ],
+   [
+    "atrium.prefs › values › camera.animate",
+    null
+   ],
+   [
+    "atrium.prefs › values › camera.edgeScroll",
+    null
+   ],
+   [
+    "atrium.prefs › values › camera.momentum",
+    null
+   ],
+   [
+    "atrium.prefs › values › camera.panSpeed",
+    null
+   ],
+   [
+    "atrium.prefs › values › camera.rotate",
+    null
+   ],
+   [
+    "atrium.prefs › values › mouse.invertZoom",
+    null
+   ],
+   [
+    "atrium.prefs › values › mouse.wheel",
+    null
+   ],
+   [
+    "atrium.prefs › values › mouse.zoomAt",
+    null
+   ],
+   [
+    "atrium.prefs › values › mouse.zoomSpeed",
+    null
+   ],
+   [
+    "atrium.prefs › version",
+    null
+   ]
+  ]
+ },
+ "keyboard": {
+  "edits": [
+   [
+    "#prf-key-preset",
+    [
+     [
+      "atrium-keymap-v1 › format",
+      "atrium-keys"
+     ],
+     [
+      "atrium-keymap-v1 › preset",
+      "classic"
+     ],
+     [
+      "atrium-keymap-v1 › version",
+      1
+     ]
+    ]
+   ],
+   [
+    "#prf-keyboard-peekCheatsheet",
+    [
+     [
+      "atrium.prefs › format",
+      "atrium-prefs"
+     ],
+     [
+      "atrium.prefs › values › keyboard.peekCheatsheet",
+      true
+     ],
+     [
+      "atrium.prefs › version",
+      1
+     ]
+    ]
+   ],
+   [
+    "#prf-personal-1",
+    []
+   ],
+   [
+    "#prf-personal-2",
+    []
+   ]
+  ],
+  "restore": [
+   [
+    "atrium-keymap-v1 › preset",
+    "altium"
+   ],
+   [
+    "atrium.prefs › format",
+    null
+   ],
+   [
+    "atrium.prefs › values › keyboard.peekCheatsheet",
+    null
+   ],
+   [
+    "atrium.prefs › version",
+    null
+   ]
+  ]
+ },
+ "toolbars": {
+  "edits": [
+   [
+    "checkbox:Show Coordinates",
+    [
+     [
+      "atrium.prefs › format",
+      "atrium-prefs"
+     ],
+     [
+      "atrium.prefs › values › workbench.statusBar › hidden",
+      [
+       "coords"
+      ]
+     ],
+     [
+      "atrium.prefs › values › workbench.statusBar › version",
+      1
+     ],
+     [
+      "atrium.prefs › version",
+      1
+     ]
+    ]
+   ],
+   [
+    "checkbox:Show Grid and units",
+    [
+     [
+      "atrium.prefs › values › workbench.statusBar › hidden",
+      [
+       "coords",
+       "grid"
+      ]
+     ]
+    ]
+   ],
+   [
+    "checkbox:Show Snap",
+    [
+     [
+      "atrium.prefs › values › workbench.statusBar › hidden",
+      [
+       "coords",
+       "grid",
+       "snap"
+      ]
+     ]
+    ]
+   ],
+   [
+    "checkbox:Show Active tool",
+    [
+     [
+      "atrium.prefs › values › workbench.statusBar › hidden",
+      [
+       "coords",
+       "grid",
+       "snap",
+       "tool"
+      ]
+     ]
+    ]
+   ],
+   [
+    "checkbox:Show Status message",
+    [
+     [
+      "atrium.prefs › values › workbench.statusBar › hidden",
+      [
+       "coords",
+       "grid",
+       "snap",
+       "tool",
+       "status"
+      ]
+     ]
+    ]
+   ]
+  ],
+  "restore": [
+   [
+    "atrium.prefs › format",
+    null
+   ],
+   [
+    "atrium.prefs › values › workbench.statusBar › hidden",
+    null
+   ],
+   [
+    "atrium.prefs › values › workbench.statusBar › version",
+    null
+   ],
+   [
+    "atrium.prefs › version",
+    null
+   ]
+  ]
+ },
+ "extensions": {
+  "edits": [
+   [
+    "#prf-ext-dev",
+    [
+     [
+      "atrium.prefs › format",
+      "atrium-prefs"
+     ],
+     [
+      "atrium.prefs › values › extensions.developerMode",
+      true
+     ],
+     [
+      "atrium.prefs › version",
+      1
+     ]
+    ]
+   ]
+  ],
+  "restore": [
+   [
+    "atrium.prefs › format",
+    null
+   ],
+   [
+    "atrium.prefs › values › extensions.developerMode",
+    null
+   ],
+   [
+    "atrium.prefs › version",
+    null
+   ]
+  ]
+ },
+ "library": {
+  "edits": [
+   [
+    "#prf-library-starterInNewProjects",
+    [
+     [
+      "atrium.prefs › format",
+      "atrium-prefs"
+     ],
+     [
+      "atrium.prefs › values › library.starterInNewProjects",
+      false
+     ],
+     [
+      "atrium.prefs › version",
+      1
+     ]
+    ]
+   ]
+  ],
+  "restore": [
+   [
+    "atrium.prefs › format",
+    null
+   ],
+   [
+    "atrium.prefs › values › library.starterInNewProjects",
+    null
+   ],
+   [
+    "atrium.prefs › version",
+    null
+   ]
+  ]
+ },
+ "collaboration": {
+  "edits": [
+   [
+    "#prf-collab-displayName",
+    [
+     [
+      "atrium.prefs › format",
+      "atrium-prefs"
+     ],
+     [
+      "atrium.prefs › values › collab.displayName",
+      "Walk"
+     ],
+     [
+      "atrium.prefs › version",
+      1
+     ]
+    ]
+   ],
+   [
+    "#prf-collab-locking",
+    [
+     [
+      "atrium.prefs › values › collab.locking",
+      false
+     ]
+    ]
+   ],
+   [
+    "#prf-collab-realtime",
+    [
+     [
+      "atrium.prefs › values › collab.realtime",
+      true
+     ]
+    ]
+   ],
+   [
+    "#prf-collab-relay",
+    [
+     [
+      "atrium.prefs › values › collab.relay",
+      "wss://walk.example"
+     ]
+    ]
+   ],
+   [
+    "#prf-collab-path",
+    [
+     [
+      "atrium.prefs › values › collab.path",
+      "turn"
+     ]
+    ]
+   ]
+  ],
+  "restore": [
+   [
+    "atrium.prefs › format",
+    null
+   ],
+   [
+    "atrium.prefs › values › collab.displayName",
+    null
+   ],
+   [
+    "atrium.prefs › values › collab.locking",
+    null
+   ],
+   [
+    "atrium.prefs › values › collab.path",
+    null
+   ],
+   [
+    "atrium.prefs › values › collab.realtime",
+    null
+   ],
+   [
+    "atrium.prefs › values › collab.relay",
+    null
+   ],
+   [
+    "atrium.prefs › version",
+    null
+   ]
+  ]
+ },
+ "errors": []
+}

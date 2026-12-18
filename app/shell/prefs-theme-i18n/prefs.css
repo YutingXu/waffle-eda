@@ -87,6 +87,7 @@
   margin-block:calc(-1 * var(--s-2)) calc(-1 * var(--s-2) / 2);
 }
 .prf-stepper {--ui-stepper-width:var(--prf-stepper-width)}
+.prf-stepper[data-wide] {--prf-stepper-width:max(188px,calc(188px * var(--fs-scale)))}
 .prf-step-value .prf-unit {line-height:var(--prf-help-line)}
 .prf-note {color:var(--muted);margin:0}
 .prf-inline-actions {display:flex;gap:8px;flex-wrap:wrap}

@@ -278,11 +278,11 @@ globalThis.WafflePrefs = (() => {
     container.append(r);
     return r;
   }
-  // A row whose one control is a button; named, a label that does not name its object (Open) takes the caption too.
-  /** @param {{help?:string, search?:string, named?:boolean}} [options] */
+  // A row whose one control is a button; name names a button whose label does not name its object ("Open Extensions").
+  /** @param {{help?:string, search?:string, name?:string}} [options] */
   function actionRow(container, caption, label, run, options = {}) {
     const b = kit().button(label, {run});
-    if (options.named) b.setAttribute("aria-label", label + " " + caption);
+    if (options.name) b.setAttribute("aria-label", options.name);
     return setting(container, caption, b, options);
   }
   // Preference rows: [key, label, help?, {options, unit, step, keywords}]; returns the input.
@@ -330,7 +330,7 @@ globalThis.WafflePrefs = (() => {
   }
   const headAction = (label, run, title) => kit().button(label, {variant: "quiet", size: "sm", run, title});
   function links(container, items) {
-    for (const [caption, action, help] of items) actionRow(container, caption, "Open", () => act(action), {help, named: true});
+    for (const [caption, action, help] of items) actionRow(container, caption, "Open", () => act(action), {help, name: "Open " + caption});
   }
 
   registerPage({id: "general", title: "General", order: 0, keywords: "units startup autosave increment start page", render(c) {
@@ -413,7 +413,7 @@ globalThis.WafflePrefs = (() => {
     const T = globalThis.WaffleTheme, page = T?.appearancePage?.();
     if (page) {
       page.classList.add("prf-appearance"); c.append(page);
-      // The gallery (theme-picker.js) has Import/Export theme, Customize… and the Color Theme picker.
+      // The gallery (theme-picker.js) has Import/Export theme, Customise… and the Colour theme picker.
       const bar = el("div", "prf-inline-actions");
       bar.append(button("Reset appearance", () => { T.reset(); status("Restored the default appearance."); }, null, "The Dark theme, theme accent, default density, font size, motion and canvas"));
       const vs = el("div", "prf-inline-actions"); vs.dataset.search = "vs code vscode theme import color theme json vsix";
@@ -430,7 +430,7 @@ globalThis.WafflePrefs = (() => {
     row(group(c, "Cheat sheet"), "keyboard.peekCheatsheet", "Peek the cheat sheet while holding the primary modifier", "Hold Command or Ctrl for about half a second.");
     const shortcuts = group(c, "Shortcuts");
     links(shortcuts, [["Keyboard shortcuts", "keyboard-shortcuts", "Rebind, import or export keyboard shortcuts."], ["Shortcut reference", "shortcuts", "Look up keys and command sequences."]]);
-    actionRow(shortcuts, "VS Code keybindings", "Import…", () => vscode("keysDialog"), {help: "Review conflicts before assigning matching shortcuts.", search: "vs code vscode keybindings json import", named: true});
+    actionRow(shortcuts, "VS Code keybindings", "Import…", () => vscode("keysDialog"), {help: "Review conflicts before assigning matching shortcuts.", search: "vs code vscode keybindings json import", name: "Import VS Code keybindings…"});
   }});
   registerPage({id: "extensions", title: "Extensions and tools", order: 5, keywords: "extensions plugins ai mcp assistant scripting", render(c) {
     links(group(c, "Integrations", {note: "API keys stay with each integration and never appear in a preferences export."}),
