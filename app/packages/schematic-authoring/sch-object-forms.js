@@ -2,8 +2,9 @@
 
 // Sheet symbols, sheet entries and free text open a form only when their placement needs input.
 globalThis.WaffleSchObjectForms = (() => {
-  // A small modal form. fields: [{key,label,value,options?,type?}]. Resolves values or null.
-  function ask(ctx, title, fields, {quick = null, note = ""} = {}) {
+  // A small modal form. fields: [{key,label,value,options?,type?}]. Resolves values or null. ok names the result
+  // (Place while placing, Add for an entry).
+  function ask(ctx, title, fields, {quick = null, note = "", ok: okLabel = "Place"} = {}) {
     const {el, button} = ctx;
     return new Promise(resolve => {
       const d = el("dialog", null, "message-dialog sch-ask"); d.setAttribute("aria-label", title);
@@ -33,7 +34,7 @@ globalThis.WaffleSchObjectForms = (() => {
         if (f.type === "checkbox") input.checked = !!f.value; else input.value = f.value ?? "";
         input.setAttribute("aria-label", f.label); inputs[f.key] = input; l.append(input); form.append(l);
       }
-      const ok = el("button", "OK", "is-primary"); ok.type = "submit";
+      const ok = el("button", okLabel, "is-primary"); ok.type = "submit";
       const actions = el("div", null, "work-actions"); actions.append(button("Cancel", () => done(null)), ok);
       form.append(actions); d.append(form); document.body.append(d);
       form.onsubmit = e => {
@@ -82,7 +83,7 @@ globalThis.WaffleSchObjectForms = (() => {
     const r = await ask(ctx, "Add sheet entry", [
       {key:"name", label:"Name", value:free[0]?.name || "ENTRY"},
       {key:"io", label:"I/O type", value:free[0]?.io || "unspecified", options:IO.map(v => [v, v[0].toUpperCase() + v.slice(1)])}
-    ], {note:free.length ? "Child ports without an entry: " + free.map(q => q.name).join(", ") : "Name the entry after a port on " + (child?.name || "the child sheet") + "."});
+    ], {ok:"Add", note:free.length ? "Child ports without an entry: " + free.map(q => q.name).join(", ") : "Name the entry after a port on " + (child?.name || "the child sheet") + "."});
     if (!r?.name) return;
     if (symbol.entries.some(e => e.side === where.side && Math.abs(e.offset - where.offset) < 1e-6)) {ctx.info("An entry already sits there."); return;}
     const touched = [];
@@ -111,7 +112,7 @@ globalThis.WaffleSchObjectForms = (() => {
     const r = await ask(ctx, "Add harness entry", [
       {key: "name", label: "Signal name", value: "SIG" + ((conn.entries?.length || 0) + 1), required: true},
       {key: "harnessType", label: "Nested harness type (optional)", value: ""}
-    ]);
+    ], {ok: "Add"});
     if (!r?.name) return;
     if ((conn.entries || []).some(e => e.side === where.side && Math.abs(e.offset - where.offset) < 1e-6)) { ctx.info("An entry already sits there."); return; }
     ctx.edit(() => {

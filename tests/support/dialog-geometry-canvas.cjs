@@ -117,7 +117,7 @@ function cases(page) {
         await powerNet.waitFor();
         assert.ok(await powerNet.evaluate(field => field === document.activeElement), "Tab focuses the placement net field");
         await placement.getByRole("combobox",{name:"Style",exact:true}).waitFor();
-        await placement.getByRole("checkbox",{name:"Show net name",exact:true}).waitFor();
+        await placement.getByRole("switch",{name:"Show net name",exact:true}).waitFor();
       },
       async finish() {
         const net = "GEOMETRY_TEST_POWER";

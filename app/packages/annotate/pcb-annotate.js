@@ -11,17 +11,17 @@ globalThis.WafflePCBAnnotate = (() => {
   const pushMap = (m, k, v) => { let l = m.get(k); if (!l) m.set(k, l = []); l.push(v); };
 
   const ORDERS = [
-    ["across-down", "Across Then Down", "Rows from top to bottom; each row from left to right."],
-    ["across-up", "Across Then Up", "Rows from bottom to top; each row from left to right."],
-    ["down-across", "Down Then Across", "Columns from left to right; each column from top to bottom."],
-    ["up-across", "Up Then Across", "Columns from left to right; each column from bottom to top."]
+    ["across-down", "Across then down", "Rows from top to bottom; each row from left to right."],
+    ["across-up", "Across then up", "Rows from bottom to top; each row from left to right."],
+    ["down-across", "Down then across", "Columns from left to right; each column from top to bottom."],
+    ["up-across", "Up then across", "Columns from left to right; each column from bottom to top."]
   ].map(([key, label, help]) => AN()?.ORDERS?.find(x => x.key === key) || {key, label, help});
   const SIDE_MODES = [
-    ["top-then-bottom", "Top Then Bottom"], ["bottom-then-top", "Bottom Then Top"],
-    ["combined", "Top & Bottom Combined"], ["top-only", "Top Side Only"], ["bottom-only", "Bottom Side Only"]
+    ["top-then-bottom", "Top then bottom"], ["bottom-then-top", "Bottom then top"],
+    ["combined", "Top and bottom combined"], ["top-only", "Top side only"], ["bottom-only", "Bottom side only"]
   ].map(([key, label]) => ({key, label}));
   const SCOPES = [
-    ["all", "All Components"], ["only-selected", "Only Selected Components"], ["ignore-selected", "Ignore Selected Components"]
+    ["all", "All components"], ["only-selected", "Only selected components"], ["ignore-selected", "Ignore selected components"]
   ].map(([key, label]) => ({key, label}));
 
   const boardOf = (project, id) => project.documents.find(d => d.kind === "pcb" && (!id || d.id === id)) || null;
@@ -256,80 +256,75 @@ globalThis.WafflePCBAnnotate = (() => {
     const K = WaffleUIKit, selected = [...((typeof ctx.selection === "function" ? ctx.selection() : ctx.selectedIds) || [])];
     const rooms = globalThis.WaffleRooms ? WaffleRooms.list(board) : [];
     const state = {order: "across-down", sides: "top-then-bottom", scope: "all", band: 2.5, startIndex: 1, bottomStartIndex: null, suffix: "", room: "", locks: {}, backAnnotate: true};
-    let result = null, job = null, known = ctx.revision?.();
+    let result = null, job = null, known = ctx.revision?.(), message = "";
     const stale = () => ctx.revision && ctx.revision() !== known;
 
-    const {d, status, primaryBtn: acceptBtn, show} = createDialog("pcb-ann-dialog", "Positional re-annotate PCB", "Accept changes", applyChanges);
-    const split = el("div", null, "ann-split"), config = el("div", null, "ann-config"), preview = el("div", null, "ann-changes");
-
-    const orderPic = el("div", null, "ann-figure"), orderHelp = el("small");
-    const drawOrder = () => { if (AN()?.diagram) orderPic.replaceChildren(AN().diagram(state.order)); orderHelp.textContent = ORDERS.find(o => o.key === state.order).help; };
-    const orderSel = K.select(ORDERS.map(o => [o.key, o.label]), {value: state.order, label: "Order of processing", onChange: v => { state.order = v; drawOrder(); refresh(); }});
-    const orderPick = el("div", null, "ann-order-pick"); orderPick.append(orderHelp);
-    const orderRow = el("div", null, "ann-order"); orderRow.append(orderPick, orderPic);
-    // Property rows, like the board options below, so every control starts on one value column.
-    config.append(K.section("Order of processing", {}, K.propRow("Order", orderSel), K.propRow("", orderRow)));
-
+    const order = AN().orderRow(K, ORDERS, state.order, "", v => { state.order = v; refresh(); });
     const optRows = [
       K.propRow("Sides", K.select(SIDE_MODES.map(s => [s.key, s.label]), {value: state.sides, label: "Board sides", onChange: v => { state.sides = v; refresh(); }})),
       K.propRow("Scope", K.select(SCOPES.filter(s => s.key === "all" || selected.length).map(s => [s.key, s.label]), {value: state.scope, label: "Component scope", disabled: !selected.length, onChange: v => { state.scope = v; refresh(); }}))
     ];
     if (rooms.length) optRows.push(K.propRow("Room", K.select([["", "All rooms"], ...rooms.map(r => [r.id, r.name])], {value: "", label: "Room filter", onChange: v => { state.room = v; refresh(); }})));
-
     const numIn = (opts, min, step, onChange) => {
       const f = K.field({type: "number", ...opts}), inp = opts.unit ? f.firstElementChild : f;
       inp.min = String(min); inp.step = String(step); inp.onchange = () => onChange(inp); return f;
     };
     const suffixIn = K.field({type: "text", value: "", label: "Designator suffix"}); suffixIn.maxLength = 12; suffixIn.spellcheck = false;
     suffixIn.onchange = () => { suffixIn.value = suffixIn.value.replace(/[\s?]/g, ""); state.suffix = suffixIn.value; refresh(); };
-    const backRow = K.checkbox("Back-annotate linked schematics & channel overrides", {checked: true, onChange: v => { state.backAnnotate = v; refresh(); }});
-    backRow.classList.add("pcb-ann-back");
     optRows.push(
       K.propRow("Row/col band", numIn({value: state.band, unit: "mm", label: "Row or column band tolerance (mm)"}, 0, 0.5, i => { state.band = Math.max(0, Number(i.value) || 0); refresh(); })),
       K.propRow("Start index", numIn({value: 1, label: "Start index"}, 1, 1, i => { state.startIndex = Math.max(1, Math.floor(Number(i.value) || 1)); i.value = String(state.startIndex); refresh(); })),
       K.propRow("Bottom start", numIn({value: "", placeholder: "Continue", label: "Bottom start index"}, 1, 1, i => { const n = Math.floor(Number(i.value)); state.bottomStartIndex = n >= 1 ? n : null; refresh(); })),
-      K.propRow("Suffix", suffixIn), backRow
-    );
-    config.append(K.section("Board options", {}, ...optRows));
+      K.propRow("Suffix", suffixIn),
+      K.propRow("", K.checkbox("Back-annotate linked schematics and channel overrides", {checked: true, onChange: v => { state.backAnnotate = v; refresh(); }})));
+    const rail = el("div", null, "ui-workspace-controls");
+    rail.append(K.section("Order of processing", {}, order), K.section("Board options", {}, ...optRows));
 
-    const wrap = K.analysisTable(["Lock", "Side", "Current", "", "Proposed", "Back-annotation"], null, null, {wrapClass: "ann-table-wrap pcb-ann-list", tableClass: "ui-table ann-table"});
-    const ths = wrap.querySelectorAll("th"); ths[0].className = "ann-lock"; ths[3].className = "ann-arrow"; ths[3].append(el("span", "Direction", "visually-hidden"));
-    const tbody = wrap.querySelector("tbody"), summary = el("div", null, "ann-summary"), issuesEl = el("details", null, "ann-issues");
-    summary.setAttribute("role", "status");
-    preview.append(K.section("Proposed board & back-annotation changes", {}, wrap, summary, issuesEl));
-    split.append(config, preview);
+    const wrap = K.analysisTable(["Lock", "Side", "Current", "Proposed", "Back-annotation"], null, null, {tableClass: "ui-table"});
+    const table = wrap.firstElementChild, tbody = table.tBodies[0], issuesEl = el("div");
+    table.querySelector("th").title = "Locked designators are never changed";
+    const stage = el("div", null, "ui-workspace-stage");
+    stage.append(K.section("Proposed changes", {}, table, issuesEl));
+    const split = el("div", null, "ui-split-workspace");
+    split.append(rail, stage);
+    const accept = {label: "Re-annotate", role: "primary", run: () => { applyChanges(); return false; }};
+    const d = WaffleShell.dialog({title: "Positional re-annotate PCB", size: "large", labelWidth: 120, body: [split],
+      actions: [{label: "Close", role: "dismiss"}, accept], initialFocus: order.querySelector("select")});
 
     function refresh(msg = "") {
+      message = msg;
       try {
         result = planPCB(project, board.id, {...state, room: state.room || undefined, selected, action: "annotate"});
         job = preparePCB(project, result, {backAnnotate: state.backAnnotate, locks: state.locks});
-        status.textContent = msg;
-      } catch (e) { status.textContent = e.message; job = null; }
+      } catch (e) { message = e.message; job = null; }
       render();
     }
+    // The footer status shows the counts; a message about the last step takes its place until the next refresh.
     function render() {
       if (!result) return;
       const frag = document.createDocumentFragment();
       for (const r of result.rows) {
-        const tr = el("tr"), lock = el("input", null, "ui-checkbox"), lockTd = el("td", null, "ann-lock");
-        if (r.changed) tr.classList.add("is-changed"); if (r.locked) tr.classList.add("is-locked"); if (r.duplicate) tr.classList.add("is-duplicate");
+        const tr = el("tr"), lock = el("input", null, "ui-checkbox"), lockTd = el("td"), proposed = el("td", r.changed ? null : r.proposed);
         lock.type = "checkbox"; lock.checked = r.locked; lock.setAttribute("aria-label", "Lock " + r.current);
         lock.onchange = () => { state.locks[r.id] = lock.checked; refresh(); };
         lockTd.append(lock);
-        tr.append(lockTd, el("td", r.side), el("td", r.current, "ann-ref"), el("td", "→", "ann-arrow"), el("td", r.proposed, "ann-ref ann-proposed"),
-          el("td", state.backAnnotate ? (r.backNote || (r.changed ? "Board only" : "—")) : "Off", "ann-where"));
+        if (r.changed) proposed.append(K.diff(r.current, r.proposed));
+        if (r.duplicate) { proposed.dataset.state = "error"; proposed.title = "Duplicate designator"; }
+        tr.append(lockTd, el("td", r.side), el("td", r.current), proposed,
+          el("td", state.backAnnotate ? (r.backNote || (r.changed ? "Board only" : "—")) : "Off"));
         frag.append(tr);
       }
       tbody.replaceChildren(frag);
       const schN = job?.schematic.length || 0, ovN = job?.overrides.length || 0;
-      summary.textContent = result.rows.length + " footprints · " + result.changes.length + " to rename" +
+      const counts = result.rows.length + " footprints · " + result.changes.length + " to rename" +
         (state.backAnnotate ? " · " + schN + " schematic" + (ovN ? " · " + ovN + " channel override" + (ovN === 1 ? "" : "s") : "") : "");
-      issuesEl.replaceChildren(); issuesEl.hidden = !result.issues.length;
+      issuesEl.replaceChildren();
       if (result.issues.length) {
-        const ul = el("ul"); for (const m of result.issues) ul.append(el("li", m));
-        issuesEl.append(el("summary", result.issues.length + " note" + (result.issues.length === 1 ? "" : "s")), ul);
+        const ul = el("ul", null, "ann-issues"); for (const m of result.issues) ul.append(el("li", m));
+        issuesEl.append(K.section(result.issues.length + " note" + (result.issues.length === 1 ? "" : "s"), {collapsible: true, open: false}, ul));
       }
-      acceptBtn.disabled = !job || !(job.board.length + job.locks) || stale();
+      d.update({status: message || counts});
+      accept.button.disabled = !job || !(job.board.length + job.locks) || stale();
     }
     function applyChanges() {
       if (!job || stale()) return;
@@ -343,10 +338,10 @@ globalThis.WafflePCBAnnotate = (() => {
         if (counts.overrides) parts.push(counts.overrides + " channel override" + (counts.overrides === 1 ? "" : "s"));
         const msg = "Re-annotated " + parts.join(", ") + ". Undo reverts.";
         ctx.info(msg); state.locks = {}; refresh(msg);
-      } catch (e) { status.textContent = e.message; }
+      } catch (e) { d.update({status: e.message}); }
     }
-    drawOrder(); refresh();
-    return show(split, orderSel);
+    refresh();
+    return d;
   }
 
   function openOverrides(ctx) {
@@ -388,7 +383,7 @@ globalThis.WafflePCBAnnotate = (() => {
     globalThis.WaffleLazy?.queryFilter?.(filter, {domain: "parts", project: () => ctx.project, doc: () => ctx.doc, onReady: () => render(), onAccept: () => render()});
     topBar.append(filterWrap, K.button("Reset all to formula", {variant: "quiet", size: "sm", run: () => { for (const k of drafts.keys()) drafts.set(k, ""); render(); }}));
 
-    const wrap = K.analysisTable(["Channel", "Sheet", "Logical", "Formula", "Board designator", "Source"], null, null, {wrapClass: "ann-table-wrap pcb-ov-wrap", tableClass: "ui-table ann-table"});
+    const wrap = K.analysisTable(["Channel", "Sheet", "Logical", "Formula", "Board designator", "Source"], null, null, {wrapClass: "pcb-ov-wrap", tableClass: "ui-table pcb-ov-table"});
     const table = wrap.firstElementChild, tbody = table.tBodies[0];
     const emptyEl = K.empty({title: "No matching channel components", text: "Try a different filter or clear the search box.", actions: [K.button("Clear filter", {size: "sm", run: () => { filter.value = ""; render(); filter.focus(); }})], centred: true});
     emptyEl.hidden = true; wrap.append(emptyEl); body.append(topBar, wrap);
@@ -419,7 +414,7 @@ globalThis.WafflePCBAnnotate = (() => {
         }});
         inp.autocomplete = "off"; inp.spellcheck = false; inputsByKey.set(k, inp);
         tdIn.append(inp); tdBadge.append(badge);
-        tr.append(el("td", r.channel), el("td", r.sheetName), el("td", r.logicalRef, "ann-ref"), el("td", r.formula, "ann-ref"), tdIn, tdBadge);
+        tr.append(el("td", r.channel), el("td", r.sheetName), el("td", r.logicalRef, "pcb-ov-ref"), el("td", r.formula, "pcb-ov-ref"), tdIn, tdBadge);
         frag.append(tr);
       }
       tbody.replaceChildren(frag); filterWrap.setCount(q ? shown + " / " + rows.length : "");

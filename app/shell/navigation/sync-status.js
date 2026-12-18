@@ -292,7 +292,7 @@ globalThis.WaffleSyncStatus = (() => {
     if (s.conflicts) parts.push(s.conflicts + " changed on both sides");
     if (s.reviews) parts.push(s.reviews + " component matches to review");
     if (s.ignored) parts.push(s.ignored + " set to never sync");
-    btn.title = (s.boardName || "The board") + " and the schematic differ: " + parts.join(", ") + ". Click to review (" + (only ? "Update Schematics from PCB" : "Update PCB from Schematics") + ").";
+    btn.title = (s.boardName || "The board") + " and the schematic differ: " + parts.join(", ") + ". Click to review (" + (only ? "Update schematics from PCB" : "Update PCB from schematics") + ").";
     btn.setAttribute("aria-label", btn.querySelector(".sync-text").textContent + ". Review changes");
   }
   function install(host) {

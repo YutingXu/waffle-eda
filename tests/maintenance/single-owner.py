@@ -231,7 +231,7 @@ ADAPTERS = {
            app/packages/editor-tools/signals-panel.js app/shell/workbench/start-page.js app/shell/prefs-theme-i18n/theme-editor.js
            app/packages/onboarding-compat/vscode-keys.js app/packages/bom/bom.js app/packages/history-diff-merge/diff-view.js app/packages/history-diff-merge/git-picker.js
            app/packages/review/review-comments.js app/packages/library/component-swap.js
-           app/packages/calculations/calculation-sheet.js app/packages/editor-tools/variants.js app/packages/eco-netlist/eco.js"""),
+           app/packages/calculations/calculation-sheet.js app/packages/eco-netlist/eco.js"""),
     "UI03": adapter_sites("WaffleUI.nativeButton(", r'\bfunction\s+button\s*\(',
         """app/packages/pdn/pdn-view.js app/packages/si/si.js app/packages/thermal/thermal-view.js
            app/shell/workbench/start-page.js app/packages/onboarding-compat/welcome.js app/packages/fab-outputs/fab-profiles.js
