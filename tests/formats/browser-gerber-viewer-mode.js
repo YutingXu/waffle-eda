@@ -241,7 +241,7 @@ module.exports = async function gerberViewerMode(browser) {
 
     // 6. Mirror / Flip view (Top -> Bottom -> Top)
     const xBeforeFlip = await page.evaluate(() => WaffleGerberViewer.current().view.worldToScreen([5, 5])[0]);
-    await page.locator(".gv-head").getByRole("button", {name: "Bottom", exact: true}).click();
+    await page.locator(".gv-head").getByRole("radio", {name: "Bottom", exact: true}).click();
     const flipCheck = await page.evaluate(() => ({
       flipped: WaffleGerberViewer.current().view.flipped(),
       xAfter: WaffleGerberViewer.current().view.worldToScreen([5, 5])[0],
@@ -250,7 +250,7 @@ module.exports = async function gerberViewerMode(browser) {
     assert.equal(flipCheck.flipped, true, "Bottom button mirrors view");
     assert.ok(flipCheck.xAfter > xBeforeFlip, "pad on left half of board moves right when mirrored");
     assert.match(flipCheck.coords, /Bottom/, "HUD indicates Bottom view");
-    await page.locator(".gv-head").getByRole("button", {name: "Top", exact: true}).click();
+    await page.locator(".gv-head").getByRole("radio", {name: "Top", exact: true}).click();
     assert.equal(await page.evaluate(() => WaffleGerberViewer.current().view.flipped()), false);
 
     // 7. Hover & Click aperture/X2 feature inspection (select Board.GTL so copper flash is top priority)
@@ -293,12 +293,12 @@ module.exports = async function gerberViewerMode(browser) {
     assert.equal(measMmAfterMove, measMm, "moving pointer after 2nd click preserves locked measurement");
 
     // Switch units to mil
-    await page.locator(".gv-head").getByRole("button", {name: "mil", exact: true}).click();
+    await page.locator(".gv-head").getByRole("radio", {name: "mil", exact: true}).click();
     const measMil = await page.locator(".gv-measure-readout").textContent();
     assert.match(measMil, /Dist 19[67]\.\d mil/, "switching to mil updates measure HUD to ~196.9 mil");
     const inspMil = await page.locator(".gv-side-foot").textContent();
     assert.match(inspMil, /mil/, "switching to mil updates inspector values");
-    await page.locator(".gv-head").getByRole("button", {name: "mm", exact: true}).click();
+    await page.locator(".gv-head").getByRole("radio", {name: "mm", exact: true}).click();
 
     // 8b. Keyboard isolation & modifier guard + listbox keyboard navigation
     const keyCheck = await page.evaluate(() => {
