@@ -1,8 +1,8 @@
 "use strict";
-// The visual three-way merge (Project › Git › Resolve merge conflicts…, Merge Three Files…; lazy).
+// The visual three-way merge (Project › Git › Resolve merge conflicts…, Merge three files…; lazy).
 // WaffleMerge3 merges Base, Ours and Theirs object by object; this view lists
 // what merged by itself and each true conflict (one object changed on both sides). Per conflict:
-// Take Ours, Take Theirs or Keep Both, with the three versions overlaid on a small drawing and field
+// Take ours, Take theirs or Keep both, with the three versions overlaid on a small drawing and field
 // by field, and Compare on the full canvas (the visual diff, Base → Ours and Base → Theirs).
 // The result is checked live (board DRC and schematic ERC against Ours). Nothing is written until the
 // user applies the result to the editor and saves it with File › Save; marking the file resolved
@@ -14,13 +14,6 @@
 globalThis.WaffleMergeUI = (() => {
   const G = globalThis, M = () => G.WaffleMerge3;
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
-  const btn = (text, fn, cls, label) => {
-    const b = el("button", text, cls); b.type = "button";
-    b.classList.add("ui-button");
-    if (cls === "is-primary") b.dataset.variant = "primary";
-    b.onclick = fn;
-    if (label) { b.title = label; b.setAttribute("aria-label", label); } return b;
-  };
   // A conflict's state badge: open in warning, then the side it took.
   const MG_TONES = {open: "warning", ours: "accent", theirs: "info", both: "success"};
   const SVG = "http://www.w3.org/2000/svg";
@@ -105,94 +98,101 @@ globalThis.WaffleMergeUI = (() => {
   }
 
   // ------------------------------------------------------------------ the view
+  const NOUNS = {library: "Library part"};
+  const noun = c => NOUNS[c.noun] || (c.noun ? c.noun[0].toUpperCase() + c.noun.slice(1) : "");
+  // A field's caption and its values with their unit (lengths in mm, angles in degrees).
+  const LENGTHS = new Set(["x", "y", "width", "height", "drill", "diameter", "clearance", "size", "length", "radius"]), ANGLES = new Set(["angle", "rotation"]);
+  const caption = k => k[0].toUpperCase() + k.slice(1);
+  const valueOf = (k, v) => typeof v === "number" ? show(v) + (LENGTHS.has(k) ? " mm" : ANGLES.has(k) ? "°" : "") : show(v);
   function open(host, o) {
+    const K = G.WaffleUIKit;
+    if (!K) return G.WaffleLazy.need("WaffleUIKit").then(() => open(host, o));
     const result = M().merge(o.base, o.ours, o.theirs, {nativeConflicts:o.nativeConflicts});
     const labels = {base: "Base", ours: "Ours", theirs: "Theirs", ...(o.labels || {})};
     const choices = {};
-    const d = el("dialog", null, "work-dialog ui-dialog mg-dialog"); d.setAttribute("aria-label", "Resolve merge conflicts");
-    const head = el("header", null, "mg-head"), title = el("h2", result.conflicts.length ? "Resolve merge conflicts" : "Merge result");
-    const sub = el("p", "Merging " + labels.theirs + " into " + labels.ours + " · " + result.stats.changes + " changes merged by themselves (" + result.stats.ours + " ours, " +
-      result.stats.theirs + " theirs) · " + result.conflicts.length + (result.conflicts.length === 1 ? " conflict" : " conflicts"), "mg-sub");
-    head.append(title, sub);
-    const renames = Object.entries({...result.renames.ours, ...result.renames.theirs});
-    if (renames.length) head.append(el("p", "Net renames carried into the other side's new objects: " + renames.map(([a, b]) => a + " → " + b).join(", "), "mg-note"));
-    const renum = result.renumbered || [];
-    if (renum.length) head.append(el("p", "Both sides added the same designator; theirs renumbered: " + renum.slice(0, 12).map(r => r.from + " → " + r.to).join(", ") + (renum.length > 12 ? " …" : ""), "mg-note"));
-    const body = el("div", null, "mg-body"), nav = el("nav", null, "mg-nav"), detail = el("section", null, "mg-detail");
-    nav.setAttribute("aria-label", "Conflicts and merged changes");
-    const conflictList = el("div", null, "ui-list mg-list"); conflictList.dataset.layout = "flush"; conflictList.setAttribute("role", "listbox"); conflictList.setAttribute("aria-label", "Conflicts"); conflictList.tabIndex = 0;
-    const autoBox = el("details", null, "mg-auto"); autoBox.append(el("summary", "Merged by themselves (" + result.changes.length + ")"));
-    const autoList = el("ul", null, "mg-auto-list");
-    for (const c of result.changes.slice(0, 400)) {
-      const li = el("li", null, "mg-auto-row is-" + c.side);
-      li.append(el("span", c.side === "both" ? "Both" : c.side === "ours" ? "Ours" : "Theirs", "mg-side"), el("span", c.status + " · " + c.label + (c.docName ? " · " + c.docName : ""), "mg-auto-text"));
-      autoList.append(li);
-    }
-    if (result.changes.length > 400) autoList.append(el("li", "… and " + (result.changes.length - 400) + " more", "mg-auto-row"));
-    autoBox.append(autoList);
-    const bulk = el("div", null, "mg-bulk");
-    bulk.append(btn("All Ours", () => { for (const c of result.conflicts) choices[c.id] = "ours"; repaint(); }), btn("All Theirs", () => { for (const c of result.conflicts) choices[c.id] = "theirs"; repaint(); }));
-    nav.append(el("h3", "Conflicts"), conflictList, bulk, autoBox);
-    body.append(nav, detail);
-    const checkLine = el("p", null, "mg-checks"); checkLine.setAttribute("role", "status");
-    const apply = btn("Apply to Editor", applyResult, "is-primary", "Put the merged design in the editor; File › Save writes it");
-    const cancel = btn("Cancel", () => d.close());
-    const compareResult = btn("Compare Result with Ours", async () => {
-      try { await G.WaffleGit.compare({project: o.ours, label: labels.ours}, {project: resolved(), label: "Merge result"}); } catch (e) { host.info(e.message); }
-    });
-    const foot = el("div", null, "work-actions ui-dialog-actions mg-foot"); foot.append(checkLine, compareResult, cancel, apply);
-    d.append(head, body, foot);
-    let selected = result.conflicts.length ? 0 : -1, checkTimer = 0, checkTicket = 0, baseline = null;
+    const conflictCount = result.conflicts.length;
+    // The conflicts with all ours and all theirs on their heading, and the note that is true of every one of them.
+    const conflictList = K.list([], {label: "Conflicts"});
+    conflictList.classList.add("ui-manager-side-list");
+    conflictList.tabIndex = 0;
+    const all = side => K.button("All " + side, {variant: "quiet", size: "sm", run: () => { for (const c of result.conflicts) choices[c.id] = side; repaint(); }});
+    const conflicts = K.section("Conflicts", {quiet: true, actions: conflictCount ? [all("ours"), all("theirs")] : [],
+      note: conflictCount ? "Each was changed on both sides." : null}, conflictList);
+    const renames = Object.entries({...result.renames.ours, ...result.renames.theirs}), renum = result.renumbered || [];
+    if (renames.length) conflicts.querySelector(".ui-section-head").after(el("p", "Net renames carried into the other side's new objects: " + renames.map(([a, b]) => a + " → " + b).join(", "), "ui-section-note"));
+    if (renum.length) conflicts.querySelector(".ui-section-head").after(el("p", "Both sides added the same designator; theirs renumbered: " + renum.slice(0, 12).map(r => r.from + " → " + r.to).join(", ") + (renum.length > 12 ? " …" : ""), "ui-section-note"));
+    const merged = result.changes.slice(0, 400).map(c => K.row({title: c.label, detail: [c.status, c.docName].filter(Boolean).join(" · "),
+      meta: c.side === "both" ? "Both" : c.side === "ours" ? "Ours" : "Theirs"}));
+    if (result.changes.length > 400) merged.push(K.row({title: "… and " + (result.changes.length - 400) + " more"}));
+    const mergedList = K.list(merged, {label: "Merged by themselves"});
+    mergedList.classList.add("ui-manager-side-list");
+    const auto = K.section("Merged by themselves", {collapsible: true, open: false}, mergedList);
+    auto.classList.add("mg-auto");
+    auto.querySelector(".ui-section-title").append(" ", K.count(result.changes.length));
+    const side = el("div", null, "ui-manager-side mg-side"), detail = el("section", null, "ui-manager-main mg-detail");
+    side.append(conflicts, auto);
+    const split = el("div", null, "ui-split-manager");
+    split.append(side, detail);
+    let selected = conflictCount ? 0 : -1, checkTimer = 0, checkTicket = 0, baseline = null;
     const copyIds = new Map();
     const resolved = () => M().resolve(result, choices, copyIds);
-    function chip(c) { const v = choices[c.id]; return v ? ({ours: "Ours", theirs: "Theirs", both: "Both"})[v] : "Unresolved"; }
+    const apply = {label: "Apply to editor", role: "primary", default: false, title: "Put the merged design in the editor; File › Save writes it", run: () => applyResult().then(() => false)};
+    const compareResult = async () => {
+      try { await G.WaffleGit.compare({project: o.ours, label: labels.ours}, {project: resolved(), label: "Merge result"}); } catch (e) { host.info(e.message); }
+      return false;
+    };
+    const d = G.WaffleShell.dialog({title: (conflictCount ? "Resolve merge conflicts" : "Merge result") + " · " + (o.merging || labels.theirs + " into " + labels.ours),
+      size: "large", height: 560, className: "mg-dialog", meta: conflictCount + (conflictCount === 1 ? " conflict" : " conflicts") + " · " + result.stats.changes + " merged by themselves",
+      body: [split], status: " ", actions: [{label: "Compare result with ours", role: "utility", run: compareResult}, {label: "Cancel", role: "dismiss"}, apply],
+      initialFocus: d => conflictCount ? conflictList : d.querySelector(".ui-split-foot-end button")});
+    d.addEventListener("close", () => { clearTimeout(checkTimer); checkTicket++; }, {once: true});
+    const status = text => d.update({status: text});
+    const badge = c => { const v = choices[c.id]; return K.badge(v ? ({ours: "Ours", theirs: "Theirs", both: "Both"})[v] : "Unresolved", MG_TONES[v || "open"]); };
     function paintList() {
-      conflictList.replaceChildren();
-      if (!result.conflicts.length) { conflictList.append(el("p", "No conflicts: every change merged by itself.", "ui-empty mg-empty")); return; }
-      result.conflicts.forEach((c, i) => {
-        const r = el("div", null, "ui-row mg-row" + (choices[c.id] ? " is-done" : ""));
-        r.setAttribute("role", "option"); r.id = "mg-opt-" + i; r.setAttribute("aria-selected", String(i === selected));
-        const text = el("span", null, "mg-row-text");
-        text.append(el("strong", c.label), el("small", (c.docName ? c.docName + " · " : "") + (STATUS[c.status] || c.status), "ui-row-detail"));
-        const state = el("span", chip(c), "ui-badge mg-chip");
-        state.dataset.tone = MG_TONES[choices[c.id] || "open"];
-        r.append(text, state);
+      if (!conflictCount) { conflictList.replaceChildren(K.empty({text: "No conflicts: every change merged by itself."})); return; }
+      conflictList.replaceChildren(...result.conflicts.map((c, i) => {
+        const r = K.row({title: c.name, detail: [noun(c), c.docName].filter(Boolean).join(" · "), meta: badge(c), selected: i === selected});
+        r.classList.add("mg-row"); r.id = "mg-opt-" + i;
         r.onclick = () => { selected = i; repaint(); };
-        conflictList.append(r);
-      });
+        return r;
+      }));
       if (selected >= 0) conflictList.setAttribute("aria-activedescendant", "mg-opt-" + selected);
     }
     conflictList.onkeydown = e => {
-      const n = result.conflicts.length; if (!n) return;
+      const n = conflictCount; if (!n) return;
       const to = ({ArrowDown: Math.min(selected + 1, n - 1), ArrowUp: Math.max(selected - 1, 0), Home: 0, End: n - 1})[e.key];
       if (to != null) { e.preventDefault(); selected = to; repaint(); conflictList.querySelector('[aria-selected="true"]')?.scrollIntoView?.({block: "nearest"}); return; }
       const key = ({o: "ours", t: "theirs", b: "both"})[e.key.toLowerCase()];
       if (key && (key !== "both" || result.conflicts[selected].both)) { e.preventDefault(); take(key); }
     };
-    function take(side) {
+    function take(choice) {
       const c = result.conflicts[selected]; if (!c) return;
-      choices[c.id] = side;
+      choices[c.id] = choice;
       const next = result.conflicts.findIndex((x, i) => i > selected && !choices[x.id]);
       if (next >= 0) selected = next;
       repaint();
     }
     function paintDetail() {
-      detail.replaceChildren();
       const c = result.conflicts[selected];
       if (!c) {
-        detail.append(el("h3", "Everything merged"), el("p", "Apply the result to the editor, check it, then save. " + result.stats.changes + " changes came from both sides without conflict."));
+        detail.replaceChildren(el("h3", "Everything merged", "ui-section-title"), el("p", "Apply the result to the editor, check it, then save. " + result.stats.changes + " changes came from both sides without conflict."));
         return;
       }
-      const top = el("header", null, "mg-detail-head");
-      top.append(el("h3", c.label), el("p", (c.docName ? c.docName + " · " : "") + (STATUS[c.status] || c.status) + (c.fields?.length ? " · conflicting: " + c.fields.join(", ") : "")));
-      detail.append(top);
+      const title = el("h3", [noun(c), c.name].filter(Boolean).join(" "), "ui-section-title");
+      const about = el("p", [c.docName, (STATUS[c.status] || c.status).toLowerCase(), c.fields?.length ? "conflicting: " + c.fields.join(", ") : ""].filter(Boolean).join(" · "), "mg-about");
       const cols = el("div", null, "mg-cols");
       const picture = sketch(c);
-      if (picture) { const fig = el("figure", null, "mg-figure"); fig.append(picture, el("figcaption", "Base (dashed), Ours and Theirs overlaid")); cols.append(fig); }
+      if (picture) {
+        const fig = el("figure", null, "mg-figure"), well = el("div", null, "ui-cad-well mg-well");
+        well.append(picture);
+        fig.append(well, el("figcaption", "Base (dashed), ours and theirs overlaid"));
+        cols.append(fig);
+      }
       const t = el("table", null, "ui-table mg-fields"), hr = el("tr");
-      for (const h of ["Field", labels.base, labels.ours, labels.theirs]) { const th = el("th", h); th.scope = "col"; hr.append(th); }
-      t.append(el("thead")); t.firstChild.append(hr);
-      const tb = el("tbody");
+      t.dataset.flush = "";
+      ["Field", labels.base, labels.ours, labels.theirs].forEach((h, i) => { const th = el("th", h, i ? "is-number" : null); th.scope = "col"; hr.append(th); });
+      const thead = el("thead"), tb = el("tbody");
+      thead.append(hr);
       const raw = {base: c.base, ours: c.sides?.ours ?? c.ours, theirs: c.sides?.theirs ?? c.theirs};
       const keys = new Set([...Object.keys(raw.base || {}), ...Object.keys(raw.ours || {}), ...Object.keys(raw.theirs || {})]);
       const conflicting = new Set((c.fields || []).map(f => f.split(/[.[]/)[0]));
@@ -201,35 +201,36 @@ globalThis.WaffleMergeUI = (() => {
         const vals = [raw.base?.[k], raw.ours?.[k], raw.theirs?.[k]];
         const differ = JSON.stringify(vals[1]) !== JSON.stringify(vals[0]) || JSON.stringify(vals[2]) !== JSON.stringify(vals[0]);
         if (!differ && !conflicting.has(k)) continue;
-        const r = el("tr", null, conflicting.has(k) ? "is-conflict" : "");
-        const th = el("th", k); th.scope = "row"; r.append(th);
-        vals.forEach((v, n) => r.append(el("td", raw[["base", "ours", "theirs"][n]] === undefined ? (n ? "deleted" : "—") : show(v), n && JSON.stringify(v) !== JSON.stringify(vals[0]) ? "is-changed" : "")));
+        const r = el("tr");
+        r.append(el("td", caption(k)));
+        vals.forEach((v, n) => r.append(el("td", raw[["base", "ours", "theirs"][n]] === undefined ? (n ? "deleted" : "—") : valueOf(k, v),
+          "is-number" + (n && JSON.stringify(v) !== JSON.stringify(vals[0]) ? " is-changed" : ""))));
         tb.append(r);
       }
-      t.append(tb); cols.append(t); detail.append(cols);
-      const acts = el("div", null, "mg-take");
-      const mk = (side, text, hint) => { const b = btn(text, () => take(side), "mg-take-btn", hint); b.setAttribute("aria-pressed", String(choices[c.id] === side)); return b; };
-      acts.append(mk("ours", "Take Ours", "Keep our version (O)"), mk("theirs", "Take Theirs", "Use their version (T)"));
-      if (c.both) acts.append(mk("both", "Keep Both", "Keep ours and add theirs as a copy with a new designator (B)"));
-      const where = el("div", null, "mg-canvas");
-      where.append(btn("Base → Ours on canvas", () => canvas(c, "ours")), btn("Base → Theirs on canvas", () => canvas(c, "theirs")));
-      detail.append(acts, where);
+      t.append(thead, tb); cols.append(t);
+      const sides = [["ours", "Take ours"], ["theirs", "Take theirs"], ...c.both ? [["both", "Keep both"]] : []];
+      const choice = K.segmented(sides, {value: choices[c.id], label: "Resolution", onChange: take});
+      const hints = {ours: "Keep our version (O)", theirs: "Use their version (T)", both: "Keep ours and add theirs as a copy with a new designator (B)"};
+      choice.querySelectorAll(".ui-segment").forEach((b, i) => { b.title = hints[sides[i][0]]; });
+      const canvasRow = el("div", null, "mg-canvas");
+      canvasRow.append(K.button("Base → ours on canvas", {variant: "quiet", run: () => canvas(c, "ours")}), K.button("Base → theirs on canvas", {variant: "quiet", run: () => canvas(c, "theirs")}));
+      detail.replaceChildren(title, about, cols, choice, canvasRow);
     }
-    async function canvas(c, side) {
-      try { await G.WaffleGit.compare({project: o.base, label: labels.base}, {project: o[side], label: labels[side]}, {doc: c.docId, focus: c.objectId}); }
+    async function canvas(c, which) {
+      try { await G.WaffleGit.compare({project: o.base, label: labels.base}, {project: o[which], label: labels[which]}, {doc: c.docId, focus: c.objectId}); }
       catch (e) { host.info(e.message); }
     }
     function scheduleChecks() {
       clearTimeout(checkTimer);
       checkTimer = setTimeout(async () => {
         const id = ++checkTicket;
-        checkLine.textContent = "Checking the merged design…";
+        status("Checking the merged design…");
         if (!baseline) baseline = await checks(o.ours);
         const now = await checks(resolved());
         if (id !== checkTicket || !d.open) return;
         const part = (name, n, b) => n == null ? "" : name + " " + n + (b != null && b !== n ? " (" + (n > b ? "+" : "") + (n - b) + " vs ours)" : "");
         const open_ = result.conflicts.filter(x => !choices[x.id]).length;
-        checkLine.textContent = [open_ ? open_ + " unresolved (ours kept)" : "All conflicts resolved", part("DRC", now.drc, baseline.drc), part("ERC errors", now.erc, baseline.erc)].filter(Boolean).join(" · ");
+        status([open_ ? open_ + " unresolved (ours kept)" : "All conflicts resolved", part("DRC", now.drc, baseline.drc), part("ERC errors", now.erc, baseline.erc)].filter(Boolean).join(" · "));
       }, 250);
     }
     function repaint() { paintList(); paintDetail(); scheduleChecks(); }
@@ -238,7 +239,6 @@ globalThis.WaffleMergeUI = (() => {
       if (open_ && !G.confirm?.(open_ + (open_ === 1 ? " conflict is" : " conflicts are") + " unresolved and will keep our version. Apply anyway?")) return;
       const project = resolved();
       if (o.active) {
-        apply.disabled = true;
         try {
           const P = await G.WaffleLazy.need("WaffleProposal");
           await host.requireProjectClosure({purpose:"comparison",assets:false});
@@ -255,77 +255,63 @@ globalThis.WaffleMergeUI = (() => {
           d.close();
           host.info("Merge reviewed in the editor. Save the changed documents before staging the resolution in Git.");
         } catch (error) { host.info(error.message); }
-        finally { apply.disabled = false; }
         return;
       }
       d.close();
       if (await host.replaceProject(project, {dirty: true})) host.info("The merged design is in the editor. Check it, then save.");
     }
-    apply.dataset.uiDefault = "false";
-    G.WaffleShell.openDialog(d, {title, body, actions: foot, initialFocus: () => result.conflicts.length ? conflictList : cancel, beforeRemove() { clearTimeout(checkTimer); checkTicket++; }});
     repaint();
-    return {dialog: d, result, choices, take: (id, side) => { const i = result.conflicts.findIndex(c => c.id === id); if (i >= 0) { selected = i; take(side); } }, resolved};
+    return {dialog: d, result, choices, take: (id, which) => { const i = result.conflicts.findIndex(c => c.id === id); if (i >= 0) { selected = i; take(which); } }, resolved};
   }
 
   async function openFromGit(host) {
     const GIT = G.WaffleGit;
     const decode = data => Uint8Array.fromBase64 ? Uint8Array.fromBase64(data) : Uint8Array.from(atob(data), c => c.charCodeAt(0));
-    const explain = (text, versions, verifyStages, resolveRemoved) => {
+    const explain = async (text, versions, verifyStages, resolveRemoved) => {
+      const K = await G.WaffleLazy.need("WaffleUIKit");
       let d = null;
-      const body = el("div");
-      body.append(el("p", text));
-      if (versions) {
-        const list = el("ul"), labels = {base:"Base", ours:"Ours", theirs:"Theirs"};
-        for (const {path, stages, removed} of versions) {
-          const row = el("li"), name = path.split("/").at(-1);
-          const edited = removed && stages.find(stage => stage.label === removed.edit)?.data;
-          row.append(el("p", path));
-          if (removed) row.append(el("p", removed.edit === "ours" ? "Ours edited this document. Theirs deleted it." :
-            "Ours deleted this document. Theirs edited it."));
-          if (edited) {
-            const preview = el("details");
-            preview.append(el("summary", "Show edited records"));
-            preview.addEventListener("toggle", () => {
-              if (!preview.open || preview.lastChild.tagName === "PRE") return;
-              const limit = 24 * 1024;
-              const text = new TextDecoder().decode(decode(edited.slice(0,limit)));
-              const block = el("pre", text + (edited.length > limit ? "\n…" : ""));
-              preview.append(block);
-            });
-            row.append(preview);
-          }
-          for (const {label, data} of stages) {
-            const action = btn("Export " + labels[label], async () => {
-              try {
-                await verifyStages();
-                await host.exportFile(label + "-" + name, decode(data));
-              } catch (error) { host.info(error.message); }
-            });
-            row.append(action);
-          }
-          if (removed && resolveRemoved) {
-            const choose = async choice => {
-              for (const button of row.querySelectorAll("button")) button.disabled = true;
-              try {
-                await resolveRemoved(path,removed,edited,choice);
-                d.close();
-                host.info(choice ? "The edited document and its project reference were restored. Stage them in Git when ready." :
-                  "The project keeps the deletion. Use Git to stage the deletion of the remaining file.");
-              } catch (error) { host.info(error.message); }
-              finally { for (const button of row.querySelectorAll("button")) button.disabled = false; }
-            };
-            if (edited) row.append(btn("Keep Deletion", () => choose(false)), btn("Restore Edited Document", () => choose(true)));
-          }
-          list.append(row);
+      const body = [el("p", text)];
+      const labels = {base:"base", ours:"ours", theirs:"theirs"};
+      for (const {path, stages, removed} of versions || []) {
+        const name = path.split("/").at(-1), edited = removed && stages.find(stage => stage.label === removed.edit)?.data;
+        // Each file: what happened to it, its edited records, and its versions to export or keep.
+        const tools = stages.map(({label, data}) => K.button("Export " + labels[label], {variant: "quiet", size: "sm", run: async () => {
+          try {
+            await verifyStages();
+            await host.exportFile(label + "-" + name, decode(data));
+          } catch (error) { host.info(error.message); }
+        }}));
+        if (removed && resolveRemoved && edited) {
+          const choose = async choice => {
+            for (const button of tools) button.disabled = true;
+            try {
+              await resolveRemoved(path,removed,edited,choice);
+              d.close();
+              host.info(choice ? "The edited document and its project reference were restored. Stage them in Git when ready." :
+                "The project keeps the deletion. Use Git to stage the deletion of the remaining file.");
+            } catch (error) { host.info(error.message); }
+            finally { for (const button of tools) button.disabled = false; }
+          };
+          tools.push(K.button("Keep deletion", {variant: "quiet", size: "sm", run: () => choose(false)}), K.button("Restore edited document", {variant: "quiet", size: "sm", run: () => choose(true)}));
         }
-        body.append(list);
+        const file = K.section(path, {actions: tools, note: removed ? removed.edit === "ours" ? "Ours edited this document. Theirs deleted it." : "Ours deleted this document. Theirs edited it." : null});
+        if (edited) {
+          const preview = K.section("Show edited records", {collapsible: true, open: false});
+          preview.addEventListener("toggle", () => {
+            if (!preview.open || preview.querySelector(".ui-code-block")) return;
+            const limit = 24 * 1024;
+            preview.append(K.codeBlock(new TextDecoder().decode(decode(edited.slice(0,limit))) + (edited.length > limit ? "\n…" : "")));
+          });
+          file.append(preview);
+        }
+        body.push(file);
       }
-      const merge = {label: "Merge Three Files…", run: dialog => { dialog.close(); openFiles(host).catch(e => host.info(e.message)); }};
-      d = G.WaffleShell.dialog({title: "Resolve merge conflicts", label: "Resolve merge conflicts", className: "gp-confirm", body: [body],
-        actions: [...versions ? [] : [merge], {label: "Close", primary: true, focus: true}]});
+      const merge = {label: "Merge three files…", role: "primary", run: dialog => { dialog.close(); openFiles(host).catch(e => host.info(e.message)); }};
+      d = G.WaffleShell.dialog({title: "Resolve merge conflicts", size: versions ? "medium" : "small", body,
+        actions: versions ? [{label: "Close", role: "dismiss"}] : [{label: "Close", role: "dismiss"}, merge]});
       return null;
     };
-    if (!GIT?.available()) return explain("Merge conflicts are read from Git: open a project saved in a Git repository in the desktop app while a merge is in progress. Merge Three Files… merges any base, ours and theirs files.");
+    if (!GIT?.available()) return explain("Merge conflicts are read from Git: open a project saved in a Git repository in the desktop app while a merge is in progress. Merge three files… merges any base, ours and theirs files.");
     const bound = GIT.bound(), folder = host.folderProject?.(), current = host.project();
     const revision = host.revision();
     const active = () => bound() && host.folderProject?.() === folder && host.project() === current && host.revision() === revision;
@@ -358,7 +344,8 @@ globalThis.WaffleMergeUI = (() => {
     const base = await pick("base (common ancestor)"); if (!base) return null;
     const ours = await pick("ours"); if (!ours) return null;
     const theirs = await pick("theirs"); if (!theirs) return null;
-    return open(host, {base: base.project, ours: ours.project, theirs: theirs.project, labels: {base: "Base · " + base.name, ours: "Ours · " + ours.name, theirs: "Theirs · " + theirs.name}});
+    return open(host, {base: base.project, ours: ours.project, theirs: theirs.project, merging: theirs.name + " into " + ours.name,
+      labels: {base: "Base · " + base.name, ours: "Ours · " + ours.name, theirs: "Theirs · " + theirs.name}});
   }
   const run = (h, fn) => () => fn(h).catch(e => h.info(e.message));
   function attach(h) {

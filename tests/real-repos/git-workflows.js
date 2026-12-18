@@ -239,17 +239,17 @@ globalThis.__uiProbes = {async run() {
       action("merge-conflicts");
       await until(() => nodes(".mg-row").length, "Read the three Git stages");
       results.mergeViewMs = Math.round(performance.now() - at);
-      await check(nodes(".mg-row").length === 1 && query(".mg-row strong").textContent.includes("C1"), "The merge view lists only the C1 conflict", query(".mg-row").textContent);
-      const row = nodes(".mg-dialog tr").find(r => r.firstChild?.textContent === "value");
+      await check(nodes(".mg-row").length === 1 && query(".mg-row .ui-row-title").textContent.includes("C1"), "The merge view lists only the C1 conflict", query(".mg-row").textContent);
+      const row = nodes(".mg-dialog tr").find(r => r.firstChild?.textContent === "Value");
       const stages = [...(row?.children || [])].slice(1).map(n => n.textContent);
       await check(JSON.stringify(stages) === JSON.stringify(expected.stageValues), "Base, Ours and Theirs match all three Git stage blobs", stages);
-      const automatic = nodes(".mg-auto-text").map(n => n.textContent);
+      const automatic = nodes(".mg-auto .ui-row-title").map(n => n.textContent);
       await check(automatic.length === 2 && automatic.some(s => s.includes("C3")) && automatic.some(s => s.includes("C4")),
         "Independent changes to C3 and C4 merged automatically", automatic);
       query(".mg-auto").open = true;
       await screenshot("merge-conflict");
-      button(".mg-take-btn", "Take Theirs").click();
-      button(".mg-dialog button", "Apply to Editor").click();
+      button(".mg-dialog .ui-segment", "Take theirs").click();
+      button(".mg-dialog button", "Apply to editor").click();
       const value = ref => h.project().documents.find(d => d.kind === "schematic").items.find(i => i.ref === ref).value;
       await until(() => ["C1", "C3", "C4"].map(value).join() === "18p,27p,33p", "Apply the chosen resolution");
       await check(await h.saveProject(), "File Save writes the resolved design through the native bridge");

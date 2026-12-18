@@ -868,6 +868,29 @@ globalThis.WaffleGitPicker = (() => {
     message.addEventListener("input", update);
     update();
   }
+  // Create Git branch, from the History panel and the History view: its name and the commit it starts at.
+  // query runs the Git operation (the caller's bound source); active says the chosen commit is still current.
+  async function createBranch(commit, {query = GIT.q, active = () => true, done} = {}) {
+    const K = await G.WaffleLazy.need("WaffleUIKit");
+    const field = K.field({label: "Branch name"}), at = GIT.short(commit.revision);
+    field.autocomplete = "off";
+    const rows = error => [K.propRow("Name", field, {error}), K.propRow("At", at + (commit.subject ? " · " + commit.subject : ""), {clip: true}),
+      K.el("p", null, "The branch is local; your current checkout stays open.")];
+    let invalid = false;
+    field.addEventListener("input", () => { if (invalid) { invalid = false; field.removeAttribute("aria-invalid"); d.update({body: rows()}); } });
+    const create = {label: "Create branch", role: "primary", async run(dialog) {
+      const name = field.value.trim();
+      if (!name) { invalid = true; dialog.update({body: rows("Enter a branch name.")}); return false; }
+      if (!active()) return false;
+      try {
+        const r = await query("createBranch", {name, revision: commit.revision, confirm: true});
+        say("Created branch " + (r?.branch || name) + " at " + at + ".");
+        done?.();
+      } catch (error) { dialog.update({status: K.statusLine(error.message, {tone: "danger"})}); return false; }
+    }};
+    const d = G.WaffleShell.dialog({title: "Create Git branch", labelWidth: 120, body: rows(), initialFocus: field, actions: [{label: "Cancel", role: "dismiss"}, create]});
+    return d;
+  }
   const run = (fn) => () => Promise.resolve().then(fn).catch(e => say(e.message));
   function attach(h) {
     host = h;
@@ -881,6 +904,6 @@ globalThis.WaffleGitPicker = (() => {
     h.registerAction?.("git-commit", run(commitProject));
   }
   if (typeof document !== "undefined") G.WaffleNavCommon?.ready?.(attach);
-  return Object.freeze({open, pick, pickPair, graphCell, comparePick, compareSpecs, compareBranches, changesSinceOpened, setupMergeDriver, onProjectOpened, attach,
+  return Object.freeze({open, pick, pickPair, graphCell, comparePick, compareSpecs, compareBranches, changesSinceOpened, setupMergeDriver, createBranch, onProjectOpened, attach,
     lastSeen: () => observed?.active() ? lastSeen : null, conflicts: () => observed?.active() ? conflictNote : null});
 })();
