@@ -442,7 +442,7 @@
   "packages/schematic-authoring/channel-tabs.js|.catch": 1,
   "packages/schematic-authoring/channels.js|.catch": 2,
   "packages/schematic-authoring/channels.js|catch": 6,
-  "packages/schematic-authoring/channels.js|dependency": 21,
+  "packages/schematic-authoring/channels.js|dependency": 20,
   "packages/schematic-authoring/connection-preview.js|.catch": 1,
   "packages/schematic-authoring/connection-preview.js|dependency": 4,
   "packages/schematic-authoring/dynamic-symbol.js|catch": 2,

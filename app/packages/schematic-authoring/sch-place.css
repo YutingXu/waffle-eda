@@ -2,18 +2,9 @@
    (paste-special.js). Colours come from the theme tokens in style.css / theme.css. */
 .sp-pop {position:fixed;z-index:var(--z-popover);width:min(270px,calc(100vw - 32px));padding:var(--s-8) var(--s-8) var(--s-6);
   font-size:var(--fs-12)}
-/* Tab while placing: the same form, docked at the top of the Properties pane. */
-.sp-pop.sp-docked {position:static;z-index:auto;width:auto;border-width:0 0 1px;border-radius:0;background:transparent;box-shadow:none}
-.sp-pop h3 {margin:0 0 6px;font-size:var(--fs-12);font-weight:600;color:var(--head-ink)}
-.sp-row {display:flex;align-items:center;gap:8px;margin:4px 0}
-.sp-row > span {width:92px;flex:none;color:var(--muted)}
-.sp-row input[type=text],.sp-row select {flex:1;min-width:0}
-.sp-row input[type=checkbox] {margin:0}
-.sp-quick {display:flex;flex-wrap:wrap;gap:4px;margin:0 0 6px}
-.sp-quick-button {min-width:44px;font-family:var(--mono)}
-.sp-quick-button:focus-visible {outline:2px solid var(--focus);outline-offset:1px}
-.sp-actions {display:flex;justify-content:flex-end;margin-top:6px}
-.sp-note {margin:4px 0 0;color:var(--faint);font-size:var(--fs-10)}
+/* Tab while placing: the same form, docked at the top of the Properties pane. The power presets are four even columns. */
+.sp-pop.sp-docked {position:static;z-index:auto;width:auto;padding-inline:0;border-width:0 0 1px;border-radius:0;background:transparent;box-shadow:none}
+.sp-presets {display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
 
 /* Find and replace text, a tool: the caption column of a dialog, two columns of checkboxes on the value column, and
    the match in each result. */
@@ -26,7 +17,3 @@
 .ps-row > span {width:150px;flex:none}
 .ps-row input[type=text],.ps-row select {flex:1;min-width:0}
 .ps-note {min-height:1em;color:var(--error-ink)}
-/* A same-row caption is centred on its field by its cap height (shell/ui/controls.css, docs/design-system.md › Field text alignment). */
-@supports (text-box: trim-both cap alphabetic) {
-  :is(.sp-pop,#inspector) .sp-row:has(> .ui-field) > span:first-child {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
-}
