@@ -124,7 +124,7 @@ function cases(page) {
       // shared the height out, so a three-line description drew over the next row's title.
       name:"Autorouter strategies and the Net scope",
       async open() {
-        const target = await open("autoroute-all", "Autorouter");
+        const target = await open("autoroute-all", "Autorouter · Sensor board");
         const rows = await target.locator(".ar-strategy").evaluateAll(rows => rows.map(row => {
           const box = row.getBoundingClientRect();
           return {label:row.querySelector(".ui-row-title").textContent, top:box.top, bottom:box.bottom, overflow:row.scrollHeight - row.clientHeight};
@@ -134,14 +134,14 @@ function cases(page) {
           assert.ok(row.overflow <= 0.5, `${row.label}: its text runs ${row.overflow} px past its row`);
           if (index) assert.ok(row.top >= rows[index - 1].bottom - 0.5, `${row.label} overlaps the row above it`);
         }
-        await target.getByRole("tab", {name:"Net", exact:true}).click();
-        // The dialog scrolls under its sticky action row: at the end of the scroll the scope's list clears the row.
+        await target.getByRole("button", {name:"Net", exact:true}).click();
+        // The rail scrolls above the footer: at the end of its scroll the scope's list clears the foot band.
         const gap = await target.evaluate(dialog => {
-          dialog.scrollTop = dialog.scrollHeight;
-          const actions = [...dialog.querySelectorAll(":scope > .ui-dialog-actions")].find(row => !row.hidden);
-          return actions.getBoundingClientRect().top - dialog.querySelector(".ar-scope-body").getBoundingClientRect().bottom;
+          const rail = dialog.querySelector(".ui-workspace-controls");
+          rail.scrollTop = rail.scrollHeight;
+          return dialog.querySelector(".ui-split-foot").getBoundingClientRect().top - rail.getBoundingClientRect().bottom;
         });
-        assert.ok(gap >= -0.5, `The Net scope ends ${-gap} px under the action row`);
+        assert.ok(gap >= -0.5, `The rail runs ${-gap} px under the foot band`);
       },
     },
     {

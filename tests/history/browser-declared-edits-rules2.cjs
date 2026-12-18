@@ -99,10 +99,10 @@ async function routing(browser) {
       const dlg = "dialog.ar-dialog[open]";
       await page.evaluate(() => WaffleNavHost.act("autoroute"));
       await page.locator(dlg).waitFor();
-      await page.locator(dlg + ' select[aria-label="Routing engine"]').selectOption(engine);
+      await page.locator(dlg).getByLabel("Engine", {exact: true}).selectOption(engine);
       await step(page, "autoroute (" + engine + ")", async () => {
         const n = await page.evaluate(() => WaffleNavHost.doc().items.length);
-        await press(page, "Route All", dlg);
+        await press(page, "Route all", dlg);
         if (engine === "v2") { await page.locator(dlg + " button", {hasText: "Accept"}).and(page.locator(":visible")).waitFor(); await press(page, "Accept", dlg); }
         await page.waitForFunction(n => WaffleNavHost.doc().items.length > n, n);
       });

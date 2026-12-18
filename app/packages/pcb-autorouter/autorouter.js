@@ -1806,9 +1806,9 @@ globalThis.WaffleAutorouter = (() => {
 
   // ---------------------------------------------------------------- strategies
   const STRATEGIES = [
-    {id: "default2", name: "Default 2 Layer Board", description: "Short connections, then main rip-up and reroute with Top horizontal and Bottom vertical, completion, straighten and 45° recorner.",
+    {id: "default2", name: "Default 2 layer board", description: "Short connections, then main rip-up and reroute with Top horizontal and Bottom vertical, completion, straighten and 45° recorner.",
       layers: 2, passes: ["Short connections", "Main (negotiated rip-up and reroute)", "Completion", "Straighten", "Recorner 45°", "Clearance verify"], router: {viaCost: 12, againstCost: 0.6}},
-    {id: "multi", name: "Default Multi Layer Board", description: "Fanout of fine-pitch and BGA parts, short connections, main rip-up and reroute with alternating layer directions, completion, straighten and recorner.",
+    {id: "multi", name: "Default multi layer board", description: "Fanout of fine-pitch and BGA parts, short connections, main rip-up and reroute with alternating layer directions, completion, straighten and recorner.",
       fanout: true, passes: ["Fanout (BGA and fine pitch)", "Short connections", "Main (negotiated rip-up and reroute)", "Completion", "Straighten", "Recorner 45°", "Clearance verify"], router: {viaCost: 8, againstCost: 1.0}},
     {id: "orthogonal", name: "Orthogonal (strict layer directions)", description: "Strongly prefers each layer's direction; fewer diagonal tracks, more vias. Suits buses and dense digital boards.",
       passes: ["Short connections", "Main (negotiated rip-up and reroute)", "Completion", "Straighten", "Clearance verify"], router: {viaCost: 6, againstCost: 2.5, diagCost: 0.6}},
@@ -1957,7 +1957,6 @@ globalThis.WaffleAutorouter = (() => {
 
   // ---------------------------------------------------------------- dialog
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function button(text, fn, cls) { const b = el("button", text, cls); if (!b.classList.contains("ui-tab") && !b.classList.contains("ui-row")) b.classList.add("ui-button"); b.type = "button"; if (fn) b.onclick = fn; return b; }
   const fmt = v => (Math.round(v * 1000) / 1000) + " mm";
   function rulesSummary(doc, defs, project, layers) {
     const rules = rulesFor(doc, project), rows = [], warn = [];
@@ -1970,16 +1969,16 @@ globalThis.WaffleAutorouter = (() => {
     if (!c) warn.push("No Clearance rule applies to all nets.");
     rows.push(["Width", w ? "preferred " + fmt(s0.w) + (w.min ? ", min " + fmt(w.min) : "") + (w.max ? ", max " + fmt(w.max) : "") : "missing — " + fmt(s0.w) + " used"]);
     if (w && w.preferred == null) warn.push("The Width rule has no preferred width; the minimum width is used for routing.");
-    rows.push(["Routing Via Style", fmt(s0.vd) + " / " + fmt(s0.vh) + " hole" + (v ? "" : " (default)")]);
+    rows.push(["Routing via style", fmt(s0.vd) + " / " + fmt(s0.vh) + " hole" + (v ? "" : " (default)")]);
     const enabled = layers.filter(l => !(rl?.excluded || []).includes(l));
-    rows.push(["Routing Layers", enabled.join(", ") || "none"]);
+    rows.push(["Routing layers", enabled.join(", ") || "none"]);
     if (!enabled.length) warn.push("The Routing Layers rule excludes every copper layer.");
-    rows.push(["Routing Corners", rc ? (rc.style === "45" ? "45°" : rc.style === "90" ? "90°" : "Rounded (routed as 45°)") + ", setback " + fmt(rc.setbackMin ?? 0) : "45° (default)"]);
-    rows.push(["Fanout Control", fc ? (fc.style || "auto") + ", " + (fc.direction || "alternating") : "Auto, alternating (default)"]);
+    rows.push(["Routing corners", rc ? (rc.style === "45" ? "45°" : rc.style === "90" ? "90°" : "Rounded (routed as 45°)") + ", setback " + fmt(rc.setbackMin ?? 0) : "45° (default)"]);
+    rows.push(["Fanout control", fc ? (fc.style || "auto") + ", " + (fc.direction || "alternating") : "Auto, alternating (default)"]);
     const pairs = rules.diffPairs();
-    rows.push(["Differential Pairs", pairs.length ? pairs.length + " pair" + (pairs.length === 1 ? "" : "s") + (dp ? ", gap " + fmt(dp.gapPreferred ?? dp.gapMin) + ", width " + fmt(dp.widthPreferred ?? dp.widthMin) : "") : "none defined"]);
+    rows.push(["Differential pairs", pairs.length ? pairs.length + " pair" + (pairs.length === 1 ? "" : "s") + (dp ? ", gap " + fmt(dp.gapPreferred ?? dp.gapMin) + ", width " + fmt(dp.widthPreferred ?? dp.widthMin) : "") : "none defined"]);
     const classes = Object.keys(rules.netClasses());
-    rows.push(["Net Classes", classes.length ? classes.join(", ") : "none"]);
+    rows.push(["Net classes", classes.length ? classes.join(", ") : "none"]);
     if (!doc.outline?.length) warn.push("The board has no outline. Routing stays within the design extents.");
     return {rows, warn, rules};
   }
@@ -1992,223 +1991,182 @@ globalThis.WaffleAutorouter = (() => {
     "Main (negotiated rip-up and reroute, hole-to-hole aware)", "Completion", "Via minimisation", "Straighten, recorner, 45° pad entries", "Clearance verify",
     "Retry (finer grid, global routing guides) if incomplete", "Push-and-shove completion", "Gloss, length tuning, teardrops", "Proposal preview"];
   let active = null;
-  function open(ctx) {
+  async function open(ctx) {
     const doc = ctx.doc, defs = ctx.defs;
     if (doc?.kind !== "pcb") { ctx.info?.("Open a PCB layout to autoroute."); return; }
     if (active?.isConnected) { active.showModal?.(); return active; }
+    const K = await WaffleLazy.need("WaffleUIKit");
     // Engine v2 loads in the background while the dialog is open.
     const v2Ready = globalThis.WaffleAutorouterV2 ? Promise.resolve() : (globalThis.WaffleLazy?.need?.("WaffleAutorouterV2") || Promise.resolve()).catch(() => {});
     const preset = ctx.scope || ctx.autorouteScope || "all";
-    const dlg = el("dialog", null, "ui-dialog work-dialog ar-dialog");
-    dlg.setAttribute("aria-label", "Autorouter");
-    active = dlg;
-    const head = el("div", null, "ar-head");
-    head.append(el("h2", "Routing Strategies", "ui-dialog-title"), el("small", doc.name));
-    const body = el("div", null, "ui-dialog-body");
-    dlg.append(head, body);
+    let dlg = null;
 
-    // Rules summary (Situs "Routing Setup Report").
+    // Rules summary (Situs "Routing Setup Report"): its warnings head the stage, its rows fold away under it.
     const planes = planeLayers(doc, defs), layers = boardLayers(doc, defs);
     const signal = layers.filter(l => !planes.includes(l) || layers.every(k => planes.includes(k)));
     const summary = rulesSummary(doc, defs, ctx.project, signal);
     if (planes.length) summary.rows.push(["Plane layers", planes.join(", ") + " (not routed)"]);
-    const rulesBox = el("details", null, "ar-rules");
-    rulesBox.open = summary.warn.length > 0;
-    rulesBox.append(el("summary", "Routing setup report" + (summary.warn.length ? " · " + summary.warn.length + " warning" + (summary.warn.length === 1 ? "" : "s") : "")));
-    const dl = el("dl", null, "rule-properties");
-    for (const [k, v] of summary.rows) dl.append(el("dt", k), el("dd", v));
-    rulesBox.append(dl);
-    for (const w of summary.warn) rulesBox.append(el("p", w, "ar-warn"));
-    body.append(rulesBox);
+    const rulesBox = K.section("Routing setup report" + (summary.warn.length ? " · " + summary.warn.length + " warning" + (summary.warn.length === 1 ? "" : "s") : ""),
+      {collapsible: true, open: false}, ...summary.rows.map(([k, v]) => K.propRow(k, v)));
 
-    // Layer directions.
-    const dirBox = el("div", null, "ar-layers");
-    const dirs = defaultDirections(layers), dirSel = [];
-    layers.forEach((l, i) => {
-      const lab = el("label");
-      const s = el("select", null, "ui-field");
-      for (const [v, t] of [["0", "Horizontal"], ["1", "Vertical"], ["2", "Any direction"], ["off", "Not used"]]) s.add(new Option(t, v));
-      s.value = signal.includes(l) ? String(dirs[i]) : "off";
-      lab.append(el("span", globalThis.WafflePCBAppearance?.name?.(l) || l), s);
-      dirBox.append(lab);
-      dirSel.push(s);
-    });
-    const addInner = button("Route on 4 layers", () => {
-      for (const l of ["Inner 1", "Inner 2"]) if (!layers.includes(l)) layers.splice(layers.length - 1, 0, l);
-      openAgain();
-    }, "ar-small");
-    function openAgain() {
-      dirBox.replaceChildren();
+    // Layer directions: one select per router layer, captioned by the layer's stored name.
+    const DIRECTIONS = [["0", "Horizontal"], ["1", "Vertical"], ["2", "Any direction"], ["off", "Not used"]];
+    const dirRows = el("div"), dirSel = [];
+    const showDirections = (value = i => signal.includes(layers[i]) ? String(dirs[i]) : "off") => {
       dirSel.length = 0;
-      const d = defaultDirections(layers);
-      layers.forEach((l, i) => {
-        const lab = el("label"), s = el("select", null, "ui-field");
-        for (const [v, t] of [["0", "Horizontal"], ["1", "Vertical"], ["2", "Any direction"], ["off", "Not used"]]) s.add(new Option(t, v));
-        s.value = planes.includes(l) && signal.length < layers.length ? "off" : String(d[i]);
-        lab.append(el("span", globalThis.WafflePCBAppearance?.name?.(l) || l), s);
-        dirBox.append(lab); dirSel.push(s);
-      });
+      dirRows.replaceChildren(...layers.map((l, i) => { const s = K.select(DIRECTIONS, {value: value(i)}); dirSel.push(s); return K.propRow(globalThis.WafflePCBAppearance?.name?.(l) || l, s); }));
       addInner.hidden = layers.length > 2;
-    }
-    addInner.hidden = layers.length > 2;
-    addInner.title = "Add Mid-Layer 1 and 2 to the layers the router may use (the stackup itself is not changed).";
-    // Each block is a library section under a quiet heading, with its actions on the heading's row.
-    const section = (title, ...actions) => {
-      const sec = el("section", null, "ui-section"), head = el("div", null, "ui-section-head");
-      head.dataset.quiet = "";
-      head.append(el("h3", title, "ui-section-title"));
-      if (actions.length) { const row = el("div", null, "ui-section-actions"); row.append(...actions); head.append(row); }
-      sec.append(head);
-      body.append(sec);
-      return sec;
     };
-    section("Layer directions", addInner).append(dirBox);
+    const dirs = defaultDirections(layers);
+    const addInner = K.button("Route on 4 layers", {variant: "quiet", size: "sm", title: "Add Mid-Layer 1 and 2 to the layers the router may use (the stackup itself is not changed).", run: () => {
+      for (const l of ["Inner 1", "Inner 2"]) if (!layers.includes(l)) layers.splice(layers.length - 1, 0, l);
+      const d = defaultDirections(layers);
+      showDirections(i => planes.includes(layers[i]) && signal.length < layers.length ? "off" : String(d[i]));
+    }});
+    showDirections();
 
-    // Strategies.
-    const strategySec = section("Strategy");
-    const list = el("div", null, "ui-list ar-strategies"); // checked library rows in a radio group
-    list.setAttribute("role", "radiogroup");
+    // Strategies: checked library rows in a radio group, whose descriptions wrap.
     let strategy = signal.length > 2 ? "multi" : "default2";
     const passes = el("ol", null, "ar-passes");
+    // Engine: v1 (classic) or v2 (fanout v2, global + detailed routing, via minimisation, a
+    // proposal previewed on the board until Accept). The choice is remembered.
+    const engineSel = K.select([["v1", "Engine v1 (classic)"], ["v2", "Engine v2 (proposal, fewer vias)"]], {value: engineDefault()});
+    engineSel.title = "v2: fanout v2, criticality order, fine-grid rip-up and retry with hole-to-hole aware vias, via minimisation, 45° pad entries, retries, push-and-shove completion, gloss and length tuning. The result is previewed on the board until you accept it (one undo step).";
+    const list = K.list(STRATEGIES.map(st => {
+      const row = K.row({title: st.name, detail: st.description, checked: st.id === strategy, run: () => { strategy = st.id; showStrategy(); }});
+      row.dataset.id = st.id; row.classList.add("ar-strategy");
+      return row;
+    }), {label: "Strategy", role: "radiogroup"});
     function showStrategy() {
       for (const b of list.children) b.setAttribute("aria-checked", String(b.dataset.id === strategy));
       const st = STRATEGIES.find(s => s.id === strategy);
       const v2 = engineSel.value === "v2";
       passes.replaceChildren(...(v2 ? V2_PASSES.filter(p => st.fanout || !/^Fanout/.test(p)) : st.passes).map(p => el("li", p)));
     }
-    for (const st of STRATEGIES) {
-      const b = button(null, () => { strategy = st.id; showStrategy(); }, "ui-row ar-strategy"), text = el("span", null, "ui-row-text");
-      b.dataset.id = st.id; b.setAttribute("role", "radio");
-      text.append(el("span", st.name, "ui-row-title"), el("span", st.description, "ui-row-detail")); b.append(text);
-      list.append(b);
-    }
-    const stratWrap = el("div", null, "ar-strategy-wrap");
-    const passWrap = el("div", null, "ar-pass-wrap");
-    // Engine: v1 (classic) or v2 (fanout v2, global + detailed routing, via minimisation, a
-    // proposal previewed on the board until Accept). The choice is remembered.
-    const engineSel = el("select", null, "ui-field");
-    engineSel.setAttribute("aria-label", "Routing engine");
-    engineSel.add(new Option("Engine v1 (classic)", "v1"));
-    engineSel.add(new Option("Engine v2 (proposal, fewer vias)", "v2"));
-    engineSel.value = engineDefault();
-    engineSel.title = "v2: fanout v2, criticality order, fine-grid rip-up and retry with hole-to-hole aware vias, via minimisation, 45° pad entries, retries, push-and-shove completion, gloss and length tuning. The result is previewed on the board until you accept it (one undo step).";
     engineSel.onchange = () => { try { localStorage.setItem(ENGINE_KEY, engineSel.value); } catch { /* storage optional */ } showStrategy(); };
-    passWrap.append(el("span", "Passes", "ar-label"), passes, el("span", "Engine", "ar-label ar-engine-label"), engineSel);
-    stratWrap.append(list, passWrap);
-    strategySec.append(stratWrap);
     showStrategy();
 
     // Options.
-    const opts = el("div", null, "ar-checks");
-    const check = (label, on, title) => { const l = el("label", null, "ar-check"), c = el("input", null, "ui-checkbox"); c.type = "checkbox"; c.checked = on; l.append(c, el("span", label)); if (title) l.title = title; opts.append(l); return c; };
-    const lock = check("Lock all pre-routes", true, "Leave existing tracks and vias untouched. When off, unlocked routes of the nets being routed are ripped up and routed again.");
-    const pairs = check("Route differential pairs as coupled pairs", true);
-    const tear = check("Teardrops (engine v2)", false, "Add teardrops where the proposal's tracks meet pads and vias.");
-    const limitWrap = el("label", null, "ar-check");
-    const limit = el("input"); limit.type = "number"; limit.dataset.numericUnit = "s"; limit.min = "5"; limit.max = "3600"; limit.value = "120"; limit.className = "ar-num ui-field";
-    limitWrap.append(el("span", "Time limit (s)"), limit);
-    opts.append(limitWrap);
-    strategySec.append(opts);
+    const check = (label, on, title) => { const row = K.checkbox(label, {checked: on}); if (title) row.title = title; return row; };
+    const lockRow = check("Lock all pre-routes", true, "Leave existing tracks and vias untouched. When off, unlocked routes of the nets being routed are ripped up and routed again.");
+    const pairsRow = check("Route differential pairs as coupled pairs", true);
+    const tearRow = check("Teardrops (engine v2)", false, "Add teardrops where the proposal's tracks meet pads and vias.");
+    const [lock, pairs, tear] = [lockRow, pairsRow, tearRow].map(row => row.querySelector("input"));
+    const limitBox = K.field({type: "number", value: "120", unit: "s"}), limit = limitBox.querySelector("input");
+    limit.dataset.numericUnit = "s"; limit.min = "5"; limit.max = "3600";
 
-    // Scope.
-    const routeSec = section("Route");
-    const scopeBar = el("div", null, "ar-scope ui-tabs");
-    scopeBar.setAttribute("role", "tablist");
+    // Scope: a segmented control; its help is the Route section's note and its chooser follows it.
     const scopes = [["all", "All"], ["net", "Net"], ["connection", "Connection"], ["component", "Component"], ["area", "Area"]];
     let scope = scopes.some(s => s[0] === preset) ? preset : "all";
-    const scopeBody = el("div", null, "ar-scope-body");
     const sel = fromSelection(doc, defs, selectionIds(ctx));
     let inspected = null;
     try { inspected = globalThis.WaffleConnectivity?.inspect(doc, defs); } catch { inspected = null; }
     const airwires = inspected?.airwires || [];
     const unroutedNets = [...new Set(airwires.map(a => a.net))].sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
-    const netSel = el("select"); netSel.multiple = true; netSel.size = 6;
-    for (const n of unroutedNets) { const o = new Option(n + " (" + airwires.filter(a => a.net === n).length + ")", n); o.selected = sel.nets.includes(n); netSel.add(o); }
-    const connSel = el("select"); connSel.multiple = true; connSel.size = 6;
+    // A chooser is a list of rows that select: a press picks one row, Ctrl/Cmd adds or drops one, Shift a run of them;
+    // Enter or Space on a focused row adds or drops it.
+    const chooser = (label, items) => {
+      let anchor = 0;
+      const rows = items.map(([value, title, meta, on], n) => {
+        const row = K.row({title, meta, selected: !!on, run: event => {
+          const toggle = event.detail === 0 || event.ctrlKey || event.metaKey;
+          if (event.shiftKey) rows.forEach((r, i) => r.setAttribute("aria-pressed", String(i >= Math.min(anchor, n) && i <= Math.max(anchor, n))));
+          else if (toggle) row.setAttribute("aria-pressed", String(row.getAttribute("aria-pressed") !== "true"));
+          else rows.forEach(r => r.setAttribute("aria-pressed", String(r === row)));
+          if (!event.shiftKey) anchor = n;
+        }});
+        row.dataset.value = value;
+        return row;
+      });
+      const box = K.list(rows, {label}), picked = () => rows.filter(r => r.getAttribute("aria-pressed") === "true").map(r => r.dataset.value);
+      return Object.assign(box, {picked});
+    };
+    const netList = chooser("Nets", unroutedNets.map(n => [n, n, String(airwires.filter(a => a.net === n).length), sel.nets.includes(n)]));
     const selParts = new Set(sel.components);
-    airwires.forEach((a, i) => { const o = new Option(a.net + ": " + a.fromLabel + " → " + a.toLabel, String(i)); o.selected = selParts.has(a.fromId) || selParts.has(a.toId); connSel.add(o); });
+    const connList = chooser("Connections", airwires.map((a, i) => [String(i), a.net + ": " + a.fromLabel + " → " + a.toLabel, null, selParts.has(a.fromId) || selParts.has(a.toId)]));
     const partList = doc.items.filter(i => i.kind === "part").sort((a, b) => String(a.ref).localeCompare(String(b.ref), undefined, {numeric: true}));
-    const compSel = el("select"); compSel.multiple = true; compSel.size = 6;
-    for (const p of partList) { const o = new Option(p.ref + " · " + (Waffle.placedFootprint(defs, p, doc)?.name || p.value || ""), p.id); o.selected = selParts.has(p.id); compSel.add(o); }
+    const compList = chooser("Components", partList.map(p => [p.id, p.ref, Waffle.placedFootprint(defs, p, doc)?.name || p.value || "", selParts.has(p.id)]));
     const area = sel.area || (doc.outline?.length ? A().bounds(doc.outline) : [0, 0, 10, 10]);
-    const areaFields = ["x1", "y1", "x2", "y2"].map((k, i) => { const f = el("input"); f.type = "number"; f.dataset.numericUnit = "mm"; f.step = "0.1"; f.value = String(Math.round(area[i] * 1000) / 1000); f.className = "ar-num ui-field"; f.setAttribute("aria-label", k); return f; });
-    const areaRow = el("div", null, "ar-area");
-    areaFields.forEach((f, i) => { const l = el("label"); l.append(el("span", ["X1", "Y1", "X2", "Y2"][i]), f); areaRow.append(l); });
+    const areaFields = ["X1", "Y1", "X2", "Y2"].map((k, i) => {
+      const box = K.field({type: "number", value: String(Math.round(area[i] * 1000) / 1000), unit: "mm"}), f = box.querySelector("input");
+      f.dataset.numericUnit = "mm"; f.step = "0.1";
+      return [K.propRow(k, box), f];
+    });
+    const areaRows = el("div"); areaRows.append(...areaFields.map(([row]) => row));
     const scopeHelp = {all: "Routes every unrouted connection on the board (" + airwires.length + ").",
       net: "Routes every connection of the chosen nets.", connection: "Routes the chosen connections only.",
       component: "Routes every connection with a pad on the chosen components.", area: "Routes connections with both ends inside the area (mm). The area starts from the selection."};
+    const choosers = {net: netList, connection: connList, component: compList, area: areaRows};
+    const scopeBar = K.segmented(scopes, {value: scope, label: "Scope", onChange: v => { scope = v; showScope(); }});
+    scopeBar.classList.add("ar-scope");
+    const routeSec = K.section("Route", {note: scopeHelp[scope]}, scopeBar), scopeBody = el("div");
+    routeSec.append(scopeBody);
     function showScope() {
-      for (const b of scopeBar.children) {
-        const selected = b.dataset.id === scope;
-        b.setAttribute("aria-selected", String(selected));
-        b.tabIndex = selected ? 0 : -1;
-      }
-      scopeBody.replaceChildren(el("small", scopeHelp[scope]));
-      if (scope === "net") scopeBody.append(netSel);
-      if (scope === "connection") scopeBody.append(connSel);
-      if (scope === "component") scopeBody.append(compSel);
-      if (scope === "area") scopeBody.append(areaRow);
+      routeSec.querySelector(".ui-section-note").textContent = scopeHelp[scope];
+      scopeBody.replaceChildren(...(choosers[scope] ? [choosers[scope]] : []));
+      relabel();
     }
-    for (const [id, label] of scopes) { const b = button(label, () => { scope = id; showScope(); }, "ar-tab ui-tab"); b.dataset.id = id; b.setAttribute("role", "tab"); scopeBar.append(b); }
-    routeSec.append(scopeBar, scopeBody);
-    showScope();
 
-    // Progress, messages and report.
-    const status = el("div", null, "ar-status");
-    const bar = el("div", null, "ui-progress ar-progress");
-    bar.setAttribute("role", "progressbar"); bar.setAttribute("aria-label", "Autorouter progress");
-    bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", "1"); bar.setAttribute("aria-valuenow", "0");
-    bar.style.setProperty("--ui-progress", "0"); bar.hidden = true;
-    const setProgress = v => { const n = Math.max(0, Math.min(1, Number(v) || 0)); bar.style.setProperty("--ui-progress", String(n)); bar.setAttribute("aria-valuenow", String(Math.round(n * 100) / 100)); };
-    const phase = el("span", "Ready.");
-    status.append(bar, phase);
+    // Progress, messages and report, in the footer status and under the setup report on the stage.
+    const status = K.statusLine("Ready."), phase = status.querySelector(".ui-status-text");
+    const progress = K.progress({value: 0}), bar = progress.querySelector(".ui-progress");
+    progress.classList.add("ar-progress"); bar.setAttribute("aria-label", "Autorouter progress"); progress.hidden = true;
+    status.prepend(progress);
+    const setProgress = v => progress.set(Math.max(0, Math.min(1, Number(v) || 0)));
     const log = el("div", null, "ar-log"); log.setAttribute("aria-live", "polite");
     const report = el("div", null, "ar-report");
-    body.append(status, report, log);
     const message = (text, cls) => { const line = el("div", text, "ar-msg" + (cls ? " " + cls : "")); line.prepend(el("time", new Date().toLocaleTimeString())); log.append(line); log.scrollTop = log.scrollHeight; };
 
-    const actions = el("div", null, "work-actions ui-dialog-actions");
-    const close = button("Close", () => dlg.close());
-    const stop = button("Stop", () => job?.cancel());
-    stop.disabled = true;
-    const go = button("Route " + "All", () => start());
-    go.dataset.variant = "primary";
-    actions.append(close, stop, go);
-    dlg.append(actions);
-    const relabel = () => { go.textContent = "Route " + scopes.find(s => s[0] === scope)[1]; };
-    scopeBar.addEventListener("click", relabel);
-    relabel();
+    // The rail (scope, directions, options) beside the stage (warnings, strategy, passes, setup report, results).
+    const side = el("div", null, "ui-workspace-controls"), blocks = el("div"), stage = el("div", null, "ui-workspace-stage"), body = el("div", null, "ui-split-workspace");
+    blocks.append(routeSec, K.section("Layer directions", {actions: [addInner]}, dirRows),
+      K.section("Options", {}, K.propRow("Engine", engineSel), K.propRow("Time limit", limitBox), K.propRow("", lockRow), K.propRow("", pairsRow), K.propRow("", tearRow)));
+    side.append(blocks);
+    stage.append(...summary.warn.map(w => K.notice({tone: "warning", text: w})), K.section("Strategy", {}, list), K.section("Passes", {}, passes), rulesBox, report, log);
+    body.append(side, stage);
 
     let job = null;
     function scopeOptions() {
-      if (scope === "net") { const nets = [...netSel.selectedOptions].map(o => o.value); if (!nets.length) throw Error("Choose at least one net."); return {nets}; }
-      if (scope === "connection") { const c = [...connSel.selectedOptions].map(o => airwires[+o.value]); if (!c.length) throw Error("Choose at least one connection."); return {connections: c.map(a => ({from: a.from, to: a.to}))}; }
-      if (scope === "component") { const c = [...compSel.selectedOptions].map(o => o.value); if (!c.length) throw Error("Choose at least one component."); return {components: c}; }
-      if (scope === "area") { const v = areaFields.map(f => +f.value); if (v.some(x => !Number.isFinite(x))) throw Error("Enter the area corners in mm."); return {area: [Math.min(v[0], v[2]), Math.min(v[1], v[3]), Math.max(v[0], v[2]), Math.max(v[1], v[3])]}; }
+      if (scope === "net") { const nets = netList.picked(); if (!nets.length) throw Error("Choose at least one net."); return {nets}; }
+      if (scope === "connection") { const c = connList.picked().map(i => airwires[+i]); if (!c.length) throw Error("Choose at least one connection."); return {connections: c.map(a => ({from: a.from, to: a.to}))}; }
+      if (scope === "component") { const c = compList.picked(); if (!c.length) throw Error("Choose at least one component."); return {components: c}; }
+      if (scope === "area") { const v = areaFields.map(([, f]) => +f.value); if (v.some(x => !Number.isFinite(x))) throw Error("Enter the area corners in mm."); return {area: [Math.min(v[0], v[2]), Math.min(v[1], v[3]), Math.max(v[0], v[2]), Math.max(v[1], v[3])]}; }
       return {};
     }
-    // Engine v2: route in the background with routes appearing on the board as they land, then
-    // review the proposal on the board; Accept applies it as one undo step.
-    let proposal = null;
-    const V2 = () => globalThis.WaffleAutorouterV2;
-    function endReview() { proposal = null; V2()?.preview.clear(); dlg.classList.remove("ar-reviewing"); reviewBar.hidden = true; }
-    const reviewBar = el("div", null, "work-actions ui-dialog-actions ar-review");
-    reviewBar.hidden = true;
-    const accept = button("Accept", () => {
-      if (!proposal) return;
+    // The footer: Stop · Close · Route <scope>. Reviewing a v2 proposal adds Compare…, Discard and Accept, which
+    // becomes the primary; Route stays as another answer. Enter in a field never routes (main had no default).
+    const routeLabel = () => "Route " + scopes.find(s => s[0] === scope)[1].toLowerCase();
+    const go = {label: routeLabel(), role: "primary", default: false, run: () => { start(); return false; }};
+    const stop = {label: "Stop", disabled: true, run: () => { job?.cancel(); return false; }};
+    const close = {label: "Close", role: "dismiss"};
+    const compare = {label: "Compare…", role: "utility", title: "Open the proposal in the diff view: the board now against the board with the proposal.", run: () => { compareProposal(); return false; }};
+    const discard = {label: "Discard", run: () => { message("Proposal discarded. Nothing was changed."); endReview(); return false; }};
+    const accept = {label: "Accept", role: "primary", default: false, run: () => {
+      if (!proposal) return false;
       const {out, revision} = proposal;
-      if (revision !== undefined && ctx.revision?.() !== revision) { message("The board changed since this proposal was computed. Route again.", "ar-warn"); endReview(); return; }
+      if (revision !== undefined && ctx.revision?.() !== revision) { message("The board changed since this proposal was computed. Route again.", "ar-warn"); endReview(); return false; }
       ctx.edit(() => V2().applyPlan(ctx.doc, out), undefined, planHint(ctx.doc, out));
       ctx.info?.("Routed " + out.report.routed + " of " + out.report.total + " connections (engine v2).");
       message("Accepted: " + out.add.length + " objects added" + (out.remove.length ? ", " + out.remove.length + " removed" : "") + ". Undo reverts it in one step.");
       endReview();
-    });
-    const discard = button("Discard", () => { message("Proposal discarded. Nothing was changed."); endReview(); });
-    const compare = button("Compare…", () => compareProposal());
-    compare.title = "Open the proposal in the diff view: the board now against the board with the proposal.";
-    accept.dataset.variant = "primary";
-    reviewBar.append(compare, discard, accept);
-    dlg.insertBefore(reviewBar, actions);
+      return false;
+    }};
+    const working = on => { go.button.disabled = on; stop.button.disabled = !on; progress.hidden = !on; };
+    function relabel() { go.label = routeLabel(); if (go.button) go.button.textContent = go.label; }
+    function setActions(reviewing) {
+      go.role = reviewing ? "alternative" : "primary";
+      dlg.update({actions: reviewing ? [compare, discard, go, close, accept] : [stop, close, go]});
+    }
+
+    // Engine v2: route in the background with routes appearing on the board as they land, then
+    // review the proposal on the board; Accept applies it as one undo step.
+    let proposal = null;
+    const V2 = () => globalThis.WaffleAutorouterV2;
+    function endReview() {
+      const was = !!proposal;
+      proposal = null; V2()?.preview.clear(); dlg?.classList.remove("ar-reviewing");
+      if (was && dlg?.open) setActions(false);
+    }
     async function compareProposal() {
       if (!proposal) return;
       try {
@@ -2230,7 +2188,7 @@ globalThis.WaffleAutorouter = (() => {
       const options = {project: ctx.project, layers: used, directions, scope: sc, diffPairs: pairs.checked, lockPreroutes: lock.checked,
         fanout: st.fanout && used.length > 2 ? undefined : false, teardrops: tear.checked, router};
       message("Starting " + st.name + " with engine v2.");
-      go.disabled = true; stop.disabled = false; bar.hidden = false; setProgress(0);
+      working(true); setProgress(0);
       let lastPhase = "";
       try {
         job = V2().start(ctx.doc, defs, options, {onProgress: e => {
@@ -2239,26 +2197,26 @@ globalThis.WaffleAutorouter = (() => {
           phase.textContent = e.phase + (e.iteration ? " · pass " + e.iteration : "") + (e.total ? " · " + e.routed + "/" + e.total : "");
           if (Number.isFinite(e.fraction)) setProgress(e.fraction);
         }});
-      } catch (e) { message(e.message, "ar-warn"); go.disabled = false; stop.disabled = true; bar.hidden = true; return; }
+      } catch (e) { message(e.message, "ar-warn"); working(false); return; }
       job.promise.then(out => {
         if (revision !== undefined && ctx.revision?.() !== revision) { message("The board changed while routing. The result was discarded; route again.", "ar-warn"); V2().preview.clear(); return; }
         proposal = {out, revision};
         V2().preview.show(ctx.doc, out);
         dlg.classList.add("ar-reviewing");
-        reviewBar.hidden = false;
+        setActions(true);
         showReport(out.report, Date.now() - t0);
         message("Review the proposal on the board, then Accept (one undo step) or Discard.");
-        accept.focus();
+        accept.button.focus();
       }).catch(e => {
         V2().preview.clear();
         message(e.cancelled ? "Routing stopped. Nothing was changed." : "Routing failed: " + e.message, "ar-warn");
-      }).finally(() => { job = null; go.disabled = false; stop.disabled = true; bar.hidden = true; phase.textContent = proposal ? "Proposal ready." : "Ready."; });
+      }).finally(() => { job = null; if (dlg.open) working(false); phase.textContent = proposal ? "Proposal ready." : "Ready."; });
     }
     function start() {
       if (job) return;
       let sc;
       try { sc = scopeOptions(); } catch (e) { message(e.message, "ar-warn"); return; }
-      if (engineSel.value === "v2" && !V2()) { go.disabled = true; v2Ready.then(() => { go.disabled = false; start(); }); return; }
+      if (engineSel.value === "v2" && !V2()) { go.button.disabled = true; v2Ready.then(() => { go.button.disabled = false; start(); }); return; }
       if (engineSel.value === "v2") {
         if (!V2()) { message("Engine v2 is not loaded in this build; using v1.", "ar-warn"); }
         else {
@@ -2268,6 +2226,7 @@ globalThis.WaffleAutorouter = (() => {
           return;
         }
       }
+      endReview();
       const st = STRATEGIES.find(s => s.id === strategy);
       const used = layers.filter((_, i) => dirSel[i].value !== "off");
       if (!used.length) { message("Enable at least one layer.", "ar-warn"); return; }
@@ -2294,7 +2253,7 @@ globalThis.WaffleAutorouter = (() => {
       for (const n of prep.notes) message(n, "ar-warn");
       if (!prep.conns.length && !fan?.add.length) { message("Nothing to route in this scope."); return; }
       message("Starting " + st.name + ": " + prep.conns.length + " connections on " + used.length + " layers.");
-      go.disabled = true; stop.disabled = false; bar.hidden = false; setProgress(0);
+      working(true); setProgress(0);
       let lastPhase = "";
       job = run(prep.job, {onProgress: e => {
         if (e.phase !== lastPhase) { lastPhase = e.phase; message(e.phase + "…"); }
@@ -2311,13 +2270,11 @@ globalThis.WaffleAutorouter = (() => {
         ctx.info?.("Routed " + out.report.routed + " of " + out.report.total + " connections.");
       }).catch(e => {
         message(e.cancelled ? "Routing stopped. Nothing was changed." : "Routing failed: " + e.message, "ar-warn");
-      }).finally(() => { job = null; go.disabled = false; stop.disabled = true; bar.hidden = true; phase.textContent = "Ready."; });
+      }).finally(() => { job = null; if (dlg.open) working(false); phase.textContent = "Ready."; });
     }
     function showReport(r, ms) {
       const pct = r.total ? Math.round(1000 * r.routed / r.total) / 10 : 100;
       message("Routing finished in " + (ms / 1000).toFixed(1) + " s.");
-      report.replaceChildren();
-      const stats = el("dl", null, "ar-stats");
       const q = r.quality;
       const rows = [["Connections", r.routed + " of " + r.total + " (" + pct + "%)"], ["Vias added", String(r.vias + (r.fanout?.vias || 0)) + (r.fanout?.vias ? " (" + r.fanout.vias + " fanout)" : "")], ["Track length", (Math.round(r.length * 10) / 10) + " mm"]];
       if (q) rows.push(["Quality", (Math.round(q.bendsPerConnection * 100) / 100) + " bends per connection · " + Math.round(q.oct45 * 100) + "% at 0/45/90° · " + q.acute + " acute corners"],
@@ -2329,25 +2286,17 @@ globalThis.WaffleAutorouter = (() => {
       if (r.changes) rows.push(["Changes", r.changes.length + " nets: " + r.changes.slice(0, 8).map(c => c.net + " +" + c.tracks + "t/" + c.vias + "v").join(", ") + (r.changes.length > 8 ? "…" : "")]);
       rows.push(["Passes", r.passes.map(p => p.name + " " + Math.round(p.ms) + " ms").join(" · ")]);
       if (r.grid) rows.push(["Grid", fmt(r.grid.pitch) + " · " + r.grid.layers + " layers · " + Math.round(r.grid.bytes / 1048576 * 10) / 10 + " MB"]);
-      for (const [k, v] of rows) stats.append(el("dt", k), el("dd", v));
-      report.append(stats);
+      report.replaceChildren(K.section("Result", {}, ...rows.map(([k, v]) => K.propRow(k, v))));
       if (r.failures.length) {
-        report.append(el("h3", r.failures.length + " connection" + (r.failures.length === 1 ? "" : "s") + " not routed"));
-        const ul = el("div", null, "ar-failures");
-        for (const f of r.failures.slice(0, 500)) {
-          // A library list row: the net and its ends, then why it failed and where.
-          const b = button(null, () => { dlg.close(); ctx.locate?.(f.fromId, f.from); }, "ui-row ar-locate"), text = el("span", null, "ui-row-text"), title = el("span", null, "ui-row-title");
-          title.append(el("strong", f.net), " " + f.fromLabel + " → " + f.toLabel);
-          text.append(title, el("span", f.reason + " · " + f.from.map(v => v.toFixed(2)).join(", "), "ui-row-detail")); b.append(text);
-          ul.append(b);
-        }
-        report.append(ul);
+        // A library list row per connection: the net and its ends, then why it failed and where.
+        report.append(K.section(r.failures.length + " connection" + (r.failures.length === 1 ? "" : "s") + " not routed", {},
+          K.list(r.failures.slice(0, 500).map(f => K.row({title: f.net + " " + f.fromLabel + " → " + f.toLabel, detail: f.reason + " · " + f.from.map(v => v.toFixed(2)).join(", "),
+            run: () => { dlg.close(); ctx.locate?.(f.fromId, f.from); }})), {label: "Connections not routed"})));
       }
     }
-    dlg.onclose = () => { job?.cancel(); endReview(); dlg.remove(); if (active === dlg) active = null; };
-    document.body.append(dlg);
-    globalThis.WaffleShell?.adoptDialog?.(dlg, {actions, defaultAction: false});
-    dlg.showModal();
+    dlg = active = WaffleShell.dialog({title: "Autorouter · " + doc.name, size: "large", height: 720, labelWidth: 120, className: "ar-dialog", body: [body], status,
+      actions: [stop, close, go], onClose: () => { job?.cancel(); endReview(); if (active === dlg) active = null; }});
+    showScope();
     return dlg;
   }
 
