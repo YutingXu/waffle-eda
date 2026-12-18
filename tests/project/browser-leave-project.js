@@ -222,7 +222,7 @@ module.exports = async function leaveProject(browser) {
       WaffleNavHost.act("new");
     });
     const name = page.getByRole("dialog", {name: "New project", exact: true});
-    await name.getByRole("button", {name: "Apply", exact: true}).click();
+    await name.getByRole("button", {name: "Create", exact: true}).click();
     await page.waitForFunction(() => __asked.length >= 2 || WaffleNavHost.project().name !== "Sensor interface");
     await page.waitForTimeout(100);
     const fab = await page.evaluate(() => ({asked: __asked.length, project: WaffleNavHost.project().name, tab: WaffleDocViews.isOpen?.("probe-fab") ?? !!document.querySelector("[data-doc-view=probe-fab]")}));

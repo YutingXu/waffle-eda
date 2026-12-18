@@ -107,19 +107,21 @@ globalThis.WaffleEditorFiles = (() => {
     const d = dialog({title, body:[list,...sections], actions, initialFocus:done});
     d.addEventListener("close",() => d.remove(),{once:true}); d.showModal();
   }
+  // One name or value: the title names the field, its text selected; confirm is the verb that takes it. An empty
+  // value keeps the dialog open. The dialog closes before submit runs.
   function promptValue(label, initial, submit, confirm = "Apply", numeric) {
-    const title = element("h2",label), form = element("form"), input = element("input"), actions = element("div"), apply = button(confirm);
-    form.method = "dialog"; input.className = "ui-field"; input.value = initial; input.setAttribute("aria-label",label); apply.type = "submit"; apply.dataset.variant = "primary";
+    const input = element("input");
+    input.className = "ui-field"; input.value = initial; input.setAttribute("aria-label",label);
     if(numeric){input.inputMode="decimal";globalThis.WaffleLazy?.numericField?.(input,numeric);}
     const value = element("div"); value.className = "ui-field-row"; value.append(input);
-    actions.append(button("Cancel",() => d.close()),apply);
-    const d = dialog({title, body:[value], actions, form, initialFocus:input});
-    d.onclose = () => d.remove();
-    form.onsubmit = event => {
-      event.preventDefault();
-      if (input.value.trim()) {d.close();submit(input.value.trim());}
-    };
-    d.showModal(); input.focus(); input.select();
+    const d = WaffleShell.dialog({title:label, size:"small", body:[value], initialFocus:input, actions:[
+      {label:"Cancel", role:"dismiss"},
+      {label:confirm, role:"primary", run() {
+        const text = input.value.trim();
+        if (!text) return false;
+        d.close(); submit(text);
+      }}]});
+    input.select();
   }
   function confirmReplace({name, dirty, save, isDirty}) {
     return new Promise(resolve => {
@@ -154,7 +156,7 @@ globalThis.WaffleEditorFiles = (() => {
       if (!done) return;
       if (done !== "shown") show(project,project.documents[0].id);
       info(rules ? "Project created with " + rules + " rules" : "Project created");
-    });
+    },"Create");
   }
   function validName(host,name,kind,id) {
     const folder = host.folderProject();

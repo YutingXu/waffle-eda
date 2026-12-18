@@ -207,7 +207,7 @@ async function physicalConnectivityDemand(browser) {
       const title = action === "add-pcb" ? "Add PCB layout" : "New project";
       await page.locator("dialog[open]").getByRole("textbox",{name:title,exact:true}).waitFor();
       assert.equal(requests.length,0,"the dialog opens while physical connectivity is cold");
-      await page.locator("dialog[open]").getByRole("button",{name:action === "add-pcb" ? "Add" : "Apply",exact:true}).click();
+      await page.locator("dialog[open]").getByRole("button",{name:action === "add-pcb" ? "Add" : "Create",exact:true}).click();
       await page.waitForFunction(action => {
         const h = WaffleNavHost;
         return action === "add-pcb" ? h.doc().kind === "pcb" : h.project().name === "Untitled";
