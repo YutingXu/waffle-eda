@@ -3,7 +3,14 @@
 globalThis.WaffleSurfaceMotion = (() => {
   const G = globalThis, doc = G.document, motion = G.WaffleMotionUI;
   const dialogSelector = "dialog.ui-dialog:not(#palette)";
-  const pending = new WeakMap(), dialogExits = new WeakMap(), departures = new WeakMap(), shown = new WeakSet();
+  const pending = new WeakMap(), dialogExits = new WeakMap(), departures = new WeakMap(), shown = new WeakSet(), leaving = new Set();
+  const restore = (element, exit) => {
+    leaving.delete(element);
+    element.inert = exit.previouslyInert;
+    if (exit.previouslyHidden === null) element.removeAttribute("aria-hidden"); else element.setAttribute("aria-hidden", exit.previouslyHidden);
+  };
+  // Ends the exits of the menus and popovers still closing in d, as if they had played out: what they closed leaves.
+  const settle = (d, except) => { for (const other of [...leaving]) if (other !== except && other.ownerDocument === d) motion.cancel(other, {finish:true}); };
 
   function releaseDialog(dialog, exit) {
     if (dialogExits.get(dialog) !== exit) return;
@@ -19,6 +26,9 @@ globalThis.WaffleSurfaceMotion = (() => {
   // that may remove the dialog. A reopened dialog keeps its interrupted effect.
   function beforeToggle(event) {
     const dialog = event.target;
+    // A dialog opening above a closing menu or popover (a menu item that opens a dialog, directly or after a file
+    // chooser) ends those exits now: what closed leaves the document before the dialog is up.
+    if (dialog?.localName === "dialog" && event.newState === "open") settle(dialog.ownerDocument);
     if (!dialog.matches?.(dialogSelector)) return;
     const curve = dialog.classList.contains("ui-sheet") ? "drawer" : "decelerate";
     if (event.newState === "open") {
@@ -84,8 +94,11 @@ globalThis.WaffleSurfaceMotion = (() => {
 
   function show(element, {instant = false} = {}) {
     const exit = departures.get(element);
+    // A new menu or popover ends the exits still running beside it, so a menu opened again in the same moment is the
+    // only one with its entries in the document (its own exit is reversed below instead).
+    settle(element.ownerDocument, element);
     if (!exit && shown.has(element)) return;
-    if (departures.delete(element)) element.inert = exit.previouslyInert;
+    if (departures.delete(element)) restore(element, exit);
     shown.add(element);
     if (instant) motion.cancel(element);
     else motion.enter(element, {from:{opacity:0,transform:"scale(.97)"},curve:"decelerate",duration:"menu-in"});
@@ -93,21 +106,26 @@ globalThis.WaffleSurfaceMotion = (() => {
   function hide(element, done, {instant = false} = {}) {
     if (instant || !motion.enabled()) {
       const exit = departures.get(element);
-      if (departures.delete(element)) element.inert = exit.previouslyInert;
+      if (departures.delete(element)) restore(element, exit);
       motion.cancel(element);
       shown.delete(element);
       done();
       return;
     }
     if (departures.has(element)) return;
-    const previouslyInert = element.inert;
-    const exit = {previouslyInert};
+    const previouslyInert = element.inert, previouslyHidden = element.getAttribute("aria-hidden");
+    const exit = {previouslyInert, previouslyHidden};
     departures.set(element, exit);
+    // While it fades out, a closed surface takes no input and is out of the accessibility tree.
     element.inert = true;
+    element.setAttribute("aria-hidden", "true");
+    leaving.add(element);
     motion.exit(element, {to:{opacity:0},curve:"decelerate",duration:"menu-out",done() {
+      leaving.delete(element);
       if (departures.get(element) !== exit) return;
       done();
       element.inert = previouslyInert;
+      if (previouslyHidden === null) element.removeAttribute("aria-hidden"); else element.setAttribute("aria-hidden", previouslyHidden);
       departures.delete(element);
       shown.delete(element);
     }});
