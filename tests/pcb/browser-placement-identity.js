@@ -129,6 +129,8 @@ async function placement(browser, portable, blockName) {
     assert.deepEqual(beforeCapture.tracks.map(track => track.sourceId), [trackId]);
     assert.deepEqual(beforeCapture.original, {ref: "R5", net: "GND"});
     const place = await openBlocks(page);
+    // Place is a row action: it shows on the row under the pointer.
+    await place.locator(".ui-row").first().hover();
     await place.getByRole("button", {name: "Place", exact: true}).click();
     await placeAt(page, "Layout block", [13, 7]);
     const capturedPlaced = await snapshot(page);

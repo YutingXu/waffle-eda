@@ -21,6 +21,10 @@ class FakeNode {
   get textContent() { return this._text + this.children.map(c => c.textContent).join(""); }
   set textContent(t) { this.children = []; this._text = String(t); }
   get isConnected() { return !!this.parentNode; }
+  get childNodes() { return this.children; } // the dialog builder reads childNodes and toggles attributes
+  toggleAttribute(k, on) { if (on ?? !this.hasAttribute(k)) this.setAttribute(k, ""); else this.removeAttribute(k); }
+  contains(node) { return this.all().includes(node); }
+  getClientRects() { return [this.getBoundingClientRect()]; }
   get parentElement() { return this.parentNode; }
   append(...nodes) { for (const n of nodes) { const c = typeof n === "string" ? Object.assign(new FakeNode("#text"), {_text: n}) : n; c.remove?.(); c.parentNode = this; this.children.push(c); } }
   prepend(...nodes) { const old = this.children; this.children = []; this.append(...nodes); this.children.push(...old); }
@@ -78,6 +82,7 @@ function installDOM() {
   globalThis.document = {nodeType: 9, defaultView: globalThis, body, documentElement: new FakeNode("html"), activeElement: null,
     createElement: create, createElementNS: (_, t) => create(t), createTextNode: t => Object.assign(new FakeNode("#text"), {nodeType: 3, _text: t}),
     querySelector: selector => body.querySelector(selector), querySelectorAll: selector => body.querySelectorAll(selector), getElementById: () => null, addEventListener() {}, removeEventListener() {}};
+  globalThis.getComputedStyle = () => ({visibility: "visible"});
   globalThis.Option = class extends FakeNode { constructor(text, value) { super("option"); this.textContent = text; this.value = value; } };
   return body;
 }

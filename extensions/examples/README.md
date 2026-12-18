@@ -22,7 +22,7 @@ python3 scripts/new-extension.py yourname.my-extension          # extensions/exa
 python3 scripts/new-extension.py yourname.my-extension --out ~/src/my-extension
 ```
 
-or **Tools › Extensions… › New Extension…** in the app, which saves the same starter as a `.zip`. Then turn on **Preferences › Extension Development › Developer mode** and use **Load unpacked…**, **Reload from folder** and **Console** while you work. The full API is in [docs/extension-api.md](../../docs/extension-api.md).
+or **Tools › Extensions… › New extension…** in the app, which saves the same starter as a `.zip`. Then turn on **Preferences › Extension Development › Developer mode** and use **Load unpacked…**, **Reload from folder** and **Console** while you work. The full API is in [docs/extension-api.md](../../docs/extension-api.md).
 
 ## Tests
 

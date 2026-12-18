@@ -576,7 +576,7 @@ async function shortcuts(page, session, profile, report) {
   report.sequence = sequence;
   report.controls.push(await G.changesByPixel(row.locator(shortcut).first(), "column-gap",
     async () => distance(await renderedShortcut(row.locator(shortcut).first(), "Perturbed gap")), "shortcut sequence gap"));
-  await editor.getByRole("button", {name:"Done", exact:true}).click();
+  await editor.getByRole("button", {name:"Close", exact:true}).click();
 }
 
 async function actions(page, kind) {
@@ -681,15 +681,15 @@ async function auditDialogs(page, session, report, action, context, original) {
         report.controls.push(...await G.assertFieldTextPerturbations(caption,readWidth,{move:"caption"}));
         report.controls.push(...await G.assertFieldTextPerturbations(caption.locator("xpath=following-sibling::*[1]"),readWidth,{move:"field"}));
       }
-      if (surface.name === "Auto Place (Proposal)" && report.profile === "touch") {
+      if (surface.name === "Auto place · Sensor board" && report.profile === "touch") {
         // The draft opens before the proposal arrives. Check the enlarged, settled form as well.
-        await locator.locator(".autoplace-alt").first().waitFor();
+        await locator.locator(".ui-list[role=radiogroup] > .ui-row").first().waitFor();
         const current = () => G.measureFieldText(page,session,locator);
         const prepared = (await current()).filter(row => ["Place","Strategy","Seed"].includes(row.label));
         assert.equal(prepared.length,3);
         assert.deepEqual(G.failures(G.fieldTextResults(prepared)),[]);
         const readPlace = async () => (await current()).find(item => item.label === "Place");
-        const caption = locator.locator("label.autoplace-field > span",{hasText:/^Place$/});
+        const caption = locator.locator("label.ui-toolbar-field > span",{hasText:/^Place$/});
         report.controls.push(...await G.assertFieldTextPerturbations(caption,readPlace,{move:"caption"}));
       }
       report.strays.push(...strays.map(issue => ({...issue, surface:surface.name})));

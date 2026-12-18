@@ -1,81 +1,58 @@
-/* Via Stack editor, Via Templates library and Fab Profiles dialogs. Builds on .work-dialog (workflows.css). */
-.vs-dialog,.fp-dialog {width:min(1120px,var(--dialog-avail-w));max-height:min(90vh,860px,var(--dialog-avail-h));padding:0;display:flex;flex-direction:column;overflow:hidden}
-.vs-dialog.vs-lib {height:min(680px,86vh,var(--dialog-avail-h))}
-.vs-dialog:not([open]),.fp-dialog:not([open]) {display:none}
+/* Via stack and Via templates (viastack.js): the stack editor's span row, the cross-section drawing, the template
+   tree's splitter. The Fab profiles dialog (fab-profiles.js) shares the second half of this sheet. */
+.vs-span {display:flex;align-items:center;gap:var(--s-8);min-width:0}
+.vs-span > select {flex:1 1 0;min-width:0}
+.vs-arrow {color:var(--muted);flex:none}
+.vs-bad {color:var(--err-mark)}
+.vs-msgs {display:flex;flex-direction:column;gap:var(--s-6)}
+.vs-title-row {display:flex;align-items:center;gap:var(--s-8);margin-block-end:var(--s-12)}
+.vs-title-row > .ui-field {flex:1 1 auto;min-width:0}
+.vs-svg {display:block;width:100%;height:auto;max-height:300px}
+/* "Top-Mid-Bot" is one word: its segment keeps it on one line. */
+.vs-modes {white-space:nowrap}
+/* The drawing sits on the paper well in every theme, so its labels and guides take the paper's ink and an opening
+   shows the paper. */
+.vs-svg .vs-lbl {fill:var(--sheet-ink);font:var(--fs-10) var(--mono)}
+.vs-svg .vs-cu {fill:var(--sheet-ink);font-weight:var(--fw-semibold)}
+.vs-svg .vs-dim {fill:var(--sheet-ink);font:var(--fw-semibold) var(--fs-10) var(--mono)}
+.vs-svg .vs-guide {stroke:var(--sheet-ink);stroke-width:.9}
+.vs-svg .vs-hole-lbl {fill:var(--on-primary);font:var(--fs-10) var(--mono)}
+.vs-svg .vs-warn {fill:var(--err-mark)}
+.vs-svg .vs-open {fill:var(--sheet)}
+.vs-svg .vs-legend {fill:var(--sheet-ink);font:var(--fs-10) var(--font-ui)}
+.vs-metrics {--ui-stat-cols:3}
+/* Library gap (PR 562 item 4): a number field in a table cell fills its cell but has no width of its own (its input
+   is 0 wide), so an auto table squeezes it until the value is cut ("0.84" in 21.8 px of 26.3). It keeps a number
+   field's width and its unit here. */
+.vs-table td > .ui-field-measure {min-inline-size:calc(var(--field-number-width) + 2em)}
+/* Library gap: a table row of fields has no touch height (a prop row grows to 44 px on touch; a table row stays at
+   33 px), so the row takes the touch target height here. */
+@media (any-pointer:coarse) {.vs-table td:has(> :is(.ui-field-measure,select)) {block-size:var(--ctl-h-touch)}}
+/* The template tree resizes from the side list's edge. Library gap: .ui-manager-side has no place for a filter field
+   above its list, so the search keeps its own inset. */
+.vs-nav {position:relative}
+.vs-nav > .ui-search {margin:var(--s-8) var(--s-8) 0}
+.vs-tree .ui-row-title {white-space:normal}
+.vs-splitter {position:absolute;inset-block:0;inset-inline-end:-1px}
+
+/* Fab profiles (fab-profiles.js) */
+.fp-dialog {width:min(1120px,var(--dialog-avail-w));max-height:min(90vh,860px,var(--dialog-avail-h));padding:0;display:flex;flex-direction:column;overflow:hidden}
+.fp-dialog:not([open]) {display:none}
 .vs-head {display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-6) var(--s-8);padding:var(--s-8) var(--s-16);background:var(--panel-head);border-bottom:1px solid var(--line);flex:none}
 .vs-head h2 {margin:0;font-size:var(--fs-14);font-weight:var(--fw-semibold)}
 .vs-sub {color:var(--muted);font-size:var(--fs-12);overflow-wrap:anywhere}
-.vs-spacer {flex:1 1 auto}
-.vs-dialog .work-actions,.fp-dialog .work-actions {margin:0;padding:var(--s-8) var(--s-16);border-top:1px solid var(--line);background:var(--panel-head);flex:none}
-.vs-body {overflow:hidden;min-height:0;flex:1 1 auto;display:flex;flex-direction:column}
-.vs-tpl {padding:var(--s-8) var(--s-16);border-bottom:1px solid var(--line)}
-.vs-editor {display:grid;grid-template-columns:minmax(0,1fr) 1px clamp(304px,42%,368px);min-height:0;flex:1 1 auto;overflow:hidden}
-.vs-form-wrap {padding:var(--s-16);overflow:auto;min-width:0;display:flex;flex-direction:column;gap:var(--s-16)}
-.vs-form {display:flex;flex-direction:column;gap:var(--s-16);min-width:0}
-.vs-stage-sep {background:var(--line)}
-.vs-side {padding:var(--s-12) var(--s-16);overflow:auto;min-width:0;display:flex;flex-direction:column;gap:var(--s-12);background:color-mix(in srgb,var(--surface) 78%,var(--panel-head))}
-.vs-stage-head {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--s-4) var(--s-8)}
-.vs-stage-head h3 {margin:0;font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--head-ink);white-space:nowrap}
-.vs-diagram-well {border:1px solid var(--line);border-radius:var(--r-md);background:var(--field);padding:var(--s-8);display:flex;flex-direction:column;gap:var(--s-8)}
-.vs-metrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-6);padding-top:var(--s-8);border-top:1px solid var(--line)}
-.vs-metric {display:flex;flex-direction:column;gap:var(--s-2)}
-.vs-metric span {font-size:var(--fs-10);color:var(--muted)}
-.vs-metric strong {font:var(--fw-semibold) var(--fs-12) var(--mono);font-variant-numeric:tabular-nums;color:var(--ink)}
-.vs-title-row {display:flex;align-items:center;gap:var(--s-8)}
-.vs-title-row h3 {margin:0;font-size:var(--fs-14);font-weight:var(--fw-semibold);color:var(--head-ink)}
-.vs-sec + .vs-sec {margin-block-start:0}
-.vs-sec-rows {display:flex;flex-direction:column;gap:var(--s-8);margin-top:var(--s-6)}
-.vs-prop-row {--ui-prop-label:36%;padding-block:0}
-.vs-inline {display:flex;align-items:center;gap:var(--s-8);min-width:0}
-.vs-inline > select {flex:1 1 0;min-width:0}
-.vs-arrow {color:var(--muted);flex:none}
+.fp-dialog .work-actions {margin:0;padding:var(--s-8) var(--s-16);border-top:1px solid var(--line);background:var(--panel-head);flex:none}
 .vs-row {display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-6) var(--s-8)}
-.vs-k {color:var(--muted);font-size:var(--fs-12);min-width:60px}
 .vs-check {font-size:var(--fs-12)}
-.work-dialog .vs-num {width:var(--field-number-width);font-variant-numeric:tabular-nums}
-.work-dialog .vs-name {flex:1 1 200px;min-width:0;font-weight:var(--fw-semibold)}
-.vs-modes {white-space:nowrap}
-.vs-prop-row > .vs-modes > .ui-segment {flex:1 1 auto;padding-inline:var(--s-6);overflow:hidden;text-overflow:ellipsis}
-.vs-table-wrap {overflow:auto;border:1px solid var(--line);border-radius:var(--r-sm);max-height:220px;background:var(--field)}
-.vs-table {width:100%;border-collapse:collapse;font-size:var(--fs-12);font-variant-numeric:tabular-nums}
-.vs-table th {position:sticky;top:0;background:var(--panel-head);color:var(--muted);font-weight:var(--fw-medium);text-align:left;padding:var(--s-4) var(--s-6);border-bottom:1px solid var(--line);white-space:nowrap}
-.vs-table td {padding:var(--s-4) var(--s-6);border-bottom:1px solid var(--line);white-space:nowrap}
-.vs-table td:first-child {white-space:normal;min-width:70px}
-.vs-table tbody tr {background:var(--panel)}
-.vs-bad {color:var(--err-mark)}
-.vs-section {padding:0}
-.vs-svg {display:block;width:100%;height:auto}
-.vs-svg .vs-lbl {fill:var(--muted);font:var(--fs-10) var(--mono)}
-.vs-svg .vs-cu {fill:var(--ink);font-weight:var(--fw-semibold)}
-.vs-svg .vs-dim {fill:var(--ink);font:var(--fw-semibold) var(--fs-10) var(--mono)}
-.vs-svg .vs-guide {stroke:var(--muted);stroke-width:.9}
-.vs-svg .vs-hole-lbl {fill:var(--on-primary);font:var(--fs-10) var(--mono)}
-.vs-svg .vs-warn {fill:var(--err-mark)}
-.vs-svg .vs-open {fill:var(--field)}
-.vs-cut {color:var(--err-mark)}
-.vs-svg .vs-legend {fill:var(--muted);font:var(--fs-10) var(--font-ui)}
-.vs-msgs {list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--s-6)}
+:where(.fp-detail) .vs-table-wrap {overflow:auto;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--field)}
+:where(.fp-detail) .vs-table {width:100%;border-collapse:collapse;font-size:var(--fs-12);font-variant-numeric:tabular-nums}
+:where(.fp-detail) .vs-table th {position:sticky;top:0;background:var(--panel-head);color:var(--muted);font-weight:var(--fw-medium);text-align:left;padding:var(--s-4) var(--s-6);border-bottom:1px solid var(--line);white-space:nowrap}
+:where(.fp-detail) .vs-table td {padding:var(--s-4) var(--s-6);border-bottom:1px solid var(--line);white-space:nowrap}
+:where(.fp-detail) .vs-table td:first-child {white-space:normal;min-width:70px}
+:where(.fp-detail) .vs-table tbody tr {background:var(--panel)}
+:where(.fp-detail) .vs-msgs {list-style:none;margin:0;padding:0}
 .vs-msg {margin:0}
-.fp-detail .vs-table-wrap {max-height:none}
-.vs-detail > *,.fp-detail > * {flex:none}
-/* Rules-style left tree column for Via Templates */
-.vs-lib-body {display:grid;grid-template-columns:var(--vs-nav-w,244px) 1px minmax(0,1fr);min-height:0;flex:1 1 auto;overflow:hidden}
-.vs-nav {display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--field)}
-.vs-tree-find {padding:var(--s-8);border-bottom:1px solid var(--line);flex:none}
-.vs-tree {--ui-row-selected-meta:var(--sel-sub-ink);flex:1 1 auto;min-height:0;overflow:auto;padding:var(--s-6)}
-.vs-tree-cat {font-weight:var(--fw-semibold);color:var(--head-ink);margin-top:var(--s-4)}
-.vs-tree-cat:first-child {margin-top:0}
-.vs-def-cat {margin-top:var(--s-12)}
-.vs-def-sub .ui-row-title {color:var(--muted)}
-.vs-tree .ui-row-meta {font:var(--fs-10) var(--mono);font-variant-numeric:tabular-nums}
-@media (any-pointer:coarse) {
-  .vs-tree > .ui-row {min-block-size:var(--ctl-h-touch)}
-}
-.vs-detail {overflow:hidden;min-height:0;min-width:0;display:flex;flex-direction:column}
-.vs-detail > .vs-editor {flex:1 1 auto}
-.vs-defaults-pane {padding:var(--s-16);max-width:520px;display:flex;flex-direction:column;gap:var(--s-12)}
-.vs-note {color:var(--muted);font-size:var(--fs-11);margin:0}
-/* Fab profiles (shared stylesheet) */
+.fp-detail > * {flex:none}
 .fp-body {display:grid;grid-template-columns:minmax(220px,300px) minmax(0,1fr);min-height:0;flex:1 1 auto;overflow:hidden}
 .fp-list {border-right:1px solid var(--line);padding:var(--s-8) var(--s-12);overflow:auto;display:flex;flex-direction:column;gap:var(--s-8);min-height:0}
 .fp-detail {padding:var(--s-12) var(--s-16);overflow:auto;min-height:0;display:flex;flex-direction:column;gap:var(--s-8)}
@@ -94,12 +71,6 @@
 .fp-check h3 {margin:var(--s-4) 0 var(--s-2);font-size:var(--fs-13)}
 .fp-status {margin:var(--s-6) var(--s-16) 0;min-height:1.4em;font-size:var(--fs-12)}
 @media (max-width:860px) {
-  .vs-body,.vs-lib-body,.fp-body {grid-template-columns:1fr;overflow:auto}
-  .vs-detail,.vs-editor,.vs-form-wrap,.vs-side {overflow:visible}
-  .vs-editor {grid-template-columns:1fr;flex:none}
-  .vs-splitter,.vs-stage-sep {display:none}
-  .vs-nav,.fp-list {border-right:0;border-bottom:1px solid var(--line);max-height:34vh}
-  .vs-side {border-top:1px solid var(--line)}
-  .vs-diagram-well {width:100%;max-width:380px;box-sizing:border-box;margin-inline:auto}
-  .vs-svg {max-width:380px;margin-inline:auto}
+  .fp-body {grid-template-columns:1fr;overflow:auto}
+  .fp-list {border-right:0;border-bottom:1px solid var(--line);max-height:34vh}
 }

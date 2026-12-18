@@ -16,7 +16,7 @@ async function nativeDetail(P, files) {
     await P.log(!globalThis.WaffleMath, "native extension Detail keeps equation typesetting off startup");
     await find(() => globalThis.WaffleExtensions?.attached, "Extension host did not attach.");
     const install = WaffleExtensions.install(files);
-    const confirm = await find(() => [...document.querySelectorAll("dialog.ext-prompt[open] button")].find(b => b.textContent.trim() === "Install"), "Install prompt did not open.");
+    const confirm = await find(() => [...document.querySelectorAll("dialog.ext-consent[open] button")].find(b => b.textContent.trim() === "Install"), "Install prompt did not open.");
     await click(confirm); await install;
     await WaffleLazy.need("WafflePalette");
     for (const theme of ["light", "dark"]) {

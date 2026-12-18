@@ -75,6 +75,9 @@ async function fields(page, session, scope) {
       if (heading) return `section heading ${group(heading)}`;
       const stacked = node.closest(".ui-prop-row[data-stacked]");
       if (stacked) return `stacked row ${group(stacked)}`;
+      // A field's one trailing control (.ui-field-with) keeps its width at the row's end: those ends line up.
+      const withField = node.closest(".ui-field-with");
+      if (withField && !withField.firstElementChild.contains(node)) return "trailing controls of fields";
       if (node.matches("input[type=search]") && !node.closest("label") &&
           node.parentElement.querySelector(":scope > .work-form")) return `standalone form search ${group(node.parentElement)}`;
       const landmark = node.closest("aside[aria-label],[role=toolbar][aria-label],[role=region][aria-label],.work-toolbar");
@@ -258,18 +261,13 @@ function fieldClipResults(items) {
 // Fields still clipped for other causes (issue 528: long option labels and placeholders, hand-set column widths),
 // as [surface, field]. The list can only shrink: an exhaustive run fails on an entry it no longer sees clipped.
 const CLIPPED_FIELDS = [
-  ["AI integration", "Saved project"],
-  ["AI integration", "Workspace root folder"],
   ["Bill of materials · Reference", "Filter Line #"],
   ["Bill of materials · Sensor interface", "Filter Line #"],
   ["Bill of materials · Sensor interface", "Manufacturer part number"],
   ["Bill of materials · Sensor interface", "Supplier part number"],
   ["Constraint Manager", "Filter Status"],
   ["Fabrication outputs", "Origin"],
-  ["HDI Via Setup", "Build-up"],
-  ["Layer Stack Manager", "Copper roughness model"],
   ["Panelize", "Check against"],
-  ["Sheet templates and title blocks", "Template name"],
   ["To-do list", "Linked object"],
 ];
 const clipKey = (surface, label) => JSON.stringify([surface, label]);
