@@ -57,7 +57,7 @@ module.exports = async function noQuirks(browser) {
   page.setDefaultTimeout(7000);
   try {
     await page.goto(pathToFileURL(path.join(APP, "index.html")).href);
-    const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the Demo", exact:true});
+    const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the demo", exact:true});
     await demo.waitFor(); await demo.click();
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
     // A plain single-line field, as modules create them (the demo board shows none at rest).

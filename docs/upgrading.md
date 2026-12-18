@@ -6,7 +6,7 @@ Waffle EDA 0.7.0 Apricot Preview opens native 2.0 project folders. To bring forw
 
 Installing the editor leaves your projects in place. Select the project folder or its `.waffle` manifest to open it. An ordinary Save writes the active document and any new assets it references. Save All includes the other dirty documents.
 
-Keep or copy the whole project folder, including its manifest, sheets, boards, libraries, models, assets and hidden `.waffle` directory when present. Save as Zip creates a portable copy of the saved design. Help › Check for Updates… lists the native file format for the installed version. [Native project format](format-2.md)
+Keep or copy the whole project folder, including its manifest, sheets, boards, libraries, models, assets and hidden `.waffle` directory when present. Save as Zip creates a portable copy of the saved design. Help › Check for updates… lists the native file format for the installed version. [Native project format](format-2.md)
 
 ## Settings, key maps, layouts and themes
 
@@ -38,12 +38,12 @@ Extensions, console scripts and MCP scripts share the v1 scripting API. Access i
 
 ## Checking for updates
 
-Help › Check for Updates… shows your version, its project format and extension API, and the
+Help › Check for updates… shows your version, its project format and extension API, and the
 compatibility notes above.
 
-- **Off by default.** Waffle makes no network request for updates until you tick
-  "Check for updates once a day". Then it contacts github.com at most once a day, and
-  **Check Now** checks immediately.
+- **Off by default.** Waffle makes no network request for updates until you turn on
+  **Check daily**. Then it contacts github.com at most once a day, and
+  **Check now** checks immediately.
 - **Signed.** Waffle reads the release manifest from the project's GitHub Releases and verifies
   its signature with a public key built into the app. A manifest that is unsigned, or whose
   signature doesn't match, is ignored. A build with no signing key (development builds) cannot
@@ -55,7 +55,7 @@ compatibility notes above.
   - macOS: open the download and move Waffle.app to Applications, replacing the old one.
   - Linux: install the downloaded `waffle-eda_<version>_all.deb` with `sudo apt install ./<downloaded-file>.deb`.
   - Windows: unzip it and replace the old Waffle folder.
-- **What's New.** The first time a new version starts, it shows Help › What's New with a line
+- **What’s new.** The first time a new version starts, it shows Help › What’s new with a line
   saying which version you updated from.
 
 ## Rolling back

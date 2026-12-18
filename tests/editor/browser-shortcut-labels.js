@@ -338,10 +338,11 @@ module.exports = async function shortcutLabels(browser) {
 
       await page.evaluate(() => WaffleNavHost.act("nets-panel"));
       const override = page.locator(".panel-nets:visible").getByRole("button", {name:"Net colour override", exact:true});
-      assert.equal(await override.locator(".ui-shortcut-visual").textContent(), await hintFor("net-colours"));
+      assert.equal(await override.textContent(), "Override", "the toggle's label is a word; its key is in the tooltip");
+      await assertTitle(override, "Net colour override", "net-colours");
       await page.evaluate(() => WaffleKeymap.setBindings("net-colours", []));
       assert.equal(await override.textContent(), "Override");
-      await assertTitle(override, "Net colour override on the board", "net-colours");
+      await assertTitle(override, "Net colour override", "net-colours");
 
       await page.evaluate(() => {
         WaffleKeymap.setBindings("copy", ["Mod+F6"]);

@@ -108,7 +108,7 @@ async function firstProjectAndExport(page) {
 }
 
 async function undoAndRedo(page) {
-  await page.getByRole("button", {name:"Try the Demo", exact:true}).press("Enter");
+  await page.getByRole("button", {name:"Try the demo", exact:true}).press("Enter");
   await page.waitForFunction(() => WaffleNavHost.doc().items.some(item => item.kind === "part"));
   await page.evaluate(async () => {
     await WaffleLazy.need(["WaffleMotion", "WaffleUndoStore"]);

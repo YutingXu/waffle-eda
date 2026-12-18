@@ -47,7 +47,7 @@ module.exports = async function focusRings(browser) {
       }, {once:true});
     });
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
-    const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the Demo", exact:true});
+    const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the demo", exact:true});
     await demo.click();
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
     assert.equal(await page.evaluate(() => globalThis.startupRovingGeometryReads), 0,

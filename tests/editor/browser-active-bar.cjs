@@ -39,7 +39,7 @@ async function open(browser, {viewport = {width:1440, height:900}, colorScheme =
 // The demo project: a schematic and a board.
 async function demo(page) {
   await page.waitForFunction(() => document.querySelector("dialog[open] [data-start-action=demo]") || globalThis.WaffleNavHost?.project?.()?.documents?.length > 1, null, {timeout:30000});
-  // The start page may still be wiring its buttons: press Try the Demo until the demo opens.
+  // The start page may still be wiring its buttons: press Try the demo until the demo opens.
   await page.waitForFunction(() => {
     if (globalThis.WaffleNavHost?.project?.()?.documents?.some(d => d.kind === "pcb") && !document.querySelector("dialog.sp-dialog[open]")) return true;
     const now = Date.now();
@@ -146,7 +146,7 @@ async function toolbarsPage(browser) {
     await page.evaluate(() => { const s = document.querySelector(".prf-page input[type=search]"); s.value = "zoom in"; s.dispatchEvent(new Event("input", {bubbles:true})); });
     await page.waitForFunction(() => [...document.querySelectorAll(".prf-page .ui-list:not([role=tree]) .ui-row")].length);
     await page.evaluate(() => [...document.querySelectorAll(".prf-page .ui-list:not([role=tree]) .ui-row")].find(r => /Zoom in/i.test(r.textContent)).click());
-    await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Add Separator").click());
+    await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Add separator").click());
     await settle(page);
     assert.deepEqual((await stored()).slice(-2), ["zoom-in", "|"]);
     // Mouse: drag Zoom in by its handle above Pan.
@@ -192,7 +192,7 @@ async function toolbarsPage(browser) {
       const k = "schematic", list = WaffleBars.effective(k);
       while (list.length < WaffleBars.LIMITS.bar) list.push("|");
       WaffleBars.setList(k, list); await new Promise(r => setTimeout(r, 100));
-      [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Add Separator").click();
+      [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Add separator").click();
       return {count:WafflePrefs.get("workbench.bars").active.schematic.length, status:document.querySelector(".prf-page [role=status]")?.textContent};
     });
     assert.equal(full.count, 24); assert.match(full.status, /at most 24/);
@@ -812,7 +812,8 @@ async function toolbarsFitsTouch(browser) {
     await page.waitForFunction(() => document.querySelector(".prf-page [role=tree] .ui-row"), null, {timeout:15000});
     await settle(page);
     const fit = await page.evaluate(() => {
-      const p = document.querySelector(".prf-page"), bar = p.querySelector(".ui-toolbar"), out = [...bar.children].filter(n => n.getBoundingClientRect().right > p.getBoundingClientRect().right + 1);
+      const p = document.querySelector(".prf-page"), parts = p.querySelectorAll(".ui-settings-group-head > *, .ui-settings-row > *");
+      const out = [...parts].filter(n => n.getBoundingClientRect().right > p.getBoundingClientRect().right + 1);
       return {client:p.clientWidth, scroll:p.scrollWidth, out:out.map(n => n.textContent || n.className)};
     });
     assert.ok(fit.client >= fit.scroll - 1, `Preferences › Toolbars fits 390 px: ${fit.scroll} px of content in ${fit.client} px (${fit.out.join(", ")})`);

@@ -5,8 +5,8 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../../sh
 globalThis.WafflePaletteView = (() => {
   const C = globalThis.WaffleNavCommon;
   const t = globalThis.WaffleI18n.define({
-    "palette.command_name": "Quick Search",
-    "palette.insert_name": "Quick Search",
+    "palette.command_name": "Quick search",
+    "palette.insert_name": "Quick search",
     "palette.search": "Search commands, parts, nets, or settings…",
     "palette.search_components": "Search components…",
     "palette.commands": "Type a command…",

@@ -113,7 +113,7 @@ globalThis.WaffleCanvasGPUPref = (() => {
     if (!P?.registerPage) return false;
     // The experiment's switch (Preferences › Experimental) becomes Renderer: GPU once.
     try { if (P.get(OLD) === true && P.get(KEY) == null) P.set(KEY, "gpu"); if (P.get(OLD) != null) P.reset([OLD]); } catch {}
-    P.registerPage({id: "display", title: "Display and Energy", order: 3.2, keywords: "display renderer gpu webgl webgl2 2d canvas hardware acceleration graphics performance board",
+    P.registerPage({id: "display", title: "Display and energy", order: 3.2, keywords: "display renderer gpu webgl webgl2 2d canvas hardware acceleration graphics performance board",
       render(c, api) {
         const g = api.group(c, "Board view");
         const row = api.el("div", "prf-row"); row.dataset.search = "renderer gpu webgl 2d canvas hardware acceleration graphics board view";
@@ -121,8 +121,11 @@ globalThis.WaffleCanvasGPUPref = (() => {
         const sel = api.el("select", "ui-field"); sel.id = "prf-display-renderer";
         for (const [v, t] of [["auto", "Automatic"], ["gpu", "GPU (WebGL2)"], ["2d", "2D"]]) { const o = api.el("option", null, t); o.value = v; sel.append(o); }
         sel.value = mode();
-        const now = api.el("small", "prf-help"); now.id = "prf-display-renderer-now";
+        // What the renderer is doing now is a badge after the caption; its full description is the badge's tooltip.
+        const now = G.WaffleUI.badge(""); now.id = "prf-display-renderer-now";
         const detail = api.el("span", "visually-hidden"); detail.id = now.id + "-detail";
+        now.setAttribute("aria-hidden", "true"); // read as the select's description, not its name
+        label.append(" ", now);
         const show = () => {
           const actual = describe();
           now.textContent = actual.startsWith("GPU (") ? "Using GPU (WebGL2)" :
@@ -134,7 +137,7 @@ globalThis.WaffleCanvasGPUPref = (() => {
         const control = api.el("span", "prf-control"); control.append(sel);
         const help = api.el("small", "prf-help", "Automatic uses the GPU when hardware-accelerated. Exports and previews use 2D.");
         help.id = "prf-display-renderer-help"; sel.setAttribute("aria-describedby", help.id + " " + now.id + " " + detail.id);
-        row.append(label, control, help, now, detail); g.append(row); show();
+        row.append(label, control, help, detail); g.append(row); show();
       }});
     G.WafflePower?.onChange?.(s => { if (!s.visible) cancel(); });
     P.on(KEY, () => {

@@ -8,7 +8,7 @@ async function open(browser, touch) {
   const page = await browser.newPage({viewport:{width:1250, height:900}, hasTouch:touch, reducedMotion:"reduce"});
   page.errors = []; page.on("pageerror", e => page.errors.push(e.message)); page.setDefaultTimeout(10000);
   await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
-  await page.getByRole("button", {name:/^(Try the Demo|Load a demo)$/i}).click();
+  await page.getByRole("button", {name:/^(Try the demo|Load a demo)$/i}).click();
   await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
   await page.evaluate(async () => {
     const h = WaffleNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);

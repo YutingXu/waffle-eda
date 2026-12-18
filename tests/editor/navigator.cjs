@@ -17,7 +17,7 @@ function panelModel(){
   assert.ok(gnd&&gnd.pins.length>=2,"compiled net with pins");
   assert.ok(gnd.pins.every(x=>/^[A-Z]+\d+-\w+$/.test(x.label)));
   let rows=N.flatten(m);
-  assert.deepEqual(rows.filter(r=>r.type==="group").map(r=>r.label),["Sheets","Components","Nets / Buses","Ports"]);
+  assert.deepEqual(rows.filter(r=>r.type==="group").map(r=>r.label),["Sheets","Components","Nets / buses","Ports"]);
   rows=N.flatten(m,{expanded:new Set(["n:GND"])});
   assert.equal(rows.filter(r=>r.type==="pin").length,gnd.pins.length,"expanded net lists its pins");
   rows=N.flatten(m,{query:"u1"});

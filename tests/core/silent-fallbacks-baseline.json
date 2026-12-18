@@ -758,7 +758,7 @@
   "shell/workbench/tool-window.js|catch": 22,
   "shell/workbench/tool-window.js|dependency": 12,
   "shell/workbench/toolbars-page.js|.catch": 1,
-  "shell/workbench/toolbars-page.js|dependency": 5,
+  "shell/workbench/toolbars-page.js|dependency": 1,
   "shell/workbench/touch-precision.js|dependency": 1,
   "shell/workbench/update-check.js|.catch": 1,
   "shell/workbench/update-check.js|catch": 9,

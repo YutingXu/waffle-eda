@@ -23,7 +23,7 @@ async function inspectorControls(page, {touch = false} = {}) {
   const inspector = page.locator("#inspector");
   // The board's Properties keep the Board Shape controls in their own disclosure (ce384db9), with the
   // origin actions as shared Buttons.
-  const board = inspector.locator("details.inspector-disclosure > summary[data-t='Board Shape']");
+  const board = inspector.locator("details.inspector-disclosure > summary[data-t='Board shape']");
   const pick = inspector.getByRole("button", {name:"Pick point…", exact:true});
   const filter = inspector.getByRole("combobox", {name:"Component class filter"});
   const classes = page.locator('[data-tool-surface="component-classes"]');

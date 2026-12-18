@@ -1,6 +1,6 @@
 "use strict";
 // Multi-project support in one window (issue #239):
-//  1. New Project, Start page templates, Try the Demo and Open here add projects to the same window
+//  1. New Project, Start page templates, Try the demo and Open here add projects to the same window
 //     without prompting to close or save the open project.
 //  2. The Projects panel lists every open project with independent trees, warning dirty indicators,
 //     per-project tree labels, roving keyboard navigation (ArrowLeft/ArrowRight collapse/expand
@@ -84,7 +84,7 @@ module.exports = async function multiProject(browser) {
       "ArrowRight expands inactive project tree without activating");
     assert.equal(await page.evaluate(() => WaffleNavHost.project().name), "Power supply");
 
-    // 4. Start page template and Try the Demo must NOT prompt to close open projects.
+    // 4. Start page template and Try the demo must NOT prompt to close open projects.
     await page.evaluate(() => WaffleNavHost.act("start-page"));
     const home = page.locator("dialog.sp-dialog[open]");
     await home.waitFor();
@@ -96,7 +96,7 @@ module.exports = async function multiProject(browser) {
     await home.waitFor();
     await home.locator("[data-start-action=demo]").click();
     await home.waitFor({state: "hidden"});
-    assert.equal(await page.evaluate(() => WaffleNavHost.projects().length), 4, "Try the Demo adds a fourth project");
+    assert.equal(await page.evaluate(() => WaffleNavHost.projects().length), 4, "Try the demo adds a fourth project");
     // The click leaves the document strip to the next frame: draw the views now.
     await page.evaluate(() => WaffleNavHost.flushChrome());
 

@@ -154,7 +154,7 @@ async function checkPageLayout(pane, title, narrow) {
         const box = rect(control), offset = box.top + box.height / 2 - middle;
         if (Math.abs(offset) > .5) out.push("control off centre " + name + " " + offset);
       }
-      const texts = [...row.querySelectorAll(":scope > :is(.prf-label,.prf-help,.thp-label,.thp-hint), :scope > label > span, :scope.thp-check > span")]
+      const texts = [...row.querySelectorAll(":scope > :is(.prf-label,.prf-help,.thp-label,.thp-hint), :scope > label > span:not(.ui-badge), :scope.thp-check > span")]
         .filter(shown).flatMap(text => [...text.getClientRects()].map(box => ({box, text})));
       for (let i = 0; i < texts.length; i++) for (let j = i + 1; j < texts.length; j++) {
         if (texts[i].text !== texts[j].text && overlap(texts[i].box, texts[j].box)) out.push("overlapping text " + texts[i].text.textContent + " / " + texts[j].text.textContent);

@@ -231,7 +231,7 @@ globalThis.__uiProbes = (() => {
     try {
       await WaffleI18n.setLocale("en");
       await click(await live("dialog.sp-dialog[open] [data-start-action=demo]"));
-      await until(() => host().project().name === "Sensor interface" && !document.querySelector("dialog.sp-dialog[open]"), "Try the Demo did not open");
+      await until(() => host().project().name === "Sensor interface" && !document.querySelector("dialog.sp-dialog[open]"), "Try the demo did not open");
       if (host().doc().kind !== "pcb") await click(await live('#document-tabs [data-kind="pcb"]'));
       await until(() => host().doc().kind === "pcb", "Sensor board did not open");
       for (const theme of ["light", "dark"]) {

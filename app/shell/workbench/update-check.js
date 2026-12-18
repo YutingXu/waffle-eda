@@ -39,7 +39,7 @@ globalThis.WaffleUpdate = (() => {
     "update.available_status": "Waffle {version} is available. Help › Check for updates…",
     "update.updated": "Updated from Waffle {from} to {to}.",
     "update.version_notes": "Waffle {version}. {notes}",
-    "update.here": "Waffle {version} · project format {format} · extension API {api}",
+    "update.version": "Waffle {version}",
     "update.up_to_date": "Waffle {version} is up to date.",
     "update.available": "Waffle {version} is available.",
     "update.available_on": "Waffle {version} is available ({date}\u0029.",
@@ -296,7 +296,7 @@ globalThis.WaffleUpdate = (() => {
       do { if (!await waitForNotes(doc, pending)) return; }
       while (!visible(doc) || doc.querySelector("dialog[open]"));
       if (!pending()) return;
-      const d = W.open(G.WaffleNavHost);
+      const d = await W.open(G.WaffleNavHost);
       const list = d?.querySelector?.(".whats-new-list");
       if (!d?.open || !list) return;
       const box = el("div", null, "update-notes");
@@ -307,49 +307,55 @@ globalThis.WaffleUpdate = (() => {
       seen();
     } catch {}
   }
-  function open(host) {
+  async function open(host) {
     const S = G.WaffleShell;
     if (!S?.dialog) { host?.info?.(t("update.version_notes", {version: APP_VERSION, notes: notes().join(" ")})); return null; }
-    const toggle = el("input", null, "ui-checkbox"); toggle.type = "checkbox"; toggle.checked = enabled(); toggle.id = "update-check-auto";
-    const label = el("label", "Check for updates once a day (contacts github.com)", "ui-checkbox-row"); label.prepend(toggle);
-    const status = el("div", null, "update-status"); status.setAttribute("role", "status");
-    const result = el("div", null, "update-result");
-    const now = el("button", "Check Now"); now.type = "button"; now.disabled = !toggle.checked;
-    now.title = "Turn on update checks first. Nothing is sent until you do.";
-    toggle.onchange = () => { G.WafflePrefs?.set?.(PREF, toggle.checked); now.disabled = !toggle.checked; };
-    const here = el("div", null, "update-here");
-    here.append(el("p", t("update.here", {version: APP_VERSION, format: format(), api: api()})));
-    for (const n of notes()) here.append(el("p", n, "side-note"));
+    const K = await G.WaffleLazy.need("WaffleUIKit");
+    const [opens, extensions] = notes();
+    const now = K.button("Check now", {variant: "quiet", size: "sm", disabled: !enabled(), title: "Turn on update checks first. Nothing is sent until you do."});
+    const toggle = K.switchRow("Check daily", {checked: enabled(), hideLabel: true, onChange: on => { G.WafflePrefs?.set?.(PREF, on); now.disabled = !on; }});
+    toggle.querySelector("input").id = "update-check-auto";
+    // Checking…, the answer or an error; a check that cannot run is a warning notice.
+    const status = el("div", null, "update-status"), result = el("div", null, "update-result");
+    status.setAttribute("role", "status");
+    const say = (text, warning) => status.replaceChildren(...(!text ? [] : warning ? [K.notice({tone: "warning", text})] : [el("p", text)]));
     now.onclick = async () => {
-      now.disabled = true; status.textContent = "Checking…"; result.replaceChildren();
+      now.disabled = true; say("Checking…"); result.replaceChildren();
       try {
         const r = await check();
         writeState({...readState(), lastCheck: Date.now(), latest: r.manifest?.app});
-        if (r.status === "unavailable") { status.textContent = r.reason; return; }
-        if (r.status === "up-to-date") { status.textContent = t("update.up_to_date", {version: APP_VERSION}); return; }
+        if (r.status === "unavailable") { say(r.reason, true); return; }
+        if (r.status === "up-to-date") { say(t("update.up_to_date", {version: APP_VERSION})); return; }
         const m = r.manifest;
-        status.textContent = t(m.published ? "update.available_on" : "update.available", {version: m.app, date: m.published});
+        say(t(m.published ? "update.available_on" : "update.available", {version: m.app, date: m.published}));
         const list = el("ul", null, "update-notes"); for (const n of [...(m.notes || []), ...r.notes]) list.append(el("li", n));
         result.append(list);
         const mine = m.assets.filter(a => a.platform === platform()), shown = mine.length ? mine : m.assets;
         for (const a of shown) {
-          const b = el("button", t("update.download", {file: a.name, size: Math.max(1, Math.round(a.size / 1048576))})); b.type = "button";
+          const b = K.button(t("update.download", {file: a.name, size: Math.max(1, Math.round(a.size / 1048576))}));
           b.onclick = async () => {
-            b.disabled = true; status.textContent = t("update.downloading", {file: a.name});
-            try { const d = await download(a); status.textContent = d.saved ? t("update.saved", {how: G.WaffleI18n?.text?.(d.how, "update") ?? d.how}) : "Download cancelled."; }
-            catch (e) { status.textContent = e.message; }
+            b.disabled = true; say(t("update.downloading", {file: a.name}));
+            try { const d = await download(a); say(d.saved ? t("update.saved", {how: G.WaffleI18n?.text?.(d.how, "update") ?? d.how}) : "Download cancelled."); }
+            catch (e) { say(e.message, true); }
             finally { b.disabled = false; }
           };
           result.append(b);
         }
-        result.append(el("p", t("update.never_installs", {where: ROLLBACK}), "side-note"));
-      } catch (e) { status.textContent = e.message; }
-      finally { now.disabled = !toggle.checked; }
+        result.append(el("p", t("update.never_installs", {where: ROLLBACK})));
+      } catch (e) { say(e.message, true); }
+      finally { now.disabled = !enabled(); }
     };
-    if (!PUBLIC_KEY) status.textContent = "This build has no release signing key, so it can\u2019t check for updates. Your version and its compatibility are shown above.";
-    return S.dialog({title: "Check for Updates", className: "update-dialog", body: [here, label, now, status, result], actions: [
-      {label: "What’s New", run: () => { G.WaffleLazy?.need?.("WaffleWhatsNew").then(W => W.open(host)).catch(() => {}); }},
-      {label: "Close", primary: true}]}); // i18n-ignore: common button
+    if (!PUBLIC_KEY) say("This build has no release signing key, so it can\u2019t check for updates.", true);
+    return S.dialog({title: "Check for updates", className: "update-dialog", labelWidth: 120, body: [
+      K.section("This version", {},
+        K.propRow("Version", t("update.version", {version: APP_VERSION})),
+        K.propRow("Project format", format(), {help: opens}),
+        K.propRow("Extension API", String(api()), {help: extensions})),
+      K.section("Updates", {actions: [now]},
+        K.propRow("Check daily", toggle, {help: "Contacts github.com once a day. Nothing is sent until you turn this on."}), status, result)],
+    actions: [
+      {label: "What’s new", role: "utility", run: () => { G.WaffleLazy?.need?.("WaffleWhatsNew").then(W => W.open(host)).catch(() => {}); }},
+      {label: "Close", role: "primary"}]}); // i18n-ignore: common button
   }
   G.WaffleNavCommon?.ready?.(host => host.registerAction("check-updates", () => open(host)));
   return Object.freeze({APP_VERSION, PUBLIC_KEY, MANIFEST_URL, STORE, PREF, FORMATS, compare, sha256, sha512, verify, parseManifest, check, notes, download,

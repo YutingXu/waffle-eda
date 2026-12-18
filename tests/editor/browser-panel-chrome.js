@@ -20,7 +20,7 @@ async function boot(browser, viewport = {width:1400, height:900}) {
   page.on("pageerror", error => errors.push(error.message));
   page.setDefaultTimeout(8000);
   await page.goto(pathToFileURL(path.join(APP, "index.html")).href);
-  const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the Demo", exact:true});
+  const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the demo", exact:true});
   await demo.click();
   await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
   await page.waitForFunction(() => !!globalThis.WaffleDock?.current?.() && !!globalThis.WaffleNavHost);
@@ -157,7 +157,7 @@ async function loneTabs(browser) {
   }, stacked);
   try {
     await page.goto(pathToFileURL(path.join(APP, "index.html")).href);
-    await page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the Demo", exact:true}).click();
+    await page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the demo", exact:true}).click();
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
     await page.waitForFunction(() => !!globalThis.WaffleDock?.current?.());
     const right = await page.evaluate(() => WaffleDock.current().areas.right.map(g => g.panels.slice(0, 2).join("+")));

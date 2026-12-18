@@ -116,11 +116,11 @@ module.exports = async function updateDemand(browser) {
     const help = page.locator('.work-menu[data-menu="help"]');
     await help.locator("summary").click();
     await help.locator('[data-action="check-updates"]').click();
-    const dialog = page.getByRole("dialog", {name: "Check for Updates", exact: true});
+    const dialog = page.getByRole("dialog", {name: "Check for updates", exact: true});
     await dialog.waitFor();
     assert.equal(await dialog.locator("#update-check-auto").isChecked(), false);
-    assert.equal(await dialog.getByRole("button", {name: "Check Now", exact: true}).isDisabled(), true);
-    assert.match(await dialog.locator(".update-here").textContent(), /project format .* extension API/);
+    assert.equal(await dialog.getByRole("button", {name: "Check now", exact: true}).isDisabled(), true);
+    assert.match(await dialog.textContent(), /Version.*Project format.*Extension API/);
     assert.equal(requests.length, 1);
     assert.deepEqual(remote, [], "opening the Help dialog does not opt in to networking");
   });

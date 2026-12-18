@@ -135,11 +135,11 @@ globalThis.WaffleNavCommon = (() => {
     if (!current) container.append(badge);
   }
   // Translate the sentence with named placeholders before inserting rendered keys.
-  function shortcutParts(sentence, bindings) {
+  function shortcutParts(sentence, bindings, {variant = "inline"} = {}) {
     return sentence.split(/(\{\w+\})/).flatMap(part => {
       if (!part.startsWith("{") || !Object.hasOwn(bindings, part.slice(1, -1))) return part;
       const keys = [].concat(bindings[part.slice(1, -1)]);
-      return keys.flatMap((key, i) => [...(i ? [" / "] : []), WaffleShortcut.render(key, {variant:"inline"})]);
+      return keys.flatMap((key, i) => [...(i ? [" / "] : []), WaffleShortcut.render(key, {variant})]);
     });
   }
   function paletteInstance(host,docId) {

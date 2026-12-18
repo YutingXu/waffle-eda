@@ -49,7 +49,7 @@
 // the design worker (headless hosts slice WaffleERC.steps). Each sheet's connectivity graph is
 // cached by its journal version. Until
 // Compile reports a finding it shows at the hint tier (quiet violet, no red while wiring); a finding
-// the last Compile reported keeps its configured severity. Preferences › Design Checks › Live
+// the last Compile reported keeps its configured severity. Preferences › Design checks › Live
 // schematic severities ("checks.liveSeverity": hint | real) shows real severities at once.
 globalThis.WaffleChecks = (() => {
   const G = globalThis, now = () => G.performance?.now?.() ?? Date.now();
@@ -59,12 +59,12 @@ globalThis.WaffleChecks = (() => {
     "checks.status.one": "1 problem",
     "checks.status.many": "{count} problems",
     "checks.status.open": "{summary}. Open Problems.",
-    "checks.pref.title": "Design Checks",
+    "checks.pref.title": "Design checks",
     "checks.pref.live": "Live checking",
     "checks.pref.live_severity": "Live schematic severities",
-    "checks.pref.live_hint": "Hints until Compile",
+    "checks.pref.live_hint": "Hints until compile",
     "checks.pref.live_real": "Real severities while editing",
-    "checks.pref.live_help": "Show hints until Compile confirms a finding.",
+    "checks.pref.live_help": "Show hints until compile confirms a finding.",
     "checks.pref.live_erc": "Check the schematic while editing",
     "checks.pref.layout": "Layout checks",
     "checks.pref.courtyard": "Report footprints without a courtyard",

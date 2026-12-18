@@ -141,7 +141,7 @@ globalThis.WaffleThermalView = (() => {
     ui.redrawMap = null;
     if (view.tab === "current") paintCurrent(); else paintMap();
     if (resultTabs) ui.body.querySelector('.thm-res-tabs [aria-selected="true"]')?.focus({preventScroll: true});
-    if (overlay) ui.body.querySelector('.ui-segmented [aria-pressed="true"]')?.focus({preventScroll: true});
+    if (overlay) ui.body.querySelector('.ui-segmented [aria-checked="true"]')?.focus({preventScroll: true});
   }
   // A caption and its field; a number shows its unit inside the field's box.
   function propRow(label, input, unit) {

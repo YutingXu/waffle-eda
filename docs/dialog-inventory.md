@@ -10,7 +10,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
-| app/shell/workbench/about.js | modal | 1 | About Waffle EDA and Licenses and notices |
 | app/packages/schematic-authoring/blocks.js | modal | 1 | Save layout block and Place layout block |
 | app/packages/bom/bom.js | shell | 1 | Bill of materials |
 | app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part, Place calculation and Edit calculation |
@@ -22,7 +21,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/erc/erc.js | modal | 1 | Project options |
 | app/shell/extension-host/extension-dev.js | modeless | 1 | Extension console |
 | app/shell/extension-host/extensions.js | modal | 1 | Extension UI prompts (input, pick, confirm, write and review) |
-| app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input Diagnostics (Help › Troubleshooting) |
+| app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input diagnostics (Help › Troubleshooting) |
 | app/index.html | modal | 2 | Command palette in palette.js and Component library in editor.js |
 | app/packages/insights/insights-ui.js | popover | 1 | Insight details |
 | app/packages/library/library-editor.js | shell | 1 | New component |
@@ -45,7 +44,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/shell/prefs-theme-i18n/theme-picker.js | modal | 1 | Quick theme picker |
 | app/shell/ui/dialog.js | factory | 1 | Shared dialog builder for the shell workflows listed below |
 | app/shell/ui/kit.js | popover | 1 | Shared popover frame (K.popover); each feature places it |
-| app/shell/navigation/view-config.js | popover | 1 | View Configuration |
 | app/packages/view3d/view3d.js | popover | 1 | 3D view options |
 | app/packages/onboarding-compat/vscode-keys.js | modal | 1 | Import VS Code keybindings |
 | app/packages/onboarding-compat/vscode-theme.js | shell | 2 | Import VS Code colour theme and Import VS Code keybindings |
@@ -110,6 +108,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/shell/extension-host/extensions.js | shell | 2 | Extensions manager and install or activate consent |
 | app/packages/query/query-ui.js | shell | 2 | Query: save or rename a saved group and delete it |
 | app/shell/project-io-staging/window-commands-ui.js | shell | 2 | Windows (butter.windows) and Pending edit review |
+| app/shell/workbench/about.js | shell | 2 | About Waffle EDA and Licences and notices |
 | app/shell/workbench/context-menu.js | shell | 1 | DRC rule explanation |
 | app/shell/project-io-staging/leave-project.js | shell | 1 | Save before leaving or closing a project |
 | app/packages/pcb-editing/board-shape-ui.js | shell | 1 | Board perimeter |
@@ -149,9 +148,9 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/fab-outputs/release-odb.js | shell | 1 | ODB++ fidelity report (butter.odb) |
 | app/packages/spice/sim-menu.js | shell | 1 | Simulate |
 | app/shell/workbench/start-page.js | shell | 1 | Offline Getting started guide |
-| app/shell/workbench/update-check.js | shell | 1 | Check for Updates |
+| app/shell/workbench/update-check.js | shell | 1 | Check for updates |
 | app/packages/onboarding-compat/welcome.js | shell | 1 | Customise Waffle |
-| app/shell/workbench/whats-new.js | shell | 1 | What’s New |
+| app/shell/workbench/whats-new.js | shell | 1 | What’s new |
 | app/packages/fab-outputs/pick-and-place.js | shell | 1 | Pick-and-place centroids and rotation offsets |
 | app/packages/schematic-authoring/sch-templates.js | shell | 1 | Sheet templates and title block |
 | app/shell/prefs-theme-i18n/adaptive-prefs.js | shell | 1 | Clear all learned data |

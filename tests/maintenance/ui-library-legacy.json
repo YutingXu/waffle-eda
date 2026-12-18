@@ -30,7 +30,6 @@
   "dialog | app/shell/prefs-theme-i18n/theme-picker.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/project-io-staging/editor-files.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/project-io-staging/recover.js |  | hand-built <dialog>": 1,
-  "dialog | app/shell/workbench/about.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/workbench/start-page.js |  | hand-built <dialog>": 1
  }
 }

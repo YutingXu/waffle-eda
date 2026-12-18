@@ -150,7 +150,7 @@ module.exports.respond = async input => {
   try {
     const page = await browser.newPage();
     await page.goto(pathToFileURL(path.join(root,"app/index.html")).href);
-    await page.getByRole("button",{name:"Try the Demo",exact:true}).click();
+    await page.getByRole("button",{name:"Try the demo",exact:true}).click();
     await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();
     const result = await page.evaluate(async pkg => {
       const host = WaffleNavHost, load = name => WaffleLazy.need(name);

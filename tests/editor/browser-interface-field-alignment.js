@@ -97,10 +97,10 @@ async function surfaces(page, sample, profile) {
   await snap.waitFor({state:"hidden"});
 
   await openAction(page,"view-config");
-  const view = page.getByRole("dialog",{name:"View Configuration",exact:true});
-  await click(view.getByRole("tab",{name:"View Options"}));
-  await sample("PCB · View Configuration",view,["Tracks","Pads","Vias","Polygons"]);
-  await click(view.getByRole("button",{name:"Close View Configuration"}));
+  const view = page.getByRole("dialog",{name:"View configuration",exact:true});
+  await click(view.getByRole("tab",{name:"View options"}));
+  await sample("PCB · View configuration",view,["Tracks","Pads","Vias","Polygons"]);
+  await click(view.getByRole("button",{name:"Close View configuration"}));
   await view.waitFor({state:"hidden"});
 
   const appbar = page.locator(".appbar");
@@ -157,7 +157,7 @@ async function surfaces(page, sample, profile) {
   for (const {id, action, selector, fields = [], close = /Close/} of [
     {id:"messages", action:"messages", selector:".msg-panel", fields:[{control:"Filter messages",mode:"standalone"}]},
     {id:"pcb-list", action:"pcb-list", selector:".pl-panel", fields:[{control:"Object kind",mode:"standalone"}]},
-    {id:"navigator", action:"navigator-panel", selector:".panel-navp", fields:[{control:"Search the Navigator",mode:"standalone"}]},
+    {id:"navigator", action:"navigator-panel", selector:".panel-navp", fields:[{control:"Filter objects",mode:"standalone"}]},
     {id:"filter", action:"query-panel", selector:".panel-query", fields:[{control:"Query expression",mode:"stacked"}]},
     {id:"comments", action:"comments-panel", selector:'.ui-dock-panel[data-dock="comments"]', fields:[{control:"Show comments",mode:"standalone"}]},
     {id:"calculators", action:"calculators", selector:".panel-calc", fields:[{control:"Calculator",mode:"standalone"}]},
@@ -400,7 +400,7 @@ async function run(browser) {
             await caption.evaluate((node, value) => value === null ? node.removeAttribute("style") : node.setAttribute("style", value), original);
           }
         }
-        if (name === "light" && title === "PCB · View Configuration") {
+        if (name === "light" && title === "PCB · View configuration") {
           const control = scope.locator('output[aria-labelledby="vc-opacity-track"]');
           probes.push(...await geometry.assertFieldTextPerturbations(control,() => row("Tracks"),{move:"field"}));
         }

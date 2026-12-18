@@ -991,6 +991,7 @@ async function main(){
     await require("./editor/browser-palette-engine.js")(browser);
     await require("./checks/browser-query-filter.js")(browser);
     await require("./editor/browser-update-demand.js")(browser);
+    await require("./editor/browser-workbench-dialogs.js")(browser);
     await require("./editor/browser-palette-lifecycle.js")(browser);
     await require("./project/browser-crash-safety.js")(browser);
     await require("./editor/browser-soak.js")(browser);
