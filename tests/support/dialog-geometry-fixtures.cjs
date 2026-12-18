@@ -161,7 +161,7 @@ function cases(page) {
         const target = page.locator('[data-tool-surface="board-shape"]');
         await target.waitFor();
         await target.getByRole("tab", {name:"Dimensions and corners", exact:true}).click();
-        await target.locator(".bsh-num:visible").first().waitFor();
+        await target.getByRole("textbox",{name:"Width (mm)",exact:true}).waitFor();
         await assertMeasures(target);
       },
     },
