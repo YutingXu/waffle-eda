@@ -1318,6 +1318,40 @@ async function toolEdges(browser, touch) {
   } finally { await page.close(); }
 }
 
+// F: a closing menu leaves the document even when its exit cannot run. An entry that opens a file chooser hides the
+// window while the menu fades out; motion.js pauses animations in a hidden document, so the faded, inert menu stayed
+// until the window was shown again, and opening the menu again left two in the document. Also when the exit is
+// cancelled from outside. Returns, per case, whether the exit was running and how many menus are left after it.
+async function menuExits(page) {
+  const out = {};
+  for (const how of ["hidden", "cancelled"]) {
+    await page.evaluate(async () => {
+      const K = await WaffleLazy.need("WaffleUIKit");
+      document.documentElement.dataset.motion = "full"; document.documentElement.setAttribute("data-motion-input", "pointer");
+      window.exitButton = K.menuButton("File", [{label:"Open…", run() {}}, {label:"Save", run() {}}]);
+      window.exitBar = K.toolbar([window.exitButton], {label:"Menu"}); window.exitBar.style.cssText = "position:fixed;inset:40px auto auto 40px";
+      document.body.append(window.exitBar);
+    });
+    await page.locator(".action-menu-button", {hasText:"File"}).click();
+    const item = page.locator(".nav-menu:not([inert]) .nav-menu-item", {hasText:"Open…"}); await item.waitFor();
+    await page.waitForTimeout(250);
+    await item.click();
+    out[how] = await page.evaluate(async how => {
+      const menu = [...document.querySelectorAll(".nav-menu")].at(-1), running = !!menu?.getAnimations().length;
+      if (how === "hidden") {
+        Object.defineProperty(document, "visibilityState", {configurable:true, get:() => "hidden"});
+        document.dispatchEvent(new Event("visibilitychange"));
+      } else for (const a of menu?.getAnimations() || []) a.cancel();
+      await new Promise(r => setTimeout(r, 50));
+      const left = document.querySelectorAll(".nav-menu").length;
+      delete document.visibilityState; document.dispatchEvent(new Event("visibilitychange"));
+      window.exitBar.remove(); delete document.documentElement.dataset.motion;
+      return {running, left};
+    }, how);
+  }
+  return out;
+}
+
 // Two builder dialogs on main that hold number fields and no form: Enter after typing a number only commits it, as on
 // main. Align objects keeps its dialog open and does not move the parts; Positional re-annotate PCB keeps its dialog
 // open and renames nothing.
@@ -1790,6 +1824,8 @@ async function libraryParts(browser, touch) {
       assert.ok(near(edges.body.lead) && near(edges.body.trail) && near(edges.sectionHead.trail) && near(edges.managerBar.trail),
         `E1/E2: a toolbar's quiet ends sit on the title's text edge and the footer's trailing edge (body, section head, manager bar): ${JSON.stringify(edges)}`);
     }
+    assert.deepEqual(await menuExits(page), {hidden:{running:true, left:0}, cancelled:{running:true, left:0}},
+      "F: a closing menu leaves the document when its exit cannot run (the document hidden) or is cancelled");
     const segSteps = {start:{focus:"net", checked:"net", stops:1}, right:{focus:"connection", checked:"connection", stops:1}, end:{focus:"component", checked:"component", stops:1},
       wrap:{focus:"all", checked:"all", stops:1}, home:{focus:"all", checked:"all", stops:1}, left:{focus:"component", checked:"component", stops:1},
       changes:["connection", "component", "all", "all", "component", "net", "radiogroup", true]};
