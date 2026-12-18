@@ -481,11 +481,12 @@ globalThis.WaffleFabPresets = (() => {
   const CHECK_TONE = {error: "danger", warning: "warning"};
   // Rule fields read as words: diameterMin → "min diameter", holePreferred → "preferred hole".
   const fieldName = f => { const w = String(f).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(" "); if (w.length > 1 && /^(min|max|preferred)$/.test(w[w.length - 1])) w.unshift(w.pop()); return w.join(" "); };
-  function open(ctx, opts = {}) {
-    const doc = ctx.doc, K = globalThis.WaffleUIKit;
+  async function open(ctx, opts = {}) {
+    const doc = ctx.doc;
     if (doc?.kind !== "pcb") { ctx.info?.("Open a board layout to choose a fab preset."); return null; }
     const presets = list();
     if (!presets.length) { ctx.info?.("No fab presets are loaded."); return null; }
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     let current = opts.preset || doc.fabPreset?.id || presets[0].id;
     if (!get(current)) current = presets[0].id;
     const view = manager(K), main = view.detail;
@@ -558,7 +559,7 @@ globalThis.WaffleFabPresets = (() => {
   }
   function attach(host) {
     const ctxOf = () => ({project: host.project(), doc: host.doc(), defs: host.defs(), edit: host.edit, info: host.info, act: host.act, refresh: () => host.invalidate?.()});
-    host.registerAction("fab-preset", () => Promise.all([loadAll(), globalThis.WaffleLazy.need("WaffleUIKit")]).then(() => open(ctxOf()), e => host.info?.(e.message)));
+    host.registerAction("fab-preset", () => loadAll().then(() => open(ctxOf()), e => host.info?.(e.message)));
     // A board whose preset data changed since it was applied: say so once per session.
     const seen = new Set();
     host.on?.("document", () => {

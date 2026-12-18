@@ -7,7 +7,7 @@ globalThis.WaffleAltiumProjectExport = (() => {
   // A file's counts read as words: "1 arc", "3 classes", "2 sheet symbols" (the worker's keys are plural nouns).
   const words = key => key.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
   const one = many => many.replace(/(ss|sh|ch|x)es$/, "$1").replace(/ies$/, "y").replace(/s$/, "");
-  const counted = (n, key) => { const many = words(key); return globalThis.WaffleI18n?.plural?.(n, one(many), many) ?? n + " " + (n === 1 ? one(many) : many); };
+  const counted = (n, key) => { const many = words(key); return WaffleI18n.plural(n, one(many), many); };
   async function open(host = globalThis.WaffleNavHost) {
     const project = host.project(), rev = host.revision?.();
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");

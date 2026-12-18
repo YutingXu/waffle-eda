@@ -448,9 +448,10 @@ globalThis.WaffleFabProfiles = (() => {
   // ---------------------------------------------------------------- dialog
   // The manager of its twin, Apply fab profile (WaffleFabPresets.manager): profiles by vendor beside the comparison.
   const STATUS = {ok:["OK", "success"], looser:["Board allows less", "danger"], missing:["No rule"], differs:["Differs", "warning"]};
-  function open(ctx) {
-    const doc = ctx.doc, K = globalThis.WaffleUIKit, el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
+  async function open(ctx) {
+    const doc = ctx.doc, el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to choose a fab profile."); return null;}
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     const U = globalThis.Waffle?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
     const fmt = mm => mm == null ? "—" : U ? U.format(mm, unit, unit === "mil" ? 2 : 3) : round(mm) + "mm";
     let profiles = list(), current = doc.fabProfile?.id && profiles.some(p => p.id === doc.fabProfile.id) ? doc.fabProfile.id : profiles[0].id;

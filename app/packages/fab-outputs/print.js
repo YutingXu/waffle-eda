@@ -1546,10 +1546,15 @@ globalThis.WafflePrint = (() => {
   // field presses nothing; Mod+P in the dialog runs Print… or Export PDF… (editor.js printTarget). work(button, signal)
   // returns the status it ends with; the dialog stays open.
   function outputActions(mode, work) {
-    const act = (label, which) => ({label, run: (d, signal) => {
+    const act = (label, which) => ({label, async run(d, signal) {
       d.update({status: "Working…"});
-      return Promise.resolve().then(() => work(which, signal)).then(text => { if (text) d.update({status: text}); return false; },
-        e => { if (!signal.aborted) d.update({status: globalThis.WaffleUIKit.statusLine(e.message || String(e), {tone: "danger"})}); return false; });
+      try {
+        const text = await work(which, signal);
+        if (text) d.update({status: text});
+      } catch (e) {
+        if (!signal.aborted) d.update({status: globalThis.WaffleUIKit.statusLine(e.message || String(e), {tone: "danger"})}); // silent: cancelled when the dialog closed mid-run
+      }
+      return false;
     }});
     const print = act("Print…", "print"), pdf = act("Export PDF…", "pdf"), primary = mode === "pdf" ? pdf : print;
     Object.assign(primary, {role: "primary", default: false});
