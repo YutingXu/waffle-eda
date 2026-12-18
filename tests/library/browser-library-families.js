@@ -83,8 +83,8 @@ module.exports = async function libraryFamilies(browser) {
     await manager.getByLabel("Family name", {exact: true}).fill("Bench Devices");
     for (const [id, chip] of [["family-qfn", "MX100"], ["family-bga", "MX100"], ["family-sibling", "MX110"]]) {
       await manager.getByRole("searchbox").fill(id);
-      await manager.getByLabel("Component to add", {exact: true}).selectOption(id);
-      await manager.getByRole("button", {name: "Add component", exact: true}).click();
+      await manager.getByLabel("Component", {exact: true}).selectOption(id);
+      await manager.getByRole("button", {name: "Add", exact: true}).click();
       await manager.getByLabel(/^Chip model for /).last().fill(chip);
     }
     await manager.getByRole("button", {name: "Save family", exact: true}).click();
@@ -329,11 +329,34 @@ module.exports = async function libraryFamilies(browser) {
     assert.equal(await details.getByRole("button", {name: "Place", exact: true}).getAttribute("data-tooltip"), "Place symbol on sheet");
     await command("Attach footprint…");
     const attach = page.getByRole("dialog", {name: "Attach footprint to Loose symbol test", exact: true});
-    await attach.getByLabel("Footprint to use", {exact: true}).selectOption("family-bad");
+    // The footprint list is one tab stop after the search (main: the search, then the select); Up, Down, Home and End
+    // move the focus, Space and Enter pick the row, and the primary is the next stops away.
+    const active = () => page.evaluate(() => ({key: document.activeElement?.dataset?.key || null, selected: document.activeElement?.getAttribute("aria-selected"),
+      label: document.activeElement?.textContent.trim()}));
+    const arrowTo = async (key, pick = "Space") => {
+      await page.keyboard.press("Home");
+      for (let i = 0; i < 40 && (await active()).key !== key; i++) await page.keyboard.press("ArrowDown");
+      assert.equal((await active()).key, key, "the arrows reach " + key);
+      await page.keyboard.press(pick);
+      assert.equal((await active()).selected, "true", pick + " picks " + key);
+    };
+    const tabTo = async label => {
+      for (let i = 0; i < 8 && (await active()).label !== label; i++) await page.keyboard.press("Tab");
+      assert.equal((await active()).label, label, "Tab reaches " + label);
+    };
+    await attach.getByRole("searchbox").focus();
+    await page.keyboard.press("Tab");
+    const reached = await active();
+    assert.ok(reached.key, "Tab from the search reaches the first footprint");
+    assert.equal(reached.selected, "false", "reaching a row does not choose it");
+    await page.keyboard.press("Space");
+    assert.equal((await active()).selected, "true", "Space chooses the row");
+    await arrowTo("family-bad");
     assert.equal(await attach.getByRole("button", {name: "Attach footprint", exact: true}).isDisabled(), true);
-    assert.match(await attach.getByRole("alert").textContent(), /Missing pads for pins 1/);
-    await attach.getByLabel("Footprint to use", {exact: true}).selectOption("family-land");
-    await attach.getByRole("button", {name: "Attach footprint", exact: true}).click();
+    assert.match(await attach.locator(".ui-dialog-status").textContent(), /Missing pads for pins 1/);
+    await arrowTo("family-land");
+    await tabTo("Attach footprint");
+    await page.keyboard.press("Enter");
     await attach.waitFor({state: "hidden"});
     assert.deepEqual(await page.evaluate(() => {
       const defs = WaffleNavHost.defs();
@@ -345,9 +368,15 @@ module.exports = async function libraryFamilies(browser) {
     await row("family-qfn").click();
     await command("Add package…");
     const add = page.getByRole("dialog", {name: "Add package to MX100-P", exact: true});
-    await add.getByLabel("Footprint to use", {exact: true}).selectOption("family-land");
-    await add.getByLabel("Component name", {exact: true}).fill("MX100-L");
-    await add.getByRole("button", {name: "Add package", exact: true}).click();
+    // ArrowDown from the search hands the focus into the list without picking; Enter picks.
+    await add.getByRole("searchbox").focus();
+    await page.keyboard.press("ArrowDown");
+    assert.ok((await active()).key, "ArrowDown from the search enters the list");
+    await arrowTo("family-land", "Enter");
+    await page.keyboard.press("Tab");
+    await page.keyboard.type("MX100-L");
+    await tabTo("Add package");
+    await page.keyboard.press("Enter");
     await add.waitFor({state: "hidden"});
     await search.fill("Bench Devices MX100");
     assert.equal(await panel.locator(".cat-family-packages .lib-row").count(), 3);
