@@ -37,7 +37,6 @@
   "dialog | app/packages/library/component-swap.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/library/generic-parts-ui.js |  | Library ui.dialog": 5,
   "dialog | app/packages/library/library-diff.js |  | Library ui.dialog": 1,
-  "dialog | app/packages/library/library-editor.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/library/library-panel.js |  | Library ui.dialog": 8,
   "dialog | app/packages/library/library-panel.js |  | hand-built <dialog>": 2,
   "dialog | app/packages/library/library-sources-ui.js |  | Library ui.dialog": 4,

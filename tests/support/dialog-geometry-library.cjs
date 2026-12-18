@@ -357,7 +357,7 @@ function cases(page) {
     });
     const target = dialog("New component");
     await target.getByRole("combobox", {name:"Start from", exact:true}).selectOption("std-r");
-    await target.getByRole("button", {name:"Save component", exact:true}).waitFor();
+    await target.getByRole("button", {name:"Add to library", exact:true}).waitFor();
   });
   add("Symbol wizard with a parsed pin table", async () => {
     await schematic();

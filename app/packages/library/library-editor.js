@@ -95,108 +95,95 @@ globalThis.WaffleLibraryEditor = (() => {
     if(state==="released"&&S?.canTransition){const chk=S.canTransition(built,"released");if(!chk.ok)throw Error(chk.errors[0]);}
     return built;
   }
-  function open({library,target,commit}){
+  // New component: a rail of fields beside the Symbol / Footprint preview and, for a new pin-mapped component, its pin
+  // or pad table. One size and frame for every source and view.
+  async function open({library,target,commit}){
+    const K=globalThis.WaffleUIKit||await WaffleLazy.need("WaffleUIKit");
     const el=(tag,t,cls)=>WaffleNavCommon.el(tag, t, cls);
-    const button=(label,fn)=>{const node=el("button",label);node.type="button";node.onclick=fn;return node;};
-    const listButton=(label,fn)=>{
-      const node=button(label,fn);
-      return globalThis.WaffleUI?.button(node,"secondary","sm")??node;
+    let source=null,d=draft(null),tab="schematic",page=0,frame=0,dlg=null;
+    const drafts=new Map(),size=12;
+    const rail=el("div",null,"ui-workspace-controls"),stage=el("div",null,"ui-workspace-stage"),region=el("div");
+    const preview=el("canvas"),well=el("div",null,"ui-cad-well le-well");well.append(preview);
+    const views=K.tabs([["schematic","Symbol"],["pcb","Footprint"]],{value:tab,label:"View",onChange:activate});
+    stage.append(views,well,region);
+    const status=text=>dlg?.update({status:text&&K.statusLine(text,{tone:"danger"})});
+    const entry=(value,write,{label,unit,short}={})=>{
+      const node=K.field({type:unit?"number":"text",value,label,unit,short,onInput:v=>{write(v);schedule();}});
+      if(unit){const input=node.querySelector("input");input.step="any";input.dataset.numericUnit=unit;}
+      return node;
     };
-    const dlg=el("dialog");dlg.className="work-dialog library-editor";dlg.setAttribute("aria-label","New component");
-    let source=null,d=draft(null),tab="schematic",page=0,frame=0;
-    const drafts=new Map();
-    const caption=el("h2","New component"),start=el("select"),meta=el("div"),controls=el("div"),region=el("div"),preview=el("canvas");
-    const status=el("p"),footer=el("div"),tabs=el("div"),unit=el("span","mm");
-    status.setAttribute("role","status");status.className="le-error";footer.className="work-actions";
-    meta.className="le-meta";controls.className="le-controls";region.className="le-region";tabs.className="le-tabs ui-tabs";tabs.dataset.strip="";tabs.setAttribute("role","tablist");preview.className="le-preview";
-    unit.title="Geometry is measured in millimetres";unit.className="le-unit";
-    const symbolTab=button("Symbol",()=>activate("schematic")),boardTab=button("Footprint",()=>activate("pcb"));
-    symbolTab.classList.add("ui-tab");symbolTab.setAttribute("role","tab");
-    boardTab.classList.add("ui-tab");boardTab.setAttribute("role","tab");
-    const place=button("Save and place",()=>save(true));
-    function label(name,control){
-      const node=el("label");node.append(el("span",name),control);control.setAttribute("aria-label",name);return node;
-    }
-    function entry(value,write,kind="text",labelText){
-      const input=el("input");input.type=kind;if(kind==="number"){input.step="any";input.dataset.numericUnit="mm";}input.value=value;
-      if(labelText)input.setAttribute("aria-label",labelText);
-      input.oninput=()=>{write(input.value);schedule();};return input;
-    }
-    function options(values,current,write,accessible){
-      const menu=el("select");menu.setAttribute("aria-label",accessible);
-      for(const v of values)menu.add(new Option(v,v));menu.value=current;
-      menu.onchange=()=>{write(menu.value);schedule();};return menu;
-    }
-    start.setAttribute("aria-label","Start from");start.add(new Option("New pin-mapped component",""));
-    for(const v of library)start.add(new Option(v.name,v.id));
-    start.value="";
+    const options=(values,current,write,label)=>K.select(values,{value:current,label,onChange:v=>{write(v);schedule();}});
+    const start=K.select([["","New pin-mapped component"],...library.map(v=>[v.id,v.name])],{value:"",label:"Start from"});
     start.onchange=()=>{
       const choice=library.find(v=>v.id===start.value);
       drafts.set(source?.id||"",d);
       try{d=drafts.get(choice?.id||"")||draft(choice,library);source=choice;tab=choice?.footprint&&!choice?.symbol?"pcb":"schematic";page=0;render();}
-      catch(e){start.value=source?.id||"";status.textContent=e.message;}
+      catch(e){start.value=source?.id||"";status(e.message);}
     };
     function schedule(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;paint();});}
     function paint(){
-      if(!dlg.isConnected)return;
+      if(!dlg?.isConnected)return;
       try{
         const def=d.custom?build({...d,name:d.name.trim()||"Component"}):source && d.activeFootprint && Array.isArray(source.footprints) ? {...source,footprint:A.resolveFootprint(source,{footprintName:d.activeFootprint})} : source;
-        if(A.geometries(def,tab)){preview.hidden=false;WaffleCanvas.preview(preview,def,tab);}else preview.hidden=true;
-        status.textContent="";
-      }catch(error){preview.hidden=true;status.textContent=error.message;}
+        if(A.geometries(def,tab)){well.hidden=false;WaffleCanvas.preview(preview,def,tab);}else well.hidden=true;
+        status("");
+      }catch(error){well.hidden=true;status(error.message);}
     }
-    function activate(kind){tab=kind;renderBody();schedule();}
+    function activate(kind){tab=kind;views.select(kind);renderBody();schedule();}
+    // The pin table (Symbol) or the pad table (Footprint), twelve rows a page, each row removable.
     function renderBody(){
-      region.replaceChildren();symbolTab.setAttribute("aria-selected",String(tab==="schematic"));boardTab.setAttribute("aria-selected",String(tab==="pcb"));symbolTab.setAttribute("aria-pressed",String(tab==="schematic"));boardTab.setAttribute("aria-pressed",String(tab==="pcb"));
+      if(tab==="pcb")delete well.dataset.face;else well.dataset.face="paper";
       preview.setAttribute("aria-label",tab==="pcb"?"Footprint preview":"Symbol preview");
-      if(!d.custom){region.append(el("p","This copy keeps the existing pin, pad and drawing geometry."));return;}
-      const sym=tab==="schematic",table=el("table",null,"ui-table"),head=el("thead"),headRow=el("tr"),body=el("tbody");
-      if(sym)region.append(label("Body width (mm)",entry(d.width,v=>d.width=v,"number")));
+      if(!d.custom){region.replaceChildren(el("p","This copy keeps the existing pin, pad and drawing geometry."));return;}
+      const sym=tab==="schematic",table=el("table",null,"ui-table le-table"),head=el("thead"),headRow=el("tr"),body=el("tbody");
       const columns=sym?["Pin / pad","Signal","Side","Y",""]:["Pad","X","Y","Width","Height","Drill","Shape",""];
       for(const c of columns){const th=el("th",c);th.scope="col";if(c==="Drill")th.title="Use zero for a surface-mount pad";headRow.append(th);}
-      head.append(headRow);table.append(head,body);const wrap=el("div");wrap.className="le-table-wrap";wrap.append(table);region.append(wrap);
-      const size=12;page=Math.max(0,Math.min(page,Math.ceil(d.rows.length/size)-1));const start=page*size;
-      for(let i=start;i<Math.min(start+size,d.rows.length);i++){
+      head.append(headRow);table.append(head,body);
+      page=Math.max(0,Math.min(page,Math.ceil(d.rows.length/size)-1));const first=page*size;
+      for(let i=first;i<Math.min(first+size,d.rows.length);i++){
         const r=d.rows[i],tr=el("tr");
-        function cell(n){const td=el("td");td.append(n);tr.append(td);}
-        const nn=(key,lbl)=>entry(r[key],v=>r[key]=v,"number",lbl+" "+(i+1));
+        const cell=n=>{const td=el("td");td.append(n);tr.append(td);return td;};
+        const mm=(key,lbl)=>entry(r[key],v=>r[key]=v,{label:lbl+" "+(i+1),unit:"mm"});
         if(sym){
-          cell(entry(r.number,v=>r.number=v,"text","Pin number "+(i+1)));cell(entry(r.name,v=>r.name=v,"text","Pin name "+(i+1)));
-          cell(options(["Left","Right"],r.side,v=>r.side=v,"Pin side "+(i+1)));cell(nn("y","Pin Y"));
+          cell(entry(r.number,v=>r.number=v,{label:"Pin number "+(i+1)}));cell(entry(r.name,v=>r.name=v,{label:"Pin name "+(i+1)}));
+          cell(options(["Left","Right"],r.side,v=>r.side=v,"Pin side "+(i+1)));cell(mm("y","Pin Y"));
         }else{
-          cell(el("strong",r.number));for(const [k,l] of [["px","Pad X"],["py","Pad Y"],["w","Pad width"],["h","Pad height"],["drill","Pad drill"]])cell(nn(k,l));
+          cell(r.number);for(const [k,l] of [["px","Pad X"],["py","Pad Y"],["w","Pad width"],["h","Pad height"],["drill","Pad drill"]])cell(mm(k,l));
           cell(options(padShapes,r.shape,v=>r.shape=v,"Pad shape "+(i+1)));
         }
-        const minus=button("−",()=>{d.rows.splice(i,1);renderBody();schedule();});minus.setAttribute("aria-label","Remove pin and pad "+(i+1));cell(minus);body.append(tr);
+        const actions=el("span",null,"ui-row-actions");actions.dataset.reveal="";
+        actions.append(K.iconButton("delete","Remove pin and pad "+(i+1),{size:"sm",run:()=>{d.rows.splice(i,1);renderBody();schedule();}}));
+        cell(actions);body.append(tr);
       }
-      const nav=el("div");nav.className="le-list-actions";
-      nav.append(listButton("Add pin",()=>{d.rows.push(freshRow(d.rows));page=Math.floor((d.rows.length-1)/size);renderBody();schedule();}));
-      if(d.rows.length>size){
-        const prev=listButton("Previous",()=>{page--;renderBody();}),next=listButton("Next",()=>{page++;renderBody();});
-        prev.disabled=page===0;next.disabled=start+size>=d.rows.length;
-        nav.append(prev,el("small",(start+1)+"–"+Math.min(start+size,d.rows.length)+" / "+d.rows.length),next);
-      }
-      region.append(nav);
+      const add=K.button("Add pin",{variant:"quiet",size:"sm",run:()=>{d.rows.push(freshRow(d.rows));page=Math.floor((d.rows.length-1)/size);renderBody();schedule();}});
+      const pages=Math.ceil(d.rows.length/size),pager=pages>1?K.pager({index:page,count:pages,label:sym?"Pins":"Pads",onStep:delta=>{page=Math.max(0,Math.min(pages-1,page+delta));renderBody();}}):null;
+      pager?.set(page,pages,(first+1)+"–"+Math.min(first+size,d.rows.length)+" / "+d.rows.length);
+      const scroll=el("div",null,"le-table-scroll");scroll.append(table);
+      region.replaceChildren(K.section(sym?"Pins":"Pads",{actions:[add]},scroll,...(pager?[pager]:[])));
+    }
+    const placeAction={label:"Add and place",run:()=>save(true)};
+    function syncPlace(){
+      const b=placeAction.button,obsolete=(d.state||"draft")==="obsolete";
+      b.hidden=!d.custom&&!A.geometries(source,target);b.disabled=obsolete;b.title=obsolete?"Obsolete components cannot be placed.":"";
     }
     function render(){
-      meta.replaceChildren();
+      start.value=source?.id||"";
       const S=globalThis.WaffleLibraryStore;
       const lifeStates=S?.LIFECYCLE_STATES||["draft","review","released","deprecated","obsolete"];
-      const lifeLabels=S?.LIFECYCLE_LABELS||{draft:"Draft",review:"In Review",released:"Released",deprecated:"Deprecated",obsolete:"Obsolete"};
-      const lifeSel=el("select");lifeSel.setAttribute("aria-label","Lifecycle");
-      for(const s of lifeStates)lifeSel.add(new Option(lifeLabels[s]||s,s));
-      lifeSel.value=d.state||"draft";
-      lifeSel.onchange=()=>{d.state=lifeSel.value;place.disabled=d.state==="obsolete";place.title=d.state==="obsolete"?"Obsolete components cannot be placed.":"";schedule();};
-      meta.append(label("Component name",entry(d.name,v=>d.name=v)),label("Prefix",entry(d.prefix,v=>d.prefix=v)),
-        label("Default value",entry(d.value,v=>d.value=v)),label("Lifecycle",lifeSel));
-      if(d.custom||source?.footprint)meta.append(label("Footprint name",entry(d.footprint,v=>d.footprint=v)));
+      const lifeLabels=S?.LIFECYCLE_LABELS||{draft:"Draft",review:"In review",released:"Released",deprecated:"Deprecated",obsolete:"Obsolete"};
+      const life=K.select(lifeStates.map(s=>[s,lifeLabels[s]||s]),{value:d.state||"draft",label:"Lifecycle",onChange:v=>{d.state=v;syncPlace();schedule();}});
+      const rows=[K.propRow("Start from",start),K.propRow("Component name",entry(d.name,v=>d.name=v,{label:"Component name"})),
+        K.propRow("Prefix",entry(d.prefix,v=>d.prefix=v,{label:"Prefix",short:true})),K.propRow("Default value",entry(d.value,v=>d.value=v,{label:"Default value"})),
+        K.propRow("Lifecycle",life)];
+      const footprintName=entry(d.footprint,v=>d.footprint=v,{label:"Footprint name"});
+      if(d.custom||source?.footprint)rows.push(K.propRow("Footprint name",footprintName));
       const sourceFps=!d.custom && source ? A.footprintsOf(source) : [];
-      if(sourceFps.length>1){
-        meta.append(label("Active footprint",options(sourceFps.map(f=>f.name),d.activeFootprint||sourceFps[0].name,v=>{d.activeFootprint=v;d.footprint=v;const inp=meta.querySelector('input[aria-label="Footprint name"]');if(inp)inp.value=v;},"Active footprint")));
-      }
-      symbolTab.hidden=!d.custom&&!source?.symbol;boardTab.hidden=!d.custom&&!source?.footprint;
-      place.hidden=!d.custom&&!A.geometries(source,target);place.disabled=(d.state||"draft")==="obsolete";place.title=place.disabled?"Obsolete components cannot be placed.":"";unit.hidden=!d.custom;
-      renderBody();schedule();
+      if(sourceFps.length>1)rows.push(K.propRow("Active footprint",options(sourceFps.map(f=>f.name),d.activeFootprint||sourceFps[0].name,v=>{d.activeFootprint=v;d.footprint=v;footprintName.value=v;},"Active footprint")));
+      if(d.custom)rows.push(K.propRow("Body width",entry(d.width,v=>d.width=v,{label:"Body width",unit:"mm"})));
+      const fields=el("div");fields.append(...rows);rail.replaceChildren(fields); // one group: the rows keep their own rhythm
+      views.children[0].hidden=!d.custom&&!source?.symbol;views.children[1].hidden=!d.custom&&!source?.footprint;
+      views.select(tab);
+      syncPlace();renderBody();schedule();
     }
     function save(andPlace){
       try{
@@ -204,17 +191,12 @@ globalThis.WaffleLibraryEditor = (() => {
         if(andPlace&&definition.state==="obsolete")throw Error("Obsolete components cannot be placed.");
         const finish=commit(definition,andPlace);dlg.close();finish?.();
       }
-      catch(error){status.textContent=error.message;}
+      catch(error){status(error.message);return false;}
     }
-    symbolTab.classList.add("ui-tab");boardTab.classList.add("ui-tab");
-    tabs.append(symbolTab,boardTab);controls.append(tabs,unit);
-    const saveComponent=button("Save component",()=>save(false));saveComponent.classList.add("is-primary");
-    footer.append(button("Cancel",()=>dlg.close()),place,saveComponent);
-    dlg.append(caption,label("Start from",start),meta,controls,preview,region,status,footer);dlg.onclose=()=>dlg.remove();
-    document.body.append(dlg);render();
-    const initialFocus=meta.querySelector("input");
-    globalThis.WaffleShell?.adoptDialog?.(dlg, {title:caption, body:[meta,controls,preview,region,status], actions:footer, initialFocus, defaultAction:false});
-    dlg.showModal();initialFocus?.focus();
+    const body=el("div",null,"ui-split-workspace");body.append(rail,stage);
+    dlg=WaffleShell.dialog({title:"New component",size:"large",height:620,labelWidth:120,body:[body],
+      actions:[placeAction,{label:"Cancel",role:"dismiss"},{label:"Add to library",role:"primary",run:()=>save(false)}]});
+    render();
   }
   return {open,draft,build,freshRow};
 })();
