@@ -18,11 +18,10 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/library/component-swap.js | modal | 1 | Swap component, library replacement and variant picker |
 | app/packages/drc/constraints.js | modeless | 1 | Constraint Manager |
 | app/packages/drc/drc-fixes.js | popover | 1 | Suggested fixes |
-| app/shell/project-io-staging/editor-files.js | modal | 1 | Import report, text prompt and file compatibility confirmation |
+| app/shell/project-io-staging/editor-files.js | modal | 1 | Import report and file compatibility confirmation |
 | app/packages/erc/erc.js | modal | 1 | Project options |
 | app/shell/extension-host/extension-dev.js | modeless | 1 | Extension console |
 | app/shell/extension-host/extensions.js | modal | 1 | Extension UI prompts (input, pick, confirm, write and review) |
-| app/shell/project-io-staging/foreign-draft-ui.js | modal | 1 | Close or restore a foreign project draft |
 | app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input Diagnostics (Help › Troubleshooting) |
 | app/index.html | modal | 2 | Command palette in palette.js and Component library in editor.js |
 | app/packages/insights/insights-ui.js | popover | 1 | Insight details |
@@ -33,11 +32,8 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/editor-tools/paste-special.js | modal | 1 | Smart paste |
 | app/packages/pcb-pours/polygon-pour.js | modal | 1 | Polygon pour |
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
-| app/shell/project-io-staging/project-archive-ui.js | modal | 2 | Archive and project file selection |
-| app/shell/project-io-staging/project-windows.js | modal | 1 | Project window location |
-| app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work, Recover and Crash Diagnostics |
+| app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work |
 | app/packages/library/related-parts.js | modal | 1 | Related components |
-| app/shell/project-io-staging/release-ui.js | modal | 1 | Release |
 | app/packages/drc/rule-sets.js | modal | 1 | Design rule sets |
 | app/packages/drc/rules.js | modal | 1 | Rules and Constraints Editor |
 | app/packages/schematic-authoring/sch-object-forms.js | modal | 1 | Place sheet symbol and Add sheet entry |
@@ -141,6 +137,12 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/history-diff-merge/history-entry.js | shell | 1 | Retry opening History |
 | app/shell/project-io-staging/import-save-view.js | shell | 1 | First Save for imported Altium, KiCad, EAGLE and EasyEDA designs |
 | app/shell/project-io-staging/native-member-ui.js | shell | 1 | Standalone library component details and editing |
+| app/shell/project-io-staging/editor-files.js | shell | 2 | Name prompt (New project, Add PCB layout, Add schematic sheet, Rename document) and Replace current project |
+| app/shell/project-io-staging/release-ui.js | shell | 1 | Release |
+| app/shell/project-io-staging/foreign-draft-ui.js | shell | 2 | Close an unsaved import and Recover imported projects |
+| app/shell/project-io-staging/project-archive-ui.js | shell | 2 | Archive and project file selection |
+| app/shell/project-io-staging/project-windows.js | shell | 1 | Project window location |
+| app/shell/project-io-staging/recover.js | shell | 2 | Recover and Crash diagnostics |
 | app/shell/prefs-theme-i18n/prefs-controls.js | shell | 2 | Confirm Restore Defaults and enable selected settings from imports |
 | app/shell/prefs-theme-i18n/prefs-storage.js | shell | 1 | Confirm Reset all settings |
 | app/shell/navigation/project-connections.js | shell | 1 | Project connections |

@@ -333,8 +333,8 @@ async function downloadProject(page, imported = false) {
   await page.getByRole("button",{name:"Save",exact:true}).click();
   if(imported){
     await page.getByRole("dialog",{name:/^Save “.*” as a Waffle project\?$/})
-      .getByRole("button",{name:"Save as Waffle Project…",exact:true}).click();
-    await page.getByRole("button",{name:"Download Format 2 ZIP",exact:true}).click();
+      .getByRole("button",{name:"Save as Waffle project…",exact:true}).click();
+    await page.getByRole("button",{name:"Download ZIP",exact:true}).click();
   }
   const file=await next, name=file.suggestedFilename();
   assert.match(name,/\.zip$/);

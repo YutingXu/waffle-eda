@@ -1331,8 +1331,21 @@ require("../support/async-suite.cjs")(async () => {
       require("../../app/shell/workbench/nav-common.js");
       require("../../app/shell/ui/dialog.js");
       require("../../app/shell/project-io-staging/release.js");
+      require("../../app/shell/ui/kit.js");
       require("../../app/shell/project-io-staging/release-ui.js");
-      globalThis.WaffleShell = {adoptDialog: WaffleUI.adoptDialog};
+      // The one dialog builder, as far as these mock nodes go: the head actions, the toolbar, the body and the actions.
+      globalThis.WaffleShell = {adoptDialog: WaffleUI.adoptDialog, dialog(o) {
+        const dlg = new MockNode("dialog"), region = new MockNode("div"), row = new MockNode("div");
+        const place = list => row.replaceChildren(...list.map(a => {
+          const b = new MockNode("button"); b.textContent = a.label; b.onclick = () => a.run?.(dlg); a.button = b; return b;
+        }));
+        dlg.append(...(o.headActions || []), ...(o.toolbar || []).filter(n => typeof n !== "string"), region, row);
+        dlg.update = ({body: parts, actions}) => { if (parts) region.replaceChildren(...parts); if (actions) place(actions); return dlg; };
+        dlg.update({body: o.body, actions: o.actions});
+        dlg.addEventListener("close", () => { dlg.remove(); o.onClose?.(null); });
+        body.append(dlg); dlg.showModal();
+        return dlg;
+      }};
       globalThis.WaffleLazy = {
         need: async name => {
           if (name === "WaffleTranslatorClient") {

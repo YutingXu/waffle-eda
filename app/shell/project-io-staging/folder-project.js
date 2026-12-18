@@ -1341,7 +1341,9 @@ globalThis.WaffleFolderProject = (() => {
           try { [record] = await reader.read([ref.path]); }
           catch (error) {
             ref.missing = true;
-            conflictAt(outcome, ref, ref.name + " is missing on disk. Keep this copy open or save it to a new folder.");
+            // The prompt's words (folder-project-ui.js askMissing): Restore with a saved copy, Locate, and Cancel.
+            conflictAt(outcome, ref, ref.name + " is missing on disk. " + (base ? "Restore the saved copy, or locate the document if it moved." :
+              "Locate the document if it moved.") + " Cancel keeps this copy open; you can save it to a new folder.");
             continue;
           }
           // The file is back (a Git checkout, a copy put back): its missing conflict is over.

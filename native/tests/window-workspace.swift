@@ -288,7 +288,7 @@ import WebKit
             try await until("The acknowledged unsaved edit did not appear in recovery after the writer crashed") {
                 guard let recovered = self.authority.workspaceFixtureView, recovered !== previous else { return false }
                 return (try? await self.run(recovered, """
-                    const button = [...document.querySelectorAll('dialog[open] button')].find(b=>b.textContent==='Restore Draft');
+                    const button = [...document.querySelectorAll('dialog[open] button')].find(b=>b.textContent==='Restore draft');
                     if (!button) return false;
                     button.click();
                     return true;

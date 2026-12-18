@@ -29,11 +29,7 @@
   "dialog | app/shell/prefs-theme-i18n/theme-editor.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/prefs-theme-i18n/theme-picker.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/project-io-staging/editor-files.js |  | hand-built <dialog>": 1,
-  "dialog | app/shell/project-io-staging/foreign-draft-ui.js |  | hand-built <dialog>": 1,
-  "dialog | app/shell/project-io-staging/project-archive-ui.js |  | hand-built <dialog>": 2,
-  "dialog | app/shell/project-io-staging/project-windows.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/project-io-staging/recover.js |  | hand-built <dialog>": 1,
-  "dialog | app/shell/project-io-staging/release-ui.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/workbench/about.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/workbench/start-page.js |  | hand-built <dialog>": 1
  }

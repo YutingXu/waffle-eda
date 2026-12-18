@@ -405,8 +405,8 @@ module.exports = async function gerberTools(browser) {
     await relDlg.locator(".ui-row").filter({hasText: /Gerber/i}).first().click();
     const previewBtn = relDlg.getByRole("button", {name: /Preview/i});
     if (await previewBtn.count()) await previewBtn.first().click();
-    await page.locator("dialog.rel-dialog[open] .rel-insp-files button", {hasText: "Inspect in Viewer…"}).waitFor({timeout: 8000});
-    await page.locator("dialog.rel-dialog[open] .rel-insp-files button", {hasText: "Inspect in Viewer…"}).click();
+    await page.locator("dialog.rel-dialog[open] .rel-insp-files button", {hasText: "Inspect in viewer…"}).waitFor({timeout: 8000});
+    await page.locator("dialog.rel-dialog[open] .rel-insp-files button", {hasText: "Inspect in viewer…"}).click();
     await page.locator(".gv-root").waitFor();
     await page.waitForFunction(() => (WaffleGerberViewer.current()?.layers()?.length || 0) > 0, null, {timeout: 8000});
     assert.ok((await page.evaluate(() => WaffleGerberViewer.current()?.layers()?.length || 0)) > 0, "Release 'Inspect in Viewer…' opens generated CAM layers");

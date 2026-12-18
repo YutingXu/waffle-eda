@@ -308,7 +308,7 @@ require("../support/async-suite.cjs")(async () => {
     async function saveDependents(...expected) {
       const before = writes.length;
       const saving = H.saveProject();
-      const approval = () => [...document.querySelectorAll("dialog[open] button")].find(node=>node.textContent==="Save All");
+      const approval = () => [...document.querySelectorAll("dialog[open] button")].find(node=>node.textContent==="Save all");
       await until(approval,"active Save requests approval for the related owners");
       assert.equal(writes.length,before);
       approval().click();

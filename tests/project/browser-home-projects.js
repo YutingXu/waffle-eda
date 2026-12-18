@@ -351,7 +351,7 @@ module.exports = async function homeProjects(browser) {
       await menu().locator(".nav-menu-item", {hasText: "Close project"}).click();
       const ask = page.locator("dialog.close-project-dialog[open]");
       await ask.waitFor();
-      assert.deepEqual(await ask.locator("button").allInnerTexts(), ["Cancel", "Don’t Save", "Save"]);
+      assert.deepEqual(await ask.locator("button").allInnerTexts(), ["Don’t save", "Cancel", "Save"]);
       await ask.getByRole("button", {name: answer, exact: true}).click();
     };
     const historySize = () => page.evaluate(() => {
@@ -378,7 +378,7 @@ module.exports = async function homeProjects(browser) {
     await closeProject("Cancel");
     assert.deepEqual(await page.evaluate(() => [WaffleNavHost.isStarter(), WaffleNavHost.isDirty(), WaffleNavHost.project().name]), [false, true, "Sensor interface"], "Cancel keeps the project");
     assert.deepEqual(await historySize(), retained, "Cancel keeps the workspace history");
-    await closeProject("Don’t Save");
+    await closeProject("Don’t save");
     await page.waitForFunction(() => WaffleNavHost.isStarter() && WaffleStartPage.isOpen());
     assert.ok(await page.evaluate(() => !WaffleNavHost.isDirty() && WaffleNavHost.project().documents.every(d => !d.items.length) && document.title === "Waffle"),
       "Don't Save returns to Home with an empty workspace");

@@ -47,7 +47,7 @@ function cases(page) {
     }
     return button(page.locator(".import-save-hint"),saveImport);
   };
-  const saveImport = /^Save as Waffle Project…?$/;
+  const saveImport = /^Save as Waffle project…?$/;
   const firstSave = /^Save “.+” as a Waffle project\?$/;
   const openClose = async multi => {
     await restoreDemo();
@@ -174,7 +174,7 @@ function cases(page) {
       window.geometrySynchronizing = session.synchronize([path]);
     },missing);
     const target = modal(missing ? "Document missing" : "Document changed on disk");
-    await button(target,missing ? "Locate Document…" : "Merge").waitFor();
+    await button(target,missing ? "Locate document…" : "Merge").waitFor();
   };
 
   return [
@@ -196,7 +196,7 @@ function cases(page) {
     {name:"First Save portable ZIP confirmation",async open() {
       await (await withImport()).click();
       await button(modal(firstSave),saveImport).click();
-      await button(modal(/^Download “.+” as a Waffle project ZIP\?$/),"Download Format 2 ZIP").waitFor();
+      await button(modal(/^Download “.+” as a Waffle project ZIP\?$/),"Download ZIP").waitFor();
     }},
     {name:"Close an unsaved imported design",async open() {
       await withImport();
@@ -204,7 +204,7 @@ function cases(page) {
         const drafts = await WaffleLazy.need("WaffleForeignDrafts");
         window.geometryDraftReview = drafts.review(WaffleNavHost);
       });
-      await button(modal(/^Close .+\?$/),"Keep for Later").waitFor();
+      await button(modal(/^Save changes to “.+” before closing\?$/),"Keep for later").waitFor();
     }},
     {name:"Private imported drafts recovery",async open() {
       await withImport();
@@ -213,7 +213,7 @@ function cases(page) {
         const host = WaffleNavHost, drafts = await WaffleLazy.need("WaffleForeignDrafts");
         window.geometryDraftReview = drafts.review(host);
       });
-      await button(modal(/^Close .+\?$/),"Keep for Later").click();
+      await button(modal(/^Save changes to “.+” before closing\?$/),"Keep for later").click();
       assert.ok(await page.evaluate(() => geometryDraftReview));
       await restoreDemo();
       await page.evaluate(async () => {
@@ -221,7 +221,7 @@ function cases(page) {
         if (!heads.length) throw Error("The retained KiCad draft is unavailable.");
         WaffleForeignDraftUI.prompt(heads,WaffleNavHost);
       });
-      await button(modal("Recover imported projects"),"Restore Draft").waitFor();
+      await button(modal("Recover imported projects"),"Restore draft").waitFor();
     }},
     {name:"Retry opening History after its view fails to load",async open() {
       await page.evaluate(() => {
@@ -355,13 +355,13 @@ function cases(page) {
     }},
     {name:"Open a saved transaction with an external conflict",async open() {
       assert.ok(await openWorkshop("journal"));
-      await modal("Saved, external conflict").getByRole("combobox").selectOption("merged");
-      await modal("Saved, external conflict").getByRole("textbox",{name:"Merged records for Sensor.wsch"}).waitFor();
+      await modal("Resolve external changes").getByRole("combobox").selectOption("merged");
+      await modal("Resolve external changes").getByRole("textbox",{name:"Merged records for Sensor.wsch"}).waitFor();
     }},
     {name:"Open a folder with a retained private draft",async open() {
       await page.evaluate(() => { delete window.WaffleHost; });
       assert.ok(await openWorkshop("draft"));
-      await button(modal("Recover private draft"),"Restore Draft").waitFor();
+      await button(modal("Recover private draft"),"Restore draft").waitFor();
     }},
     {name:"Missing native project member recovery",open:() => external(true)},
     {name:"Externally edited native project member review",open:() => external(false)},
@@ -380,7 +380,31 @@ function cases(page) {
         },"Edit grids in both sheets",null,{documents:refs.map(ref => ref.id)}));
         window.geometryDependentSave = host.saveProject();
       });
-      await button(modal("Save dependent changes"),"Save All").waitFor();
+      await button(modal("Save changes in the other project files?"),"Save all").waitFor();
+    }},
+    // The launch recovery prompt and the import details sheet (the two hand-built dialogs left in these files), and
+    // the clean case of replacing the project.
+    {name:"Recover unsaved work at launch",async open() {
+      await restoreDemo();
+      await page.evaluate(async () => {
+        await WaffleAutosave.flush();
+        const snapshots = (await WaffleAutosave.list()).sort((a,b) => b.ts - a.ts);
+        if (!snapshots.length) throw Error("The demo project left no recovery snapshot.");
+        WaffleAutosave.openRecovery({action:"prompt",unclean:true,slot:snapshots[0].slot,snapshots});
+      });
+      await button(modal("Recover unsaved work"),"Restore").waitFor();
+    }},
+    {name:"Import details of an older import",async open() {
+      await page.evaluate(async () => {
+        (await WaffleLazy.need("WaffleEditorFiles")).report(["Imported 12 tracks and 3 pads."],"Import details");
+      });
+      await button(modal("Import details"),"Done").waitFor();
+    }},
+    {name:"Replace a clean project in this window",async open() {
+      await page.evaluate(async () => {
+        window.geometryReplace = (await WaffleLazy.need("WaffleEditorFiles")).confirmReplace({name:WaffleNavHost.project().name,dirty:false});
+      });
+      await button(modal("Replace current project?"),"Replace project").waitFor();
     }},
   ];
 }

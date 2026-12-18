@@ -116,7 +116,7 @@ module.exports = async function menuDownloads(browser, {
           const dialog = blank.getByRole("dialog",{name:"New project",exact:true});
           const name = "Blank mechanical board";
           await dialog.getByRole("textbox",{name:"New project",exact:true}).fill(name);
-          await dialog.getByRole("button",{name:"Apply",exact:true}).click();
+          await dialog.getByRole("button",{name:"Create",exact:true}).click();
           await blank.waitForFunction(name => WaffleNavHost.project().name === name,name);
           await blank.getByRole("tab",{name:"Board layout",exact:true}).click();
           assert.deepEqual(await blank.evaluate(() => {

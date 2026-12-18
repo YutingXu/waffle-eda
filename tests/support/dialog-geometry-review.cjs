@@ -175,7 +175,7 @@ function cases(page, profile = "light") {
       await page.evaluate(() => WaffleNavHost.edit(() => { WaffleNavHost.project().name += " edited"; },"Edit project name"));
       await action("close-project");
       const target = dialog(/^Save changes to “.+” before closing\?$/);
-      await button(target,"Don’t Save").waitFor();
+      await button(target,"Don’t save").waitFor();
     }},
     {name:"Explain a rule violation found in a real PCB check",async open() {
       await restore();
@@ -200,7 +200,7 @@ function cases(page, profile = "light") {
         window.geometryReviewOpen = WaffleNavHost.openFiles([new File([bytes],"Sense pad.wlib")]);
       },bytes.toString("base64"));
       const target = dialog("Sense pad");
-      await button(target,"Edit Footprint…").waitFor();
+      await button(target,"Edit footprint…").waitFor();
       await button(target,"Save").waitFor();
     }},
   ];

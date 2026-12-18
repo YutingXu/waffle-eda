@@ -237,7 +237,7 @@ globalThis.WaffleRelease = (() => {
     const all = variantList(project);
     if (!all.length) return check("variants", "Assembly variants", "skip", "The project has no assembly variants.");
     let tgts;
-    try { tgts = targets(project, set, choice); } catch (e) { return check("variants", "Assembly variants", "fail", e.message, [], {action: "variants", label: "Open Variants"}); }
+    try { tgts = targets(project, set, choice); } catch (e) { return check("variants", "Assembly variants", "fail", e.message, [], {action: "variants", label: "Open variants"}); }
     const keys = new Set(), defs = new Set(project.library.map(d => d.id)), items = [];
     for (const d of project.documents || []) for (const i of d.items || []) if (i.kind === "part") keys.add(i.link || i.id);
     for (const t of tgts) {
@@ -251,7 +251,7 @@ globalThis.WaffleRelease = (() => {
     }
     const failed = items.some(i => i.level === "fail");
     return check("variants", "Assembly variants", failed ? "fail" : items.length ? "warn" : "pass",
-      (failed ? "Problems in " : items.length ? "Stale entries in " : "Checked ") + tgts.map(t => t.name).join(", ") + ".", items, {action: "variants", label: "Open Variants"});
+      (failed ? "Problems in " : items.length ? "Stale entries in " : "Checked ") + tgts.map(t => t.name).join(", ") + ".", items, {action: "variants", label: "Open variants"});
   }
   // Placeholders (placeholder-parts.js): an unresolved one is a warning that names it (a provisional
   // footprint fabricates normally); one with no footprint at all fails, since the board would lack it.

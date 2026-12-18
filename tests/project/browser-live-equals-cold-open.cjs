@@ -12,7 +12,7 @@
 // stays live, marked missing, so the live window keeps drawing its parts and says so in the status bar,
 // with no prompt and no conflict, while a fresh window draws nothing for them and reports them once, by
 // part and member. That is checked as a named exception, and any other difference still fails. With the
-// row kept and the file gone, Restore Saved Copy makes a fresh open equal the live window; with the row
+// row kept and the file gone, Restore saved copy makes a fresh open equal the live window; with the row
 // removed, opening the folder again makes the window equal a fresh open.
 // Real app controls and workers in Chromium, with native folder grants backed by a temporary directory.
 // Run with installed Chrome and Playwright Core, Python 3, and on macOS the Swift toolchain (the MCP
@@ -241,10 +241,10 @@ require("../support/async-suite.cjs")(async () => {
       if (small.diffs.length > 12) console.error("  … " + (small.diffs.length - 12) + " more");
     }
     // Decision 103's two ways out. With the member's file deleted and its manifest row kept, the one
-    // prompt offers Restore Saved Copy, which writes the member back, after which a fresh open equals the
+    // prompt offers Restore saved copy, which writes the member back, after which a fresh open equals the
     // live window. With the row removed too, the window asks nothing, even when the watcher repeats, and
     // keeps the member live, marked missing; opening the folder again makes it equal a fresh open.
-    for (const choice of ["Restore Saved Copy", "Open again"]) {
+    for (const choice of ["Restore saved copy", "Open again"]) {
       runs++;
       const dir = path.join(tmp, "run-" + runs), manifest = path.join(dir, "Sensor.waffle"), removed = [];
       fs.cpSync(SAMPLE, dir, {recursive: true});
@@ -272,7 +272,7 @@ require("../support/async-suite.cjs")(async () => {
             const state = await live.page.evaluate(id => { const f = WaffleNavHost.folderProject();
               return {missing: f.getDocumentRef(id)?.missing ?? "unlisted", conflict: f.conflicts.get(id)?.message ?? null, status: (globalThis.statusLog || []).slice(-4)}; }, removed[0]);
             failures.push({seed: choice});
-            console.error("FAIL Restore Saved Copy left " + removed[0] + " missing: " + JSON.stringify(state) + "; on disk: " +
+            console.error("FAIL Restore saved copy left " + removed[0] + " missing: " + JSON.stringify(state) + "; on disk: " +
               JSON.stringify({file: fs.readdirSync(path.join(dir, "libraries")), listed: fs.readFileSync(manifest, "utf8").includes('"id":"' + removed[0] + '"')}));
             continue;
           }
@@ -281,7 +281,7 @@ require("../support/async-suite.cjs")(async () => {
         const a = await digest(live.page), cold = await coldDigest(manifest, a);
         const diffs = differences(a, cold.digest);
         for (const e of [...live.errors, ...cold.errors]) diffs.unshift({part: "errors", live: e, cold: ""});
-        const what = choice === "Open again" ? "after a member is removed with its row and the folder is opened again, the window" : "after Restore Saved Copy, a fresh open";
+        const what = choice === "Open again" ? "after a member is removed with its row and the folder is opened again, the window" : "after Restore saved copy, a fresh open";
         if (!diffs.length) console.log("PASS " + what + " equals " + (choice === "Open again" ? "a fresh open" : "the live window"));
         else {
           failures.push({seed: choice});

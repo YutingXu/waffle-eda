@@ -82,24 +82,25 @@ async function check(browser, theme, touch = false) {
         under:document.querySelector(".editor-tabbar").nextElementSibling===link.parentElement};
     },theme);
     assert.deepEqual(loaded,{same:true,under:true});
-    const hint=page.locator(".import-save-hint"), link=hint.getByRole("button",{name:"Save as Waffle Project…"});
+    const hint=page.locator(".import-save-hint"), link=hint.getByRole("button",{name:"Save as Waffle project…"});
     await hint.getByText("Imported from KiCad",{exact:true}).waitFor();
     assert.equal(await page.locator(".import-save-sheet[open]").count(),0);
     await screenshot("hint");
     const pressLink=()=>touch?touchControl(page,link):link.click();
     await pressLink();
     const sheet=page.getByRole("dialog",{name:"Save “Signal & Power” as a Waffle project?"});
-    const save=sheet.getByRole("button",{name:"Save as Waffle Project…",exact:true});
+    const save=sheet.getByRole("button",{name:"Save as Waffle project…",exact:true});
     const exp=sheet.getByRole("button",{name:"Export to KiCad…",exact:true});
     await sheet.getByText(body("KiCad"),{exact:true}).waitFor();
     assert.equal(await sheet.getAttribute("aria-describedby"),"import-save-description");
     assert.ok(await save.evaluate(node=>node===document.activeElement));
-    const touchLabels=["Save as Waffle Project…","Export to KiCad…","Cancel"];
-    assert.deepEqual(await sheet.getByRole("button").allTextContents(),touch?touchLabels:touchLabels.slice().reverse());
+    // One order on every platform, the primary last; stacked on a narrow screen, the primary first.
+    const desktopLabels=["Export to KiCad…","Cancel","Save as Waffle project…"];
+    assert.deepEqual(await sheet.getByRole("button").allTextContents(),touch?desktopLabels.slice().reverse():desktopLabels);
     if (touch) {
       const tops=await sheet.getByRole("button").evaluateAll(buttons=>buttons.map(b=>b.getBoundingClientRect().top));
       assert.ok(tops[0]<tops[1] && tops[1]<tops[2]);
-      for (const label of ["Export to KiCad…","Cancel","Save as Waffle Project…"]) {
+      for (const label of ["Cancel","Export to KiCad…","Save as Waffle project…"]) {
         await page.keyboard.press("Tab");
         assert.ok(await sheet.getByRole("button",{name:label,exact:true}).evaluate(button=>button===document.activeElement));
       }
@@ -113,7 +114,7 @@ async function check(browser, theme, touch = false) {
     await accessible(".import-save-sheet");await screenshot("first-save");
     if (theme==="dark" && !touch) {
       await page.keyboard.press("Tab");
-      assert.ok(await sheet.getByRole("button",{name:"Cancel",exact:true}).evaluate(n=>n===document.activeElement));
+      assert.ok(await sheet.getByRole("button",{name:"Export to KiCad…",exact:true}).evaluate(n=>n===document.activeElement));
       await page.keyboard.press("Shift+Tab");
       assert.ok(await save.evaluate(n=>n===document.activeElement));
     }
@@ -129,11 +130,11 @@ async function check(browser, theme, touch = false) {
         converted:[],lost:[{label:"Rule",count:2,detail:"Clearance overrides for selected pads."}]});
     });
     const report=page.getByRole("dialog",{name:"Export “Signal & Power” to KiCad"});
-    assert.equal(await report.getAttribute("aria-describedby"),"import-save-totals");
-    assert.deepEqual(await report.locator("dt").allTextContents(),["Kept","Converted","Lost"]);
-    assert.deepEqual(await report.locator("dd").allTextContents(),["8","0","2"]);
+    // Each group with features is a section whose heading carries its total; Lost's total is in the danger tone.
     assert.deepEqual(await report.locator("h3").allTextContents(),["Kept","Lost"]);
-    assert.deepEqual(await report.locator("li").allTextContents(),["Tracks×8","Rule×2Clearance overrides for selected pads."]);
+    assert.deepEqual(await report.locator(".ui-section-head .ui-count").allTextContents(),["8","2"]);
+    assert.equal(await report.locator(".ui-section-head .ui-count").last().getAttribute("data-tone"),"danger");
+    assert.deepEqual(await report.locator(".ui-row").allTextContents(),["Tracks×8","RuleClearance overrides for selected pads.×2"]);
     const remember=report.getByRole("checkbox",{name:"Remember for this project"});
     assert.equal(await remember.isChecked(),false);
     if (touch) await touchControl(page,remember);
@@ -150,7 +151,7 @@ async function check(browser, theme, touch = false) {
           additionalDetails:["×2 Layer C"]}],allowRemember,rememberScope:"session"
       });},allowed);
       assert.deepEqual(await report.locator("h3").allTextContents(),["Converted"]);
-      assert.deepEqual(await report.locator("dd").allTextContents(),["0","18","0"]);
+      assert.deepEqual(await report.locator(".ui-section-head .ui-count").allTextContents(),["18"]);
       const reasons=report.locator("details");
       assert.equal(await reasons.evaluate(el=>el.open),false);
       assert.equal(await reasons.locator("div").count(),0);
@@ -170,7 +171,7 @@ async function check(browser, theme, touch = false) {
     assert.equal(await page.locator(".import-save-sheet").getByRole("button",{name:/Export/}).count(),0);
     assert.ok(await page.evaluate(()=>coalesced));await page.evaluate(()=>scope.abort());assert.equal(await page.evaluate(()=>inFlight),"cancel");
     await page.evaluate(()=>{window.zip=WaffleImportSaveView.confirmPortable({name:"Signal & Power"});});
-    await page.getByRole("button",{name:"Download Format 2 ZIP",exact:true}).click();assert.ok(await page.evaluate(()=>zip));
+    await page.getByRole("button",{name:"Download ZIP",exact:true}).click();assert.ok(await page.evaluate(()=>zip));
 
     const native=await page.evaluate(async()=>{
       const original=globalThis.WaffleHost, file=new File(["sample"],"board.kicad_pcb");
@@ -191,7 +192,7 @@ async function check(browser, theme, touch = false) {
       } finally {globalThis.WaffleHost=original;}
     });
     assert.deepEqual(native,{first:{choice:"waffle",count:0,same:true,format:"kicad",
-      labels:{title:"Save “Board A” as a Waffle project?",detail:body("KiCad"),save:"Save as Waffle Project…",cancel:"Cancel"}},
+      labels:{title:"Save “Board A” as a Waffle project?",detail:body("KiCad"),save:"Save as Waffle project…",cancel:"Cancel"}},
       restored:{id:"import-2",sourceKey:"retained-key",hasFile:false,title:"Save “Recovered board” as a Waffle project?",duplicates:0,choice:"cancel"}});
     if (theme==="dark" && !touch) {
       const labels=await page.evaluate(async()=>{
@@ -199,7 +200,7 @@ async function check(browser, theme, touch = false) {
         return {source:WaffleI18n.t("import_save.source",{format:"KiCad"}),save:WaffleI18n.t("import_save.waffle"),
           title:WaffleI18n.t("import_save.question",{name:"Signal & Power"}),detail:WaffleI18n.t("import_save.detail",{format:"KiCad"})};
       });
-      assert.notEqual(labels.save,"Save as Waffle Project…");
+      assert.notEqual(labels.save,"Save as Waffle project…");
       assert.notEqual(labels.detail,body("KiCad"));
       await hint.getByText(labels.source,{exact:true}).waitFor();
       await hint.getByRole("button",{name:labels.save}).click();
@@ -248,7 +249,7 @@ async function firstImport(browser, theme, touch=false) {
     await page.evaluate(theme=>WaffleTheme.set({preset:theme,followSystem:false,motion:"off"},{persist:false}),theme);
     const [picker]=await Promise.all([page.waitForEvent("filechooser"),click(open)]);
     await picker.setFiles(path.join(__dirname,"../fixtures/import/demo.kicad_pcb"));
-    const hint=page.locator(".import-save-hint"), link=hint.getByRole("button",{name:"Save as Waffle Project…"});
+    const hint=page.locator(".import-save-hint"), link=hint.getByRole("button",{name:"Save as Waffle project…"});
     await hint.getByText("Imported from KiCad",{exact:true}).waitFor();
     assert.equal(await page.locator("dialog[open]").count(),0);
     await picture(page,theme,touch,"import-banner");
@@ -271,41 +272,41 @@ async function firstImport(browser, theme, touch=false) {
       const totals=["kept","approximated","dropped"].map(status=>rows.reduce((sum,row)=>sum+(row[status] || 0),0));
       return {totals,rows:rows.map(({kind,kept,approximated,dropped})=>({kind,kept,approximated,dropped}))};
     });
-    assert.deepEqual(await report.locator("dd").allTextContents(),counts.totals.map(String));
+    assert.deepEqual(await report.locator(".ui-section-head .ui-count").allTextContents(),counts.totals.filter(Boolean).map(String));
     console.log("KiCad writer totals",counts.totals.join(" / "));
     assert.ok(counts.totals[0]>0,"the real export keeps design features");
     const group = name => report.locator("section").filter({has:page.getByRole("heading",{name,exact:true})});
     const kept = group("Kept"), converted = group("Converted"), lost = group("Lost");
     const omitted = "Only the primary board file was requested.";
     const keepout = "Keepout objects became KiCad keep-out rule areas.";
-    assert.deepEqual(await lost.locator(".import-save-feature").allTextContents(),["Rule companion"]);
-    assert.deepEqual(await lost.locator(".import-save-detail").allTextContents(),[omitted]);
+    assert.deepEqual(await lost.locator(".ui-row-title").allTextContents(),["Rule companion"]);
+    assert.deepEqual(await lost.locator(".ui-row-detail").allTextContents(),[omitted]);
     assert.equal(counts.totals[2],2);
-    const keepoutRow = converted.locator("li").filter({has:page.getByText("Keepout",{exact:true})});
-    assert.equal(await keepoutRow.locator(".import-save-count").textContent(),"×3");
-    assert.equal(await keepoutRow.locator(".import-save-detail").textContent(),keepout);
+    const keepoutRow = converted.locator(".ui-row").filter({has:page.getByText("Keepout",{exact:true})});
+    assert.equal(await keepoutRow.locator(".ui-row-meta").textContent(),"×3");
+    assert.equal(await keepoutRow.locator(".ui-row-detail").textContent(),keepout);
     assert.equal(await converted.getByText(omitted,{exact:true}).count(),0);
     assert.equal(await converted.getByText("Component",{exact:true}).count(),0);
-    assert.equal(await kept.locator("li").filter({has:page.getByText("Component",{exact:true})}).locator(".import-save-count").textContent(),"×3");
+    assert.equal(await kept.locator(".ui-row").filter({has:page.getByText("Component",{exact:true})}).locator(".ui-row-meta").textContent(),"×3");
     assert.deepEqual(await page.evaluate(reason=>importSaveWriterKinds.find(row=>row.kind==="Rule companion")
       .references.filter(ref=>ref.reason===reason).map(({status,count})=>({status,count})),omitted),[{status:"dropped",count:1},{status:"dropped",count:1}]);
-    const visibleTotals=await report.evaluate(dialog=>{
-      const totals=dialog.querySelector(".import-save-totals").getBoundingClientRect();
-      const details=dialog.querySelector(".import-save-report").getBoundingClientRect(),v=visualViewport;
-      return totals.top>=v.offsetTop && totals.bottom<=details.top+1 && totals.bottom<=v.offsetTop+v.height &&
-        totals.left>=v.offsetLeft && totals.right<=v.offsetLeft+v.width+1;
+    const visibleTotal=await report.evaluate(dialog=>{
+      const total=dialog.querySelector(".ui-section-head .ui-count").getBoundingClientRect();
+      const details=dialog.querySelector(".ui-dialog-body").getBoundingClientRect(),v=visualViewport;
+      return total.top>=details.top && total.bottom<=details.bottom && total.top>=v.offsetTop && total.bottom<=v.offsetTop+v.height &&
+        total.left>=v.offsetLeft && total.right<=v.offsetLeft+v.width+1;
     });
-    assert.ok(visibleTotals,"all three writer totals precede the scrollable details on the first presentation");
+    assert.ok(visibleTotal,"the first group's writer total shows in the scrollable details on the first presentation");
     if (capture && touch) await fs.writeFile(path.join(capture,"kicad-writer-counts.json"),JSON.stringify(counts,null,2)+"\n");
-    assert.ok((await report.locator("li").count())>0);
-    assert.ok(await report.locator("section").evaluateAll(groups=>groups.every(group=>group.querySelector("li"))));
+    assert.ok((await report.locator(".ui-row").count())>0);
+    assert.ok(await report.locator("section").evaluateAll(groups=>groups.every(group=>group.querySelector(".ui-row"))));
     if (theme==="dark" && !touch) {
       const details=report.getByRole("region",{name:"Export “"+name+"” to KiCad"});
       await page.keyboard.press("Tab");
       assert.ok(await details.evaluate(el=>el===document.activeElement));
       if (await details.evaluate(el=>el.scrollHeight>el.clientHeight)) {
         await page.keyboard.press("End");
-        await page.waitForFunction(()=>document.querySelector(".import-save-report").scrollTop>0);
+        await page.waitForFunction(()=>document.querySelector(".import-save-sheet[open] > .ui-dialog-body").scrollTop>0);
         await page.keyboard.press("Home");
       }
     }
@@ -313,24 +314,24 @@ async function firstImport(browser, theme, touch=false) {
     const lossReason = lost.getByText(omitted,{exact:true});
     await lossReason.scrollIntoViewIfNeeded();
     assert.ok(await lossReason.evaluate(el=>{
-      const reason=el.getBoundingClientRect(), region=el.closest(".import-save-report").getBoundingClientRect();
+      const reason=el.getBoundingClientRect(), region=el.closest(".ui-dialog-body").getBoundingClientRect();
       return reason.top>=region.top-1 && reason.bottom<=region.bottom+1;
     }),"the dropped feature and its note can be read under Lost");
     await picture(page,theme,touch,"import-export-report-loss");
     await page.keyboard.press("Escape");
     await requireClosedSheets(page);
-    await click(link);await first.getByRole("button",{name:"Save as Waffle Project…"}).press("Enter");
+    await click(link);await first.getByRole("button",{name:"Save as Waffle project…"}).press("Enter");
     const portable=page.getByRole("dialog",{name:"Download “"+name+"” as a Waffle project ZIP?"});
-    await portable.getByRole("button",{name:"Download Format 2 ZIP"}).waitFor();
+    await portable.getByRole("button",{name:"Download ZIP"}).waitFor();
     await picture(page,theme,touch,"import-portable");
     await page.keyboard.press("Escape");
     await requireClosedSheets(page);
     assert.ok(await link.isVisible());
     if (theme==="light" && !touch) {
       await click(link);
-      await first.getByRole("button",{name:"Save as Waffle Project…",exact:true}).press("Enter");
+      await first.getByRole("button",{name:"Save as Waffle project…",exact:true}).press("Enter");
       const [download] = await Promise.all([page.waitForEvent("download"),
-        portable.getByRole("button",{name:"Download Format 2 ZIP",exact:true}).click()]);
+        portable.getByRole("button",{name:"Download ZIP",exact:true}).click()]);
       assert.match(download.suggestedFilename(),/\.zip$/i);
       const bytes = await fs.readFile(await download.path());
       const header = await page.evaluate(async data => {
