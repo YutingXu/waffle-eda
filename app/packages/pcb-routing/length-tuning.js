@@ -476,6 +476,12 @@ globalThis.WaffleLength = (() => {
       for (let p = 0; p < pads.length; p++) {
         for (const placed of pads[p].lands) {
           if (!touches(placed, via.x, via.y, 1e-6)) continue;
+          // Via in pad: with no track on the pad's own layers, the barrel still runs from the pad's copper to the via's tracks.
+          const a = Math.max(lo, placed.lo), b = Math.min(hi, placed.hi), keys = [...byLayer.keys()];
+          if (keys.length && a <= b && !keys.some(l => l >= a && l <= b)) {
+            const gap = l => Math.min(...keys.map(k => Math.abs(stack.zOf(k) - stack.zOf(l)))), l = gap(a) <= gap(b) ? a : b;
+            byLayer.set(l, nx.length); nx.push(via.x); ny.push(via.y); nl.push(l); nk.push(2); nhw.push(0);
+          }
           for (const [l, n] of byLayer) if (l >= placed.lo && l <= placed.hi) link(n, padNode[p], 0, 2, -1);
         }
       }

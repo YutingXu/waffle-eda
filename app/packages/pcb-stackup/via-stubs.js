@@ -162,10 +162,11 @@ globalThis.WaffleViaStubs = (() => {
       } catch { return null; }
     }
     const {P, keys} = measureBoard(doc, defs, maximum, options.defaultMax, (_, row) => rows.push(row));
-    const counts = {vias: rows.length, stubs: rows.filter(r => r.stub > EPS).length, over: rows.filter(r => r.status === "over").length,
-      backdrilled: rows.filter(r => r.backdrill).length, unused: rows.filter(r => r.status === "unused").length, severed: rows.filter(r => r.status === "severed").length};
-    return {rows, total: round(P.total), thickness: round(P.total), estimated: !!P.estimated, layers: keys, max: options.max ?? null, counts};
+    return {rows, total: round(P.total), thickness: round(P.total), estimated: !!P.estimated, layers: keys, max: options.max ?? null, counts: counts(rows)};
   }
+  // The report's counts line for any set of its rows (the whole board, or the nets a caller filters to).
+  const counts = rows => ({vias: rows.length, stubs: rows.filter(r => r.stub > EPS).length, over: rows.filter(r => r.status === "over").length,
+    backdrilled: rows.filter(r => r.backdrill).length, unused: rows.filter(r => r.status === "unused").length, severed: rows.filter(r => r.status === "severed").length});
   // DRC hook (rules.js): flag(rule, violation) for vias over the Max Via Stub Length rule.
   function drc(doc, defs, {first, flag, notes} = {}) {
     const rows = [];
@@ -265,5 +266,5 @@ globalThis.WaffleViaStubs = (() => {
       actions: [{label: "Close", role: "dismiss", default: false}], onClose: () => { if (openDialog === d) openDialog = null; }});
     return d;
   }
-  return Object.freeze({DEFAULT_MAX, report, drc, setBackdrill, open, physical});
+  return Object.freeze({DEFAULT_MAX, report, counts, drc, setBackdrill, open, physical});
 })();

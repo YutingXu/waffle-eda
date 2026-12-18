@@ -99,6 +99,23 @@ function scratch(){
   const again=E.plan(p,{board:pcb.id});
   assert.deepEqual(byAction(again,"addComponent").map(x=>x.object),["C1"]);
 }
+// 3a. A pad whose schematic pin is left open is disconnected, and a parameter the schematic part dropped leaves the
+// board part, both ticked by default (Altium: every change of an ECO starts enabled).
+{
+  const {p,sch,pcb,c}=scratch();
+  const sC=sch.items.find(i=>i.ref===c.ref);sC.parameters={LCSC:"C1525",MPN:"OLD"};
+  E.update(p,{board:pcb.id});
+  const bC=parts(pcb).find(i=>i.ref===c.ref);
+  assert.deepEqual(bC.parameters,{LCSC:"C1525",MPN:"OLD"});assert.equal(bC.pinNets["2"],"GND");
+  sC.parameters={MPN:"NEW"};sch.items.splice(sch.items.findIndex(i=>i.kind==="power"),1);
+  const plan=E.plan(p,{board:pcb.id}),open=byAction(plan,"padNet");
+  assert.deepEqual(open.map(x=>[x.object,x.before,x.after,x.selected]),[[c.ref+"-2","GND","",true]]);
+  assert.deepEqual(byAction(plan,"param").map(x=>[x.key,x.before,x.after,x.selected]),[["LCSC","C1525",null,true],["MPN","OLD","NEW",true]]);
+  assert.match(E.describe(plan.changes.find(x=>x.key==="LCSC")),/LCSC C1525 → \(none\)/);
+  const r=E.execute(p,plan);assert.equal(r.failed+r.skipped,0,JSON.stringify(r.rows.filter(x=>x.state!=="done")));
+  assert.deepEqual(bC.parameters,{MPN:"NEW"});assert.ok(!bC.pinNets["2"]);
+  assert.equal(E.plan(p,{board:pcb.id}).changes.length,0);
+}
 // 3. Designator, comment, parameter, footprint, rename and remove nets, extras and locks.
 {
   const {p,sch,pcb}=scratch();E.update(p,{board:pcb.id});

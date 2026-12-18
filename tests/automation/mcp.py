@@ -779,6 +779,13 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertGreater(stubs["total"], 0)
         self.assertTrue(all(v["status"] == "ok" and v["used_layers"] == ["Top", "Bottom"] for v in stubs["items"]))
         self.assertEqual(self.tool("via_stub_report", {"only_flagged": True})["total"], 0)
+        # With nets, matching_counts is those nets alone; counts stays the whole board.
+        self.assertNotIn("matching_counts", stubs)
+        net = stubs["items"][0]["net"]
+        some = self.tool("via_stub_report", {"nets": [net]})
+        self.assertEqual((some["counts"], some["matching_counts"]["vias"]), (stubs["counts"], some["total"]))
+        none = self.tool("via_stub_report", {"nets": ["no such net"]})
+        self.assertEqual((none["total"], none["matching_counts"]), (0, dict.fromkeys(stubs["counts"], 0)))
         self.assertEqual(revision(self.path), self.digest)
 
     def test_constraint_manager(self):
@@ -2232,6 +2239,14 @@ class HeadlessToolTests(HeadlessFixture):
         decisions = [{"source": row["source"], "target": "second", "stamp": row["stamp"], "targetStamp": targets["second"]["stamp"]}]
         partial = self.tool("update_pcb", {"dry_run": True, "match_decisions": decisions})
         self.assertFalse(partial["valid"])
+        # A held update stops a pipeline: no later step checks the board the update was meant to change. A dry run is a read.
+        held = self.tool("pipeline", {"steps": [{"tool": "update_pcb", "args": {}}, {"tool": "run_drc", "args": {}}]}, error=True)
+        self.assertRegex(held, r"^Step 1 \(update_pcb\) failed .*not applied in full \(0 changes failed, \d+ held\): Review component matches")
+        self.assertIn("Nothing was changed.", held)
+        read = self.tool("pipeline", {"steps": [{"tool": "update_pcb", "args": {"dry_run": True}}, {"tool": "run_drc", "args": {}}]})
+        self.assertEqual((read["steps"][0]["result"]["valid"], read["verification"]["ran"]), (False, ["run_drc"]))
+        threw = self.tool("pipeline", {"steps": [{"tool": "run_script", "args": {"code": "return api.parts.none()"}}, {"tool": "run_drc", "args": {}}]}, error=True)
+        self.assertRegex(threw, r"^Step 1 \(run_script\) failed .*the script threw: .*none")
         decisions.append({"target": "first", "stamp": targets["first"]["stamp"], "action": "keep"})
         done = self.tool("update_pcb", {"mode": "write", "match_decisions": decisions})
         self.assertTrue(done["valid"])

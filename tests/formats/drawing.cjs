@@ -138,6 +138,14 @@ if (owner) {
   assert.equal(d.drawing.sheets.length, 3, "a failed call changes nothing");
   assert.throws(() => DR.apply(p, d, [{op: "add_view", type: "nope"}]), /Unknown view type/);
   assert.throws(() => DR.apply(p, d, [{op: "frobnicate"}]), /Unknown drawing operation/);
+  // A missing selector is named: set_* operations take id, the others the kind; a wrong one says what is missing.
+  assert.throws(() => DR.apply(p, d, [{op: "set_note", note: 1, text: "x"}]), /^Error: set_note needs id: the note's ID or number\.$/);
+  assert.throws(() => DR.apply(p, d, [{op: "set_view", view: view.id, scale: 2}]), /^Error: set_view needs id: the view's ID\.$/);
+  assert.throws(() => DR.apply(p, d, [{op: "add_dimension", type: "linear", a: "corner:tl", b: "corner:tr"}]), /^Error: add_dimension needs view: the view's ID\.$/);
+  assert.throws(() => DR.apply(p, d, [{op: "add_callout", x: 1, y: 1}]), /add_callout needs note/);
+  assert.throws(() => DR.apply(p, d, [{op: "remove"}]), /remove needs id/);
+  assert.throws(() => DR.apply(p, d, [{op: "set_note", id: 99, text: "x"}]), /The drawing has no note 99\./);
+  assert.throws(() => DR.apply(p, d, [{op: "set_view", id: "nope"}]), /The drawing has no view nope\./);
   const tableView = d.drawing.views.find(v => v.type === "drill-table");
   assert.throws(() => DR.apply(p, d, [{op: "add_dimension", view: tableView.id, type: "linear", a: "corner:tl", b: "corner:tr"}]), /board, assembly or detail view/);
   assert.equal(DR.summary(p, d).untrusted_design_text.notes.at(-1), "Countersink ⌀6.0 × 90°.");
