@@ -141,7 +141,7 @@ function cases(page) {
       name:"Via Stack in Full Stack mode",
       async open() {
         const target = await openFor("pcb", "via", "viaStack", /^Via stack · /);
-        await target.getByRole("button", {name:"Full stack", exact:true}).click();
+        await target.getByRole("radio", {name:"Full stack", exact:true}).click();
         await target.locator(".vs-table input").first().waitFor();
         await assertMeasures(target);
       },

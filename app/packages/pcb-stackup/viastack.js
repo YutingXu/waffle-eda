@@ -1425,7 +1425,7 @@ globalThis.WaffleViaStack = (() => {
     const tbl = el("table", null, "ui-table vs-table", {"aria-label":"Pad per layer"});
     const syncModes = () => {
       const mode = modeOf(state);
-      for (const b of modeSeg.children) b.setAttribute("aria-pressed", String(b.value === mode));
+      modeSeg.select(mode);
       diaRow.hidden = mode !== "simple";
       shapeRow.hidden = mode !== "simple";
       tbl.hidden = mode === "simple";

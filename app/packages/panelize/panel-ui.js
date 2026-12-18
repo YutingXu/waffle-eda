@@ -594,7 +594,7 @@ globalThis.WafflePanelUI = (() => {
           const pr = presetList.find(x => x.id === q.preset);
           presetSel.value = pr ? pr.id : "";
           presetHint.textContent = pr ? pr.hint : "Custom panel parameters.";
-          for (const b of seg.children) b.setAttribute("aria-pressed", String(q.separation === b.value));
+          seg.select(q.separation);
           tabRows.hidden = q.separation === "vscore";
           resetRow.hidden = !q.tabs.manual;
           fidSub.hidden = !q.fiducials.enabled;

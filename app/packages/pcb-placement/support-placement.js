@@ -674,7 +674,7 @@ globalThis.WaffleSupportPlace = (() => {
     }});
     const count = () => { const n = session?.on.size || 0; statusText.textContent = n + " of " + prop.moves.length + " selected"; ok.disabled = !n; ok.textContent = n ? "Place " + n : "Place"; };
     // The × and Escape leave the parts where they are; an outside press does not close the card.
-    card = K.popover({title: TITLES[set], body, actions: [ok], status, onClose: () => closeCard()});
+    card = K.popover({title: TITLES[set], body, actions: [ok], status, labelWidth: 120, onClose: () => closeCard()});
     card.classList.add("spc-card"); card.dataset.anchor = "right";
     card.querySelector(".ui-popover-head .ui-section-title").after(K.badge(ids.length ? "Selection" : "Unplaced"));
     (document.querySelector("#editor-panes") || document.body).append(card);

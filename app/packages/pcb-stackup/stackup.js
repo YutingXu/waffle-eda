@@ -2481,13 +2481,10 @@ globalThis.WaffleStackup = (() => {
     const fieldErrors = new Map(); // fieldSignature | compareKey -> error string
     let solverStatusNode = null;
     const fmtDelta = pct => (pct >= 0 ? "+" : "") + pct.toFixed(1) + " %";
+    // The library's segmented control (a radio group with arrows); each segment keeps its title.
     function segmented(ariaLabel, items, value, onChange) {
-      const grp = el("div", null, "ui-segmented", {role:"group", "aria-label":ariaLabel});
-      for (const [val, label, title] of items) {
-        const b = el("button", label, "ui-segment", {type:"button", "aria-pressed":String(val === value), ...(title ? {title} : null)});
-        b.onclick = () => {if (val !== value) onChange(val);};
-        grp.append(b);
-      }
+      const grp = K.segmented(items.map(([val, label]) => [val, label]), {value, label:ariaLabel, onChange:val => {if (val !== value) onChange(val);}});
+      for (const [n, [, , title]] of items.entries()) if (title) grp.children[n].title = title;
       return grp;
     }
     function setSolverStatus(text, tone, spinning) {

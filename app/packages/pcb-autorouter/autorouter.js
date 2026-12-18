@@ -2063,22 +2063,15 @@ globalThis.WaffleAutorouter = (() => {
     try { inspected = globalThis.WaffleConnectivity?.inspect(doc, defs); } catch { inspected = null; }
     const airwires = inspected?.airwires || [];
     const unroutedNets = [...new Set(airwires.map(a => a.net))].sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
-    // A chooser is a list of rows that select: a press picks one row, Ctrl/Cmd adds or drops one, Shift a run of them;
-    // Enter or Space on a focused row adds or drops it.
+    // A chooser is a multi-select list, as main's native select-multiple: a press picks one row, Ctrl/Cmd adds or
+    // drops one, Shift a run of them; ↑/↓ with Shift extend the run and Space toggles (the library's K.list keys).
     const chooser = (label, items) => {
-      let anchor = 0;
-      const rows = items.map(([value, title, meta, on], n) => {
-        const row = K.row({title, meta, selected: !!on, run: event => {
-          const toggle = event.detail === 0 || event.ctrlKey || event.metaKey;
-          if (event.shiftKey) rows.forEach((r, i) => r.setAttribute("aria-pressed", String(i >= Math.min(anchor, n) && i <= Math.max(anchor, n))));
-          else if (toggle) row.setAttribute("aria-pressed", String(row.getAttribute("aria-pressed") !== "true"));
-          else rows.forEach(r => r.setAttribute("aria-pressed", String(r === row)));
-          if (!event.shiftKey) anchor = n;
-        }});
+      const rows = items.map(([value, title, meta, on]) => {
+        const row = K.row({title, meta, selected: !!on});
         row.dataset.value = value;
         return row;
       });
-      const box = K.list(rows, {label}), picked = () => rows.filter(r => r.getAttribute("aria-pressed") === "true").map(r => r.dataset.value);
+      const box = K.list(rows, {label, multi: true}), picked = () => rows.filter(r => r.getAttribute("aria-selected") === "true").map(r => r.dataset.value);
       return Object.assign(box, {picked});
     };
     const netList = chooser("Nets", unroutedNets.map(n => [n, n, String(airwires.filter(a => a.net === n).length), sel.nets.includes(n)]));

@@ -26,6 +26,10 @@ const undo = page => page.evaluate(() => WaffleNavHost.undoSteps().history.lengt
 // The focused control's name: its aria-label, else its row's caption, else its text.
 const focused = page => page.evaluate(() => { const a = document.activeElement; return a?.getAttribute("aria-label") || a?.labels?.[0]?.firstElementChild?.textContent.trim() || a?.textContent.trim() || a?.tagName; });
 const status = dialog => dialog.locator(".ui-dialog-status").textContent();
+// How many tab stops a control group has (main's native select, select-multiple and radio group: one each).
+const tabStops = group => group.evaluate(g => [...g.querySelectorAll("*")].filter(n => n.tabIndex >= 0 && !n.disabled && n.getClientRects().length).length);
+const checked = group => group.evaluate(g => [...g.querySelectorAll('[aria-checked="true"]')].map(n => n.textContent.trim()));
+const selected = group => group.evaluate(g => [...g.querySelectorAll('[aria-selected="true"]')].map(n => n.querySelector(".ui-row-title").textContent));
 // Enter in the focused field keeps the dialog open and the board as it was.
 async function enterIsInert(page, dialog, what) {
   const before = await undo(page);
@@ -90,6 +94,15 @@ async function test(browser) {
     await place.getByRole("button", {name: "Compute", exact: true}).click();
     await page.waitForFunction(() => /footprints move/.test(document.querySelector("dialog[open] .ui-dialog-status")?.textContent || ""));
     assert.ok(await place.isVisible(), "Compute keeps the dialog open");
+    // Alternatives: one tab stop; ArrowDown chooses the next alternative, as main's radio group did.
+    const alternatives = place.getByRole("radiogroup", {name: "Alternatives", exact: true});
+    assert.equal(await tabStops(alternatives), 1, "the alternatives are one tab stop");
+    const [first] = await checked(alternatives);
+    await alternatives.getByRole("radio", {checked: true}).focus();
+    await page.keyboard.press("ArrowDown");
+    const [next] = await checked(alternatives);
+    assert.ok(next && next !== first, "ArrowDown chooses the next alternative: " + first + " → " + next);
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-checked")), "true", "the focus moves with the choice");
     const before = await undo(page);
     await place.getByRole("button", {name: "Cancel", exact: true}).click();
     await place.waitFor({state: "detached"});
@@ -132,10 +145,28 @@ async function test(browser) {
     await act(page, "autoroute-all"); await dialog.waitFor();
     await dialog.getByLabel("Engine", {exact: true}).focus();
     await enterIsInert(page, dialog, "Autorouter");
-    await dialog.getByRole("button", {name: "Net", exact: true}).click();
+    // Scope: one tab stop; ArrowRight goes from All to Net, as main's scope tabs did.
+    const scope = dialog.getByRole("radiogroup", {name: "Scope", exact: true});
+    assert.equal(await tabStops(scope), 1, "the scope is one tab stop");
+    await scope.getByRole("radio", {name: "All", exact: true}).focus();
+    await page.keyboard.press("ArrowRight");
+    assert.deepEqual(await checked(scope), ["Net"], "ArrowRight chooses Net");
     await dialog.getByRole("button", {name: "Route net", exact: true}).click();
     await dialog.locator(".ar-log", {hasText: "Choose at least one net."}).waitFor();
-    await dialog.getByRole("button", {name: "All", exact: true}).click();
+    // A chooser (the components; the demo's nets are all routed): one tab stop, ArrowDown selects the next row alone
+    // and Shift+ArrowDown extends the run, as main's select-multiple did.
+    await scope.getByRole("radio", {name: "Component", exact: true}).click();
+    const parts = dialog.getByRole("listbox", {name: "Components", exact: true});
+    assert.equal(await tabStops(parts), 1, "the chooser is one tab stop");
+    const names = await parts.getByRole("option").evaluateAll(rows => rows.map(r => r.querySelector(".ui-row-title").textContent));
+    assert.ok(names.length > 2, "the demo has parts");
+    await parts.getByRole("option").first().focus();
+    await page.keyboard.press("ArrowDown");
+    assert.deepEqual(await selected(parts), [names[1]], "ArrowDown selects the next row alone");
+    await page.keyboard.press("Shift+ArrowDown");
+    assert.deepEqual(await selected(parts), [names[1], names[2]], "Shift+ArrowDown extends the run");
+    assert.equal(await tabStops(parts), 1, "still one tab stop");
+    await scope.getByRole("radio", {name: "All", exact: true}).click();
     const before = await undo(page);
     await dialog.getByRole("button", {name: "Route all", exact: true}).click();
     await dialog.locator(".ar-log", {hasText: /Routing finished|Nothing to route/}).waitFor({timeout: 60000});
@@ -155,6 +186,15 @@ async function test(browser) {
     await stack.waitFor();
     assert.equal(await focused(page), "Template", "focus starts on Template");
     await enterIsInert(page, stack, "Via stack");
+    // Pad stack: one tab stop; the arrows move the mode, as main's radio group did.
+    const modes = stack.getByRole("radiogroup", {name: "Pad stack mode", exact: true});
+    assert.equal(await tabStops(modes), 1, "the pad stack mode is one tab stop");
+    await modes.getByRole("radio", {name: "Simple", exact: true}).focus();
+    await page.keyboard.press("ArrowRight");
+    assert.deepEqual(await checked(modes), ["Top-Mid-Bot"], "ArrowRight chooses Top-Mid-Bot");
+    assert.ok(await stack.getByRole("table", {name: "Pad per layer", exact: true}).isVisible(), "the per-layer table shows");
+    await page.keyboard.press("ArrowLeft");
+    assert.deepEqual(await checked(modes), ["Simple"], "ArrowLeft goes back to Simple");
     const drill = stack.getByRole("textbox", {name: "Drill", exact: true});
     await drill.fill("0.35"); await drill.press("Tab");
     await stack.getByRole("button", {name: "Apply", exact: true}).click();

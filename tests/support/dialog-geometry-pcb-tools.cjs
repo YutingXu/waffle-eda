@@ -134,7 +134,7 @@ function cases(page) {
           assert.ok(row.overflow <= 0.5, `${row.label}: its text runs ${row.overflow} px past its row`);
           if (index) assert.ok(row.top >= rows[index - 1].bottom - 0.5, `${row.label} overlaps the row above it`);
         }
-        await target.getByRole("button", {name:"Net", exact:true}).click();
+        await target.getByRole("radio", {name:"Net", exact:true}).click();
         // The rail scrolls above the footer: at the end of its scroll the scope's list clears the foot band.
         const gap = await target.evaluate(dialog => {
           const rail = dialog.querySelector(".ui-workspace-controls");
