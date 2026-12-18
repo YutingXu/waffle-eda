@@ -23,12 +23,10 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part, Place calculation and Edit calculation |
 | app/packages/schematic-authoring/channels.js | popover | 2 | Repeat as channels card and channel group card |
 | app/packages/editor-tools/clip-history.js | modal | 1 | Clipboard history |
-| app/packages/collab-ui/collab-presence.js | modal | 2 | People here, Collaboration, save before joining, local network access, Live Session and host restore progress |
 | app/packages/editor-tools/command-bar.js | modeless | 1 | Coordinate entry |
 | app/packages/library/component-swap.js | modal | 1 | Swap component, library replacement and variant picker |
 | app/packages/drc/constraints.js | modeless | 1 | Constraint Manager |
 | app/packages/datasheets/datasheet-reader.js | popover | 1 | Datasheet snip preview |
-| app/packages/review/design-review.js | modal | 1 | Export Design |
 | app/packages/history-diff-merge/diff-view.js | popover | 1 | Comparison display options |
 | app/packages/drawings/drawing.js | modal | 1 | New drawing, drawing view or table, and place or edit drawing text |
 | app/packages/drc/drc-fixes.js | popover | 1 | Suggested fixes |
@@ -81,8 +79,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work, Recover and Crash Diagnostics |
 | app/packages/library/related-parts.js | modal | 1 | Related components |
 | app/shell/project-io-staging/release-ui.js | modal | 1 | Release |
-| app/packages/review/review-annotate.js | popover | 1 | Add comment on canvas |
-| app/packages/review/revision-panel.js | modal | 1 | Change table |
 | app/packages/history-diff-merge/revisions-ui.js | modal | 1 | Project Revisions |
 | app/packages/drc/rule-sets.js | modal | 1 | Design rule sets |
 | app/packages/drc/rules.js | modal | 1 | Rules and Constraints Editor |
@@ -172,12 +168,14 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/packages/fab-outputs/pick-and-place.js | shell | 1 | Pick-and-place centroids and rotation offsets |
 | app/packages/schematic-authoring/sch-templates.js | shell | 1 | Sheet templates and title block |
 | app/shell/prefs-theme-i18n/adaptive-prefs.js | shell | 1 | Clear all learned data |
-| app/packages/review/design-review.js | shell | 1 | Board connectivity |
+| app/packages/review/design-review.js | shell | 2 | Board connectivity and Export design |
+| app/packages/collab-ui/collab-presence.js | shell | 1 | Collaboration, Live session, People here, Let Waffle use the local network?, save before joining and Restoring a shared version |
+| app/packages/review/revision-panel.js | shell | 1 | Change table |
 | app/packages/history-diff-merge/diff-view.js | shell | 2 | Compare picker and stale comparison review |
 | app/packages/history-diff-merge/history-panel.js | shell | 2 | Leave the live session and Restore for everyone |
 | app/packages/history-diff-merge/merge-ui.js | shell | 1 | Merge conflict guidance and exact saved versions |
 | app/packages/history-diff-merge/revisions-ui.js | shell | 1 | Revision picker |
-| app/packages/review/review-comments.js | shell | 1 | Add Comment to a review |
+| app/packages/review/review-comments.js | shell | 1 | Add comment to a review |
 | app/packages/history-diff-merge/visual-history.js | shell | 1 | Create Git branch from a selected commit |
 
 ## Library dialog workflows

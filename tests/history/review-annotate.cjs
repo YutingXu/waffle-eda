@@ -121,10 +121,14 @@ Waffle.validate(p);
     setAttribute(k, v) { this.attributes[k] = String(v); if (/^on/i.test(k) || k === "href" || k === "src") violations.push("attribute " + k); }
     getAttribute(k) { return this.attributes[k] ?? null; } hasAttribute(k) { return Object.hasOwn(this.attributes,k); } removeAttribute(k) { delete this.attributes[k]; }
     append(...n) { for (const c of n) { if (c.parentElement) c.parentElement.children = c.parentElement.children.filter(x => x !== c); c.parentElement = this; this.children.push(c); } }
+    prepend(...n) { const rest = this.children; this.children = []; this.append(...n, ...rest.filter(c => !n.includes(c))); }
+    get childNodes() { return this.children; } get lastChild() { return this.children.at(-1) || null; }
+    matches(sel) { const has = c => this.classList.contains(c) || String(this.className || "").split(" ").includes(c); return sel.split(",").some(s => /^\.[\w-]+$/.test(s.trim()) && has(s.trim().slice(1))); }
     replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
     before(n) { this.parentElement?.append(n); }
     contains(n) { for (let x = n; x; x = x.parentElement) if (x === this) return true; return false; }
-    closest() { return null; } querySelector() { return null; } querySelectorAll() { return []; }
+    closest() { return null; } querySelectorAll(sel) { return this.children.flatMap(c => [...(c.matches?.(sel) ? [c] : []), ...(c.querySelectorAll?.(sel) || [])]); }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
     addEventListener(t, f) { (this.handlers ||= {})[t] = f; } focus() { document.activeElement = this; } remove() {}
     getBoundingClientRect() { return {left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600}; }
     get offsetWidth() { return 320; } get offsetHeight() { return 140; } get clientWidth() { return 800; } get clientHeight() { return 600; }
@@ -137,7 +141,7 @@ Waffle.validate(p);
   const doc0 = {createElement: t => Object.assign(new Node(t), {ownerDocument:doc0}), createTextNode: t => ({textContent: t}), body, documentElement: new Node("html"), activeElement: null,
     getElementById: id => id === "status" ? status : null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}};
   const saved = {document: globalThis.document, NC: globalThis.WaffleNavCommon, N: globalThis.WaffleReviewAnnotate, add: globalThis.addEventListener, rm: globalThis.removeEventListener,
-    raf: globalThis.requestAnimationFrame};
+    raf: globalThis.requestAnimationFrame, UI: globalThis.WaffleUI, K: globalThis.WaffleUIKit};
   const q = project(), qb = q.documents[0], qdefs = new Map(q.library.map(d => [d.id, d]));
   const view = {scale: () => 10, flipped: () => false, worldToScreen: ([x, y]) => [x * 10, y * 10], screenToWorld: ([x, y]) => [x / 10, y / 10],
     query: () => qb.items};
@@ -152,7 +156,8 @@ Waffle.validate(p);
   globalThis.requestAnimationFrame = () => 1;
   globalThis.WaffleNavCommon = {...saved.NC, ready: () => {}, setChecked() {}, isMac: () => false};
   try {
-    vm.runInThisContext(fs.readFileSync(path.join(__dirname, "../../app/packages/review/review-annotate.js"), "utf8"));
+    // The composer is a library popover (WaffleUIKit, with the dialog builder's parts), built in this recording DOM.
+    for (const file of ["shell/ui/dialog.js", "shell/ui/kit.js", "packages/review/review-annotate.js"]) vm.runInThisContext(fs.readFileSync(path.join(__dirname, "../../app", file), "utf8"));
     const M = globalThis.WaffleReviewAnnotate;
     M.attach(host);
     const count = () => [...listeners.values()].reduce((n, s) => n + s.size, 0);
@@ -172,8 +177,10 @@ Waffle.validate(p);
     // click locks and opens the composer; Ctrl+Enter posts
     fire("pointerdown", {clientX: 90, clientY: 100}); fire("pointerup", {clientX: 90, clientY: 100});
     assert.equal(M.state().locked, "Pin R12.1 A"); assert.ok(M.state().composer);
-    const composer = stage.children.find(n => n.className?.split(" ").includes("ann-composer"));
-    const text = composer.children[0].children.find(n => n.className?.split(" ").includes("ann-c-text"));
+    const composer = stage.children.find(n => n.matches(".ann-composer"));
+    const text = composer.querySelector(".ann-c-text");
+    assert.equal(composer.querySelector(".ui-section-title").textContent, "Comment · Pin R12.1 A", "the head names the target");
+    assert.ok(!composer.querySelectorAll(".ui-button").some(b => b.textContent === "Cancel"), "a popover has no Cancel");
     assert.equal(doc0.activeElement, text, "the composer takes focus");
     text.value = "<img src=x onerror=alert(1)> check"; text.oninput();
     composer.handlers.keydown({key: "Enter", ctrlKey: true, preventDefault() {}, stopPropagation() {}});
@@ -210,6 +217,7 @@ Waffle.validate(p);
   } finally {
     globalThis.document = saved.document; globalThis.WaffleNavCommon = saved.NC; globalThis.WaffleReviewAnnotate = saved.N;
     globalThis.addEventListener = saved.add; globalThis.removeEventListener = saved.rm; globalThis.requestAnimationFrame = saved.raf;
+    globalThis.WaffleUI = saved.UI; globalThis.WaffleUIKit = saved.K;
   }
 }
 console.log("PASS review annotate: labels, pin/part/net/room hierarchy, anchors that follow pins, groups and rooms, nearby order, drawing helpers, the mode (hover, Alt, click, Shift+click group, drag area, post, Esc, Tab, context menu) with no listeners while off");

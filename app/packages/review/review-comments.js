@@ -560,7 +560,7 @@ globalThis.WaffleReviewComments = (() => {
     search.addEventListener("compositionend", () => filterSoon(search.value));
     search.onkeydown = e => e.stopPropagation();
     const list = el("div", null, "ui-dock-list pane-scroll"); list.setAttribute("role", "list"); list.setAttribute("aria-label", "Comment threads");
-    const empty = K.empty({}), count = el("p", null, "ui-dock-foot"); count.setAttribute("role", "status");
+    const empty = el("div"), count = el("p", null, "ui-dock-foot"); count.setAttribute("role", "status");
     empty.hidden = count.hidden = true;
     panel.append(head, K.toolbar([addPoint, addArea, "->", more], {label: "Comments"}), K.toolbar([WaffleUI.searchField(search), status, scope], {label: "Filter comments", wrap: true}), empty, list, count);
     nav.append(panel);
@@ -595,10 +595,9 @@ globalThis.WaffleReviewComments = (() => {
     }
     ui.count.textContent = openCount ? openCount + " open" : ""; ui.count.hidden = !openCount;
     ui.list.replaceChildren(...groups.values());
-    const empty = globalThis.WaffleUIKit.empty(filter.query ? {title: "No comments match."} : filter.status === "resolved" ? {title: "No resolved comments."} :
-      {title: "No comments yet", text: "Choose Add comment, then click a part, net, track or point on the canvas."});
-    empty.hidden = !!groups.size;
-    ui.empty.replaceWith(empty); ui.empty = empty;
+    ui.empty.hidden = !!groups.size;
+    ui.empty.replaceChildren(globalThis.WaffleUIKit.empty(filter.query ? {title: "No comments match."} : filter.status === "resolved" ? {title: "No resolved comments."} :
+      {title: "No comments yet", text: "Choose Add comment, then click a part, net, track or point on the canvas."}));
   }
   function card(t) {
     const c = el("article", null, "rc-thread"); c.setAttribute("role", "listitem"); c.dataset.status = t.status;

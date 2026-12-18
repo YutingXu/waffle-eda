@@ -76,7 +76,7 @@
   "packages/collab-ui/collab-pair.js|catch": 5,
   "packages/collab-ui/collab-presence.js|.catch": 4,
   "packages/collab-ui/collab-presence.js|catch": 30,
-  "packages/collab-ui/collab-presence.js|dependency": 25,
+  "packages/collab-ui/collab-presence.js|dependency": 22,
   "packages/collab-ui/collab-transport.js|.catch": 5,
   "packages/collab-ui/collab-transport.js|catch": 21,
   "packages/collab-ui/collab-transport.js|dependency": 2,
