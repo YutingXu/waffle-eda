@@ -186,7 +186,7 @@ module.exports = async function notebookIntegration(browser) {
       await file.locator("#sub-file-export > .submenu-trigger").hover();
       await file.getByRole("menuitem",{name:"PDF…",exact:true}).click();
       const dialog = page.getByRole("dialog",{name:/^Export PDF · /});
-      await dialog.getByRole("button",{name:"Current document",exact:true}).click();
+      await dialog.getByRole("radio",{name:"Current document",exact:true}).click();
       const thumb = dialog.getByRole("img",{name:"Release checks",exact:true});
       await thumb.waitFor();
       await page.waitForFunction(()=>document.querySelectorAll(".print-dialog .ui-thumbs img").length===1);

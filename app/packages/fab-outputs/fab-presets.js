@@ -448,27 +448,27 @@ globalThis.WaffleFabPresets = (() => {
     return t;
   }
   // The twins Apply fab profile and Fab profiles (fab-profiles.js) share one manager: a side list of rows under their
-  // group heads, and the selected item's detail scrolling beside it. A row is picked with a press, Enter or Space.
+  // group heads, and the selected item's detail scrolling beside it. Each group is a K.list picker (its keys: one tab
+  // stop, arrows, Enter or Space or a press picks).
   function manager(K, {heading} = {}) {
     const body = el("div", null, "ui-split-manager"), side = el("div", null, "ui-manager-side"), lists = el("div", null, "ui-manager-side-list");
     const main = el("div", null, "ui-manager-main"), detail = el("div", null, "fps-detail");
     side.append(heading ? K.section(heading.title, {quiet: true, actions: heading.actions}, lists) : lists);
     main.append(detail); body.append(side, main);
+    const selected = () => lists.querySelector(".ui-row[aria-selected=true]");
     // rows: [{id, group, title, detail, meta}]; pick(id) repaints, and the picked row keeps the focus.
     function paintList(rows, current, pick) {
       const groups = new Map();
       for (const r of rows) {
         const row = K.row({title: r.title, detail: r.detail, meta: r.meta, selected: r.id === current});
-        row.tabIndex = 0;
-        const choose = () => { pick(r.id); lists.querySelector(".ui-row[aria-selected=true]")?.focus({preventScroll: true}); };
-        row.addEventListener("click", choose);
-        row.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); } });
+        row.dataset.id = r.id;
         if (!groups.has(r.group)) groups.set(r.group, []);
         groups.get(r.group).push(row);
       }
-      lists.replaceChildren(...[...groups].map(([group, list]) => K.section(group, {quiet: true}, K.list(list, {label: group}))));
+      const onSelect = row => { pick(row.dataset.id); selected()?.focus({preventScroll: true}); };
+      lists.replaceChildren(...[...groups].map(([group, list]) => K.section(group, {quiet: true}, K.list(list, {label: group, onSelect}))));
     }
-    return {body, detail, paintList, selected: () => lists.querySelector(".ui-row[aria-selected=true]")};
+    return {body, detail, paintList, selected};
   }
   const KIND = {added: ["Added", "success"], changed: ["Changed", "warning"], removed: ["Removed", "danger"], unchanged: ["Unchanged"]};
   const CHECK_TONE = {error: "danger", warning: "warning"};

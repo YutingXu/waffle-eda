@@ -175,6 +175,13 @@ module.exports = async function outputDialogs(browser) {
     assert.equal(await d.getByRole("option", {selected: true}).textContent(), await d.getByRole("option").nth(1).textContent());
     assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-selected")), "true", "the picked row keeps the focus");
     await page.keyboard.press("Space");
+    // Each vendor group is one list and one tab stop (main had no arrow keys here; every row was a stop): ↓ moves the
+    // focus in the group, Enter picks.
+    assert.equal(await d.locator(".ui-manager-side [role=option][tabindex='0']").count(), await d.locator(".ui-manager-side [role=listbox]").count());
+    await page.keyboard.press("ArrowDown");
+    const third = await page.evaluate(() => document.activeElement.querySelector(".ui-row-title").textContent);
+    await page.keyboard.press("Enter");
+    assert.equal(await d.getByRole("option", {selected: true}).locator(".ui-row-title").textContent(), third, "↓ then Enter picks the next row");
     let before = await revision();
     await foot(d).getByRole("button", {name: "Cancel"}).click();
     await closed();

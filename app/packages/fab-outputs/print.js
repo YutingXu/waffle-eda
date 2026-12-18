@@ -1592,7 +1592,7 @@ globalThis.WafflePrint = (() => {
     }});
     const showPreset = () => {
       const match = Object.keys(presets).find(k => presets[k].length === chosen.size && presets[k].every(i => chosen.has(i)));
-      for (const b of quick.children) b.setAttribute("aria-pressed", String(b.value === match));
+      quick.select(match);
     };
     section("Documents", {}, quick, ...docBoxes);
     const sets = new Set(o.layerSets);

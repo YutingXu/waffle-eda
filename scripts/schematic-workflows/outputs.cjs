@@ -45,7 +45,7 @@ async function print(page) {
   });
   await menu(page, "file", "print");
   const dialog = page.getByRole("dialog", {name: /^Print · /});
-  await dialog.getByRole("button", {name: "Current document", exact: true}).click();
+  await dialog.getByRole("radio", {name: "Current document", exact: true}).click();
   const layout = dialog.getByRole("combobox", {name: "Layout", exact: true});
   assert.deepEqual(await layout.locator("option").evaluateAll(options => options.map(o => o.value)), ["fit", "frames", "tile"]);
   await layout.selectOption("frames");

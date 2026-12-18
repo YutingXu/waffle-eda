@@ -115,7 +115,7 @@ function cases(page) {
         await file.getByRole("menuitem", {name:"PDF…", exact:true}).click();
         const target = dialog(/^Export PDF · /);
         await target.getByRole("combobox", {name:"Paper", exact:true}).waitFor();
-        await button(target, "Current document").click();
+        await target.getByRole("radio", {name:"Current document", exact:true}).click();
         const documents = target.getByRole("group", {name:"Documents", exact:true});
         assert.equal(await documents.getByRole("checkbox", {checked:true}).count(), 1);
         assert.ok(await documents.getByRole("checkbox", {name:/ \(board\)$/}).isChecked(), "Current document includes the PCB.");

@@ -138,7 +138,7 @@ async function run(browser,url,oldProfile) {
     const sheetName=await page.evaluate(()=>WaffleNavHost.doc().name);
     await page.evaluate(()=>WaffleNavHost.act("print"));
     const print = page.getByRole("dialog",{name:/^Print · /});
-    await print.getByRole("button",{name:"Current document",exact:true}).click();
+    await print.getByRole("radio",{name:"Current document",exact:true}).click();
     await print.locator(".ui-thumb").filter({hasText:sheetName}).first().waitFor();
     assert.equal(await print.getByLabel("Attach portable project ZIP").isVisible(),true);
     assert.equal(await print.getByLabel("Links and bookmarks (Smart PDF)").isVisible(),true);
