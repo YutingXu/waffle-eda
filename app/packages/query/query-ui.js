@@ -117,7 +117,7 @@ globalThis.WaffleQueryUI = (() => {
   }
   function setScope(value) {
     scope = value;
-    for (const button of scopeControl.querySelectorAll("button")) button.setAttribute("aria-pressed",String(button.value === value));
+    scopeControl.select(value);
   }
   async function run({more = false,coalesce = false} = {}) {
     if (!panel?.open || tab !== "search" || more && (!cursor || !currentRows())) return;
@@ -403,7 +403,7 @@ globalThis.WaffleQueryUI = (() => {
       {label:existing ? "Rename" : "Save", primary:true, run:async () => {
         const value = name.value.trim();
         if (!value) { showError("Enter a name."); return false; }
-        const chosenScope = where.querySelector("[aria-pressed=true]")?.value === "document" ? {documentId:h.currentId()} : {};
+        const chosenScope = where.querySelector("[aria-checked=true]")?.value === "document" ? {documentId:h.currentId()} : {};
         try {
           const receipt = await G.WaffleButterEditor.apply("butter.query.save-query", existing ? {id:existing.id, name:value} :
             {name:value, source:input.value.trim(), scope:chosenScope});

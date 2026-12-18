@@ -376,27 +376,34 @@ globalThis.WaffleUIKit = (() => {
     }
     return g;
   }
-  /** A segmented control of buttons with aria-pressed; arrows move through it (shell/ui/dialog.js).
-   *  Each option may be a string, [value, label] or [value, label, {tone, strong}]. */
+  /** A segmented control: one of two to five short options, a radio group (role=radiogroup of button[role=radio]
+   *  with aria-checked). It is one tab stop, the chosen segment; arrows, Home and End move the choice
+   *  (shell/ui/dialog.js, the keyboard model every group of choices shares, on every document). The node's
+   *  select(value) chooses from code without onChange. Each option may be a string, [value, label] or
+   *  [value, label, {tone, strong}]. */
   function segmented(options, {value, label, onChange, size} = {}) {
     const g = el("div", "ui-segmented");
-    g.setAttribute("role", "group"); if (label) g.setAttribute("aria-label", label);
+    g.setAttribute("role", "radiogroup"); if (label) g.setAttribute("aria-label", label);
     const buttons = options.map(o => {
       const [v, text, meta] = Array.isArray(o) ? o : [o, o, null];
       const b = /** @type {HTMLButtonElement} */ (el("button", "ui-segment", String(text)));
-      b.type = "button"; b.value = String(v); b.setAttribute("aria-pressed", String(String(v) === String(value)));
+      b.type = "button"; b.value = String(v); b.setAttribute("role", "radio");
       if (size) b.dataset.size = size;
       if (meta && typeof meta === "object") {
         if (meta.tone) b.dataset.tone = meta.tone;
         if (meta.strong) b.dataset.strong = "";
       } else if (typeof meta === "string") b.dataset.tone = meta;
-      b.addEventListener("click", () => {
-        for (const other of buttons) other.setAttribute("aria-pressed", String(other === b));
-        onChange?.(b.value, b);
-      });
+      b.addEventListener("click", () => { choose(b.value); onChange?.(b.value, b); });
       return b;
     });
+    // The chosen segment is the tab stop; with none chosen, the first.
+    const choose = chosen => {
+      const on = buttons.find(b => b.value === String(chosen));
+      for (const b of buttons) { b.setAttribute("aria-checked", String(b === on)); b.tabIndex = b === (on || buttons[0]) ? 0 : -1; }
+    };
+    choose(value);
     g.append(...buttons);
+    /** @type {any} */ (g).select = v => choose(v);
     return g;
   }
   /** Tabs: a .ui-tabs tablist of .ui-tab buttons with a roving tabindex. strip: the filled band with a hairline.
@@ -650,38 +657,114 @@ globalThis.WaffleUIKit = (() => {
   }
   /** A list container for rows (listbox or tree). It lends its rows its columns (data-columns), so their meta and
    *  actions line up. fixed gives a picker's list its fixed height of eight rows, which scrolls inside the dialog's body. */
-  function list(rows, {label, role = "listbox", fixed, onSelect, search} = {}) {
+  function list(rows, {label, role = "listbox", fixed, onSelect, search, multi} = {}) {
+    if (multi && role !== "listbox") throw Error(`K.list "${label || ""}": multi needs role listbox.`);
     const l = el("div", "ui-list"); l.setAttribute("role", role); if (label) l.setAttribute("aria-label", label);
     l.dataset.columns = "";
     if (fixed) l.dataset.fixed = "";
+    if (multi) l.setAttribute("aria-multiselectable", "true");
     l.append(...rows);
-    if (onSelect) picker(l, onSelect, search);
+    if (role === "listbox" || role === "radiogroup") choices(l, {onSelect, search, multi});
     return l;
   }
-  /* A picker list (K.list with onSelect): one tab stop, the selected row or else the first. Arrows, Home and End move
-     the focus (dialog.js, the shared keyboard model for groups of choices); Enter, Space or a click picks the row:
-     aria-selected moves to it and onSelect(row) runs. Only the focused row's actions take Tab; leaving the list puts
-     the tab stop back on the selected row. search: a field above the list whose ArrowDown hands the focus in. Rows
-     added later join the roving order. */
-  function picker(l, onSelect, search) {
-    l.dataset.select = "";
-    const options = () => [...l.children].filter(r => r.matches("[role=option]") && r.getAttribute("aria-disabled") !== "true");
-    const stop = () => options().find(r => r.getAttribute("aria-selected") === "true") || options()[0];
+  /* The keyboard model of a K.list of choices (role listbox or radiogroup; a list, a tree or a group keeps its own).
+     The list is one tab stop: the selected (checked) row, else the first; only that row's actions take Tab, and
+     leaving the list puts the stop back on the selected row. Rows added or removed later join the order.
+       - radiogroup (rows K.row({checked})): ↑/↓ wrap, Home, End move the choice as native radios do, by clicking the
+         row, so its run or press fires as a click's; Space chooses the focused row. A click checks the row.
+       - listbox: ↑/↓, Home, End move the focus; Enter or Space activates the row as a click does. With onSelect
+         (a picker), a click or that key picks the row: aria-selected moves to it and onSelect(row) runs.
+       - listbox, multi (aria-multiselectable), as a native <select multiple> (main's choosers): ↑/↓, Home, End
+         select that row alone; Shift extends the range from the anchor; Ctrl or ⌘ with them moves the focus only;
+         Space toggles the focused row; Ctrl or ⌘+A selects all. A click selects the row alone, Shift+click the
+         range, Ctrl or ⌘+click toggles. onSelect(rows) gets the selected rows after each change.
+     The keys are read on the document, after the list's and the rows' own handlers: a feature that handles a key
+     itself (it calls preventDefault) keeps it, so the two never both step. A list the caller makes focusable itself
+     (tabindex on the list, an active-descendant list) and a reorderable list (K.reorderable owns ↑/↓ there) keep
+     their own keys and tab stops. A row being named (K.nameRow) keeps its keys in its field; keys on a row's own
+     controls are theirs; the context-menu key still opens a row's menu. No type-ahead: no library list has one.
+     search: a field above the list whose ArrowDown hands the focus in. */
+  const keyedLists = new WeakMap();
+  function choices(l, {onSelect, search, multi}) {
+    l.dataset.keys = "";
+    if (onSelect && !multi) l.dataset.select = "";
+    const radio = l.getAttribute("role") === "radiogroup", state = radio ? "aria-checked" : "aria-selected";
+    const items = () => [...l.children].filter(r => r.matches(radio ? "[role=radio]" : "[role=option]") && r.getAttribute("aria-disabled") !== "true");
+    const stop = () => items().find(r => r.getAttribute(state) === "true") || items()[0];
+    const own = () => l.hasAttribute("tabindex") || "reorder" in l.dataset;
     // The tab stop, and its row's own actions: Tab goes from the row to its actions and then out of the list.
-    const settle = (at = stop()) => { for (const r of options()) { r.tabIndex = r === at ? 0 : -1;
-      for (const c of r.querySelectorAll(".ui-row-actions :is(button,a,input,select)")) c.tabIndex = r === at ? 0 : -1; } };
-    l.addEventListener("focusin", e => { const r = /** @type {Element} */ (e.target).closest?.("[role=option]"); if (r?.parentElement === l) settle(r); });
+    const settle = (at = stop()) => { if (own()) return; for (const r of items()) { r.tabIndex = r === at ? 0 : -1;
+      for (const c of r.querySelectorAll(".ui-row-actions :is(button,a,input,select)")) /** @type {HTMLElement} */ (c).tabIndex = r === at ? 0 : -1; } };
+    let anchor = null;
+    const selected = () => items().filter(r => r.getAttribute("aria-selected") === "true");
+    // Multi: set the selection to rows, keep the anchor, tell the caller.
+    const selectRows = (rows, keepAnchor) => {
+      for (const r of items()) r.setAttribute("aria-selected", String(rows.includes(r)));
+      if (!keepAnchor) anchor = rows.at(-1) || null;
+      onSelect?.(selected());
+    };
+    const range = to => { const all = items(), from = all.includes(anchor) ? all.indexOf(anchor) : all.indexOf(to), i = all.indexOf(to);
+      return all.slice(Math.min(from, i), Math.max(from, i) + 1); };
+    const toggle = r => { r.setAttribute("aria-selected", String(r.getAttribute("aria-selected") !== "true")); anchor = r; onSelect?.(selected()); };
+    const pick = r => {
+      if (radio) { for (const o of items()) o.setAttribute("aria-checked", String(o === r)); return; }
+      if (multi || !onSelect) return;
+      for (const o of items()) o.setAttribute("aria-selected", String(o === r));
+      onSelect(r);
+    };
+    keyedLists.set(l, {items, radio, multi, settle, selectRows, range, toggle, mark:r => { anchor = r; }});
+    l.addEventListener("focusin", e => { const r = /** @type {Element} */ (e.target).closest?.("[role=option],[role=radio]"); if (r?.parentElement === l) settle(r); });
     l.addEventListener("focusout", e => { if (!l.contains(/** @type {Node} */ (e.relatedTarget))) settle(); });
     l.addEventListener("click", e => {
-      const target = /** @type {Element} */ (e.target), r = target.closest?.("[role=option]"), inner = target.closest?.("button,input,select,a");
+      const target = /** @type {Element} */ (e.target), r = target.closest?.("[role=option],[role=radio]"), inner = target.closest?.("button,input,select,a");
       // A click on a control inside the row (a row action) is that control's, not a pick.
-      if (!r || r.parentElement !== l || r.getAttribute("aria-disabled") === "true" || (inner && inner !== r)) return;
-      for (const o of options()) o.setAttribute("aria-selected", String(o === r));
-      settle(); r.focus(); onSelect(r);
+      if (!r || r.parentElement !== l || r.getAttribute("aria-disabled") === "true" || (inner && inner !== r) || !items().includes(r)) return;
+      const me = /** @type {MouseEvent} */ (e);
+      if (multi) {
+        if (me.shiftKey) selectRows(range(r), true);
+        else if (me.ctrlKey || me.metaKey) toggle(r);
+        else selectRows([r]);
+      } else pick(r);
+      if (r.isConnected) { settle(r); r.focus(); }
     });
-    new MutationObserver(settle).observe(l, {childList:true});
+    if (typeof G.MutationObserver === "function") new G.MutationObserver(() => settle()).observe(l, {childList:true});
     settle();
+    listKeys(docOf(l) || doc);
     search?.addEventListener("keydown", e => { if (e.key === "ArrowDown" && !e.altKey) { const at = stop(); if (at) { e.preventDefault(); at.focus(); } } });
+  }
+  const keyedDocs = new WeakSet();
+  function listKeys(d) {
+    if (!d || keyedDocs.has(d)) return;
+    keyedDocs.add(d);
+    d.addEventListener("keydown", e => {
+      if (e.defaultPrevented || e.isComposing || e.altKey) return;
+      const row = /** @type {HTMLElement} */ (e.target), l = row.parentElement, api = l && keyedLists.get(l);
+      if (!api || !row.matches?.("[role=option],[role=radio]") || l.hasAttribute("tabindex") || "reorder" in l.dataset) return;
+      const all = api.items(), at = all.indexOf(row), mod = e.ctrlKey || e.metaKey;
+      if (at < 0) return;
+      const step = ({ArrowDown:1, ArrowUp:-1})[e.key] || 0;
+      const to = step ? (api.radio ? (at + step + all.length) % all.length : Math.max(0, Math.min(all.length - 1, at + step)))
+        : e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : -1;
+      const go = r => { api.settle(r); r.focus(); };
+      if (api.multi) {
+        if (to >= 0) { if (!mod) { if (e.shiftKey) api.selectRows(api.range(all[to]), true); else api.selectRows([all[to]]); } go(all[to]); }
+        else if (e.key === " " && !e.shiftKey) api.toggle(row);
+        else if (mod && !e.shiftKey && e.key.toLowerCase() === "a") api.selectRows(all, true);
+        else return;
+      } else if (e.shiftKey || mod) return;
+      else if (to >= 0) {
+        if (!api.radio) go(all[to]);
+        else {
+          all[to].click();
+          // The click's run may have redrawn the rows: the focus goes to the checked one, else the same place.
+          const live = api.items(), target = live.find(r => r.getAttribute("aria-checked") === "true") || live[to];
+          if (target) go(target);
+        }
+      // A row that is a button (K.row with run) is clicked by Space and Enter natively.
+      } else if ((e.key === " " || (e.key === "Enter" && !api.radio)) && row.localName !== "button") row.click();
+      else return;
+      e.preventDefault();
+    });
   }
   /** Engineering result table. renderRow returns each data row. An empty list is one cell spanning
    *  every column. Null rows leave the body empty so the caller can fill it. */
@@ -809,11 +892,15 @@ globalThis.WaffleUIKit = (() => {
       });
       input.addEventListener("keydown", event => {
         if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); commit(false); }
-        else if (event.key === "Escape") {
+        // Escape reverts an uncommitted edit and keeps the focus in the field, its number selected as on focus; with
+        // nothing to revert it is not the field's: it reaches the surface (a dialog closes), as on main.
+        else if (event.key === "Escape" && !event.isComposing) {
+          const shown = curCount ? String(curIndex + 1) : "";
+          if (input.value === shown && !input.hasAttribute("aria-invalid")) return;
           event.preventDefault(); event.stopPropagation();
-          input.value = curCount ? String(curIndex + 1) : "";
+          input.value = shown;
           input.removeAttribute("aria-invalid");
-          input.blur();
+          input.select();
         }
       });
       input.addEventListener("blur", () => commit(true));

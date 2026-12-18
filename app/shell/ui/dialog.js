@@ -574,34 +574,29 @@ globalThis.WaffleUI = (() => {
           (dest || dlg).focus();
         }
       };
-      // One keyboard model for every group of choices: tab lists, segmented radio groups and picker lists (K.list with
-      // onSelect: .ui-list[role=listbox][data-select]). Arrows, Home and End move along the group with a roving
-      // tabindex. In tabs and segments the choice follows the focus; in a picker list the focus moves alone and Enter
-      // or Space picks the focused row (its click).
+      // One keyboard model for tab lists and segmented radio groups (K.segmented and hand-built ones), on every
+      // document: arrows, Home and End move along the group with a roving tabindex, and the choice follows the focus.
+      // A K.list of choices has its own (kit.js, choices).
       const onTablistKey = event => {
-        if (!/^(Arrow|Home$|End$|Enter$| $)/.test(event.key) || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        const group = event.target.closest?.(".ui-tabs[role=tablist],.ui-segmented[role=radiogroup],.ui-list[role=listbox][data-select]");
+        if (!/^(Arrow|Home$|End$)/.test(event.key) || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const group = event.target.closest?.(".ui-tabs[role=tablist],.ui-segmented[role=radiogroup]");
         if (!group) return;
-        const role = group.getAttribute("role"), radio = role === "radiogroup", picker = role === "listbox";
-        if (!picker && (event.key === "Enter" || event.key === " ")) return;
-        const selector = radio ? "button[role=radio]" : picker ? "[role=option]" : "[role=tab]";
+        const role = group.getAttribute("role"), radio = role === "radiogroup";
+        const selector = radio ? "button[role=radio]" : "[role=tab]";
         const items = () => [...group.querySelectorAll(selector)].filter(n =>
           n.closest("[role=" + role + "]") === group && available(n) && n.getAttribute("aria-disabled") !== "true");
         const choices = items(), at = choices.indexOf(event.target.closest(selector));
         if (at < 0) return;
-        if (picker && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); choices[at].click(); return; }
-        const vertical = picker || group.getAttribute("aria-orientation") === "vertical";
+        const vertical = group.getAttribute("aria-orientation") === "vertical";
         let step = (vertical || radio) && ({ArrowDown:1, ArrowUp:-1}[event.key] || 0);
-        if (!vertical && !step && !picker) {
+        if (!vertical && !step) {
           step = {ArrowRight:1, ArrowLeft:-1}[event.key] || 0;
           if (step && (winOf(group).getComputedStyle || getComputedStyle)(group).direction === "rtl") step *= -1;
         }
-        const next = step ? (picker ? Math.max(0, Math.min(choices.length - 1, at + step)) : (at + step + choices.length) % choices.length)
+        const next = step ? (at + step + choices.length) % choices.length
           : event.key === "Home" ? 0 : event.key === "End" ? choices.length - 1 : -1;
         if (next < 0) return;
         event.preventDefault();
-        // A picker list keeps its own tab stop (K.list's settle, on focusin): moving the focus is all it needs.
-        if (picker) { choices[next].focus(); return; }
         choices[next].click();
         const state = radio ? "aria-checked" : "aria-selected";
         const live = items(), target = live.find(n => n.getAttribute(state) === "true") || live[next];

@@ -263,6 +263,7 @@ module.exports = async function uiKit(browser) {
   await ownerDialog(browser);
   for (const platform of ["MacIntel", "Win32"]) await builderFrames(browser, platform);
   for (const touch of [false, true]) { await libraryParts(browser, touch); await alignmentScales(browser, touch); }
+  assert.deepEqual(await productListKeys(browser), {from:0, to:1}, "Drawing templates' own arrows and the kit's list keys move one row, not two");
   assert.deepEqual(await productEnter(browser), {align:{open:true, moved:false}, annotate:{open:true, renamed:false}},
     "Align objects and Positional re-annotate PCB: Enter after a number only commits it, as on main");
   console.log("PASS shared UI kit in Chromium · button themes and sizes, primary-last order, safe defaults, forms, keyboard selection, nested modal focus and the dialog standard's library parts");
@@ -1081,6 +1082,167 @@ async function enterInNumber(page) {
   return out;
 }
 
+// A: K.segmented is a radio group with one tab stop; arrows, Home and End move the choice wherever it sits: a toolbar
+// band outside any dialog, a popover and a builder dialog. select(value) chooses without onChange.
+async function segmentKeys(page) {
+  const out = {};
+  for (const where of ["band", "popover", "dialog"]) {
+    await page.evaluate(async where => {
+      const K = await WaffleLazy.need("WaffleUIKit");
+      window.segChanges = [];
+      const seg = K.segmented([["all", "All"], ["net", "Net"], ["connection", "Connection"], ["component", "Component"]], {value:"net", label:"Scope", onChange:v => window.segChanges.push(v)});
+      window.segHost = where === "dialog" ? WaffleShell.dialog({title:"Autorouter", body:[seg], actions:[{label:"Close", role:"dismiss"}]})
+        : where === "popover" ? Object.assign(K.popover({title:"Scope", body:[seg], onClose() {}}), {}) : K.toolbar([seg], {label:"Scope"});
+      if (where !== "dialog") { window.segHost.style.cssText = "position:fixed;inset:40px auto auto 40px"; document.body.append(window.segHost); }
+      window.seg = seg; seg.querySelector("[aria-checked=true]").focus();
+    }, where);
+    const state = () => page.evaluate(() => ({focus:document.activeElement.value, checked:window.seg.querySelector("[aria-checked=true]")?.value,
+      stops:[...window.seg.children].filter(b => b.tabIndex === 0).length}));
+    const steps = {start:await state()};
+    await page.keyboard.press("ArrowRight"); steps.right = await state();
+    await page.keyboard.press("End"); steps.end = await state();
+    await page.keyboard.press("ArrowRight"); steps.wrap = await state();
+    await page.keyboard.press("Home"); steps.home = await state();
+    await page.keyboard.press("ArrowLeft"); steps.left = await state();
+    steps.changes = await page.evaluate(() => { window.seg.select("net"); const r = [...window.segChanges, window.seg.querySelector("[aria-checked=true]").value, window.seg.getAttribute("role"),
+      [...window.seg.children].every(b => b.getAttribute("role") === "radio" && !b.hasAttribute("aria-pressed"))];
+      if (window.segHost.close) window.segHost.close(); else window.segHost.remove(); return r; });
+    out[where] = steps;
+  }
+  return out;
+}
+
+// B: a K.list of choices is one tab stop with arrows, in each of its modes (radiogroup, listbox, multi), with rows
+// replaced after it is built, beside K.reorderable, a row being named, a row's menu and a caller that handles the
+// arrows itself (they never both step).
+async function listKeys(page) {
+  const out = {};
+  const focusTitle = () => page.evaluate(() => document.activeElement.querySelector?.(".ui-row-title")?.textContent ?? document.activeElement.className);
+  const stops = sel => page.evaluate(sel => [...document.querySelector(sel).children].filter(r => r.tabIndex === 0).length, sel);
+  // Radiogroup (the gallery's Strategy shape): moving chooses, by the row's click; a caller that redraws keeps the focus.
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit");
+    window.runs = [];
+    const draw = chosen => ["Balanced", "Shortest first", "Fanout first"].map(title => K.row({title, checked:title === chosen, run:() => { window.runs.push(title); redraw(title); }}));
+    const l = K.list(draw("Balanced"), {role:"radiogroup", label:"Strategy"}); l.id = "keys-radio";
+    const redraw = chosen => l.replaceChildren(...draw(chosen));
+    window.keysDialog = WaffleShell.dialog({title:"Autorouter", body:[l], actions:[{label:"Close", role:"dismiss"}]});
+    l.querySelector("[aria-checked=true]").focus();
+  });
+  const radio = {stops:await stops("#keys-radio")};
+  await page.keyboard.press("ArrowDown"); radio.down = await focusTitle();
+  await page.keyboard.press("ArrowUp"); await page.keyboard.press("ArrowUp"); radio.wrap = await focusTitle();
+  radio.after = await page.evaluate(() => ({runs:window.runs, checked:document.querySelector("#keys-radio [aria-checked=true] .ui-row-title").textContent}));
+  radio.stopsAfter = await stops("#keys-radio");
+  await page.evaluate(() => window.keysDialog.close());
+  // Listbox: arrows move the focus only; Enter and Space click the row.
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit");
+    window.clicks = [];
+    const l = K.list(["U1", "U2", "U3"].map(title => K.row({title})), {label:"Alternatives"}); l.id = "keys-listbox";
+    l.addEventListener("click", e => window.clicks.push(e.target.closest(".ui-row").textContent));
+    window.keysDialog = WaffleShell.dialog({title:"Auto place", body:[l], actions:[{label:"Close", role:"dismiss"}]});
+    l.firstElementChild.focus();
+  });
+  const box = {stops:await stops("#keys-listbox")};
+  await page.keyboard.press("ArrowDown"); box.down = await focusTitle();
+  await page.keyboard.press("End"); box.end = await focusTitle();
+  await page.keyboard.press("ArrowDown"); box.clamped = await focusTitle();
+  await page.keyboard.press("Enter"); await page.keyboard.press("Home"); await page.keyboard.press(" ");
+  box.clicks = await page.evaluate(() => window.clicks); box.open = await page.evaluate(() => window.keysDialog.open);
+  // Rows replaced after the list is built: still one tab stop, and arrows still move.
+  await page.evaluate(async () => { const K = await WaffleLazy.need("WaffleUIKit"); const l = document.querySelector("#keys-listbox");
+    l.replaceChildren(...["Q1", "Q2"].map(title => K.row({title}))); await null; l.firstElementChild.focus(); }); // new rows join on the next microtask
+  box.replacedStops = await stops("#keys-listbox"); await page.keyboard.press("ArrowDown"); box.replaced = await focusTitle();
+  await page.evaluate(() => window.keysDialog.close());
+  // Multi-select, as a native <select multiple>: ↓ selects alone, Shift+↓ extends, Ctrl+↓ moves only, Space toggles.
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit");
+    window.picked = [];
+    const l = K.list(["GND", "VCC", "SDA", "SCL"].map(title => K.row({title, selected:false})), {label:"Nets", multi:true,
+      onSelect:rows => window.picked.push(rows.map(r => r.textContent).join(","))}); l.id = "keys-multi";
+    window.keysDialog = WaffleShell.dialog({title:"Autorouter", body:[l], actions:[{label:"Close", role:"dismiss"}]});
+    l.firstElementChild.focus();
+  });
+  const sel = () => page.evaluate(() => [...document.querySelectorAll("#keys-multi [aria-selected=true]")].map(r => r.textContent).join(","));
+  const multi = {stops:await stops("#keys-multi"), multiselectable:await page.evaluate(() => document.querySelector("#keys-multi").getAttribute("aria-multiselectable"))};
+  await page.keyboard.press("ArrowDown"); multi.down = await sel();
+  await page.keyboard.press("Shift+ArrowDown"); await page.keyboard.press("Shift+ArrowDown"); multi.extended = await sel();
+  await page.keyboard.press("Control+ArrowUp"); multi.moved = [await focusTitle(), await sel()];
+  await page.keyboard.press(" "); multi.toggled = await sel();
+  await page.keyboard.press("Control+a"); multi.all = await sel();
+  multi.reported = await page.evaluate(() => window.picked.at(-1));
+  await page.evaluate(() => window.keysDialog.close());
+  // Beside K.reorderable (it owns ↑/↓ there), a row being named, a row's menu and a caller's own arrows: one step.
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit");
+    const r = K.list(["A", "B", "C"].map(title => K.row({title})), {label:"Order"}); r.id = "keys-reorder"; K.reorderable(r, {onMove() {}});
+    const own = K.list(["M1", "M2", "M3", "M4"].map(title => K.row({title})), {label:"Search matches"}); own.id = "keys-own";
+    own.addEventListener("keydown", e => { const rows = [...own.children], i = rows.indexOf(document.activeElement), to = {ArrowDown:i + 1, ArrowUp:i - 1}[e.key];
+      if (to == null || i < 0) return; e.preventDefault(); rows[Math.max(0, Math.min(rows.length - 1, to))].focus(); });
+    const named = K.list(["Base", "Low cost"].map(title => K.row({title, menu:[{label:"Rename", run() {}}]})), {label:"Variants"}); named.id = "keys-named";
+    window.keysDialog = WaffleShell.dialog({title:"Lists", body:[r, own, named], actions:[{label:"Close", role:"dismiss"}]});
+    r.firstElementChild.focus();
+  });
+  const mixed = {};
+  await page.keyboard.press("ArrowDown"); mixed.reorder = await focusTitle();
+  await page.evaluate(() => document.querySelector("#keys-own").firstElementChild.focus());
+  await page.keyboard.press("ArrowDown"); mixed.own = await focusTitle();
+  await page.evaluate(async () => { const K = await WaffleLazy.need("WaffleUIKit"); const row = document.querySelector("#keys-named").firstElementChild; K.nameRow(row, {label:"Variant name"}); });
+  await page.keyboard.press("ArrowDown");
+  mixed.naming = await page.evaluate(() => document.activeElement.localName + " " + (document.activeElement.closest(".ui-row")?.dataset.editing != null));
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => document.querySelector("#keys-named").firstElementChild.focus());
+  await page.keyboard.press("Shift+F10"); await page.locator(".nav-menu").first().waitFor();
+  mixed.menu = await page.evaluate(() => !!document.activeElement.closest(".nav-menu"));
+  await page.keyboard.press("Escape"); await page.waitForTimeout(100);
+  await page.evaluate(() => window.keysDialog.close());
+  return {radio, box, multi, mixed};
+}
+
+// D: the editable pager's page field and Escape. Unedited, one Escape is the dialog's (it closes); after an edit the
+// first Escape reverts the number, keeps the focus in the field with the number selected, and a second one closes.
+async function pagerEscape(page) {
+  const open = () => page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), p = K.pager({unit:"page", editable:true, onJump() {}});
+    p.set(2, 12); window.pagerDialog = WaffleShell.dialog({title:"Datasheet", body:[p], actions:[{label:"Close", role:"dismiss"}]});
+    p.querySelector("input").focus();
+  });
+  const state = () => page.evaluate(() => ({open:window.pagerDialog.open, inField:document.activeElement.matches(".ui-pager-input"),
+    value:window.pagerDialog.open ? window.pagerDialog.querySelector(".ui-pager-input").value : null}));
+  const out = {};
+  await open(); await page.keyboard.press("Escape"); out.unedited = await state();
+  await open(); await page.keyboard.type("7"); await page.keyboard.press("Escape"); out.edited = await state();
+  // The number is selected after the revert (a number field hides its selection): the next digit replaces it.
+  await page.keyboard.type("5"); out.selected = (await state()).value; await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape"); out.second = await state();
+  return out;
+}
+
+// A caller that handles the arrows itself (Drawing templates: on each row) and the kit's list keys: ↓ moves one row.
+async function productListKeys(browser) {
+  const page = await browser.newPage({viewport:{width:1440, height:960}, reducedMotion:"reduce"});
+  try {
+    await page.goto(appURL);
+    await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
+    await page.evaluate(async () => {
+      // The demo has no drawing: add a blank one, as the dialog geometry suite does.
+      await WaffleLazy.need("WaffleDrawing");
+      const project = structuredClone(WaffleNavHost.project()), board = project.documents.find(d => d.kind === "pcb");
+      project.documents.push(WaffleDrawing.create(project, {board:board.id, preset:"blank"}));
+      await WaffleNavHost.replaceProject(project, {force:true, dirty:false});
+      const drawing = WaffleNavHost.project().documents.find(d => d.kind === "drawing"); await WaffleNavHost.selectDocument(drawing.id);
+      await WaffleLazy.need(WaffleLazy.forAction("drawing-templates", "drawing") || []); WaffleNavHost.act("drawing-templates");
+    });
+    const rows = page.locator("dialog[open] .ui-list [data-template-id]"); await rows.first().waitFor();
+    const at = () => page.evaluate(() => [...document.querySelectorAll("dialog[open] .ui-list [data-template-id]")].indexOf(document.activeElement));
+    await rows.first().focus(); const from = await at();
+    await page.keyboard.press("ArrowDown"); await page.waitForTimeout(150);
+    return {from, to:await at()};
+  } finally { await page.close(); }
+}
+
 // Two builder dialogs on main that hold number fields and no form: Enter after typing a number only commits it, as on
 // main. Align objects keeps its dialog open and does not move the parts; Positional re-annotate PCB keeps its dialog
 // open and renames nothing.
@@ -1372,7 +1534,8 @@ async function sideList(page) {
   await field.press("Enter");
   assert.deepEqual(await page.evaluate(() => [window.sideNames, [...window.side.querySelectorAll(".ui-row-title")].map(n => n.textContent), document.activeElement.textContent]),
     [["Base design", "Low cost", "Prototype"], ["Base design", "Low cost", "Prototype"], "Prototype"], "Enter creates the item and the focus is on its row");
-  assert.equal(await page.evaluate(() => document.activeElement.matches(".ui-row[tabindex='-1']")), true);
+  // The named row is the list's one tab stop (the keys of a K.list of choices).
+  assert.deepEqual(await page.evaluate(() => [document.activeElement.tabIndex, [...window.side.querySelectorAll(".ui-row")].filter(r => r.tabIndex === 0).length]), [0, 1]);
   await page.evaluate(() => window.side.remove());
 }
 
@@ -1547,6 +1710,20 @@ async function libraryParts(browser, touch) {
     assert.deepEqual(await captionTables(page), {96:[0, 0], 120:[0, 0], 160:[0, 0]}, "a caption table's second column stands on the dialog's caption line");
     assert.deepEqual(await cadWells(page), Object.fromEntries(["light", "dark"].map(p => [p, Object.fromEntries(["canvas", "paper"].map(f => [f,
       {positioned:true, labelInCorner:true, drawingReads:true, labelReads:true}]))])), "a CAD well holds an overlay label and gives its drawing the face's ink");
+    const segSteps = {start:{focus:"net", checked:"net", stops:1}, right:{focus:"connection", checked:"connection", stops:1}, end:{focus:"component", checked:"component", stops:1},
+      wrap:{focus:"all", checked:"all", stops:1}, home:{focus:"all", checked:"all", stops:1}, left:{focus:"component", checked:"component", stops:1},
+      changes:["connection", "component", "all", "all", "component", "net", "radiogroup", true]};
+    assert.deepEqual(await segmentKeys(page), {band:segSteps, popover:segSteps, dialog:segSteps},
+      "A: a segmented control is a radio group with one tab stop; arrows, Home and End move the choice in a toolbar band, a popover and a dialog");
+    assert.deepEqual(await listKeys(page), {
+      radio:{stops:1, down:"Shortest first", wrap:"Fanout first", after:{runs:["Shortest first", "Balanced", "Fanout first"], checked:"Fanout first"}, stopsAfter:1},
+      box:{stops:1, down:"U2", end:"U3", clamped:"U3", clicks:["U3", "U1"], open:true, replacedStops:1, replaced:"Q2"},
+      multi:{stops:1, multiselectable:"true", down:"VCC", extended:"VCC,SDA,SCL", moved:["SDA", "VCC,SDA,SCL"], toggled:"VCC,SCL", all:"GND,VCC,SDA,SCL", reported:"GND,VCC,SDA,SCL"},
+      mixed:{reorder:"B", own:"M2", naming:"input true", menu:true}},
+      "B: a K.list of choices: one tab stop and arrows in each mode, beside reorderable, naming, a row menu and a caller's own arrows");
+    assert.deepEqual(await pagerEscape(page), {unedited:{open:false, inField:false, value:null}, edited:{open:true, inField:true, value:"3"},
+      selected:"5", second:{open:false, inField:false, value:null}},
+      "D: the pager's Escape reverts only an edit and keeps the focus in the field; unedited, one Escape closes the dialog");
     assert.deepEqual(await pickerList(page), {
       handIn:{focus:"Base design", selected:[], picks:[], stops:1}, down:{focus:"Low cost", selected:[], picks:[], stops:1},
       end:{focus:"Prototype", selected:[], picks:[], stops:1}, pastEnd:{focus:"Prototype", selected:[], picks:[], stops:1},
