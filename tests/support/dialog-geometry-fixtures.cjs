@@ -206,7 +206,7 @@ function cases(page) {
         await assertMeasures(target);
         await assertLauncher(target);
         // Min, nom and max share the value column in three equal fields that end where the other rows' fields end.
-        const rows = await target.locator(".ui-prop-row:has(> .fw-tol):visible").evaluateAll(rows => rows.map(row => {
+        const rows = await target.locator(".ui-prop-row:has(> .fw-tol .ui-field-measure):visible").evaluateAll(rows => rows.map(row => {
           const boxes = [...row.querySelectorAll(".ui-field-measure")].map(box => box.getBoundingClientRect());
           return {widths:boxes.map(box => box.width), end:boxes.at(-1).right, field:row.closest(".ui-section").querySelector(".ui-prop-row > select").getBoundingClientRect().right};
         }));

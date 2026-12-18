@@ -8,6 +8,7 @@
    inspector, and a caption column for a tool's prop rows. */
 .ed-inspector {display:flex;flex-direction:column;min-block-size:0;border-inline-start:1px solid var(--line)}
 .ed-inspector .ui-prop-row {--ui-prop-label:120px}
+.ed-inspector input.ui-field[title] {text-overflow:ellipsis} /* a long name, its full text the tooltip */
 .ed-inspector > .ui-workspace-controls {flex:1 1 auto;border-inline-end:0}
 .ed-inspector > .ui-workspace-controls:last-child {flex:none;max-block-size:40%}
 .ed-quick {display:flex;flex-direction:column;align-items:start;gap:var(--s-4)}
@@ -18,6 +19,6 @@
 .ed-pin-table :is(th,td):not(:first-child,:last-child) {padding-inline:var(--s-2)}
 .ed-pin-table input[data-col=number] {inline-size:36px}
 .ed-pin-table input[data-col=name] {min-inline-size:56px}
-.ed-pin-table input[data-col=length] {inline-size:48px}
+.ed-pin-table input[data-col=length] {inline-size:54px}
 /* The pin list's paste box: the surface sizes it (a Library editor tab is no dialog, whose boxes have no grip). */
 textarea.se-paste {resize:none}

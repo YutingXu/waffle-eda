@@ -2379,7 +2379,8 @@ globalThis.WaffleFootprintEditor = (() => {
 
     function footprintProps() {
       const s = section(props, "Footprint");
-      field(s, "Name", fp().name || draft.name, v => change(() => { fp().name = String(v).trim(); if (isNew || draft.name === "New footprint") draft.name = fp().name; heading(); }));
+      // A long name ends in an ellipsis in the 320 px inspector, its full text the tooltip.
+      field(s, "Name", fp().name || draft.name, v => change(() => { fp().name = String(v).trim(); if (isNew || draft.name === "New footprint") draft.name = fp().name; heading(); })).title = fp().name || draft.name;
       field(s, "Component name", draft.name, v => change(() => { draft.name = String(v).trim(); }));
       field(s, "Prefix", draft.prefix || "U", v => change(() => { draft.prefix = String(v).trim(); }));
       field(s, "Value", draft.value || "", v => change(() => { draft.value = v; }));
