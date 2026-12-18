@@ -27,6 +27,7 @@ globalThis.WaffleMessages = (() => {
   // Exports (CSV, HTML, the printed report) are data that other tools read: their class words stay as they were written.
   const EXPORT_LABEL = {...LABEL, Fatal:"Fatal Error"};
   const PLURAL = {Fatal:"fatal errors", Error:"errors", Warning:"warnings", Info:"info"};
+  const TONE = {Error:"danger", Warning:"warning", Info:"info"};
   const RANK = {Fatal:0, Error:1, Warning:2, Info:3};
   const COLUMNS = [["class", "Class"], ["document", "Document"], ["source", "Source"], ["text", "Message"], ["time", "Time"], ["no", "No."]];
   const ROW_LIMIT = 5000;
@@ -343,8 +344,11 @@ globalThis.WaffleMessages = (() => {
       const b = button("", () => {
         if (state.classes.has(c)) state.classes.delete(c); else state.classes.add(c);
         render();
-      }, "msg-filter", "Show " + PLURAL[c]);
-      b.append(icon(c), el("span", "0")); toggles[c] = b; filters.append(b);
+      }, "msg-filter ui-chip", "Show " + PLURAL[c]);
+      // A severity chip: its mark and its count. Fatal keeps its octagon; the others take the library's status dot.
+      const mark = c === "Fatal" ? icon(c) : el("span", null, "ui-dot");
+      if (c !== "Fatal") { mark.dataset.tone = TONE[c]; mark.setAttribute("aria-hidden", "true"); }
+      b.append(mark, el("span", "0")); toggles[c] = b; filters.append(b);
     }
     const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter"; search.setAttribute("aria-label", "Filter messages");
     search.oninput = () => {state.query = search.value; filterSoon();};

@@ -15,8 +15,10 @@
 .msg-grip {height:4px;flex:none;cursor:ns-resize;margin-top:-2px}
 .msg-context {color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:24ch}
 .msg-filters {display:flex;gap:1px;margin-left:6px}
-.msg-filter {display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border-radius:var(--r-sm);color:var(--muted);font:var(--fs-11) var(--font-ui);font-variant-numeric:tabular-nums}
-.msg-filter[aria-pressed=true] {background:var(--soft);color:var(--ink)}
+/* The severity counters are library chips (a status dot, or Fatal's octagon, and the count), 4 px apart. */
+.msg-filters:has(> .ui-chip) {gap:var(--s-4)}
+.msg-filter:not(.ui-chip) {display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border-radius:var(--r-sm);color:var(--muted);font:var(--fs-11) var(--font-ui);font-variant-numeric:tabular-nums}
+.msg-filter:not(.ui-chip)[aria-pressed=true] {background:var(--soft);color:var(--ink)}
 .msg-filter[aria-pressed=false] .msg-icon {opacity:.35}
 .msg-search {flex:none;width:150px;min-width:80px}
 .msg-extra {display:flex;align-items:center;gap:6px}
@@ -133,7 +135,6 @@
 .msg-compact .msg-head > * {margin-block:calc((var(--chrome-tab-height) - var(--ctl-h)) / 2)}
 .msg-compact .msg-head > :is(.msg-context,.ui-toolbar-spacer,button:not(.msg-more,.msg-close),.msg-extra,.msg-export) {display:none}
 .msg-compact .msg-head > .msg-filters {margin-left:0}
-.msg-compact .msg-filters:not(.msg-tabs,.msg-chips) .msg-filter {gap:var(--s-2);padding:0 var(--s-4)}
 .msg-compact .msg-more {display:inline-flex;margin-left:auto;padding:0;width:var(--ctl-h);height:var(--ctl-h)}
 /* One toolbar that wraps: the views and ⋯, then the severity counters, the domain chips and the filter. */
 .msg-compact .msg-head > .msg-filters:not(.msg-tabs,.msg-chips) {order:1;flex:1 1 100%}
