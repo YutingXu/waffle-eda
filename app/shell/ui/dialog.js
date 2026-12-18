@@ -204,7 +204,7 @@ globalThis.WaffleUI = (() => {
   // scope:"project" closes the dialog (resolving null) when the project it was opened for is replaced or closed.
   function dialog({title, body = [], actions = [{label:"Close", role:"primary"}], status, footStart = [], initialFocus, className = "",
     label, onClose, sheet = false, size = sheet ? "small" : "medium", frame, badges = [], meta, headActions = [], close, tabs, toolbar,
-    labelWidth, height, scope = "app", doc: targetDoc = doc} = {}) {
+    labelWidth, height, form = false, scope = "app", doc: targetDoc = doc} = {}) {
     const fail = why => { throw Error(`Dialog "${title}": ${why}.`); };
     const el = (tag, cls, text) => make(targetDoc, tag, cls, text);
     frame ??= tabs || toolbar || size === "large" || size === "workspace" || (body.length === 1 && body[0]?.matches?.(SPLIT)) ? "banded" : "plain";
@@ -228,10 +228,30 @@ globalThis.WaffleUI = (() => {
     if (banded) d.classList.add("ui-split-dialog");
     if (size === "large" || size === "workspace") d.dataset.size = size;
     if (labelWidth) d.dataset.labelWidth = String(labelWidth);
-    if (height) d.style.blockSize = height + "px";
+    // A height is a custom property, not an inline block-size, so a docked dialog's own height wins (components.css).
+    if (height) { d.dataset.height = ""; d.style.setProperty("--ui-dialog-height", height + "px"); }
     if (label) d.setAttribute("aria-label", label);
+    // form:true gives the dialog what a hand-built form dialog had on main: its fields belong to a form, so a text
+    // field's Enter and a number field's Enter (numeric-fields.js submits the field's form after its value commits)
+    // submit it, and the submit runs the default action as a click on it would (its busy hold; not with default:false
+    // or while it is unavailable). The form lives outside the frame, tied to the fields by their form attribute, so the
+    // frame keeps its structure; fields added later are tied as they come.
+    if (form) {
+      const owner = el("form");
+      owner.id = "ui-dialog-form-" + ++id; owner.hidden = true; owner.noValidate = true;
+      owner.addEventListener("submit", event => {
+        event.preventDefault();
+        const options = dialogOptions.get(d), primary = options?.defaultAction === false ? null : defaultButton(buttonsOf(options?.actions));
+        if (available(primary)) primary.click();
+      });
+      const tie = root => { for (const n of [root, ...root.querySelectorAll("input,select,textarea")]) if (n.matches("input,select,textarea") && !n.hasAttribute("form")) n.setAttribute("form", owner.id); };
+      new MutationObserver(records => { for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1) tie(n); }).observe(d, {childList:true, subtree:true});
+      targetDoc.body.append(owner);
+      d.addEventListener("close", () => owner.remove(), {once:true});
+    }
     const heading = el("h2", null, title || "");
-    const marks = badges.map(mark => Array.isArray(mark) ? badge(mark[0], mark[1], targetDoc) : mark);
+    const toMarks = list => list.map(mark => Array.isArray(mark) ? badge(mark[0], mark[1], targetDoc) : mark);
+    let marks = toMarks(badges);
     // The banded body is one region, the tab strip's panel; a split layout in it fills the frame.
     const region = banded ? el("div") : null;
     let strip = null;
@@ -373,8 +393,9 @@ globalThis.WaffleUI = (() => {
     // The head: the title and its badges; banded, the meta, head actions and ×; plain, a head row only for badges or ×.
     // The × is there when the dialog has no action buttons (close:false makes that a blocking hold).
     const wantsCloser = () => close ?? !actions.length;
+    // The head keeps its × while it still wants one, so an update of meta or badges leaves a focused × focused.
     const renderHead = () => {
-      closer = wantsCloser() ? closeButton(() => d.close(), "Close", targetDoc) : null;
+      closer = wantsCloser() ? closer || closeButton(() => d.close(), "Close", targetDoc) : null;
       const after = head.parentNode === d ? head.nextSibling : undefined;
       let next = heading;
       if (banded || marks.length || closer) {
@@ -427,16 +448,21 @@ globalThis.WaffleUI = (() => {
     d.addEventListener("cancel", cancel);
     // Progress and its result share one frame: replace the body, the actions or the status in place. A status alone
     // swaps only the status line; buttons stay unless actions are given; the head changes only when its × comes or
-    // goes. Focus stays where it was, or moves to the start point when its part went. A refused update changes nothing.
-    d.update = ({body: nextBody, actions: nextActions, status: nextStatus} = {}) => {
+    // goes, or when meta or badges change (the head line of a banded dialog that follows its state). Focus stays where
+    // it was, or moves to the start point when its part went. A refused update changes nothing.
+    d.update = ({body: nextBody, actions: nextActions, status: nextStatus, meta: nextMeta, badges: nextBadges} = {}) => {
       if (nextActions) check(nextActions);
+      if (nextMeta !== undefined && nextMeta !== null && !banded) fail("meta needs the banded frame");
       const nextLine = nextStatus === undefined ? statusNode : statusOf(nextStatus);
       const active = targetDoc.activeElement, inside = d.contains(active);
       if (nextBody) placeBody(nextBody);
       if (nextLine !== statusNode) placeStatus(nextLine);
       if (nextActions) { actions = nextActions; renderActions(); }
       syncFooter();
-      if (!!closer !== wantsCloser()) renderHead();
+      const headChanged = nextMeta !== undefined || nextBadges !== undefined;
+      if (nextMeta !== undefined) meta = nextMeta;
+      if (nextBadges !== undefined) marks = toMarks(nextBadges);
+      if (headChanged || !!closer !== wantsCloser()) renderHead();
       if (inside && d.contains(active)) { if (targetDoc.activeElement !== active) active.focus({preventScroll:true}); }
       else if (inside) startPoint().focus({preventScroll:true});
       return d;
@@ -548,6 +574,9 @@ globalThis.WaffleUI = (() => {
           (dest || dlg).focus();
         }
       };
+      // One keyboard model for tab lists and segmented radio groups (K.segmented and hand-built ones), on every
+      // document: arrows, Home and End move along the group with a roving tabindex, and the choice follows the focus.
+      // A K.list of choices has its own (kit.js, choices).
       const onTablistKey = event => {
         if (!/^(Arrow|Home$|End$)/.test(event.key) || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         const group = event.target.closest?.(".ui-tabs[role=tablist],.ui-segmented[role=radiogroup]");

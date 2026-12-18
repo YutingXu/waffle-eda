@@ -119,9 +119,10 @@ globalThis.WaffleToolSurface = (() => {
   // An inert surface in a given host state, for the UI gallery and its documentation images.
   // It carries no data-tool-surface: it is a picture of a tool, not an open one. `slots` are a
   // specimen tab strip's {lead, end}, filled as the dock's strip is.
-  function specimen({id = "specimen", title = "Tool", host = "float", tabbed = false, badge, actions, content, footer, className, slots} = {}) {
+  function specimen({id = "specimen", title = "Tool", host = "float", tabbed = false, badge, actions, content, footer, className, slots, labelWidth} = {}) {
     const K = G.WaffleUIKit, doc = G.document;
     const c = chrome(K, doc, {id, title, className});
+    if (labelWidth) c.root.dataset.labelWidth = String(labelWidth);
     c.titleEl.textContent = title;
     c.root.setAttribute("aria-label", title);
     c.root.dataset.dockHost = host;
@@ -187,6 +188,11 @@ globalThis.WaffleToolSurface = (() => {
     });
     const {root, titleEl, badgeSlot, actionsSlot, popBtn, closeBtn, contentEl, footEl} = parts;
     root.dataset.toolSurface = spec.id;
+    // The caption column of the tool's property rows, as the dialog builder's labelWidth: 96, 120 or 160 px.
+    if (spec.labelWidth) {
+      if (![96, 120, 160].includes(spec.labelWidth)) throw Error(`labelWidth ${spec.labelWidth} is not 96, 120 or 160`);
+      root.dataset.labelWidth = String(spec.labelWidth);
+    }
     popBtn.hidden = spec.tearable === false || !canTearOff();
 
     // Size changes (a dock sash, a float or OS window resize) reach the tool as onResize, so a

@@ -557,10 +557,10 @@ async function workerPanel(page) {
   await page.waitForFunction(() => WaffleKeymap.command("assist.design-query"));
   await page.evaluate(() => WaffleKeymap.command("assist.design-query").run());
   const panel = page.locator(".panel-design-query"), input = panel.locator(".intel-query-source");
-  await panel.getByRole("button",{name:"Document",exact:true}).click();
+  await panel.getByRole("radio",{name:"Document",exact:true}).click();
   await input.fill("pad on layer Top near U3 within 1 mm");
   await page.waitForFunction(() => WaffleQueryUI.state().kind === "complete" && WaffleQueryUI.rows()[0]?.ownerId === "probe-edge");
-  await panel.getByRole("button",{name:"Project",exact:true}).click();
+  await panel.getByRole("radio",{name:"Project",exact:true}).click();
   await input.fill("resistor where value < 1 kΩ");
   await page.waitForFunction(() => WaffleNavHost.folderProject().completeFor("project") &&
     WaffleQueryUI.state().kind === "complete" && WaffleQueryUI.rows().some(row => row.id === "r-small"));
