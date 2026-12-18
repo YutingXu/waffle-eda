@@ -201,10 +201,10 @@ async function records(browser) {
     });
     await step(page, "variants: not fitted in a variant", async () => { await page.locator(vr + ' input[aria-label="Select R2"]').check(); await press(page, "Not fitted", vr); });
     // The side list chooses with the keys, as on main: one tab stop, ↑/↓, Home and End move the choice.
-    const side = page.locator(vr + " .ui-manager-side [role=radiogroup]");
+    const side = page.locator(vr + " .ui-manager-side [role=listbox]");
     const chosen = () => page.evaluate(sel => { const d = document.querySelector(sel); return [d.querySelector(".ui-manager-bar .ui-section-title").textContent,
-      document.activeElement?.closest?.("[role=radio]")?.querySelector(".ui-row-title")?.textContent, d.querySelectorAll(".ui-manager-side [role=radio][tabindex='0']").length]; }, vr);
-    await side.locator("[role=radio]").first().click();
+      document.activeElement?.closest?.("[role=option]")?.querySelector(".ui-row-title")?.textContent, d.querySelectorAll(".ui-manager-side [role=option][tabindex='0']").length]; }, vr);
+    await side.locator("[role=option]").first().click();
     assert.deepEqual(await chosen(), ["Base design", "Base design", 1]);
     await page.keyboard.press("ArrowDown");
     assert.deepEqual(await chosen(), ["Lite", "Lite", 1], "↓ chooses the next variant");
@@ -242,12 +242,15 @@ async function records(browser) {
       const field = page.locator(vr + ' input[aria-label="New variant name"]');
       await field.fill(name); await field.press("Enter");
     });
-    const sideRows = page.locator(vr + " .ui-manager-side [role=radio]");
+    const sideRows = page.locator(vr + " .ui-manager-side [role=option]");
     const rowOf = name => sideRows.filter({has: page.locator(".ui-row-title", {hasText: new RegExp("^" + name + "$")})});
     // By its label: a bin at rest is hidden, so it is out of the accessibility tree until its row shows it.
     const binOf = name => rowOf(name).locator(`.ui-row-actions button[aria-label="Delete ${name}"]`);
     const shown = name => binOf(name).evaluate(b => getComputedStyle(b).visibility === "visible");
     const names = () => page.evaluate(() => WaffleNavHost.project().variants.map(v => v.name));
+    // Every row is one line high: a long name is cut with an ellipsis (the row's tooltip shows it whole), as drawn.
+    assert.deepEqual(await sideRows.evaluateAll(rows => [...new Set(rows.map(r => r.getBoundingClientRect().height))].length === 1 &&
+      rows.every(r => getComputedStyle(r.querySelector(".ui-row-title")).whiteSpace === "nowrap")), true, "side rows share one height and cut their names");
     assert.equal(await rowOf("Base design").locator(".ui-row-actions button").count(), 0, "the base design has no bin");
     for (const name of ["Lite", "Spare", "Extra"]) assert.equal(await binOf(name).count(), 1, name + " has a bin");
     await rowOf("Lite").click(); await page.mouse.move(1, 1);
@@ -261,14 +264,14 @@ async function records(browser) {
     await confirm.waitFor();
     assert.deepEqual(await names(), ["Lite", "Spare", "Extra"], "the bin's key asks first and deletes nothing");
     await confirm.getByRole("button", {name: "Cancel", exact: true}).click();
-    const focusedRow = () => page.evaluate(() => document.activeElement?.closest?.("[role=radio]")?.querySelector(".ui-row-title")?.textContent ?? document.activeElement?.tagName);
+    const focusedRow = () => page.evaluate(() => document.activeElement?.closest?.("[role=option]")?.querySelector(".ui-row-title")?.textContent ?? document.activeElement?.tagName);
     await step(page, "variants: delete by the bin", async () => {
       await rowOf("Spare").hover(); await binOf("Spare").click();
       await confirm.getByRole("button", {name: "Delete Spare", exact: true}).click();
       await page.waitForFunction(() => !WaffleNavHost.project().variants.some(v => v.name === "Spare"));
     });
     assert.deepEqual(await names(), ["Lite", "Extra"]);
-    await page.waitForFunction(() => document.activeElement?.closest?.("[role=radio]")?.textContent.includes("Extra"));
+    await page.waitForFunction(() => document.activeElement?.closest?.("[role=option]")?.textContent.includes("Extra"));
     assert.equal(await focusedRow(), "Extra", "after a delete the focus is on the next row");
     await step(page, "variants: delete by the menu", async () => {
       await rowOf("Extra").click({button: "right"});
@@ -276,7 +279,7 @@ async function records(browser) {
       await confirm.getByRole("button", {name: "Delete Extra", exact: true}).click();
       await page.waitForFunction(() => !WaffleNavHost.project().variants.some(v => v.name === "Extra"));
     });
-    await page.waitForFunction(() => document.activeElement?.closest?.("[role=radio]")?.textContent.includes("Lite"));
+    await page.waitForFunction(() => document.activeElement?.closest?.("[role=option]")?.textContent.includes("Lite"));
     assert.equal(await focusedRow(), "Lite", "the last row's delete puts the focus on the previous row");
     await page.evaluate(() => WaffleNavHost.act("undo"));
     assert.deepEqual(await names(), ["Lite", "Extra"], "undo brings the deleted variant back");
