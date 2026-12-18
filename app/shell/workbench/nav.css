@@ -148,7 +148,7 @@ dialog [hidden] + .palette-insert-launch {display:none}
 .pl-panel {position:relative;z-index:4;order:1;flex:none;height:min(32vh,300px);min-height:120px;max-height:70vh;display:flex;flex-direction:column;
   background:var(--panel);color:var(--ink);border-top:1px solid var(--app);font-size:var(--fs-12)}
 .pl-panel[hidden] {display:none}
-.pl-head input {width:110px;padding:0 6px}
+.pl-head input {padding:0 6px}
 .pl-count,.pl-label {color:var(--muted);white-space:nowrap}
 .pl-apply {white-space:nowrap}
 .pl-grid {flex:1 1 auto;min-height:0;overflow:auto;outline-offset:-2px}

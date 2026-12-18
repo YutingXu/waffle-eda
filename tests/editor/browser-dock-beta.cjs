@@ -483,13 +483,13 @@ async function dockBeta(browser) {
     await page.evaluate(() => WaffleLazy.need("WaffleBoardShape"));
     await select("Analog front end");
     await select("Sensor board");
-    await page.locator('#inspector details[data-disclosure-key$="/Board Shape"]').evaluate(shape => {shape.open = true;});
+    await page.locator('#inspector details[data-disclosure-key$="/Board shape"]').evaluate(shape => {shape.open = true;});
     await select("Analog front end");
     assert.deepEqual(await previousActions(),beforeSwitch,"switching tabs keeps the current project's report actions");
     await select("Sensor board");
     const retired = await page.evaluate(async () => {
       const host = WaffleNavHost, id = host.doc().id;
-      const shape = document.querySelector('#inspector details[data-disclosure-key$="/Board Shape"]');
+      const shape = document.querySelector('#inspector details[data-disclosure-key$="/Board shape"]');
       const row = document.querySelector(`#documents [data-doc="${CSS.escape(id)}"]`);
       const handlers = typeof shape?.ontoggle === "function" && typeof row?.onclick === "function";
       const expanded = shape?.open === true;

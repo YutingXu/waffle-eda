@@ -96,7 +96,7 @@ const sections = {
   async boardShape(page) {
     await need(page, ["WafflePCBDraw", "WaffleBoardShapeEditing"]);
     const shape = page.locator("#inspector .bsh-section");
-    const openShape = async () => { await select(page, []); if (!await shape.getByLabel("Width (mm)").isVisible()) await page.locator("#inspector").getByText("Board Shape", {exact: true}).click(); };
+    const openShape = async () => { await select(page, []); if (!await shape.getByLabel("Width (mm)").isVisible()) await page.locator("#inspector").getByText("Board shape", {exact: true}).click(); };
     await step(page, "resize the board", async () => { await openShape(); const f = shape.getByLabel("Width (mm)"); await f.fill("44"); await f.press("Enter"); await page.waitForFunction(() => WaffleNavHost.doc().outline.some(p => p[0] === 44)); });
     await step(page, "set the board origin", async () => { await openShape(); await shape.getByRole("button", {name: "Centre"}).click(); });
     await step(page, "clear the board origin", async () => { await openShape(); await shape.getByRole("button", {name: "Clear"}).click(); });

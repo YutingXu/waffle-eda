@@ -553,8 +553,8 @@ async function propertiesChrome(page) {
   await toKind(page,"pcb");
   const inspector = page.locator("#inspector");
   assert.equal(await inspector.getByRole("button", {name:"Board shape…",exact:true}).count(),0);
-  const shape = inspector.locator('summary[data-t="Board Shape"]');
-  assert.equal(await shape.count(),1,"Board Shape occurs once in Properties");
+  const shape = inspector.locator('summary[data-t="Board shape"]');
+  assert.equal(await shape.count(),1,"Board shape occurs once in Properties");
   await shape.focus();
   await page.keyboard.press("Enter");
   await inspector.getByRole("textbox", {name:/^Width \(/}).waitFor();
