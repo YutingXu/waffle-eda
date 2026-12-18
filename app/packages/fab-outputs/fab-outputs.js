@@ -2099,11 +2099,10 @@ globalThis.WaffleFabOutputs = (() => {
     remembered.set(ctx.project, boardOptions);
     // Closing the dialog cancels a fill it is waiting for (a Repour All it started commits nothing) and any export.
     const download = new AbortController();
-    let model = null, options = null, busy = false, current = "gerber", settling = null, modelVersion = null, choice = 0, stats = "", d = null;
+    let model = null, options = null, busy = false, current = "gerber", settling = null, modelVersion = null, choice = 0, stats = "", message = "", d = null;
     const panel = {gerber: el("div"), drill: el("div"), assembly: el("div"), files: el("div")}, warn = el("div");
     // The footer status: the board's counts, or what the dialog is doing or why it failed.
     const say = (text = "") => { message = text; d?.update({status: text || stats}); };
-    let message = "";
     const select = (values, value, label, onChange) => K.select(values, {value, label, onChange: (_v, target) => onChange({target})});
     const check = (on, label, onChange) => { const box = el("input", null, "ui-checkbox"); box.type = "checkbox"; box.checked = !!on; box.setAttribute("aria-label", label); box.onchange = onChange; return box; };
     const number = (value, label) => {
@@ -2258,13 +2257,18 @@ globalThis.WaffleFabOutputs = (() => {
         options.pnpAssembler = t.value;
         options.pnpBottomConvention = P.assembler(t.value).bottomConvention;
       }));
-      const overrides = K.button("Overrides and preview…", {run: () => P.openOverridesDialog(ctx, model, options, next => {
-        Object.assign(options, next);
-        choice++;
-        remember();
-        say("");
-        renderAssembly(); renderFiles();
-      })});
+      // Apply in the overrides dialog repaints this tab, so the focus comes back to the button that replaced this one.
+      const overrides = K.button("Overrides and preview…", {run: async () => {
+        const dialog = await P.openOverridesDialog(ctx, model, options, next => {
+          Object.assign(options, next);
+          choice++;
+          remember();
+          say("");
+          renderAssembly(); renderFiles();
+        });
+        await dialog?.done;
+        requestAnimationFrame(() => { if (d.open && !d.contains(document.activeElement)) panel.assembly.querySelector("button")?.focus(); });
+      }});
       const bottoms = model.parts.filter(x => x.side === "Bottom").length;
       const resolvedPnp = P.resolveProjectSettings(model, options);
       const ruleCount = resolvedPnp.rotationOverrides.length + resolvedPnp.projectOverrides.length;

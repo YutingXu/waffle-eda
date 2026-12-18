@@ -39,6 +39,7 @@ globalThis.WaffleAltiumProjectExport = (() => {
       if (result?.files.length) split.button.hidden = true;
       return false;
     }};
+    // The focus starts on Cancel, as it did before the builder: Enter at the start writes nothing.
     const cancel = {label: "Cancel", role: "dismiss", focus: true}, request = new AbortController(), session = host.folderProject?.();
     const d = globalThis.WaffleShell.dialog({title: "Export Altium project (ASCII)", badges: [["Preview"]], status: "Preparing project files…",
       body: [el("p", "Extract the ZIP into one folder, then open the .PrjPcb in Altium Designer. It includes an ASCII SchDoc for each sheet and PcbDoc for each board."), files, guidance, notes],
@@ -68,8 +69,6 @@ globalThis.WaffleAltiumProjectExport = (() => {
         notes.replaceChildren(notes.firstChild, ...result.report.notes.map(note => el("p", note, "ui-section-note")));
         head.replaceChildren("Export details ", K.count(result.report.notes.length));
         go.button.disabled = !result.files.length; say("");
-        // The focus starts on Cancel while the files are prepared and moves to Export… once they are ready.
-        if (!go.button.disabled && document.activeElement === cancel.button) go.button.focus();
       } catch (error) { if (d.open) say(error.message); }
     }
     try {
