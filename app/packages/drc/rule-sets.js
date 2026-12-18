@@ -297,7 +297,7 @@ globalThis.WaffleRuleSets = (() => {
     const libSide = el("div", null, "ui-manager-side");
     const libMore = K.iconButton("more", "Library preset actions", {size: "sm"});
     libMore.dataset.menuIndicator = "custom";
-    const items = el("div", null, "ui-list ui-manager-side-list", {role: "listbox", "aria-label": "Rule sets"});
+    const items = K.list([], {label: "Rule sets"});
     const saveBtn = K.button("Save board rules…", {size: "sm", title: "Store the board's current rules as a named set in this project", run: safe(() => {
       const name = globalThis.prompt?.("Rule set name", (board().name || "Board") + " rules");
       if (!name) return;
@@ -378,16 +378,12 @@ globalThis.WaffleRuleSets = (() => {
       for (const s of sets) {
         const g = s.builtin ? "Starter sets (approximate)" : "Project sets";
         if (g !== group) { items.append(el("div", g, "rset-group")); group = g; }
-        const row = el("div", null, "ui-row rset-row", {role: "option", tabindex: s.name === selected ? "0" : "-1", "aria-selected": String(s.name === selected)}), text = el("span", null, "ui-row-text");
-        text.append(el("span", s.name, "ui-row-title"));
-        row.append(text, act?.name === s.name ? el("span", act.modified ? "Modified" : "Active", "ui-badge", {"data-tone": "accent"}) : el("span", String(s.rules.list.length), "ui-row-meta"));
+        const row = K.row({title: s.name, selected: s.name === selected,
+          meta: act?.name === s.name ? K.badge(act.modified ? "Modified" : "Active", "accent") : String(s.rules.list.length)});
         row.onclick = () => { selected = s.name; paint(); };
-        row.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selected = s.name; paint(); } };
         items.append(row);
       }
-      const current = items.querySelector('[aria-selected="true"]') || items.querySelector("[role=option]");
-      if (current) current.tabIndex = 0;
-      if (refocus) current?.focus();
+      if (refocus) queueMicrotask(() => (items.querySelector('[aria-selected="true"]') || items.querySelector("[role=option]"))?.focus());
       detail.replaceChildren();
       const s = sets.find(x => x.name === selected);
       if (!s) {

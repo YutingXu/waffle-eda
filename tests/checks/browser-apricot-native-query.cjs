@@ -307,7 +307,7 @@ async function ruleEditor(page,source=targetScope){
   try{
     await page.waitForFunction(source=>WaffleNavHost.project().rules.list.some(r=>r.id==="local-rail" && r.scope?.source===source),source);
   }catch(e){
-    throw Error("Rules Apply did not update the project. "+await dialog.locator(".rules-footer .ui-status-text").textContent(),{cause:e});
+    throw Error("Rules Apply did not update the project. "+await dialog.locator(".rules-footer [role=alert] .ui-status-text").textContent(),{cause:e});
   }
   await dialog.getByRole("button",{name:"Save",exact:true}).click();
 }

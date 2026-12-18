@@ -69,7 +69,7 @@ globalThis.WaffleInsightsUI = (() => {
     "insights.pref.default": "default {value}",
     "insights.pref.restore": "Show dismissed insights again ({count})",
     "insights.pref.dismissed": "Dismissed insights",
-    "insights.pref.show_again": "Show again",
+    "insights.pref.show_again": "Show dismissed insights again",
     "insights.pref.restore_help": "Dismissals are saved with the open project, so collaborators share them. Undo reverts this."
   });
   // Board canvas palette (the board is dark in every theme); schematic markers read --insight.

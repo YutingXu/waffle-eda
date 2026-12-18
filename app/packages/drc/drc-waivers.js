@@ -125,7 +125,8 @@ globalThis.WaffleDRCWaivers = (() => {
       actions:[{label:"Cancel", role:"dismiss"}, {label:"Waive", role:"primary", run:() => commit(note.value.trim())}]});
   }
   // DRC waivers…: every waiver on the board with its state; Keep (re-baseline) for a stale one, Remove; Remove stale and
-  // Remove all on the list's heading row.
+  // Remove all in the footer. The tab order is main's: each row's Keep and Remove, then Remove stale, Remove all and
+  // Close, so no key from the opening focus reaches a bulk removal sooner than it did.
   async function manage(host, done) {
     const doc = host.doc(), S = globalThis.WaffleShell, V = globalThis.WaffleDRCView;
     if (doc.kind !== "pcb") {host.info("Open a PCB layout to see its DRC waivers."); return null;}
@@ -136,42 +137,40 @@ globalThis.WaffleDRCWaivers = (() => {
     const STATE = {holds:["Holds", "success"], stale:["Stale: review it", "warning"], unused:["Unused: the violation is gone"]};
     let rows = rows0, d = null;
     const removeAll = ids => {host.edit(() => remove(doc, ids), undefined, touched(doc)); done?.();};
-    // The list, its heading actions and the count; a row's own Keep and Remove leave the dialog open on the next row.
+    const named = (b, name) => { b.setAttribute("aria-label", name); return b; };
+    // The list and the count; a row's own Keep and Remove leave the dialog open, the focus on the next row's first action.
     const view = (focusAt = -1) => {
       const staleRows = rows.filter(w => w.state === "stale");
-      if (!rows.length) return {body:[K.empty({title:"No violations are waived on this board", text:"Right-click a DRC marker and choose Waive… to waive it."})], status:null};
+      const close = {label:"Close", role:"dismiss"};
+      if (!rows.length) return {body:[K.empty({title:"No violations are waived on this board", text:"Right-click a DRC marker and choose Waive… to waive it."})], status:null, actions:[close]};
       const items = rows.map((w, n) => {
-        const actions = [];
-        if (w.state === "stale") {
-          const keep = K.button("Keep", {size:"sm", title:"Waive it again at today's value", run:() => {
-            const v = shownNow.find(x => { const u = globalThis.WaffleChecks?.fromDRC?.(x, doc.id); return !!u && (u.key === w.key || u.keys?.includes(w.key)); });
-            try {host.edit(() => W().keep(scope(doc), w.id, v), undefined, touched(doc));} catch (e) {host.info(e.message); return;}
-            rows = rows.map(x => x === w ? {...x, state:"holds"} : x); done?.(); host.info("Waiver kept at today's value."); render(n);
-          }});
-          actions.push(keep);
-        }
-        actions.push(K.button("Remove", {size:"sm", run:() => {
+        const actions = [], what = (w.rule || globalThis.WaffleChecks?.title?.(w.check) || w.check) + " · " + (w.title || w.objects.join(", "));
+        if (w.state === "stale") actions.push(named(K.button("Keep", {size:"sm", title:"Waive it again at today's value", run:() => {
+          const v = shownNow.find(x => { const u = globalThis.WaffleChecks?.fromDRC?.(x, doc.id); return !!u && (u.key === w.key || u.keys?.includes(w.key)); });
+          try {host.edit(() => W().keep(scope(doc), w.id, v), undefined, touched(doc));} catch (e) {host.info(e.message); return;}
+          rows = rows.map(x => x === w ? {...x, state:"holds"} : x); done?.(); host.info("Waiver kept at today's value."); render(n);
+        }}), "Keep waiver for " + what));
+        actions.push(named(K.button("Remove", {size:"sm", run:() => {
           removeAll(w.id); rows = rows.filter(x => x !== w); host.info("Waiver removed: the violation is checked again."); render(n);
-        }}));
+        }}), "Remove waiver for " + what));
         const [word, tone] = STATE[w.state];
-        const row = K.row({title:(w.rule || globalThis.WaffleChecks?.title?.(w.check) || w.check) + " · " + (w.title || w.objects.join(", ")), detail:w.note || null,
-          meta:K.badge(word, tone), actions, reveal:false});
+        const row = K.row({title:what, detail:w.note || null, meta:K.badge(word, tone), actions, reveal:false, role:"listitem"});
         row.dataset.state = w.state;
         return row;
       });
-      const heading = [
-        ...(staleRows.length ? [K.button("Remove stale (" + staleRows.length + ")", {variant:"quiet", size:"sm", run:() => {removeAll(staleRows.map(w => w.id)); host.info("Stale waivers removed."); d.close();}})] : []),
-        K.button("Remove all", {variant:"quiet", size:"sm", run:() => {removeAll(rows.map(w => w.id)); host.info("All DRC waivers removed."); d.close();}})];
-      const listNode = K.list(items, {label:"Waivers"});
-      if (focusAt >= 0) queueMicrotask(() => (items[Math.min(focusAt, items.length - 1)] || listNode).focus?.({preventScroll:true}));
-      return {body:[K.section("Waivers", {actions:heading}, listNode)],
-        status:rows.length + " waiver" + (rows.length === 1 ? "" : "s") + (staleRows.length ? " · " + staleRows.length + " to review" : "")};
+      const list = K.list(items, {label:"Waivers", role:"list"});
+      list.classList.add("drc-waiver-list");
+      if (focusAt >= 0) queueMicrotask(() => items[Math.min(focusAt, items.length - 1)]?.querySelector("button")?.focus({preventScroll:true}));
+      return {body:[K.section("Waivers", {}, list)],
+        status:rows.length + " waiver" + (rows.length === 1 ? "" : "s") + (staleRows.length ? " · " + staleRows.length + " to review" : ""),
+        actions:[...(staleRows.length ? [{label:"Remove stale (" + staleRows.length + ")", role:"utility", run:() => {removeAll(staleRows.map(w => w.id)); host.info("Stale waivers removed.");}}] : []),
+          {label:"Remove all", role:"utility", run:() => {removeAll(rows.map(w => w.id)); host.info("All DRC waivers removed.");}}, close]};
     };
-    const render = focusAt => { const v = view(focusAt); d.update({body:v.body, status:v.status}); if (!rows.length) d.querySelector(".ui-dialog-actions button, .ui-split-foot button")?.focus(); };
+    const render = focusAt => { const v = view(focusAt); d.update(v); if (!rows.length) d.querySelector(".ui-split-foot button")?.focus(); };
     const first = view();
-    // Focus starts in the list (Enter on a row removes nothing), or on Close when there is none.
+    // Focus starts on the first row's first action, as on main, or on Close when there is none.
     d = S.dialog({title:"DRC waivers", className:"drc-waivers-dialog", frame:"banded", body:first.body, status:first.status || undefined,
-      initialFocus:x => x.querySelector(".ui-list .ui-row"), actions:[{label:"Close", role:"dismiss"}]});
+      initialFocus:x => x.querySelector(".drc-waiver-list button"), actions:first.actions});
     return d;
   }
 

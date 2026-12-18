@@ -38,6 +38,26 @@ const width = page => page.evaluate(() => WaffleNavHost.doc().items.find(i => i.
 const waivers = page => page.evaluate(() => (WaffleNavHost.doc().drcWaivers || []).map(w => w.note));
 const focused = (page, locator) => locator.evaluate(n => n === n.ownerDocument.activeElement);
 
+// The key walks a reviewer runs: from the opening focus, up to four Tab or Shift+Tab, then Enter or Space. None may
+// remove or clear more than `most` of what measure() counts (main's single-row action); each walk is undone.
+async function walks(page, open, measure, most, name, {forward = 4, back: backward = 4} = {}) {
+  for (const back of [false, true]) for (let n = back ? 1 : 0; n <= (back ? backward : forward); n++) for (const key of ["Enter", "Space"]) {
+    await page.waitForFunction(() => !document.querySelector("dialog.shell-dialog, .drc-fix-pop"));
+    await open();
+    const before = await measure();
+    for (let i = 0; i < n; i++) await page.keyboard.press(back ? "Shift+Tab" : "Tab");
+    await page.keyboard.press(key);
+    await page.waitForTimeout(120);
+    // What the walk left once its dialog is gone (a name being typed in place commits as the dialog closes).
+    await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); document.querySelector(".drc-fix-pop .ui-close")?.click(); });
+    await page.waitForFunction(() => !document.querySelector("dialog.shell-dialog, .drc-fix-pop"));
+    const after = await measure();
+    assert.ok(before - after <= most, name + ": " + (back ? "Shift+Tab" : "Tab") + "×" + n + " " + key + " took " + before + " to " + after);
+    if (after !== before) await page.evaluate(() => WaffleNavHost.act("undo"));
+    assert.equal(await measure(), before, name + ": the walk was undone");
+  }
+}
+
 async function fixes(browser) {
   const page = await openDemo(browser);
   try {
@@ -62,6 +82,14 @@ async function fixes(browser) {
     await page.keyboard.press("Enter");
     await pop.waitFor({state: "detached"});
     assert.ok(await width(page) > .025, "Enter applies the chosen fix");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    // Tab stays in the popover; no key walk applies more than one fix.
+    await offer();
+    await pop.locator(".ui-row").first().waitFor();
+    for (let i = 0; i < 3; i++) { await page.keyboard.press("Tab"); assert.ok(await page.evaluate(() => !!document.activeElement.closest(".drc-fix-pop")), "Tab keeps the focus in the popover"); }
+    await page.keyboard.press("Escape");
+    const narrow = () => page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "track" && i.width < .1).length);
+    await walks(page, async () => { await offer(); await pop.locator(".ui-row").first().waitFor(); }, narrow, 1, "Suggested fixes");
     assert.deepEqual(page.errors, []);
     console.log("PASS suggested fixes: one title, the measurement, rows with verdicts, Escape and Enter");
   } finally { await page.close(); }
@@ -87,16 +115,16 @@ async function waiving(browser) {
     await waive.waitFor({state: "detached"});
     assert.deepEqual(await waivers(page), ["checked with the fab"], "Waive stores the waiver with its note");
 
-    // DRC waivers: focus in the list, Enter there removes nothing; a row's Remove removes it and the dialog stays.
+    // DRC waivers: focus starts on the first row's Remove (named for its waiver), as on main; a row's Remove removes that
+    // waiver and keeps the dialog open; Remove all, in the footer, removes every one.
     const list = page.getByRole("dialog", {name: "DRC waivers"});
     const manage = async () => { await page.evaluate(() => { WaffleDRCWaivers.manage(WaffleNavHost); }); await list.waitFor(); };
     await manage();
-    const row = list.getByRole("option").first();
-    assert.ok(await focused(page, row), "focus starts on the first waiver");
-    await page.keyboard.press("Enter");
-    assert.equal((await waivers(page)).length, 1, "Enter on a row removes nothing");
+    const remove = list.getByRole("button", {name: /^Remove waiver for Width · /});
+    assert.ok(await focused(page, remove), "focus starts on the first waiver's Remove");
+    assert.equal(await remove.textContent(), "Remove", "the caption stays short");
     assert.match(await list.locator(".ui-dialog-status").textContent(), /^1 waiver/);
-    await row.getByRole("button", {name: "Remove", exact: true}).click();
+    await remove.click();
     assert.deepEqual(await waivers(page), [], "a row's Remove removes its waiver");
     await list.getByText("No violations are waived on this board").waitFor();
     assert.ok(await list.isVisible(), "the dialog stays open");
@@ -107,8 +135,31 @@ async function waiving(browser) {
     await list.getByRole("button", {name: "Remove all", exact: true}).click();
     await list.waitFor({state: "detached"});
     assert.deepEqual(await waivers(page), [], "Remove all removes every waiver");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    // Key walks from the opening focus (up to four Tab or Shift+Tab, then Enter or Space): with three waivers, no walk
+    // removes more than one (main: a row's Remove at most), and the note wraps instead of being cut.
+    await page.evaluate(() => {
+      const h = WaffleNavHost, doc = h.doc(), R = WaffleRules;
+      h.edit(() => doc.items.push({id: "qa-w2", kind: "track", layer: "Top", net: "QA W2", width: .02, points: [[4, 4], [8, 4]]},
+        {id: "qa-w3", kind: "track", layer: "Top", net: "QA W3", width: .021, points: [[4, 6], [8, 6]]}), "two more narrow tracks");
+      const r = R.drc(doc, h.defs(), R.effective(doc, h.project()), {types: ["width"], limit: 100});
+      for (const id of ["qa-w2", "qa-w3"]) h.edit(() => WaffleDRCWaivers.add(doc, r.violations.find(v => v.id === id), {note: "A long note that says why this narrow track is acceptable on this board, written by the reviewer who checked it with the fab " + id}), undefined, WaffleDRCWaivers.touched(doc));
+    });
+    const three = (await waivers(page)).length;
+    assert.equal(three, 3);
+    // The tab order is main's: each row's Remove, then Remove all, then Close (Shift+Tab from the first row: Close).
+    await manage();
+    const stops = [];
+    for (let i = 0; i < 5; i++) { stops.push(await page.evaluate(() => document.activeElement.getAttribute("aria-label") || document.activeElement.textContent)); await page.keyboard.press("Tab"); }
+    assert.deepEqual(stops.map(t => t.replace(/ · .*/, "")), ["Remove waiver for Width", "Remove waiver for Width", "Remove waiver for Width", "Remove all", "Close"], "main's tab order");
+    await page.keyboard.press("Escape");
+    await walks(page, manage, async () => (await waivers(page)).length, 1, "DRC waivers", {forward: 2, back: 1});
+    await manage();
+    const longNote = list.locator(".ui-row-detail").filter({hasText: "qa-w2"});
+    assert.ok(await longNote.evaluate(n => getComputedStyle(n).whiteSpace !== "nowrap" && n.scrollWidth <= n.clientWidth + 1), "a long note wraps, read in full");
+    await page.keyboard.press("Escape");
     assert.deepEqual(page.errors, []);
-    console.log("PASS waivers: Waive and Cancel, Enter on a row, Remove, Remove all");
+    console.log("PASS waivers: Waive and Cancel, Remove, Remove all, key walks, a long note wraps");
   } finally { await page.close(); }
 }
 
@@ -143,8 +194,19 @@ async function testpoints(browser) {
     assert.equal(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items)), before, "and the board is as it was");
     await tpm.getByRole("button", {name: "Close", exact: true}).click();
     await tpm.waitFor({state: "detached"});
+    // With every net assigned, no key walk from the filter clears more than one net (main: a row's Clear); the row
+    // actions are named for their net.
+    const covered = () => page.evaluate(() => { const h = WaffleNavHost, d = h.doc(); return WaffleTestpointManager.analyze(d, h.defs(), WaffleRules.effective(d, h.project()), {project: h.project()}).summary.fabCovered; });
+    // The command is taken only once the closed manager has left the modal stack: ask until it opens.
+    const open = () => page.waitForFunction(() => document.querySelector("dialog.tpm-dialog[open]") || void WaffleNavHost.act("testpoint-manager"), null, {polling: 100});
+    await open();
+    await tpm.getByRole("button", {name: "Auto-assign", exact: true}).click();
+    assert.ok(await covered() > 1);
+    assert.ok(await tpm.getByRole("button", {name: /^Clear testpoint on /}).first().isVisible(), "a row's Clear is named for its net");
+    await page.keyboard.press("Escape");
+    await walks(page, open, covered, 1, "Testpoint manager");
     assert.deepEqual(page.errors, []);
-    console.log("PASS testpoint manager: Enter in the filter, Auto-assign, Clear all, Close");
+    console.log("PASS testpoint manager: Enter in the filter, Auto-assign, Export CSV…, Clear all, Close, key walks");
   } finally { await page.close(); }
 }
 
@@ -175,6 +237,14 @@ async function ruleSets(browser) {
     assert.equal(await sets.locator(".ui-split-meta").textContent(), "Active: Board rules");
     await sets.getByRole("button", {name: "Close", exact: true}).click();
     await sets.waitFor({state: "detached"});
+    // No key walk on either tab removes a set or a rule (main: none did).
+    const held = () => page.evaluate(() => { const h = WaffleNavHost, r = WaffleRules.effective(h.doc(), h.project()); return (r.ruleSets || []).length + r.list.length + WaffleRuleSets.list(h.project()).length; });
+    const openOn = tab => async () => {
+      await page.evaluate(() => WaffleNavHost.act("rule-sets")); await sets.waitFor();
+      if (tab) { await sets.getByRole("tab", {name: /^Fab and library presets/}).click(); await sets.getByRole("option").filter({hasText: /^JLC 2-layer/}).click(); }
+    };
+    await walks(page, openOn(false), held, 0, "Rule sets, Board sets");
+    await walks(page, openOn(true), held, 0, "Rule sets, presets");
     assert.deepEqual(page.errors, []);
     console.log("PASS rule sets: Enter in the filter, + named in place, Escape and Enter");
   } finally { await page.close(); }
@@ -215,11 +285,11 @@ async function rulesEditor(browser) {
     const open = async () => { await page.evaluate(async () => { await WaffleLazy.need(WaffleLazy.forAction("rules", "pcb") || []); WaffleNavHost.act("rules"); }); await rules.waitFor(); };
     const untick = () => rules.locator("table.rules-table input[type=checkbox]").first().click();
     await open();
-    assert.match(await rules.locator(".rules-footer .ui-status-text").textContent(), /^\d+ rules$/, "the footer counts the rules");
+    assert.match(await rules.locator(".rules-footer [role=status] .ui-status-text").textContent(), /^\d+ rules$/, "the footer counts the rules");
     const base = await stored();
     await untick();
     await rules.getByRole("button", {name: "Apply", exact: true}).click();
-    await rules.locator(".rules-footer .ui-status-text", {hasText: "Rules applied."}).waitFor();
+    await rules.locator(".rules-footer [role=status] .ui-status-text", {hasText: "Rules applied."}).waitFor();
     assert.ok(await rules.isVisible(), "Apply keeps the editor open");
     const applied = await stored();
     assert.notEqual(applied, base, "Apply stores the rules");
@@ -288,8 +358,50 @@ async function calculation(browser) {
   } finally { await page.close(); }
 }
 
+// The DRC run's rows in Messages keep the engine's order; a width typed in mil while the Rules editor shows mil is
+// stored as mil (8 mil = 0.2032 mm) and reads back as 8.
+async function orderAndUnits(browser) {
+  const page = await openDemo(browser);
+  try {
+    await narrowTrack(page);
+    await page.evaluate(() => { const h = WaffleNavHost, d = h.doc();
+      h.edit(() => d.items.push({id: "qa-o2", kind: "track", layer: "Top", net: "QA O2", width: .02, points: [[4, 8], [8, 8]]},
+        {id: "qa-o3", kind: "track", layer: "Top", net: "QA O3", width: .03, points: [[4, 10], [8, 10]]}), "more narrow tracks"); });
+    await page.evaluate(async () => { await WaffleLazy.need(["WaffleMessages"]); WaffleNavHost.act("drc"); });
+    await page.waitForFunction(() => (WaffleMessages.messages() || []).filter(m => m.drc).length >= 5);
+    const order = await page.evaluate(() => {
+      const h = WaffleNavHost, d = h.doc(), key = v => v.type + ":" + (v.id || "") + ":" + (v.otherId || "");
+      const shown = WaffleMessages.messages().filter(m => m.drc).map(m => key(m.drc)), set = new Set(shown);
+      const engine = WaffleRules.drc(d, h.defs(), WaffleRules.effective(d, h.project()), {limit: 5000}).violations.map(key).filter(k => set.has(k));
+      return {shown: shown.filter(k => engine.includes(k)).slice(0, 5), engine: engine.slice(0, 5)};
+    });
+    assert.ok(order.engine.length >= 5, "five engine violations to compare");
+    assert.deepEqual(order.shown, order.engine, "Messages lists the first five violations in the engine's order");
+
+    const rules = page.getByRole("dialog", {name: "Rules and constraints"});
+    const open = async () => { await page.evaluate(async () => { await WaffleLazy.need(WaffleLazy.forAction("rules", "pcb") || []); WaffleNavHost.act("rules"); }); await rules.waitFor(); };
+    await open();
+    await rules.getByRole("group", {name: "Display units"}).getByRole("button", {name: "mil", exact: true}).click();
+    await rules.locator('[data-key^="rule:"]').filter({hasText: /^Width$/}).first().click();
+    const minWidth = rules.getByLabel(/^Min width \(/);
+    await minWidth.fill("8"); await minWidth.press("Tab");
+    await rules.getByRole("button", {name: "Save", exact: true}).click();
+    await rules.waitFor({state: "detached"});
+    const stored = await page.evaluate(() => WaffleRules.effective(WaffleNavHost.doc(), WaffleNavHost.project()).list.find(r => r.type === "width" && r.name === "Width").min);
+    assert.ok(Math.abs(stored - .2032) < 1e-9, "8 typed in mil is stored as 0.2032 mm (" + stored + ")");
+    await open();
+    await rules.locator('[data-key^="rule:"]').filter({hasText: /^Width$/}).first().click();
+    assert.equal(await rules.getByLabel(/^Min width \(/).inputValue(), "0.2032", "it reads back as 0.2032 mm");
+    await rules.getByRole("group", {name: "Display units"}).getByRole("button", {name: "mil", exact: true}).click();
+    assert.equal(await rules.getByLabel(/^Min width \(/).inputValue(), "8", "and as 8 mil");
+    await page.evaluate(() => { WaffleRules.units?.remember?.("mm"); WaffleDocViews.close("rules"); });
+    assert.deepEqual(page.errors, []);
+    console.log("PASS DRC rows in the engine's order; a width typed in mil stays mil");
+  } finally { await page.close(); }
+}
+
 const run = async browser => {
-  for (const suite of [fixes, waiving, testpoints, ruleSets, projectOptions, rulesEditor, calculation]) await suite(browser);
+  for (const suite of [fixes, waiving, testpoints, ruleSets, projectOptions, rulesEditor, orderAndUnits, calculation]) await suite(browser);
 };
 module.exports = run;
 if (require.main === module) {

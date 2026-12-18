@@ -798,6 +798,14 @@ globalThis.WaffleDRCFixes = (() => {
       pop = K.popover({title: kind && kind !== name ? name + " · " + kind : name, body: [K.statusLine(md?.measured || v.detail || "", {tone: "danger"}), list],
         status: "Hover to preview · click to apply (one undo step)", onClose: () => closePop({restoreFocus: true})});
       pop.classList.add("drc-fix-pop"); pop.setAttribute("aria-label", "Suggested fixes"); pop.removeAttribute("aria-labelledby");
+      // Tab stays in the popover (its × and the fix list) until it closes: the library popover leaves it to the page.
+      pop.addEventListener("keydown", e => {
+        if (e.key !== "Tab" || e.defaultPrevented) return;
+        const stops = [pop.querySelector(".ui-popover-head .ui-close"), list.querySelector('[tabindex="0"]')].filter(Boolean);
+        const at = stops.indexOf(document.activeElement);
+        e.preventDefault();
+        stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length].focus();
+      });
       popTrigger = trigger;
       document.body.append(pop);
       const r = pop.getBoundingClientRect(), x = at?.x ?? innerWidth / 2, y = at?.y ?? innerHeight / 2;

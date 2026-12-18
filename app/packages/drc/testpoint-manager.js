@@ -289,17 +289,20 @@ globalThis.WaffleTestpointManager = (() => {
       const res = autoAssign(doc, defs(), R().effective(doc, project()), {project: project(), kind: state.kind, side: state.side, nets: state.selected.size ? [...state.selected] : undefined});
       return {touched: res.touched, msg: "Assigned " + res.assigned + " " + (state.kind === "assy" ? "assembly" : "fabrication") + " testpoint" + (res.assigned === 1 ? "" : "s") + (res.skipped.length ? " (" + res.skipped.length + " skipped)." : ".")};
     });
-    const clearBtn = btn("Clear all", () => runEdit("Clear testpoints", doc => {
+    // Export CSV… and Clear all are the footer's utilities, after the table in tab order (as main's footer had them), so
+    // Tab from the filter reaches a row's own Assign or Clear first; Export CSV… comes before Clear all.
+    const clearAll = {label: "Clear all", role: "utility", run: () => { runEdit("Clear testpoints", doc => {
       const res = clear(doc, {kind: state.kind, nets: state.selected.size ? [...state.selected] : undefined});
       return {touched: res.touched, msg: "Cleared " + res.cleared + " testpoint assignment" + (res.cleared === 1 ? "" : "s") + "."};
-    }), "quiet", "sm");
-    const csvBtn = btn("Export CSV…", async () => {
+    }); return false; }};
+    const exportCsv = {label: "Export CSV…", role: "utility", run: async () => {
       try {
         const doc = board(), name = (doc.name || "Board").replace(/[\\/:*?"<>|]/g, "-") + "-testpoints.csv";
         await (ctx.exportFile || host?.exportFile)(name, csv(analyze(doc, defs(), R().effective(doc, project()), {project: project()})));
         setStatus("Exported " + name);
       } catch (e) { setStatus(e.message, "danger"); }
-    }, "quiet", "sm");
+      return false;
+    }};
     // Enter in the filter keeps to the filter, as on main: Auto-assign is no default action.
     const auto = {label: "Auto-assign", role: "primary", default: false, run: () => { autoRun(); return false; }};
 
@@ -316,7 +319,7 @@ globalThis.WaffleTestpointManager = (() => {
       fabBtn.setAttribute("aria-checked", String(state.kind === "fab")); fabBtn.tabIndex = state.kind === "fab" ? 0 : -1;
       assyBtn.setAttribute("aria-checked", String(state.kind === "assy")); assyBtn.tabIndex = state.kind === "assy" ? 0 : -1;
       auto.button.textContent = state.selected.size ? "Auto-assign selected" : "Auto-assign";
-      clearBtn.textContent = state.selected.size ? "Clear selected" : "Clear all";
+      clearAll.button.textContent = state.selected.size ? "Clear selected" : "Clear all";
 
       const doc = board(), rep = getReport(doc);
       const cov = state.kind === "assy" ? rep.summary.assyCovered : rep.summary.fabCovered;
@@ -350,6 +353,7 @@ globalThis.WaffleTestpointManager = (() => {
           });
         }, "secondary", "sm");
         actBtn.disabled = !list.length && !row.candidateCount;
+        actBtn.setAttribute("aria-label", list.length ? "Clear testpoint on " + row.net : "Assign testpoint to " + row.net);
         acts.append(actBtn); tdAct.append(acts);
 
         tr.append(
@@ -380,8 +384,8 @@ globalThis.WaffleTestpointManager = (() => {
     const offs = [host?.on?.("change", () => { if (!d?.isConnected) return; if (project().documents.some(x => x.id === boardId)) paint(); else d.close(); }),
       host?.on?.("replace", detail => { if (d?.isConnected && !detail?.sameProject) d.close(); })];
     d = G.WaffleShell.dialog({title: "Testpoint manager", className: "tpm-dialog", size: "large", initialFocus: searchInput,
-      toolbar: [kindSeg, sideSel, filterSel, searchWrap, "->", clearBtn, csvBtn], body: [table], status: summary,
-      actions: [{label: "Close", role: "dismiss"}, auto]});
+      toolbar: [kindSeg, sideSel, filterSel, searchWrap], body: [table], status: summary,
+      actions: [exportCsv, clearAll, {label: "Close", role: "dismiss"}, auto]});
     d.addEventListener("close", () => { clearTimeout(searchTimer); disposeQF?.(); offs.forEach(f => f?.()); if (openDialog === d) openDialog = null; });
     openDialog = d;
     paint();

@@ -3476,11 +3476,12 @@ globalThis.WaffleRules = (() => {
       try{localStorage.setItem("atrium.rules.treeWidth",String(treeW));}catch{}
     });
     body.append(nav,splitter,pane);
-    // The footer's status line: an error (role alert) over a message, over the rule count.
-    const line=K.statusLine(""),lineText=line.querySelector(".ui-status-text");
+    // The footer's status: the rule count or a message (role status), and a standing alert region, empty until an
+    // error, as main's alert line was (a region that exists before its text is announced; one that changes role is not).
+    const line=K.statusLine(""),lineText=line.querySelector(".ui-status-text"),alert=K.statusLine("",{tone:"danger"}),alertText=alert.querySelector(".ui-status-text");
+    alert.setAttribute("role","alert");
     let said="",failed="";
-    const paintStatus=()=>{lineText.textContent=failed||said||working.list.length+" rule"+(working.list.length===1?"":"s");
-      if(failed)line.dataset.tone="danger";else delete line.dataset.tone;line.setAttribute("role",failed?"alert":"status");line.title=lineText.textContent;};
+    const paintStatus=()=>{lineText.textContent=line.title=failed?"":said||working.list.length+" rule"+(working.list.length===1?"":"s");alertText.textContent=alert.title=failed;};
     const status={get textContent(){return said;},set textContent(t){said=t||"";paintStatus();}};
     const feedback={get textContent(){return failed;},set textContent(t){failed=t||"";paintStatus();}};
     const report=e=>{feedback.textContent=e?.message||String(e||"");};
@@ -4341,7 +4342,7 @@ globalThis.WaffleRules = (() => {
         const tr=el("tr"),td=el("td");td.append(sev);tr.append(el("td",c.group),el("td",c.name),td,el("td",scoped||"—"));tbody.append(tr);
       }
       const wrap=el("div",null,"rules-table-wrap");wrap.append(table);
-      pane.append(wrap,button("Connection Matrix and Options…",()=>E.options(ctx),"rules-view-link"));
+      pane.append(wrap,button("Connection matrix and options…",()=>E.options(ctx),"rules-view-link"));
     }
     function calculationView(){
       const C=globalThis.WaffleCalculationChecks,L=globalThis.WaffleLazy;
@@ -4392,7 +4393,7 @@ globalThis.WaffleRules = (() => {
       for(const ctrl of [...scopeControllers])if(ctrl?.flush)await ctrl.flush();
       const data=normalize(working);validate(data);
       await ctx.exportFile((project.name||"Board").replace(/[\\/:*?"<>|]/g,"-")+".waffle-rules",JSON.stringify(data,null,2));
-    })}),line);
+    })}),line,alert);
     footEnd.append(K.button("Save and run DRC",{run:safe(async()=>{
       if(doc.kind!=="pcb")throw Error("Open a PCB layout to run checks on that board.");
       if(!await store())return;d.close();

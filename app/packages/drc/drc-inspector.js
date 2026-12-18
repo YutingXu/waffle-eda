@@ -132,7 +132,7 @@ globalThis.WaffleDRCInspector = (() => {
   async function waiveProblem(v) {
     const L = globalThis.WaffleLazy;
     if (!globalThis.WaffleWaivers && L?.modules?.().includes("WaffleWaivers")) { try { await L.need("WaffleWaivers"); } catch (e) { host.info?.(e.message); return; } }
-    const W = globalThis.WaffleWaivers, S = /** @type {any} */ (globalThis.WaffleShell), N = L?.modules?.().includes("WaffleDRCWaivers") ? L.need(["WaffleUIKit", "WaffleDRCWaivers"]) : null;
+    const W = globalThis.WaffleWaivers, S = /** @type {any} */ (globalThis.WaffleShell), N = L?.need?.(["WaffleUIKit", "WaffleDRCWaivers"]);
     if (!W) { host.info?.("Waivers are unavailable in this build."); return; }
     const commit = note => {
       try { host.edit(() => W.waive(host.project(), v, {note}), undefined, W.touched(host.project())); } catch (e) { host.info?.(e.message); return false; }

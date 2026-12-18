@@ -1,5 +1,6 @@
 /* Design › Rule sets… (rule-sets.js, rule-groups.js): a builder dialog whose body is the library's split manager. */
-.rset-group {font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted);padding:var(--s-8) var(--s-8) var(--s-4)}
+/* A family head between the presets' rows spans the list's columns; its text on the rows' text edge. */
+.rset-group {grid-column:1 / -1;font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted);padding:var(--s-8) var(--s-8) var(--s-4)}
 .rset-detail-left,.rset-detail-right {display:flex;align-items:center;gap:var(--s-6);min-width:0}
 .rset-detail-title {margin:0;font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--ink)}
 .rset-detail-right > .ui-search {width:176px}

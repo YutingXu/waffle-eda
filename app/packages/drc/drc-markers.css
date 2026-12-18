@@ -1,3 +1,6 @@
 /* DRC marker feedback in the status bar. */
 .status-drc-hover {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-variant-numeric:tabular-nums}
 .status-drc-hover[hidden],.statusbar.drc-hovering #status {display:none}
+/* DRC waivers: a waiver's rule, objects and the note that justifies it are read in full. The library's list rows cut
+   both to one line and have no wrapping form (a gap, reported); this rule wraps them until it has one. */
+.drc-waiver-list .ui-row :is(.ui-row-title,.ui-row-detail) {white-space:normal;overflow-wrap:anywhere}
