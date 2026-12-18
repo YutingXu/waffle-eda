@@ -196,6 +196,9 @@ async function createGroup(dialog, name) {
   await field.fill(name);
   await field.press("Enter");
   await dialog.getByRole("option", {name, exact: true}).waitFor();
+  // The new library is chosen and keeps the focus, inside the dialog.
+  await dialog.page().waitForFunction(name => document.activeElement?.matches('dialog[open] [role="option"][aria-selected="true"]') &&
+    document.activeElement.textContent === name, name);
 }
 
 module.exports = async function groupLibrary(browser, {theme = "light", capture} = {}) {

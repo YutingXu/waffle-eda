@@ -131,7 +131,7 @@ async function updates(page) {
   // A symbol without a footprint takes the resistor's.
   await step(page, "attach a footprint to a symbol", async () => {
     await page.evaluate(() => { const h = WaffleNavHost; WaffleLibraryFamiliesUI.attach({currentProject: h.project, edit: h.edit, info: h.info}, h.project().library.find(d => d.id === "sym-only")); });
-    await top(page).getByRole("listbox", {name: "Footprints"}).locator('[data-def="std-r"]').click();
+    await top(page).getByRole("listbox", {name: "Footprints"}).locator('[data-key="std-r"]').click();
     await top(page).getByRole("button", {name: "Attach footprint"}).click();
   });
   // The next size of a chip footprint is a definition the swap makes.

@@ -329,12 +329,32 @@ module.exports = async function libraryFamilies(browser) {
     assert.equal(await details.getByRole("button", {name: "Place", exact: true}).getAttribute("data-tooltip"), "Place symbol on sheet");
     await command("Attach footprint…");
     const attach = page.getByRole("dialog", {name: "Attach footprint to Loose symbol test", exact: true});
-    const footprints = scope => scope.getByRole("listbox", {name: "Footprints", exact: true});
-    await footprints(attach).locator('[data-def="family-bad"]').click();
+    // The footprint list is one tab stop after the search; Up, Down, Home and End move and choose, Space and Enter
+    // choose, and the primary is the next stops away.
+    const active = () => page.evaluate(() => ({key: document.activeElement?.dataset?.key || null, selected: document.activeElement?.getAttribute("aria-selected"),
+      label: document.activeElement?.textContent.trim()}));
+    const arrowTo = async key => {
+      await page.keyboard.press("Home");
+      for (let i = 0; i < 40 && (await active()).key !== key; i++) await page.keyboard.press("ArrowDown");
+      assert.deepEqual(await active().then(a => [a.key, a.selected]), [key, "true"], "the arrows choose " + key);
+    };
+    const tabTo = async label => {
+      for (let i = 0; i < 8 && (await active()).label !== label; i++) await page.keyboard.press("Tab");
+      assert.equal((await active()).label, label, "Tab reaches " + label);
+    };
+    await attach.getByRole("searchbox").focus();
+    await page.keyboard.press("Tab");
+    const reached = await active();
+    assert.ok(reached.key, "Tab from the search reaches the first footprint");
+    assert.equal(reached.selected, "false", "reaching a row does not choose it");
+    await page.keyboard.press("Space");
+    assert.equal((await active()).selected, "true", "Space chooses the row");
+    await arrowTo("family-bad");
     assert.equal(await attach.getByRole("button", {name: "Attach footprint", exact: true}).isDisabled(), true);
     assert.match(await attach.locator(".ui-dialog-status").textContent(), /Missing pads for pins 1/);
-    await footprints(attach).locator('[data-def="family-land"]').click();
-    await attach.getByRole("button", {name: "Attach footprint", exact: true}).click();
+    await arrowTo("family-land");
+    await tabTo("Attach footprint");
+    await page.keyboard.press("Enter");
     await attach.waitFor({state: "hidden"});
     assert.deepEqual(await page.evaluate(() => {
       const defs = WaffleNavHost.defs();
@@ -346,9 +366,21 @@ module.exports = async function libraryFamilies(browser) {
     await row("family-qfn").click();
     await command("Add package…");
     const add = page.getByRole("dialog", {name: "Add package to MX100-P", exact: true});
-    await footprints(add).locator('[data-def="family-land"]').click();
-    await add.getByLabel("Component name", {exact: true}).fill("MX100-L");
-    await add.getByRole("button", {name: "Add package", exact: true}).click();
+    // ArrowDown from the search enters the list; Enter chooses; typing in the list goes back to the search.
+    await add.getByRole("searchbox").focus();
+    await page.keyboard.press("ArrowDown");
+    assert.equal((await active()).selected, "true", "ArrowDown from the search enters the list on a chosen row");
+    await page.keyboard.press("x");
+    assert.equal(await add.getByRole("searchbox").inputValue(), "x", "typing in the list goes to the search");
+    await add.getByRole("searchbox").fill("");
+    await add.getByRole("searchbox").press("ArrowDown");
+    await arrowTo("family-land");
+    await page.keyboard.press("Enter");
+    assert.equal((await active()).selected, "true", "Enter chooses the row");
+    await page.keyboard.press("Tab");
+    await page.keyboard.type("MX100-L");
+    await tabTo("Add package");
+    await page.keyboard.press("Enter");
     await add.waitFor({state: "hidden"});
     await search.fill("Bench Devices MX100");
     assert.equal(await panel.locator(".cat-family-packages .lib-row").count(), 3);

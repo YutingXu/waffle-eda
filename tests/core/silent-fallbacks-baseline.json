@@ -276,7 +276,6 @@
   "packages/library/library-workspace.js|dependency": 9,
   "packages/library/part-inspector.js|dependency": 10,
   "packages/library/placeholder-parts.js|catch": 1,
-  "packages/library/placeholder-ui.js|catch": 1,
   "packages/library/placeholder-ui.js|dependency": 2,
   "packages/library/related-parts.js|catch": 2,
   "packages/library/symbol-editor.js|.catch": 1,

@@ -407,21 +407,17 @@ globalThis.WaffleGenericPartsUI = (() => {
       try { host.edit(() => { r = GP().bind(host.project(), part, chosen.def_id); }, "Bind manufacturer part", () => touched(true)); } catch (e) { host.info(e.message); return false; }
       host.select([part.id], part.id); host.info(part.ref + " bound to " + r.mpn + (r.manufacturer ? " (" + r.manufacturer + ")" : "") + ".");
     }};
-    // A press selects a part; Bind, a double-click or Enter binds it.
-    const rows = list.map(c => {
+    // A press, Enter or Space selects a part; Bind or a double-click binds it.
+    const rows = list.map((c, i) => {
       const row = K().row({title: c.mpn + " · " + (c.manufacturer || "—"), detail: c.source + " · " + c.name, meta: c.value || "", icon: "chip", selected: c === chosen});
-      row.tabIndex = c === chosen ? 0 : -1;
-      const pick = () => { chosen = c; for (const r of rows) { const on = r === row; r.setAttribute("aria-selected", String(on)); r.tabIndex = on ? 0 : -1; } bind.button.disabled = false; };
+      row.dataset.key = String(i);
+      const pick = () => { chosen = c; for (const r of rows) r.setAttribute("aria-selected", String(r === row)); bind.button.disabled = false; };
       row.addEventListener("click", pick);
       row.addEventListener("dblclick", () => { pick(); bind.button.click(); });
       return row;
     });
     const candidates = K().list(rows, {label: "Matching parts", fixed: true});
-    candidates.addEventListener("keydown", e => {
-      if (e.key === "Enter" && chosen) { e.preventDefault(); bind.button.click(); return; }
-      const next = rows[rows.indexOf(e.target) + ({ArrowDown: 1, ArrowUp: -1}[e.key] || NaN)];
-      if (next) { e.preventDefault(); next.click(); next.focus(); }
-    });
+    globalThis.WaffleLibraryFamiliesUI.listKeys(candidates);
     const family = GP().UNIT[host.project().library.find(x => x.id === part.def)?.generic?.family];
     return WaffleShell.dialog({title: "Bind " + part.ref + " to a manufacturer part", labelWidth: 120,
       body: [el("p", "Parts from the project library and your library sources with a manufacturer part number, the same package" + (family ? " and value (" + part.value + ")" : "") + "."),

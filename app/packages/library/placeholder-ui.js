@@ -7,10 +7,11 @@ globalThis.WafflePlaceholderUI = (() => {
   const PH = () => globalThis.WafflePlaceholders, GP = () => globalThis.WaffleGenericParts, GPUI = () => globalThis.WaffleGenericPartsUI, L = () => globalThis.WaffleLibrary;
   const U = () => GPUI()._ui;
   const el = (tag, text, cls) => U().el(tag, text, cls);
-  const button = (text, fn, cls) => U().button(text, fn, cls);
   const select = (options, value, label) => U().select(options, value != null ? String(value) : value, label);
   const field = (parent, label, control, cls) => U().field(parent, label, control, cls);
   const K = () => globalThis.WaffleUIKit;
+  // A refused action says why in the dialog's footer status; the dialog stays open.
+  const fail = (d, e) => { d.update({status: K().statusLine(e.message, {tone: "danger"})}); return false; };
   // The parameters each family's form offers: [key, label, choices | "int" | "bool", min, max].
   const FORM = {
     opamp: [["units", "Units", [[1, "1"], [2, "2 (dual)"], [4, "4 (quad)"]]], ["power", "Power pins", [["shared", "On each unit"], ["separate", "Separate power unit"]]], ["shutdown", "Shutdown pin", "bool"]],
@@ -126,62 +127,71 @@ globalThis.WafflePlaceholderUI = (() => {
     right.forEach(p => { s += '<text x="' + (MAP_W - 182) + '" y="' + (ry.get(String(p.number)) + 4) + '" class="' + (taken.has(String(p.number)) ? "ph-used" : "ph-idle") + '">' + esc(p.number + " " + (p.name || "") + (p.part ? " ·" + "ABCDEF"[p.part - 1] : "")) + "</text>"; });
     return s + "</svg>";
   }
+  // The candidates grouped by family in the side list; the chosen one's pin map, in the sheet's ink on a paper well,
+  // and its mapping as property rows beside them; the mapping's state in the footer.
   function resolveDialog(host, part) {
-    const ui = L().ui, F = globalThis.WaffleComponentFamilies;
-    const project = () => host.project();
+    const F = globalThis.WaffleComponentFamilies, project = () => host.project();
     const ph = project().library.find(d => d.id === part?.def);
     if (!PH().isPlaceholder(ph)) { host.info?.("Select a placeholder part on the schematic."); return null; }
-    const d = ui.dialog("Resolve " + part.ref + " (" + (PH().FAMILIES[ph.generic.family]?.label(ph.generic.params) || "placeholder") + ")", "ph-dialog");
-    const body = el("div", null, "ph-body"), list = el("div", null, "ui-list ph-list"), view = el("div", null, "ph-view");
-    list.setAttribute("role", "listbox"); list.setAttribute("aria-label", "Candidates");
-    const status = el("p", null, "gp-status"); status.setAttribute("role", "status");
-    let all = PH().candidates(project(), part, {complete: false}), chosen = null, manual = {};
-    const apply = button("Apply", () => go(), "is-primary"); apply.disabled = true;
+    const kind = PH().FAMILIES[ph.generic.family]?.label(ph.generic.params) || "placeholder";
+    const side = el("div", null, "ui-manager-side"), view = el("div", null, "ui-manager-main ph-view"), split = el("div", null, "ui-split-manager");
+    split.append(side, view);
+    const all = PH().candidates(project(), part, {complete: false}), plural = (n, one) => n + " " + one + (n === 1 ? "" : "s");
+    let chosen = null, manual = {}, d = null;
     // Family › chip › package: the candidate's family membership, else its name, then the footprint.
     const memberships = new Map();
     const memberOf = c => { const owner = c.lib || project(); if (!memberships.has(owner)) memberships.set(owner, F?.memberships?.(owner) || new Map()); return memberships.get(owner).get(c.def_id); };
     function renderList() {
-      list.replaceChildren();
-      if (!all.length) { list.append(el("p", "No library component covers this placeholder's functions. Add one to the project or a library source (Symbol Wizard, import), then try again. Waffle does not invent part numbers.", "gp-note")); return; }
+      if (!all.length) { side.replaceChildren(K().empty({text: "No library component covers this placeholder's functions. Add one to the project or a library source (Symbol Wizard, import), then try again. Waffle does not invent part numbers."})); return; }
       const groups = new Map();
       for (const c of all) { const m = memberOf(c), fam = m?.name || c.name; if (!groups.has(fam)) groups.set(fam, []); groups.get(fam).push({c, chip: m?.part || c.name}); }
-      for (const [fam, rows] of groups) {
-        const g = el("div", null, "ph-group"); g.append(el("strong", fam));
-        for (const {c, chip} of rows) {
-          // A library list row: the chip and package, then its source and coverage as the detail.
-          const b = button(null, () => pick(c), "ui-row ph-row"), text = el("span", null, "ui-row-text"); b.setAttribute("role", "option"); b.setAttribute("aria-selected", String(chosen === c));
-          b.append(text); text.append(el("span", chip + (c.footprint ? " › " + c.footprint : " › no footprint"), "ui-row-title"), el("span", c.source + (c.missing.length ? " · ⚠ " + c.missing.length + " connected pin(s) unmatched" : " · covers every connected function") + (c.unused ? " · " + c.unused + " spare" : ""), "ui-row-detail"));
-          g.append(b);
-        }
-        list.append(g);
-      }
+      side.replaceChildren(...[...groups].map(([fam, rows]) => {
+        // A row: the chip (unless the head already names it) and the package; its source and coverage as the detail.
+        const list = K().list(rows.map(({c, chip}, i) => {
+          const row = K().row({title: (chip === fam ? "" : chip + " › ") + (c.footprint || "No footprint"), selected: chosen === c,
+            detail: c.source + (c.missing.length ? " · " + plural(c.missing.length, "connected pin") + " unmatched" : " · covers every connected function") + (c.unused ? " · " + c.unused + " spare" : "")});
+          row.dataset.key = fam + "\u0000" + i;
+          row.addEventListener("click", () => pick(c));
+          return row;
+        }), {label: fam});
+        list.classList.add("ui-manager-side-list");
+        globalThis.WaffleLibraryFamiliesUI.listKeys(list);
+        return K().section(fam, {quiet: true}, list);
+      }));
     }
     function pick(c) { chosen = c; manual = {}; renderList(); renderView(); }
     function current() { return chosen ? PH().mapping(project(), part, chosen.def, {manual}) : null; }
+    const apply = {label: "Apply", role: "primary", disabled: true, run: dialog => go(dialog)};
     function renderView() {
-      view.replaceChildren();
-      if (!chosen) { view.append(el("p", "Choose a candidate to see how its pins map.", "gp-note")); apply.disabled = true; return; }
-      const m = current(), draw = el("div", null, "ph-draw");
-      draw.innerHTML = mapSVG(ph, chosen.def, m);
-      view.append(el("h3", chosen.name), draw);
-      if (m.inferred.length) view.append(el("p", "Functions of " + m.inferred.length + " pin(s) were inferred from the library part's pin names (dashed lines).", "gp-note"));
-      // Map by hand: one row per function pin.
-      const t = el("table", null, "ui-table se-table ui-sheet-fields ph-table");
-      const options = [["", "—"], ...chosen.def.symbol.pins.map(q => [String(q.number), q.number + " " + (q.name || "")])];
-      for (const p of ph.symbol.pins.filter(q => q.fn)) {
-        const tr = el("tr", null, m.connected.includes(String(p.number)) && !m.map[String(p.number)] ? "ph-bad" : "");
-        const s = select(options, m.map[String(p.number)] || "", "Pin for " + p.fn);
-        s.onchange = () => { manual[String(p.number)] = s.value; renderView(); };
-        tr.append(el("td", p.fn + (p.part ? " (unit " + p.part + ")" : "")), el("td", m.connected.includes(String(p.number)) ? "connected" : ""), el("td")); tr.lastChild.append(s); t.append(tr);
+      if (!chosen) {
+        view.replaceChildren(K().empty({text: "Choose a candidate to see how its pins map."}));
+        if (apply.button) apply.button.disabled = true;
+        d?.update({status: all.length ? "Choose a candidate to see how its pins map." : null});
+        return;
       }
-      view.append(t);
+      const m = current(), draw = el("div", null, "ui-cad-well ph-draw");
+      draw.dataset.face = "paper";
+      // The diagram inks in the paper's own ink (to remove when the library gives a well's drawing its ink).
+      draw.style.setProperty("--ink", "var(--sheet-ink)");
+      draw.innerHTML = mapSVG(ph, chosen.def, m);
+      const parts = [el("h3", chosen.name, "ui-section-title"), draw];
+      if (m.inferred.length) parts.push(el("p", "Functions of " + plural(m.inferred.length, "pin") + " were inferred from the library part's pin names (dashed lines)."));
+      // Map by hand: one row per function pin; a connected pin says so under its pin, an error while it has none.
+      const options = [["", "—"], ...chosen.def.symbol.pins.map(q => [String(q.number), q.number + " " + (q.name || "")])];
+      const rows = ph.symbol.pins.filter(q => q.fn).map(p => {
+        const n = String(p.number), connected = m.connected.includes(n), s = select(options, m.map[n] || "", "Pin for " + p.fn);
+        s.onchange = () => { manual[n] = s.value; renderView(); };
+        return K().propRow(p.fn + (p.part ? " (unit " + p.part + ")" : ""), s, connected ? (m.map[n] ? {help: "Connected"} : {error: "Connected"}) : {});
+      });
+      parts.push(K().section("Pin mapping", {}, ...rows));
       const spare = m.unused.filter(q => !/^(NC|N\/C|DNC)$/i.test(q.name));
-      if (spare.length) view.append(el("p", "Unused on " + chosen.name + ": " + spare.slice(0, 16).map(q => q.number + (q.name ? " " + q.name : "")).join(", ") + (spare.length > 16 ? "…" : "") + ". Tie off spare inputs and enables (Design Insights lists floating inputs).", "gp-note"));
-      apply.disabled = m.missing.length > 0;
-      status.textContent = m.missing.length ? "Map connected pins " + m.missing.join(", ") + " to continue." : Object.keys(m.map).length + " pins mapped.";
+      if (spare.length) parts.push(el("p", "Unused on " + chosen.name + ": " + spare.slice(0, 16).map(q => q.number + (q.name ? " " + q.name : "")).join(", ") + (spare.length > 16 ? "…" : "") + ". Tie off spare inputs and enables (Design insights lists floating inputs)."));
+      view.replaceChildren(...parts);
+      if (apply.button) apply.button.disabled = m.missing.length > 0;
+      d?.update({status: m.missing.length ? "Map connected pins " + m.missing.join(", ") + " to continue." : plural(Object.keys(m.map).length, "pin") + " mapped"});
     }
-    function go() {
-      if (!chosen) return;
+    function go(dialog) {
+      if (!chosen) return false;
       let r;
       const touched = GP().touching(project(), part);
       try {
@@ -193,14 +203,14 @@ globalThis.WafflePlaceholderUI = (() => {
           if (added) r.library.push(added);
         // A component taken from a library source brings its families and its 3D model, stored once in the project.
         }, "Resolve " + part.ref + " to " + chosen.name, () => [...touched(false, r.library), {fields: ["blobs", "componentFamilies"]}]);
-      } catch (e) { status.textContent = e.message; return; }
-      d.close();
+      } catch (e) { return fail(dialog, e); }
       host.info?.(part.ref + " resolved to " + chosen.name + " · " + r.mapped + " pins mapped" + (r.labelled ? " · " + r.labelled + " net label pair(s) kept connections" : ""));
     }
-    const foot = el("div", null, "lib-actions");
-    foot.append(status, button("Cancel", () => d.close()), apply);
-    body.append(list, view); d.append(body, foot); ui.show(d);
-    renderList(); if (all[0] && !all[0].missing.length) pick(all[0]); else renderView();
+    if (all[0] && !all[0].missing.length) chosen = all[0];
+    renderList(); renderView();
+    d = WaffleShell.dialog({title: "Resolve " + part.ref + " · " + kind.charAt(0).toUpperCase() + kind.slice(1), size: "large", labelWidth: 120, body: [split],
+      actions: [{label: "Cancel", role: "dismiss"}, apply]});
+    renderView();
     return d;
   }
   function selected(host) {

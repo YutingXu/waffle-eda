@@ -183,7 +183,7 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/packages/group-library/group-library-ui.js | shell | 5 | Group library, Propose a component revision, Propose naming conventions, Review proposal and Component history |
 | app/packages/library/library-diff.js | shell | 1 | Update a component from its library |
 | app/packages/library/library-families-ui.js | shell | 2 | Component families, and Add package or Attach footprint or symbol |
-| app/packages/library/placeholder-ui.js | shell | 1 | Resolve placeholder when there is none to resolve |
+| app/packages/library/placeholder-ui.js | shell | 2 | Resolve a placed placeholder, and Resolve placeholder when there is none to resolve |
 
 ## Library dialog workflows
 
@@ -192,7 +192,6 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/packages/library/footprint-wizard.js | library | 2 | IPC-7351B Footprint Wizard and Batch Footprints |
 | app/packages/library/library-panel.js | library | 8 | Symbol Editor and Footprint Editor (as dialogs, through editorSurface), update placed parts, check a library file or project, manage family memberships, Save to a library, Library sources and Add alternate footprint |
 | app/packages/library/library-sources-ui.js | library | 4 | Save to folder, KiCad 3D model folders, Import library components and Get KiCad libraries |
-| app/packages/library/placeholder-ui.js | library | 1 | Resolve a placed placeholder: review the replacement |
 | app/packages/library/symbol-wizard.js | library | 1 | Symbol Wizard |
 
 ## System-owned prompts and pickers

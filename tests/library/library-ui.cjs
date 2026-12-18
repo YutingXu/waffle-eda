@@ -32,8 +32,8 @@ async function run() {
   H.edit(() => { p.library.push(real); }, "Add part");
   WafflePlaceholderUI.resolveDialog(H, part); await tick();
   const res = open("Resolve U77");
-  const row = [...res.querySelectorAll(".ph-row")].find(r => /OPA2333/.test(r.textContent));
-  assert.ok(row, "candidates listed: " + [...res.querySelectorAll(".ph-row")].map(r => r.textContent).join(" | "));
+  const rows = [...res.querySelectorAll('[role="option"]')], row = rows.find(r => /OPA2333/.test(r.closest(".ui-section").textContent));
+  assert.ok(row, "candidates listed: " + rows.map(r => r.closest(".ui-section").textContent).join(" | "));
   row.click(); await tick();
   assert.ok(res.querySelector(".ph-map line"), "matched pins joined by lines");
   const apply = button(res, "Apply");

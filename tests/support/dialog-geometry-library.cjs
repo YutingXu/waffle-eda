@@ -278,7 +278,7 @@ function cases(page) {
     await selectDefinition(id, name);
     await componentCommand("Attach footprint…");
     const target = dialog("Attach footprint to " + name);
-    await target.getByRole("listbox", {name:"Footprints", exact:true}).locator('[data-def="std-r"]').click();
+    await target.getByRole("listbox", {name:"Footprints", exact:true}).locator('[data-key="std-r"]').click();
     await target.getByRole("button", {name:"Attach footprint", exact:true}).waitFor();
   });
   add("Add a package to a library component", async () => {
@@ -350,7 +350,7 @@ function cases(page) {
   add("Review replacement for a placed placeholder", async () => {
     const ref = await placeFixture("placeholder");
     await action("placeholder-resolve");
-    await dialog(new RegExp("^Resolve " + ref + " \\(")).getByRole("listbox", {name:"Candidates"}).waitFor();
+    await dialog(new RegExp("^Resolve " + ref + " · ")).getByRole("option").first().waitFor();
   });
   add("New component in the pin-mapped library editor", async () => {
     await schematic();

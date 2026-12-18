@@ -32,24 +32,17 @@
 .gp-inspector .gp-value-row input,.gp-inspector .gp-value select {width:100%}
 .gp-inspector .gp-snaps .gp-snap {width:auto;flex:0 0 auto}
 
-/* ---------------- placeholders: Resolve… (placeholder-ui.js) */
-.lib-dialog.ph-dialog {width:min(1100px,var(--dialog-avail-w));height:min(780px,var(--dialog-avail-h))}
-.ph-body {flex:1;min-height:0;display:grid;grid-template-columns:minmax(220px,320px) minmax(0,1fr);gap:0}
-.ph-list {overflow:auto;border-right:1px solid var(--line);padding:8px}
-.ph-group {display:grid;gap:2px;margin-bottom:8px}
-.ph-group > strong {font-size:var(--fs-11);color:var(--muted)}
-/* Candidates are library .ui-row options; the detail wraps under the title. */
-.lib-dialog .ph-row {height:auto}
-.ph-row .ui-row-detail {white-space:normal}
-.ph-view {overflow:auto;padding:8px 12px;font-size:var(--fs-12)}
-.ph-draw {border:1px solid var(--line);border-radius:var(--r-md);background:var(--field);padding:4px;max-height:360px;overflow:auto}
-.ph-map {width:100%;font:var(--fs-11) var(--mono)}
+/* Resolve a placeholder (placeholder-ui.js): the chosen candidate's detail scrolls in the manager's main pane, and its
+   pin map draws in the UI face; mapped pins are bold, idle ones muted, a connected pin left without a match in error. */
+.ph-view {overflow:auto;padding:var(--s-16)}
+.ph-draw {padding:var(--s-8);max-block-size:360px;overflow:auto}
+.ph-map {width:100%;font:var(--fs-12) var(--font-ui)}
 .ph-map text {fill:var(--ink)}
+.ph-map text.ph-used {font-weight:var(--fw-semibold)}
 .ph-map text.ph-idle {fill:var(--muted)}
-.ph-map text.ph-bad {fill:var(--error-ink);font-weight:600}
+.ph-map text.ph-bad {fill:var(--error-ink);font-weight:var(--fw-semibold)}
 .ph-map .ph-line {stroke:var(--accent);stroke-width:1.2}
 .ph-map .ph-inferred {stroke-dasharray:4 3}
-.ph-table tr.ph-bad td:first-child {color:var(--error-ink);font-weight:600}
 /* A same-row caption is centred on its field by its cap height (shell/ui/controls.css, docs/design-system.md › Field text alignment). */
 @supports (text-box: trim-both cap alphabetic) {
   .gp-field:not(.gp-field-value) > span:first-child {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}

@@ -202,7 +202,7 @@ async function placeholders(page) {
   await step(page, "resolve a placeholder", async () => {
     await page.locator(box).getByRole("button", {name: "Resolve…"}).click();
     const d = page.locator("dialog[open]").last();
-    await d.locator(".ph-row").first().click();
+    await d.getByRole("option").first().click();
     await d.getByRole("button", {name: "Apply"}).click();
   });
   await select(page, ["GO"]);
@@ -230,7 +230,7 @@ async function dynamic(page) {
   await step(page, "dynamic connector part on another sheet", async () => {
     await pins.getByRole("button", {name: "Add Part on Another Sheet…"}).click();
     const add = page.locator("dialog[open]").last();
-    await add.getByRole("button", {name: "Add Part"}).click();
+    await add.getByRole("button", {name: "Add part", exact: true}).click();
     await page.waitForFunction(() => WaffleNavHost.doc().id === "second");
   });
   await page.evaluate(() => { const h = WaffleNavHost, DS = WaffleDynamicSymbol; h.selectDocument("sheet"); h.select([h.doc().items.find(i => i.kind === "part" && DS.isDynamic(h.project().library.find(x => x.id === i.def))).id]); });

@@ -226,15 +226,16 @@ globalThis.WaffleLibraryDiff = (() => {
     const rows = [], sentence = s => s.charAt(0).toUpperCase() + s.slice(1);
     for (const x of c.pins.changed) for (const w of x.what) rows.push(["Pin " + x.pin.number + (x.pin.part ? " (gate " + Lib.gateLetter(x.pin.part) + ")" : "") + (w.key ? " " + w.key : ""), w.before, w.after]);
     for (const x of c.pads.moved) rows.push(["Pad " + x.pad.number, null, "moved " + x.by + " mm"]);
-    // Lib.landChanges words each field as "<field> <before> → <after>"; the field leads, so the pair follows it.
+    // A resized pad: its size as one pair, then each other land field that changed, as compareLands reads them.
     for (const x of c.pads.resized) {
-      const fields = [...(x.fields.some(k => k === "w" || k === "h") ? ["size"] : []), ...x.fields.filter(k => k !== "w" && k !== "h").map(k => k.replace(/[A-Z]/g, s => " " + s.toLowerCase()))];
-      Lib.landChanges(x).forEach((text, i) => { const [was, now] = text.slice(fields[i].length + 1).split(" → "); rows.push(["Pad " + (x.pad.number || "(unnumbered)") + " " + fields[i], was, now]); });
+      const pad = "Pad " + (x.pad.number || "(unnumbered)") + " ";
+      if (x.fields.includes("w") || x.fields.includes("h")) rows.push([pad + "size", x.before.w + "×" + x.before.h, x.pad.w + "×" + x.pad.h]);
+      for (const k of x.fields.filter(k => k !== "w" && k !== "h")) rows.push([pad + k.replace(/[A-Z]/g, s => " " + s.toLowerCase()), landValue(x.before, k), landValue(x.pad, k)]);
     }
     for (const x of c.fields) rows.push([sentence(x.key), x.before, x.after]);
     for (const x of c.params) rows.push([x.key, x.before, x.after, x.sourcing]);
     if (rows.length) {
-      const t = el("table", "ui-table ld-table"), head = el("tr"), list = el("tbody");
+      const t = el("table", "ui-table"), head = el("tr"), list = el("tbody");
       head.append(el("th", null, "Property"), el("th", null, "Change"));
       for (const th of head.children) th.scope = "col";
       for (const [k, was, now, sourcing] of rows.slice(0, 200)) {
@@ -248,6 +249,11 @@ globalThis.WaffleLibraryDiff = (() => {
       out.append(K.section("Properties", {}, t));
     }
     return out;
+  }
+  // A land field's value as the land comparison reads it: plated unless said otherwise, no drill or angle as 0.
+  function landValue(p, k) {
+    const v = k === "plated" ? p.plated !== false : k === "drill" || k === "angle" ? p[k] || 0 : p[k] ?? null;
+    return v == null ? "default" : typeof v === "object" ? stable(v) : String(v);
   }
   // A before → after pair; a value with no before shows the after value alone with its tint (and a value removed, the
   // before alone, struck).
