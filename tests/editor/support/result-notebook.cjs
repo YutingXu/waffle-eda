@@ -75,7 +75,7 @@ async function notebook({page,cdp,repeat,measure,clipboard,workload}) {
     // Confirm the range is still edited before measuring Undo from the canvas.
     for(let i=0;i<4;i++) await cell(i+1,5).filter({hasText:new RegExp("^"+changed[i]*100+"$")}).waitFor();
     const revision=await page.evaluate(()=>WaffleNavHost.revision());
-    await dialog.getByRole("button",{name:"Done",exact:true}).click();
+    await dialog.getByRole("button",{name:"Close",exact:true}).click();
     await page.locator("#canvas").focus();
     await measure("notebook-canvas-undo-"+kind,{type:"keydown",key:"z",canvasFrame:true},before=>{
       window.waffleUndoWatch=true; window.waffleUndoRevision=before;

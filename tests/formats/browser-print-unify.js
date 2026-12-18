@@ -50,7 +50,7 @@ async function bom(page) {
   await page.evaluate(() => WaffleNavHost.act("bom"));
   const b = page.locator("dialog.bom-dialog[open]");
   await b.locator(".ui-sheet-grid tbody tr.bom-line").first().waitFor();
-  const opener = b.locator(".bom-actions").getByRole("button", {name: "Print…", exact: true});
+  const opener = b.locator(".ui-split-foot").getByRole("button", {name: "Print…", exact: true});
   await opener.click();
   let d = await reportDialog(page);
   assert.equal(await d.locator(".ui-dialog-actions button.is-primary").textContent(), "Print…");
@@ -112,7 +112,7 @@ async function comparison(page) {
     await WaffleDiffView.start({project: before, label: "Before"}, {project: after, label: "After"});
   });
   await page.locator("button.dv-export").click();
-  await page.locator('.dv-pop[aria-label="Export review report"]').locator("button.dv-pop-item", {hasText: /^Print…$/}).click();
+  await page.getByRole("menuitem", {name: "Print…", exact: true}).click();
   await onePrintJob(page, / compare .*\.pdf$/, "comparison Print…", 20000);
   await page.evaluate(() => WaffleDiffView.close());
   console.log("PASS comparison Export › Print… prints through printPDF");

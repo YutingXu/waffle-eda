@@ -114,11 +114,11 @@ async function filter(page,source,diagnostic){
   const settled=await page.waitForFunction(({source,diagnostic})=>{
     const panel=document.querySelector(".panel-query");
     if(diagnostic)return new RegExp(diagnostic,"i").test(panel.querySelector(".query-error").textContent);
-    return globalThis.WaffleQuery?.history()[0]===source && /^\d+ matched(?: · \d+ unavailable)?$/.test(panel.querySelector(".query-count").textContent);
+    return globalThis.WaffleQuery?.history()[0]===source && /^\d+ matched(?: · \d+ unavailable)?$/.test(panel.querySelector(".ui-status-text").textContent);
   },{source,diagnostic},{timeout:5000}).then(()=>true,()=>false);
   const status=await panel.locator(".query-error").textContent();
   const tone=await panel.locator(".query-error").getAttribute("data-tone");
-  const matched=await panel.locator(".query-count").textContent();
+  const matched=await panel.locator(".ui-status-text").textContent();
   const selected=await page.evaluate(()=>Array.from(WaffleNavHost.selection()).sort());
   const hint=await panel.locator(".query-field-assist").allTextContents();
   return {source:await input.inputValue(),matched,selected,status,tone,hint:hint.join(" "),settled};
@@ -557,10 +557,10 @@ async function workerPanel(page) {
   await page.waitForFunction(() => WaffleKeymap.command("assist.design-query"));
   await page.evaluate(() => WaffleKeymap.command("assist.design-query").run());
   const panel = page.locator(".panel-design-query"), input = panel.locator(".intel-query-source");
-  await panel.getByRole("button",{name:"Document",exact:true}).click();
+  await panel.getByRole("radio",{name:"Document",exact:true}).click();
   await input.fill("pad on layer Top near U3 within 1 mm");
   await page.waitForFunction(() => WaffleQueryUI.state().kind === "complete" && WaffleQueryUI.rows()[0]?.ownerId === "probe-edge");
-  await panel.getByRole("button",{name:"Project",exact:true}).click();
+  await panel.getByRole("radio",{name:"Project",exact:true}).click();
   await input.fill("resistor where value < 1 kΩ");
   await page.waitForFunction(() => WaffleNavHost.folderProject().completeFor("project") &&
     WaffleQueryUI.state().kind === "complete" && WaffleQueryUI.rows().some(row => row.id === "r-small"));
