@@ -259,7 +259,7 @@ extension Desktop {
                 const h = WaffleNavHost;
                 const dialog = [...document.querySelectorAll('dialog[open]')].find(d => d.querySelector('h2')?.textContent === 'Recover private draft');
                 return h.project().name === name && !h.isDirty() &&
-                    !![...(dialog?.querySelectorAll('button') || [])].find(b => b.textContent.trim() === 'Restore Draft');
+                    !![...(dialog?.querySelectorAll('button') || [])].find(b => b.textContent.trim() === 'Restore draft');
                 """, ["name": name])
         }
     }
@@ -267,7 +267,7 @@ extension Desktop {
     func restoreDraft(_ name: String) async -> Bool {
         guard await truthy("""
             const dialog = [...document.querySelectorAll('dialog[open]')].find(d => d.querySelector('h2')?.textContent === 'Recover private draft');
-            const restore = [...(dialog?.querySelectorAll('button') || [])].find(b => b.textContent.trim() === 'Restore Draft');
+            const restore = [...(dialog?.querySelectorAll('button') || [])].find(b => b.textContent.trim() === 'Restore draft');
             if (!restore) return false;
             restore.click(); return true;
             """) else { return false }
@@ -625,7 +625,7 @@ extension Desktop {
             const hint = document.querySelector('#editor-area > .editor-tabbar + .import-save-hint');
             return pending?.translator === 'altium' && pending.state === 'unsaved' &&
                 hint?.querySelector('.import-save-source')?.textContent === 'Imported from ' + pending.formatLabel &&
-                hint.querySelector('button')?.textContent === 'Save as Waffle Project…' &&
+                hint.querySelector('button')?.textContent === 'Save as Waffle project…' &&
                 !h.folderProject() && !WaffleHost.folderGitGrant && !document.querySelector('dialog[open]');
             """) }
         log(banner && w.window.representedURL == nil && noSiblingWrites(),
@@ -637,7 +637,7 @@ extension Desktop {
         }
 
         _ = await probe.js("document.querySelector('.import-save-hint button').click(); return true")
-        let nativeChoice = "Save as Waffle Project…"
+        let nativeChoice = "Save as Waffle project…"
         let exportChoice = "Export to \(format)…"
         guard let first = await probe.sheet(), let cancel = findButton("Cancel", in:first.contentView) else {
             log(false, "the import Save link opens the native first Save sheet"); return
@@ -771,8 +771,8 @@ extension Desktop {
         export.performClick(nil)
         let ready = await until(22) { await self.truthy("""
             const dialog = document.querySelector('dialog.import-save-sheet[open]');
-            return !!dialog?.querySelector('.import-save-group li') &&
-                dialog.querySelector('.import-save-remember')?.textContent.trim() === 'Remember for this project';
+            return !!dialog?.querySelector('.ui-section .ui-row') &&
+                dialog.querySelector('.ui-checkbox-row')?.textContent.trim() === 'Remember for this project';
             """) }
         log(ready, "the export report lists actual fidelity and offers Remember for this project",
             await js("return document.querySelector('dialog.import-save-sheet[open]')?.textContent.slice(0,240)"))
@@ -784,7 +784,7 @@ extension Desktop {
         UserDefaults.standard.set(out.path,forKey:"NSNavLastRootDirectory")
         _ = await js("""
             const d = document.querySelector('dialog.import-save-sheet[open]');
-            d.querySelector('.import-save-remember input').click();
+            d.querySelector('.ui-checkbox-row input').click();
             [...d.querySelectorAll('button')].find(b => b.textContent === 'Export').click();
             return true;
             """)
@@ -871,14 +871,14 @@ extension Desktop {
 
         var cancelled: Bool?
         Desktop.reviewBeforeQuit { cancelled = $0 }
-        let label = "Not saved yet (imported from \(format))"
+        let label = "was imported from \(format) and is not saved yet."
         let asked = await until(12) { await self.truthy("""
             const d = document.querySelector('dialog.foreign-import-close[open]');
             return !!d && d.textContent.includes(label) &&
-                [['save','Save'],['keep','Keep for Later'],['discard','Discard'],['cancel','Cancel']].every(([key,text]) =>
+                [['save','Save'],['keep','Keep for later'],['discard','Don’t save'],['cancel','Cancel']].every(([key,text]) =>
                     d.querySelector('[data-choice='+key+']')?.textContent === text);
             """, ["label":label]) }
-        log(asked, "Quit identifies the unsaved import and offers Save, Keep for Later, Discard, and Cancel",
+        log(asked, "Quit identifies the unsaved import and offers Save, Keep for later, Don’t save and Cancel",
             await js("return document.querySelector('dialog.foreign-import-close[open]')?.textContent"))
         guard asked else { return finish() }
         _ = await js("document.querySelector('dialog.foreign-import-close[open] [data-choice=cancel]').click(); return true")
@@ -892,7 +892,7 @@ extension Desktop {
         // A real application quit must wait for the private draft rather than create a sibling.
         RunLoop.main.perform(inModes:[.default]) { NSApp.terminate(nil) }
         guard await until(12, { await self.truthy("return !!document.querySelector('dialog.foreign-import-close[open] [data-choice=keep]')") }) else {
-            log(false, "the real quit offers Keep for Later"); return finish()
+            log(false, "the real quit offers Keep for later"); return finish()
         }
         print("RESULT kept foreign draft"); fflush(stdout)
         _ = await js("document.querySelector('dialog.foreign-import-close[open] [data-choice=keep]').click(); return true")
@@ -1366,7 +1366,7 @@ extension Desktop {
             const chips = tone => [...dialog.querySelectorAll(`.gp-row .gp-chip.ui-badge[data-tone="${tone}"]`)].map(chip => chip.textContent).sort();
             return {rows: dialog.querySelectorAll('.gp-row').length,
                 lanes: [0, 1].filter(lane => dialog.querySelector(`.gp-graph path.gp-lane-${lane}`)).length,
-                branches: chips('accent'), tags: chips('info'), status: dialog.querySelector('.gp-status')?.textContent};
+                branches: chips('accent'), tags: chips('info'), status: dialog.querySelector('.ui-dialog-status')?.textContent};
             """) as? [String:Any] ?? [:]
         log(graph["rows"] as? Int == 7 && graph["lanes"] as? Int == 2 &&
             graph["branches"] as? [String] == ["feature/connector", "main"] && graph["tags"] as? [String] == ["v0.1"],
@@ -1434,20 +1434,20 @@ extension Desktop {
         _ = await js("WaffleNavHost.act('merge-conflicts'); return true")
         let mg = await until(15) { await truthy("return document.querySelectorAll('dialog.mg-dialog[open] .mg-row').length === 1") }
         let checked = await until(15) { await truthy("""
-            const check = document.querySelector('dialog.mg-dialog[open] .mg-checks')?.textContent || '';
+            const check = document.querySelector('dialog.mg-dialog[open] .ui-dialog-status')?.textContent || '';
             return /DRC \\d+/.test(check) && /ERC errors \\d+/.test(check);
             """) }
         await shot("24-git-merge")
         let info = await js("""
             const d = document.querySelector('dialog.mg-dialog[open]');
-            return {conflict: d?.querySelector('.mg-row strong')?.textContent, sub: d?.querySelector('.mg-sub')?.textContent, checks: d?.querySelector('.mg-checks')?.textContent,
-              auto: [...(d?.querySelectorAll('.mg-auto-text') || [])].map(n => n.textContent)}
+            return {conflict: d?.querySelector('.mg-row .ui-row-title')?.textContent, sub: d?.querySelector('.ui-split-meta')?.textContent, checks: d?.querySelector('.ui-dialog-status')?.textContent,
+              auto: [...(d?.querySelectorAll('.mg-auto .ui-row-title') || [])].map(n => n.textContent)}
             """) as? [String: Any] ?? [:]
         log(mg && checked && (info["conflict"] as? String)?.contains("R1") == true && ((info["auto"] as? [String]) ?? []).contains { $0.contains("U1") },
             "merge view: R1 is the one conflict; U1's move merged by itself; live DRC/ERC", info)
         if mg {
-            _ = await js("[...document.querySelectorAll('dialog.mg-dialog[open] .mg-take-btn')].find(b => b.textContent === 'Take Theirs')?.click(); return true")
-            let preview = await until(12) { await truthy("return document.querySelector('dialog.mg-dialog[open] .mg-checks')?.textContent.includes('All conflicts resolved')") }
+            _ = await js("[...document.querySelectorAll('dialog.mg-dialog[open] .ui-segment')].find(b => b.textContent === 'Take theirs')?.click(); return true")
+            let preview = await until(12) { await truthy("return document.querySelector('dialog.mg-dialog[open] .ui-dialog-status')?.textContent.includes('All conflicts resolved')") }
             log(preview && git(["diff", "--name-only", "--diff-filter=U"], in: root).1 == conflicts,
                 "Take Theirs updates the preview while leaving the actual Git conflict untouched")
             await shot("25-git-merge-theirs")
@@ -1497,15 +1497,15 @@ extension Desktop {
         let expectedHost = ["architecture": SupportDiagnostics.architecture,
                             "displays": SupportDiagnostics.displayCount(NSScreen.screens.count)]
         let diagnostic = await until(8) { await truthy("""
-            const text = document.querySelector('dialog.diagnostics-dialog[open] textarea')?.value;
+            const text = document.querySelector('dialog.diagnostics-dialog[open] .ui-code-block')?.textContent;
             if (!text) return false;
             const report = JSON.parse(text);
             return report.format === 'waffle-diagnostics' && report.host.platform === 'macos' &&
               report.host.architecture === architecture && report.rendererTerminations.terminated === 'one' &&
               report.host.availableDisplays === displays && !['Private fixture draft', 'Demo.waffle', 'file://'].some(value => text.includes(value));
             """, expectedHost) }
-        log(diagnostic, "Crash Diagnostics exposes the local renderer failure without project data")
-        if diagnostic, let preview = await js("return document.querySelector('dialog.diagnostics-dialog[open] textarea').value") as? String {
+        log(diagnostic, "Crash diagnostics exposes the local renderer failure without project data")
+        if diagnostic, let preview = await js("return document.querySelector('dialog.diagnostics-dialog[open] .ui-code-block').textContent") as? String {
             let copied = await truthy("""
                 const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
                 let copied;

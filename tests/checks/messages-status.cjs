@@ -137,7 +137,7 @@ emitChecks();
 WaffleMessages.open();
 assert.equal(emptyText(), "Run DRC to check this revision.", "recovery while panel is hidden is reflected on reopen");
 
-// 7. Non-DRC detail failure clears to null ("No messages.") on edit rather than DRC copy.
+// 7. Non-DRC detail failure clears to null ("No messages") on edit rather than DRC copy.
 WaffleMessages.show({project}, {
   title: "Compile · Sheet 1",
   group: "Compiler",
@@ -148,7 +148,7 @@ WaffleMessages.show({project}, {
 assert.equal(emptyText(), "Could not compile the schematic.");
 rev = 3;
 emitHost("change");
-assert.equal(emptyText(), "No messages.", "non-DRC detail failure clears to null status on edit");
+assert.equal(emptyText(), "No messages", "non-DRC detail failure clears to null status on edit");
 
 // 8. A host whose doc()/project() returns undefined does not falsely mark the status stale on show().
 const savedDoc = currentDoc, savedProject = project;

@@ -192,7 +192,7 @@ async function projectRecords(page) {
   await step(page, "save a script in the project", async () => {
     await act(page, "scripting-console");
     await page.getByRole("button", {name: "Save this script"}).click();
-    const dialog = page.locator("dialog.script-save[open]");
+    const dialog = page.getByRole("dialog", {name: "Save script", exact: true});
     await dialog.getByLabel("Script name").fill("Tidy");
     await dialog.getByLabel("Save location").selectOption("project");
     await dialog.getByRole("button", {name: "Save", exact: true}).click();
@@ -200,7 +200,7 @@ async function projectRecords(page) {
   await step(page, "cross-sheet connection scope", async () => {
     await page.evaluate(async () => { await WaffleLazy.need(["WaffleProjectConnections", "WaffleRules"]); WaffleProjectConnections.open(WaffleNavHost); });
     const dialog = page.locator("dialog#project-connections-dialog[open]");
-    await dialog.locator("select#project-net-scope").selectOption("flat");
+    await dialog.locator("input[name=project-net-scope][value=flat]").check();
     await dialog.getByRole("button", {name: "Apply"}).click();
   });
 }
@@ -228,7 +228,7 @@ async function boardAndDocuments(page) {
         "main.js": "module.exports.activate = () => {};"});
       await WaffleExtensions.addToProject("driver.note");
     });
-    await page.locator("dialog.ext-prompt[open]").getByRole("button", {name: "Install"}).click();
+    await page.locator("dialog.ext-consent[open]").getByRole("button", {name: "Install"}).click();
     await installed;
   });
 }

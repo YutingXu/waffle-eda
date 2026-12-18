@@ -18,20 +18,11 @@
 .v3d-overlay circle.v3d-face-tgt {fill:var(--success);stroke:var(--canvas-bg);stroke-width:1.5}
 .v3d-overlay .v3d-face-tgt-normal {stroke:var(--success);stroke-width:2}
 .v3d-overlay .v3d-snap-label {font-size:var(--fs-11)}
-.v3d-layer-chips {margin:var(--s-4) 0}
 .v3d-2d {font-weight:600}
-.v3d-pop {position:absolute;top:40px;right:6px;width:min(248px,calc(100% - 12px));max-height:calc(100% - 52px);overflow:auto;padding:var(--s-8);font-size:var(--fs-12)}
-.v3d-sec {margin:8px 0 4px;color:var(--muted);font-size:.92em;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
-.v3d-sec:first-child {margin-top:0}
-.v3d-row {display:flex;align-items:center;gap:6px;min-height:24px}
-.v3d-row>span {flex:1}
-.v3d-row input[type=range] {flex:1;min-width:0}
-.v3d-value {display:flex;align-items:center;gap:6px;min-width:0}
-.v3d-value > :is(select,.ui-field-measure,.ui-slider) {flex:1;min-width:0}
-.v3d-seg {margin:var(--s-2) 0}
-.v3d-pop-actions {display:flex;flex-wrap:wrap;gap:var(--s-4);margin:var(--s-2) 0}
-.v3d-num {min-width:64px;text-align:right;font-variant-numeric:tabular-nums}
-.v3d-stats {margin-top:8px;padding-top:6px;border-top:1px solid var(--line);color:var(--faint);font-size:.92em;line-height:1.35}
+/* The view options popover (a library popover) sits under the 3D view's bar and scrolls when the view is short. */
+.v3d-pop {position:absolute;top:40px;right:6px;inline-size:340px;max-height:calc(100% - 52px);overflow:auto}
+.v3d-pop-actions {display:flex;flex-wrap:wrap;gap:var(--s-4)}
+.v3d-stats {margin-top:var(--s-8);padding-top:var(--s-6);border-top:1px solid var(--line);color:var(--faint);font-size:var(--fs-11);line-height:1.35}
 .v3d-hud {position:absolute;left:50%;bottom:8px;transform:translateX(-50%);max-width:calc(100% - 24px);padding:2px 8px;border-radius:var(--r-sm);background:var(--bar-bg);color:var(--ink);
   font-size:var(--fs-12);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;font-variant-numeric:tabular-nums}
 .v3d-hud:empty {display:none}

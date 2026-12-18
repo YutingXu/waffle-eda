@@ -8,14 +8,19 @@ const {setup} = require("../integration/integration.cjs");
 async function run() {
   const {document} = await setup();
   const H = WaffleNavHost, GP = WaffleGenericParts, SW = WaffleSymbolWizard;
-  const open = label => { const d = [...document.querySelectorAll("dialog[open]")].find(x => (x.getAttribute("aria-label") || "").startsWith(label)); assert.ok(d, "dialog " + label); return d; };
+  // A dialog by its accessible name: its aria-label, or (a builder dialog) its title.
+  const named = d => d.getAttribute("aria-label") || d.querySelector(".ui-dialog-title")?.textContent || "";
+  const open = label => { const d = [...document.querySelectorAll("dialog[open]")].find(x => named(x).startsWith(label)); assert.ok(d, "dialog " + label); return d; };
   const button = (d, text) => { const b = [...d.querySelectorAll("button")].find(x => x.textContent.trim() === text); assert.ok(b, "button " + text + " in " + d.getAttribute("aria-label")); return b; };
   const tick = () => new Promise(r => setTimeout(r, 10));
 
   // Place › Placeholder…: the dialog builds every family's form and preview.
   H.act("generic-placeholder"); await tick();
-  const place = open("Place Placeholder");
-  for (const tile of [...place.querySelectorAll(".gp-tile")]) { tile.click(); await tick(); assert.ok(!/Unknown|Cannot/.test(place.querySelector(".gp-status").textContent), tile.textContent + ": " + place.querySelector(".gp-status").textContent); }
+  const place = open("Place placeholder"), status = () => place.querySelector(".ui-dialog-status")?.textContent || "";
+  // Choosing a family rebuilds the rows, so each is found again by its place.
+  const families = place.querySelectorAll('[role="radio"]').length;
+  assert.ok(families, "the placeholder families are radio rows");
+  for (let i = 0; i < families; i++) { const tile = place.querySelectorAll('[role="radio"]')[i]; tile.click(); await tick(); assert.ok(status() && !/Unknown|Cannot/.test(status()), tile.textContent + ": " + status()); }
   button(place, "Cancel").click();
 
   // A placeholder on the sheet, a real dual op-amp in the library, then Resolve….
@@ -27,8 +32,8 @@ async function run() {
   H.edit(() => { p.library.push(real); }, "Add part");
   WafflePlaceholderUI.resolveDialog(H, part); await tick();
   const res = open("Resolve U77");
-  const row = [...res.querySelectorAll(".ph-row")].find(r => /OPA2333/.test(r.textContent));
-  assert.ok(row, "candidates listed: " + [...res.querySelectorAll(".ph-row")].map(r => r.textContent).join(" | "));
+  const rows = [...res.querySelectorAll('[role="option"]')], row = rows.find(r => /OPA2333/.test(r.closest(".ui-section").textContent));
+  assert.ok(row, "candidates listed: " + rows.map(r => r.closest(".ui-section").textContent).join(" | "));
   row.click(); await tick();
   assert.ok(res.querySelector(".ph-map line"), "matched pins joined by lines");
   const apply = button(res, "Apply");
@@ -42,7 +47,7 @@ async function run() {
   const lib = {id: "lab-ui", name: "Lab", defs: [{...JSON.parse(JSON.stringify(def)), id: "lab-opa", rev: 2, value: "OPA2333A"}]};
   const ctx = {currentProject: () => H.project(), edit: (fn, label, touched) => H.edit(fn, label, touched), info() {}};
   WaffleLibraryDiff.review(ctx, [{def, lib, src: lib.defs[0]}]); await tick();
-  const rev = open("Update OPA2333 from Lab");
+  const rev = open("Update OPA2333");
   assert.ok(rev.querySelector("svg.ld-svg"), "the overlay is drawn");
   assert.match(rev.textContent, /U77/);
   button(rev, "Update all designators").click(); await tick();
@@ -51,7 +56,8 @@ async function run() {
   // Library › Check….
   WaffleLibrary.checkLibrary(ctx); await tick();
   const chk = open("Check project library");
-  assert.match(chk.textContent, /error\(s\)/);
+  // The counts are the footer's status: plurals, zero counts left out.
+  assert.match(chk.querySelector(".ui-dialog-status").textContent, /^(\d+ (errors?|warnings?|notes?)( · )?)+ in \d+ components?$/);
   button(chk, "Close").click();
 
   // Inspector pin table distinguishes De Morgan pin.alt views while keeping ordinary parts unchanged.

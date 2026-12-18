@@ -333,7 +333,7 @@ async function projectMenuTargets(browser) {
     const scope = second.getByRole("menuitem", {name:"Connections: Global", exact:true});
     await scope.click();
     const connections = second.getByRole("dialog", {name:"Cross-sheet connections", exact:true});
-    await connections.getByLabel("Net identifier scope").selectOption("hierarchical");
+    await connections.locator("input[name=project-net-scope][value=hierarchical]").check();
     await connections.getByRole("button", {name:"Apply", exact:true}).click();
     assert.deepEqual(await state(page), initial);
     const edited = await state(second);
@@ -343,8 +343,8 @@ async function projectMenuTargets(browser) {
 
     await addSecond.click();
     await second.getByRole("menuitem", {name:"Close project", exact:true}).click();
-    const confirm = second.getByRole("dialog", {name:"Close " + secondName + "?", exact:true});
-    await confirm.getByRole("button", {name:"Discard", exact:true}).click();
+    const confirm = second.getByRole("dialog", {name:"Save changes to “" + secondName + "” before closing?", exact:true});
+    await confirm.getByRole("button", {name:"Don’t save", exact:true}).click();
     await second.locator("dialog.sp-dialog[open]").waitFor();
     assert.deepEqual(await state(page), initial);
 

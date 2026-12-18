@@ -75,67 +75,71 @@ async function coldTextMenu(page, release) {
   } finally {release();}
 }
 
-// Find Text and Find and Replace share a modeless dialog. Native closure must release it.
+// Find Text and Find and Replace share one floating tool. Closing it must release it.
 async function findReplaceReopening(page) {
   await toKind(page, "schematic");
   const menu = page.locator('details[data-menu="edit"]');
-  const dialog = page.getByRole("dialog", {name:"Find and Replace Text"});
+  const dialog = page.getByRole("region", {name:"Find and replace text"});
+  const surfaces = page.locator('[data-tool-surface="find-replace"]');
   const canvas = page.locator("canvas#canvas");
   async function clickEdit(action) {
     await menu.locator(":scope > summary").click();
     await menu.locator('[data-action="' + action + '"]').click();
   }
-  const closeNative = () => dialog.evaluate(async node => {
-    const closed = new Promise(resolve => node.addEventListener("close", resolve, {once:true}));
-    node.close();
-    await closed;
-    return node.isConnected;
-  });
+  const closeNative = async () => {
+    await dialog.waitFor();
+    return dialog.evaluate(node => { WaffleToolSurface.get("find-replace").close(); return node.isConnected; });
+  };
   const findFocused = () => dialog.getByRole("textbox", {name:"Find", exact:true}).evaluate(node => node === document.activeElement);
+  const summary = text => page.waitForFunction(text =>
+    document.querySelector('[data-tool-surface="find-replace"] .ui-tool-foot .ui-status-text')?.textContent === text, text);
 
   await clickEdit("find-text");
   const stillConnected = await closeNative();
   await clickEdit("find-replace");
-  assert.ok(await dialog.isVisible(), "the warm Edit menu opens Find and Replace after native close");
-  assert.equal(stillConnected, false, "native close detaches the previous dialog");
+  await dialog.waitFor();
+  assert.equal(stillConnected, false, "closing detaches the previous tool");
   assert.match(await page.locator("#status").textContent(), /^Find and replace:/);
+  await page.waitForFunction(() => document.activeElement?.matches(".fr-find"));
   assert.ok(await findFocused(), "the warm Edit menu focuses Find");
 
-  // Reopen within the same turn, before the old dialog's close event can be delivered.
-  const reopened = await dialog.evaluate(node => {
-    node.close();
+  // Reopen within the same turn as the close: one tool, never two.
+  await dialog.evaluate(node => {
+    WaffleToolSurface.get("find-replace").close();
     document.querySelector('details[data-menu="edit"] [data-action="find-replace"]').click();
-    const next = document.querySelector("dialog.fr-dialog[open]");
-    return next !== node && !!next?.getClientRects().length;
   });
-  assert.ok(reopened, "the warm Edit command opens before the old close event is delivered");
-  await page.waitForFunction(() => document.querySelectorAll("dialog.fr-dialog").length === 1);
+  await dialog.waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('[data-tool-surface="find-replace"]').length === 1);
   await closeNative();
 
   await canvas.focus();
   await page.keyboard.press("Control+h");
-  assert.ok(await findFocused(), "the warm shortcut reopens the dialog and focuses Find");
+  await dialog.waitFor();
+  await page.waitForFunction(() => document.activeElement?.matches(".fr-find"));
+  assert.ok(await findFocused(), "the warm shortcut reopens the tool and focuses Find");
+  // One Escape from the field closes the tool, as the dialog did.
   await page.keyboard.press("Escape");
-  await page.locator("dialog.fr-dialog").waitFor({state:"detached"});
+  await surfaces.first().waitFor({state:"detached", timeout:2000});
   assert.ok(await canvas.evaluate(node => node === document.activeElement), "Escape restores editor focus");
 
   await clickEdit("find-text");
   const find = dialog.getByRole("textbox", {name:"Find", exact:true});
   const scope = dialog.getByLabel("Scope", {exact:true});
-  const rows = dialog.locator(".fr-hit");
+  const rows = dialog.locator(".ui-list .ui-row");
+  const docs = async () => (await rows.locator(".ui-row-meta").allTextContents()).map(text => text.split(" · ").pop());
   await find.fill("R1");
   await rows.first().waitFor();
-  assert.deepEqual(await rows.locator(".fr-doc").allTextContents(), ["Analog front end"], "typing respects document scope");
+  assert.deepEqual(await docs(), ["Analog front end"], "typing respects document scope");
   await scope.selectOption("project");
   await rows.nth(1).waitFor();
-  assert.deepEqual(await rows.locator(".fr-doc").allTextContents(), ["Analog front end", "Sensor board"]);
+  assert.deepEqual(await docs(), ["Analog front end", "Sensor board"]);
   const boardHit = rows.filter({hasText:"Sensor board"});
   await boardHit.click();
   assert.equal(await boardHit.getAttribute("aria-current"), "true");
   assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), ["b-R1"], "the result selects the object on its own document");
   await scope.selectOption("selection");
   await rows.first().waitFor();
-  assert.deepEqual(await rows.locator(".fr-doc").allTextContents(), ["Sensor board"]);
+  assert.deepEqual(await docs(), ["Sensor board"]);
 
   const cdp = await page.context().newCDPSession(page);
   await find.focus();
@@ -145,8 +149,8 @@ async function findReplaceReopening(page) {
   assert.equal(await find.inputValue(), "R2");
   assert.deepEqual(await rows.locator("mark").allTextContents(), ["R1"], "tentative IME input leaves results in place");
   await cdp.send("Input.insertText", {text:"R2"});
-  await page.waitForFunction(() => document.querySelector(".fr-summary")?.textContent === "0 matches");
-  assert.equal(await dialog.locator(".fr-summary").textContent(), "0 matches", "the committed query applies to the selection");
+  await summary("0 matches");
+  assert.equal(await dialog.locator(".ui-tool-foot .ui-status-text").textContent(), "0 matches", "the committed query applies to the selection");
   await cdp.detach();
 
   await scope.selectOption("doc");
@@ -182,20 +186,20 @@ async function findReplaceReopening(page) {
   await find.fill("WORKER_RENAME_SOURCE");
   await rows.nth(1).waitFor();
   await dialog.getByLabel("Replace with", {exact:true}).fill("WORKER_RENAME_RESULT");
-  await dialog.getByRole("button", {name:"Replace All",exact:true}).click();
+  await dialog.getByRole("button", {name:"Replace all",exact:true}).click();
   const termsAre = term => page.waitForFunction(({owners, term}) => {
     const h = WaffleNavHost;
     return h.docById(owners[0])?.items.find(i => i.id === "rename-net-label")?.text === term &&
       h.docById(owners[1])?.items.find(i => i.id === "rename-sheet-port")?.text === term;
   }, {owners, term});
   await termsAre("WORKER_RENAME_RESULT");
-  await page.waitForFunction(() => document.querySelector(".fr-summary")?.textContent === "2 fields replaced.");
+  await summary("2 fields replaced.");
   await page.evaluate(() => WaffleNavHost.act("undo"));
   await termsAre("WORKER_RENAME_SOURCE");
   await rows.nth(1).waitFor();
   await page.evaluate(() => WaffleNavHost.act("redo"));
   await termsAre("WORKER_RENAME_RESULT");
-  await page.waitForFunction(() => document.querySelector(".fr-summary")?.textContent === "0 matches");
+  await summary("0 matches");
   await closeNative();
   await page.evaluate(() => {WaffleNavHost.act("undo");WaffleNavHost.act("undo");});
 }
@@ -436,7 +440,7 @@ async function escape(page) {
   const common = [
     ["library", '[data-dock-panel="library"]', "library"], ["library-panel", '[data-dock-panel="library"]', "library"],
     ["nets-panel", '[data-dock-panel="nets"]', "nets", ".nets-table"], ["messages", '[data-dock-panel="messages"]', "messages", ".msg-grid"],
-    ["find-replace", "dialog.fr-dialog[open]"], ["command-palette", "dialog#palette[open]"],
+    ["find-replace", '[data-tool-surface="find-replace"]'], ["command-palette", "dialog#palette[open]"],
     ["preferences", "dialog.prf-dialog[open]"], ["shortcuts", "dialog.kcs-dialog[open]"], ["bom", "dialog.bom-dialog[open]"],
   ];
   for (const kind of ["schematic", "pcb"]) {
@@ -521,14 +525,12 @@ async function propertiesChrome(page) {
     assert.equal((await chip.boundingBox()).width,width,"filter state does not resize its chip");
     assert.ok(await chip.evaluate(element => element === document.activeElement),"filter retains focus after pruning the selection");
     assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()),[]);
-    const all = header.getByRole("link", {name:"Select all",exact:true});
-    await all.hover();
-    assert.equal(await all.evaluate(element => getComputedStyle(element).textDecorationLine),"underline");
+    const all = header.getByRole("button", {name:"Select all",exact:true});
     await all.focus();
     await page.keyboard.press("Enter");
     assert.equal(await filters.getByRole("button", {pressed:false}).count(),0);
-    assert.ok(await all.evaluate(element => element === document.activeElement),"restoring every kind retains link focus");
-    const disclosure = header.getByRole("button", {name:"Selection Filter",exact:true});
+    assert.ok(await all.evaluate(element => element === document.activeElement),"restoring every kind retains the button's focus");
+    const disclosure = header.getByRole("button", {name:"Selection filter",exact:true});
     assert.equal(await disclosure.getAttribute("aria-expanded"),"true","Select all leaves the disclosure open");
     await disclosure.focus();
     await page.keyboard.press("Space");
@@ -553,8 +555,8 @@ async function propertiesChrome(page) {
   await toKind(page,"pcb");
   const inspector = page.locator("#inspector");
   assert.equal(await inspector.getByRole("button", {name:"Board shape…",exact:true}).count(),0);
-  const shape = inspector.locator('summary[data-t="Board Shape"]');
-  assert.equal(await shape.count(),1,"Board Shape occurs once in Properties");
+  const shape = inspector.locator('summary[data-t="Board shape"]');
+  assert.equal(await shape.count(),1,"Board shape occurs once in Properties");
   await shape.focus();
   await page.keyboard.press("Enter");
   await inspector.getByRole("textbox", {name:/^Width \(/}).waitFor();
@@ -768,7 +770,7 @@ async function fitDocument(page) {
   assert.deepEqual(await read(), expected);
   await reset();
   await page.evaluate(() => WaffleNavHost.act("command-palette"));
-  const palette = page.getByRole("dialog", {name: "Quick Search"});
+  const palette = page.getByRole("dialog", {name: "Quick search"});
   await palette.getByRole("combobox").fill("Fit document");
   await palette.getByRole("option").filter({hasText: "Fit document"}).click();
   await palette.waitFor({state: "hidden"});
@@ -872,7 +874,7 @@ async function findSimilarProjection(page) {
     await host.replaceProject(project, {force: true, dirty: false});
     host.selectDocument(board.id);
   });
-  const dialog = page.getByRole("dialog", {name: "Find Similar Objects"});
+  const dialog = page.getByRole("dialog", {name: "Find similar objects"});
   async function open(id) {
     await page.evaluate(id => { WaffleNavHost.select([id]); WaffleNavHost.act("find-similar"); }, id);
     await dialog.waitFor();

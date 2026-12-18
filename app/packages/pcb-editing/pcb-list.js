@@ -300,12 +300,13 @@ globalThis.WafflePCBList = (() => {
   function build() {
     panel = C.el("section", null, "pl-panel"); panel.setAttribute("role", "region"); panel.setAttribute("aria-label", "PCB List"); panel.hidden = true;
     const grip = C.el("div", null, "msg-grip pl-grip"); grip.setAttribute("aria-hidden", "true");
-    const head = C.el("header", null, "pl-head ui-toolbar"); head.dataset.table = "";
+    // One toolbar that wraps in a dock column: the scope and kind, the filter, then the bulk setter once there are rows.
+    const head = C.el("header", null, "pl-head ui-toolbar"); head.dataset.table = ""; head.dataset.wrap = "";
     const mkSel = (aria, onChange) => { const s = C.el("select", null, "ui-compact-field"); s.setAttribute("aria-label", aria); if (onChange) s.onchange = () => onChange(s.value); return s; };
     const scope = mkSel("Rows", v => { state.scope = v; refresh(); });
     scope.add(new Option("Selected objects", "selection")); scope.add(new Option("All objects", "all"));
     const kind = mkSel("Object kind", v => { state.kind = v; refresh(); });
-    const filter = C.el("input", null, "ui-compact-field"); filter.placeholder = "Filter…"; filter.setAttribute("aria-label", "Filter objects"); filter.spellcheck = false;
+    const filter = C.el("input", null, "ui-compact-field"); filter.placeholder = "Filter objects"; filter.setAttribute("aria-label", "Filter objects"); filter.spellcheck = false;
     let filterTimer = 0;
     filter.oninput = () => {
       state.query = filter.value;
@@ -316,23 +317,27 @@ globalThis.WafflePCBList = (() => {
     const filterWrap = WaffleUI.searchField(filter, {type: "search", size: "compact"});
     filter.addEventListener("keydown", e => e.stopPropagation());
     globalThis.WaffleLazy?.queryFilter?.(filter, {project: () => host.project?.(), doc: () => host.doc?.(), onReady: () => refresh(), onAccept: () => { state.query = filter.value; refresh(); }});
-    const countNode = C.el("span", null, "pl-count"), field = mkSel("Field to set");
+    const field = mkSel("Field to set");
     const value = C.el("input", null, "ui-compact-field"); value.type = "text"; value.placeholder = "Value"; value.setAttribute("aria-label", "New value"); value.spellcheck = false;
     const applyBtn = C.button("Set", bulk, "pl-apply ui-button", "Set this field on the chosen rows (one undo step)");
     applyBtn.dataset.variant = "primary"; applyBtn.dataset.size = "sm";
     value.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); bulk(); } e.stopPropagation(); });
     const close = C.button("×", () => toggle(false), "ui-close msg-close", "Close List"), title = C.el("h2", "PCB List");
-    head.append(title, scope, kind, filterWrap, countNode, C.el("span", null, "ui-toolbar-spacer"), C.el("span", "Set", "pl-label"), field, value, applyBtn, close);
+    head.append(title, scope, kind, filterWrap, C.el("span", null, "ui-toolbar-spacer"), field, value, applyBtn, close);
     const scroller = C.el("div", null, "pl-grid"); scroller.tabIndex = 0;
     scroller.setAttribute("role", "grid"); scroller.setAttribute("aria-label", "Board objects"); scroller.setAttribute("aria-multiselectable", "true");
     const table = C.el("table", null, "ui-table"), thead = C.el("thead"), tbody = C.el("tbody");
-    table.append(thead, tbody); scroller.append(table);
+    // With no rows the grid gives way to what is missing and, for an empty selection, the action that fills it.
+    const empty = C.el("div", null, "ui-empty"), emptyTitle = C.el("p", "Nothing selected", "ui-empty-title"), emptyText = C.el("p"), emptyActions = C.el("div", null, "ui-empty-actions");
+    emptyActions.append(C.button("Show all objects", () => { state.scope = ui.scope.value = "all"; refresh(); }, "ui-button"));
+    empty.append(emptyTitle, emptyText, emptyActions);
+    table.append(thead, tbody); scroller.append(table, empty);
     const foot = C.el("footer", null, "msg-foot"), status = C.el("span"), hint = C.el("span", null, "msg-hint");
     hint.append("Click selects · Shift-click extends the selection · Double-click or ", WaffleShortcut.render("F2", {variant: "inline"}), " edits · ", WaffleShortcut.render("Mod+V", {variant: "inline"}), " pastes a column");
     status.setAttribute("role", "status"); foot.append(status, hint);
     panel.append(grip, head, scroller, foot); document.body.append(panel);
     const grid = WaffleWindowedTable(scroller, tbody, () => columns().length, paintRow, {rowHeight: 22});
-    ui = {title, scope, kind, kindFor: null, countNode, field, value, applyBtn, scroller, thead, tbody, grid, status};
+    ui = {title, scope, kind, kindFor: null, field, value, applyBtn, scroller, table, empty, emptyTitle, emptyText, emptyActions, thead, tbody, grid, status};
     tbody.addEventListener("click", e => { const tr = e.target.closest("tr[data-r]"); if (!tr) return; const td = e.target.closest("td[data-c]"); clickRow(Number(tr.dataset.r), td ? Number(td.dataset.c) : activeC, e); });
     tbody.addEventListener("dblclick", e => { const td = e.target.closest("td[data-c]"), tr = e.target.closest("tr[data-r]"); if (td && tr) beginEdit(Number(tr.dataset.r), Number(td.dataset.c)); });
     scroller.addEventListener("keydown", keys); scroller.addEventListener("paste", pasteColumn);
@@ -391,10 +396,14 @@ globalThis.WafflePCBList = (() => {
     }
     compute(); header();
     activeR = Math.min(activeR, Math.max(0, list.length - 1)); activeC = Math.min(activeC, columns().length - 1);
-    ui.countNode.textContent = list.length + " object" + (list.length === 1 ? "" : "s") + (picked.size ? " · " + picked.size + " chosen" : "");
+    ui.status.textContent = !list.length ? "" : list.length + " object" + (list.length === 1 ? "" : "s") + (picked.size ? " · " + picked.size + " chosen" : "");
     ui.applyBtn.textContent = "Set on " + (picked.size || list.length);
-    ui.status.textContent = dk !== "pcb" && dk !== "schematic" ? "Open a schematic sheet or a board layout to list its objects."
-      : !list.length ? (state.scope === "selection" ? "Select objects on the " + (dk === "pcb" ? "board" : "sheet") + ", or show all objects." : "No objects of this kind.") : "";
+    for (const n of [ui.field, ui.value, ui.applyBtn]) n.hidden = !list.length;
+    const listed = dk === "pcb" || dk === "schematic", unselected = listed && state.scope === "selection";
+    ui.table.hidden = !list.length; ui.empty.hidden = !!list.length;
+    ui.emptyTitle.hidden = ui.emptyActions.hidden = !unselected;
+    ui.emptyText.textContent = !listed ? "Open a schematic sheet or a board layout to list its objects."
+      : unselected ? "Select objects on the " + (dk === "pcb" ? "board" : "sheet") + ", or show all objects." : "No objects of this kind.";
     ui.grid.refresh(list);
     if (list.length) ui.scroller.setAttribute("aria-activedescendant", "pl-active-cell");
   }

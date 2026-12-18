@@ -14,9 +14,9 @@ async function inspectNative(page, design, source) {
   await scope.click();
   const dialog = page.locator("#project-connections-dialog");
   await dialog.waitFor({state: "visible"});
-  const choices = await dialog.locator("select option").evaluateAll(options => options.map(o => o.value));
+  const choices = await dialog.locator("input[name=project-net-scope]").evaluateAll(options => options.map(o => o.value));
   assert.deepEqual(choices.slice().sort(), ["automatic", "flat", "global", "hierarchical"]);
-  assert.equal(await dialog.locator("select").inputValue(), source.scope, "The settings dialog changed the stored scope.");
+  assert.equal(await dialog.locator("input[name=project-net-scope]:checked").inputValue(), source.scope, "The settings dialog changed the stored scope.");
   await dialog.getByRole("button", {name: "Cancel", exact: true}).focus();
   await page.keyboard.press("Escape");
   await dialog.waitFor({state: "hidden"});
@@ -135,7 +135,7 @@ async function overview(page, design, source) {
 async function setScope(page, value) {
   await page.locator(scopeButton).click();
   const dialog = page.locator("#project-connections-dialog");
-  await dialog.locator("select").selectOption(value);
+  await dialog.locator(`input[name=project-net-scope][value=${value}]`).check();
   await dialog.getByRole("button", {name: "Apply", exact: true}).click();
   await dialog.waitFor({state: "hidden"});
 }

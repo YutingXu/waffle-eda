@@ -17,20 +17,19 @@ globalThis.WaffleProjectConnections = (() => {
     try { await host.folderProject?.()?.ensureImportReports?.(); } catch (error) { host.info(error.message); }
     if (host.project() !== project) return;
     const setting = H().scopeSetting(project);
-    const label = node("label", "Net identifier scope"), select = node("select"), description = node("dl");
-    select.id = "project-net-scope"; label.htmlFor = select.id;
-    for (const mode of H().SCOPES) {
-      const option = node("option", name(mode)); option.value = mode; select.append(option);
-      description.append(node("dt", name(mode)), node("dd", descriptions[mode]));
-    }
-    select.value = setting;
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit");
+    if (host.project() !== project) return;
+    // One option row per mode: its name, and the sentence that says how it connects.
+    const scope = K.radioGroup(H().SCOPES.map(mode => ({value:mode, label:name(mode), detail:descriptions[mode]})),
+      {value:setting, label:"Net identifier scope", name:"project-net-scope"});
     const source = H().sourceAutomatic(project) ? node("p", "Altium selected Automatic. This working copy keeps " + name(setting) + " as you edit. Select Automatic to follow future changes.") : null;
     const dialog = globalThis.WaffleShell.dialog({
-      title:"Cross-sheet connections", className:"project-connections-dialog",
-      body:[label, select, source, description, node("p", "Power ports connect globally in every mode except Strict-hierarchical.")],
-      actions:[{label:"Cancel"}, {label:"Apply", primary:true, run() {
-        if (host.project() === project && select.value !== H().scopeSetting(project))
-          host.edit(() => P().setNetScope(project, select.value), "Change net identifier scope", [{fields:["rules"]}]);
+      title:"Cross-sheet connections",
+      body:[source, K.section("Net identifier scope", {quiet:true}, scope), node("p", "Power ports connect globally in every mode except Strict-hierarchical.")],
+      actions:[{label:"Cancel", role:"dismiss"}, {label:"Apply", role:"primary", run() {
+        const chosen = scope.querySelector("input:checked")?.value;
+        if (chosen && host.project() === project && chosen !== H().scopeSetting(project))
+          host.edit(() => P().setNetScope(project, chosen), "Change net identifier scope", [{fields:["rules"]}]);
       }}]
     });
     dialog.id = "project-connections-dialog";

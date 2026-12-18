@@ -60,8 +60,8 @@ def main():
             # ---- first launch
             page = boot(ctx, errors)
             home = page.locator("dialog.sp-dialog[open]")
-            for label in ("New Project…", "Open…", "Import from Altium or KiCad…",
-                          "Recover Unsaved Work…", "Try the Demo", "Continue to editor"):
+            for label in ("New project…", "Open…", "Import from Altium or KiCad…",
+                          "Recover unsaved work…", "Try the demo", "Continue to editor"):
                 check(home.get_by_role("button", name=label, exact=True).is_visible(), "first launch offers " + label)
             check(home.locator(".sp-templates").is_visible() and not home.locator(".wl-panel").is_visible(),
                   "first launch opens the template and project actions")
@@ -223,20 +223,21 @@ def main():
             check(page.get_by_role("button", name="Finish setup").count() == 1, "Get set up has one finish action")
             page.get_by_role("button", name="Finish setup").click()
             check(page.is_visible(".sp-templates") and not page.is_visible(".wl-panel"), "Finish setup brings the templates back")
-            home.get_by_role("button", name="Try the Demo", exact=True).click()
+            home.get_by_role("button", name="Try the demo", exact=True).click()
             page.wait_for_function("WaffleNavHost.project().name === 'Sensor interface' && !WaffleStartPage.isOpen()")
-            check(not page.evaluate("WaffleNavHost.isDirty()"), "Try the Demo opens a clean, editable Sensor interface project")
+            check(not page.evaluate("WaffleNavHost.isDirty()"), "Try the demo opens a clean, editable Sensor interface project")
             page.evaluate("WaffleNavHost.act('customise-waffle')")
-            page.wait_for_selector(".wl-panel .wl-step", timeout=10000)
-            check(page.is_visible("dialog.sp-dialog[open] .wl-panel"), "Help › Customise Waffle reopens it")
+            setup = page.get_by_role("dialog", name="Customise Waffle", exact=True)
+            setup.locator(".wl-main .ui-section").first.wait_for(timeout=10000)
+            check(setup.is_visible(), "Help › Customise Waffle reopens it")
             page.evaluate("WaffleTheme.setPreset('light')")
             page.wait_for_timeout(500)
             shot(page, "09-reopened-light")
             page.evaluate("WaffleTheme.setPreset('dark')")
             # Fab house: File › New applies the chosen preset as the start page's blank project does.
-            page.click('.wl-step[data-step="fab"] .wl-head')
-            page.wait_for_function("document.querySelector('.wl-step[data-step=\"fab\"] select')?.querySelector('option[value=\"jlcpcb-4l\"]')", timeout=10000)
-            page.select_option('.wl-step[data-step="fab"] select', "jlcpcb-4l")
+            setup.locator(".ui-row", has_text="Fab house").click()
+            page.wait_for_function("document.querySelector('.wl-main select')?.querySelector('option[value=\"jlcpcb-4l\"]')", timeout=10000)
+            page.select_option('.wl-main select', "jlcpcb-4l")
             check(page.evaluate("WafflePrefs.get('start.fabPreset')") == "jlcpcb-4l", "Fab house: the preference is set")
             page.keyboard.press("Escape")
             page.evaluate("WaffleNavHost.act('new')")

@@ -1139,7 +1139,7 @@ require("../support/async-suite.cjs")(async () => {
     analysisTable: (cols, rows, renderRow, opts) => {
       const rendered = rows.map(renderRow);
       tableCalls.push({cols, rows, rendered, opts});
-      return {kind: "analysisTable", cols, rendered, opts};
+      return {kind: "analysisTable", cols, rendered, opts, querySelectorAll: () => []};
     }
   };
   const prevDoc = globalThis.document, prevKit = globalThis.WaffleUIKit, prevShell = globalThis.WaffleShell;
@@ -1199,9 +1199,10 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(lastTable.rendered[0].children.every(c => c.tagName === "TD"), "all row children are <td>");
 
     // Verify truncation notice is present for 105 > 100 components
-    const previewSection = dialogArgs.body[0].children[2].children[0];
-    assert.match(previewSection.opts.note, /showing first 100 of 105/, "truncation noted in section summary");
-    assert.ok(previewSection.content.some(c => c.kind === "statusLine" && /100 of 105/.test(c.text)), "truncation statusLine rendered");
+    const previewSection = dialogArgs.body[2], preview = previewSection.content[0].children;
+    assert.equal(previewSection.title, "Placement preview");
+    assert.match(preview[0].textContent, /showing first 100 of 105/, "truncation noted in the section's note");
+    assert.ok(preview.some(c => c.kind === "statusLine" && /100 of 105/.test(c.text)), "truncation statusLine rendered");
 
     // Verify "Save to project" uses ctx.edit, keeps dialog open, and preserves direction/angleRange/bottomOffsetSign (Pass-2 #8)
     const saveAct = dialogArgs.actions.find(a => a.label === "Save to project");
@@ -1217,7 +1218,7 @@ require("../support/async-suite.cjs")(async () => {
     ], "Save to project keeps the headless centroid rule and the centroid chosen in the row");
 
     // Changing assembler (which changes bottomConvention) drops stale bottomOffsetSign on Save to project while keeping direction/angleRange
-    const settingsSection = dialogArgs.body[0].children[0].children[0];
+    const settingsSection = dialogArgs.body[0];
     const asmRow = settingsSection.content.find(r => r.label === "Assembler");
     asmRow.control.opts.onChange("jlcpcb");
     assert.equal(saveAct.run(), false);
@@ -1231,7 +1232,9 @@ require("../support/async-suite.cjs")(async () => {
     iconCalls[0].opts.run();
     iconCalls.at(-1).opts.run();
     const applyAct = dialogArgs.actions.find(a => a.label === "Apply");
-    assert.equal(applyAct.primary, true, "Apply action is primary");
+    assert.equal(applyAct.role, "primary", "Apply action is primary");
+    assert.equal(dialogArgs.actions.find(a => a.label === "Save to project").role, "utility", "Save to project is a footer utility");
+    assert.equal(dialogArgs.title, "Pick-and-place centroids and rotation offsets");
     applyAct.run();
     assert.ok(applied, "onApply called");
     assert.deepEqual(applied.pnpRotationOverrides, [], "deleted rule yields empty override array");
@@ -1240,8 +1243,34 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(resolvedAfterDelete.rotationOverrides, []);
     assert.deepEqual(resolvedAfterDelete.projectOverrides, [], "deleted project override does not resurrect");
 
-    // ---- 15. Regression test: Fab dialog single-file Download after Save to project (Pass-2 #3)
+    // ---- 15. Regression test: Fab dialog single-file export after Save to project (Pass-2 #3)
     //          and Release UI clearing stale hidden bottomConvention on assembler change (Pass-2 #6)
+    // 15a. A single file's Export refreshes a stale modelVersion after Save to project bumps the revision.
+    const dom = require("../support/builder-dom.cjs").install();
+    if (!dom) console.log("SKIP 15a: linkedom is not installed");
+    else try {
+      const lazy = globalThis.WaffleLazy;
+      globalThis.WaffleLazy = {...lazy, need: async name => name === "WaffleTranslatorClient"
+        ? {export: async (_kind, _p, o) => ({files: [{name: o.fileName || "out.csv", text: "ok"}]})} : lazy.need(name)};
+      let rev = 1;
+      const exported = [];
+      const fabDlg = await F.open({project: proj, doc: pcbDoc, revision: () => rev, currentProject: () => proj, info() {},
+        exportFile: async (name, data) => { exported.push({name, data}); return true; }});
+      // Simulate "Save to project" bumping editor revision while dialog stays open
+      rev = 2;
+      const filesTab = [...fabDlg.querySelectorAll("[role=tab]")].find(t => t.textContent.trim() === "Files");
+      assert.ok(filesTab, "Files tab present");
+      filesTab.click();
+      const exportOne = fabDlg.querySelector("[aria-label=Files] .ui-row button");
+      assert.equal(exportOne?.textContent, "Export", "a file's Export button is present");
+      const status = () => fabDlg.querySelector(".ui-dialog-status")?.textContent || "";
+      const before = status();
+      exportOne.click();
+      for (let i = 0; i < 2000 && !exported.length; i++) await new Promise(r => setTimeout(r, 1));
+      assert.equal(status(), before, "a single file's Export after Save to project has no stale-version error");
+      assert.equal(exported.length, 1, "a single file's Export exported the file cleanly after the revision bump");
+      fabDlg.close();
+    } finally { dom.restore(); }
     class MockNode {
       constructor(tag) {
         this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.dataset = {}; this.hidden = false;
@@ -1302,8 +1331,21 @@ require("../support/async-suite.cjs")(async () => {
       require("../../app/shell/workbench/nav-common.js");
       require("../../app/shell/ui/dialog.js");
       require("../../app/shell/project-io-staging/release.js");
+      require("../../app/shell/ui/kit.js");
       require("../../app/shell/project-io-staging/release-ui.js");
-      globalThis.WaffleShell = {adoptDialog: WaffleUI.adoptDialog};
+      // The one dialog builder, as far as these mock nodes go: the head actions, the toolbar, the body and the actions.
+      globalThis.WaffleShell = {adoptDialog: WaffleUI.adoptDialog, dialog(o) {
+        const dlg = new MockNode("dialog"), region = new MockNode("div"), row = new MockNode("div");
+        const place = list => row.replaceChildren(...list.map(a => {
+          const b = new MockNode("button"); b.textContent = a.label; b.onclick = () => a.run?.(dlg); a.button = b; return b;
+        }));
+        dlg.append(...(o.headActions || []), ...(o.toolbar || []).filter(n => typeof n !== "string"), region, row);
+        dlg.update = ({body: parts, actions}) => { if (parts) region.replaceChildren(...parts); if (actions) place(actions); return dlg; };
+        dlg.update({body: o.body, actions: o.actions});
+        dlg.addEventListener("close", () => { dlg.remove(); o.onClose?.(null); });
+        body.append(dlg); dlg.showModal();
+        return dlg;
+      }};
       globalThis.WaffleLazy = {
         need: async name => {
           if (name === "WaffleTranslatorClient") {
@@ -1314,32 +1356,6 @@ require("../support/async-suite.cjs")(async () => {
           return globalThis[name];
         }
       };
-
-      // 15a. Single-file Download refreshes stale modelVersion after Save to project bumps revision
-      let rev = 1;
-      const exported = [];
-      const fabCtx = {
-        project: proj,
-        doc: pcbDoc,
-        revision: () => rev,
-        currentProject: () => proj,
-        info() {},
-        exportFile: async (name, data) => { exported.push({name, data}); return true; }
-      };
-      F.open(fabCtx);
-      const fabDlg = body.children.at(-1);
-      // Simulate "Save to project" bumping editor revision while dialog stays open
-      rev = 2;
-      const filesTab = fabDlg.find(n => n.dataset?.tab === "files");
-      assert.ok(filesTab, "Files tab present");
-      filesTab.onclick();
-      const dlBtn = fabDlg.find(n => n.tagName === "BUTTON" && n.textContent === "Download");
-      assert.ok(dlBtn, "single-file Download button present");
-      await dlBtn.onclick();
-      const fabStatus = fabDlg.find(n => n.className === "fab-status");
-      assert.equal(fabStatus.textContent, "", "single-file Download after Save to project has no stale-version error");
-      assert.equal(exported.length, 1, "single-file Download exported file cleanly after revision bump");
-      fabDlg.close();
 
       // 15b. Release UI clears stale hidden out.options.bottomConvention when assembler switches from custom
       const relProj = A.project("RelBottomConv", []);

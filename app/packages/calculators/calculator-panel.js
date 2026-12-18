@@ -2,16 +2,18 @@
 globalThis.WaffleCalculatorPanel = (() => {
   const G = globalThis, C = G.WaffleCalc, Context = G.WaffleCalculatorContext, U = G.Waffle.units;
   const specs = new Map(C.list().map(c => [c.id,c])), calculations = new Map();
-  // Secondary inputs tucked into a collapsible hairline disclosure to keep primary inputs scannable.
+  // Secondary inputs tucked into a closed section to keep primary inputs scannable.
   const SECONDARY = {
-    track_width: {title: "Board & thermal", keys: new Set(["board", "plane", "conductivity", "length", "ambient"])},
-    current_capacity: {title: "Board & thermal", keys: new Set(["board", "plane", "conductivity", "method"])},
-    via_current: {title: "Span & ambient", keys: new Set(["ambient", "from", "to"])},
-    impedance: {title: "Solder mask & advanced", keys: new Set(["mask", "mask_er", "ground", "etch", "freq"])},
-    track_resistance: {title: "Thermal & layer", keys: new Set(["temperature", "rise", "layer"])},
-    divider: {title: "Range & bias", keys: new Set(["rmin", "rmax", "iadj"])},
-    derating: {title: "Curve & margin", keys: new Set(["knee", "tmax", "margin"])}
+    track_width: {title: "Board and thermal", keys: new Set(["board", "plane", "conductivity", "length", "ambient"])},
+    current_capacity: {title: "Board and thermal", keys: new Set(["board", "plane", "conductivity", "method"])},
+    via_current: {title: "Span and ambient", keys: new Set(["ambient", "from", "to"])},
+    impedance: {title: "Solder mask and advanced", keys: new Set(["mask", "mask_er", "ground", "etch", "freq"])},
+    track_resistance: {title: "Thermal and layer", keys: new Set(["temperature", "rise", "layer"])},
+    divider: {title: "Range and bias", keys: new Set(["rmin", "rmax", "iadj"])},
+    derating: {title: "Curve and margin", keys: new Set(["knee", "tmax", "margin"])}
   };
+  // The modifiers row of the IPC-2152 chart method, and the rows its four factors become.
+  const MODIFIERS = /^modifiers cu·board·plane·k$/, MODIFIER_NAMES = ["Copper", "Board", "Plane", "Conductivity"];
   let host, root, controls, observer, listeners = [], job, reader, ruleLoad;
   let current = "track_width", manual = {}, edits = {}, pinned = false, held, live, shown, manualPick = false;
   let formKey, formTarget, outputKey, boardRead, reviewed;
@@ -22,6 +24,14 @@ globalThis.WaffleCalculatorPanel = (() => {
   } catch { /* Optional workspace preferences. */ }
   function save() { try { localStorage.setItem("atrium-calculators",JSON.stringify({current,values:manual})); } catch {} }
   function el(tag, text, cls, attrs = {}) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
+  // The kit's builders; the panel is built once the kit has loaded (toggle).
+  const Kit = () => G.WaffleUIKit;
+  // A library section; a closed one keeps its touch height through calc-disc (touch sizing lands later for everyone).
+  function section(title, options = {}, ...content) {
+    const s = Kit().section(title, options, ...content);
+    if (options.collapsible) s.classList.add("calc-disc");
+    return s;
+  }
   function notice(cls,tone,text,actions) {
     const n = el("div",null,"ui-notice " + cls,{"data-tone":tone});
     const body = el("span",text,"ui-notice-text");
@@ -45,11 +55,13 @@ globalThis.WaffleCalculatorPanel = (() => {
       if (!groups.has(c.group)) { const group = el("optgroup",null,null,{label:c.group}); groups.set(c.group,group); picker.append(group); }
       groups.get(c.group).append(el("option",c.title,null,{value:c.id}));
     }
-    const pin = el("button","Pin","calc-button ui-button",{type:"button","aria-label":"Pin calculator","aria-pressed":"false","data-variant":"secondary","data-size":"lg"});
+    // Pin: a lone state in the toolbar, a quiet toggle button with one label.
+    const pin = Kit().button("Pin",{variant:"quiet",pressed:false});
+    pin.classList.add("calc-button"); pin.setAttribute("aria-label","Pin calculator");
     picker.onchange = () => { current = picker.value; manualPick = true; save(); render(); };
     pin.onclick = () => {
       pinned = !pinned; held = pinned ? shown : null; manualPick = false;
-      pin.setAttribute("aria-pressed",String(pinned)); pin.textContent = pinned ? "Pinned" : "Pin";
+      pin.setAttribute("aria-pressed",String(pinned));
       // A selection may have changed between the last frame and this click.
       if (pinned) render(); else refresh(true,true);
     };
@@ -64,7 +76,7 @@ globalThis.WaffleCalculatorPanel = (() => {
     const apply = el("button","Apply","calc-button ui-button",{type:"button","data-variant":"primary","data-size":"sm"});
     const {node:proposal,body:summary} = notice("calc-proposal","accent",null,[apply]);
     proposal.hidden = true;
-    const form = el("form",null,"calc-form"), notes = el("details",null,"calc-disc calc-notes");
+    const form = el("form",null,"calc-form"), notes = el("div",null,"calc-notes");
     form.onsubmit = e => e.preventDefault();
     scroll.append(context,out,proposal,form,notes); root.append(head,tools,scroll);
     root.addEventListener("keydown",e => {
@@ -219,10 +231,7 @@ globalThis.WaffleCalculatorPanel = (() => {
   function paintFields(c,layers,unit) {
     const {form,notes} = controls;
     form.replaceChildren();
-    const sec = el("div",null,"ui-section calc-inputs-sec");
-    const secHead = el("div",null,"ui-section-head",{"data-quiet":""});
-    secHead.append(el("h3","Inputs","ui-section-title"));
-    sec.append(secHead);
+    const sec = section("Inputs", {quiet: true});
     const groupSpec = SECONDARY[c.id];
     const primaryRows = [], secondaryRows = [];
     for (const f of c.inputs) {
@@ -231,21 +240,18 @@ globalThis.WaffleCalculatorPanel = (() => {
       else primaryRows.push(row);
     }
     for (const r of primaryRows) sec.append(r);
-    if (secondaryRows.length) {
-      const adv = el("details",null,"calc-disc calc-adv");
-      const sum = el("summary",null,"ui-disclosure-marker");
-      sum.append(el("span",groupSpec.title),el("span",String(secondaryRows.length),"ui-count calc-adv-count"));
-      const advBody = el("div",null,"calc-disc-body");
-      for (const r of secondaryRows) advBody.append(r);
-      adv.append(sum,advBody);
-      sec.append(adv);
-    }
     form.append(sec);
-    notes.replaceChildren(el("summary","Formula and assumptions","ui-disclosure-marker"),el("pre",c.formula.join("\n"),"calc-formula"));
-    for (const [title,items] of [[null,c.assumptions],["Sources",c.sources]]) {
-      if (title) notes.append(el("h3",title));
-      const list = el("ul"); for (const line of items) list.append(el("li",line)); notes.append(list);
+    if (secondaryRows.length) {
+      const adv = section(groupSpec.title, {collapsible: true, open: false, actions: [el("span",String(secondaryRows.length),"ui-count calc-adv-count")]}, ...secondaryRows);
+      adv.classList.add("calc-adv");
+      form.append(adv);
     }
+    const formula = section("Formula and assumptions", {collapsible: true, open: false}, el("pre",c.formula.join("\n"),"calc-formula"));
+    for (const [title,items] of [[null,c.assumptions],["Sources",c.sources]]) {
+      if (title) formula.append(el("h3",title));
+      const list = el("ul"); for (const line of items) list.append(el("li",line)); formula.append(list);
+    }
+    notes.replaceChildren(formula);
   }
   function render() {
     if (!shown) return;
@@ -303,52 +309,23 @@ globalThis.WaffleCalculatorPanel = (() => {
   function rowText(r,unit) {
     return r.unit === "mm" && unit === "mil" ? U.value(r.value,unit,4) + " mil" : r.text;
   }
+  // The results under a Result head: each answer a headline row (a second unit under it), the rest read-only rows,
+  // and the chart method's modifiers a closed section of their four factors.
   function renderResults(result,unit) {
-    const {out} = controls;
-    const primary = [], secondary = [];
+    const {out} = controls, rows = [];
     const list = result.rows || [];
     for (let i = 0; i < list.length; i++) {
-      const r = list[i], text = rowText(r,unit);
+      const r = list[i], text = rowText(r,unit), label = r.label.trim();
       if (r.primary) {
         const next = list[i + 1];
         let alt = null;
         if (next && !next.label && !next.primary) { alt = rowText(next,unit); i++; }
-        primary.push({label:r.label,text,alt});
-      } else {
-        secondary.push({label:r.label,text,sub:/^\s{2}/.test(r.label)});
-      }
+        rows.push(Kit().propRow(label,text,{headline:true,help:alt || undefined}));
+      } else if (MODIFIERS.test(label)) {
+        rows.push(section("Modifiers", {collapsible: true, open: false}, ...text.split(" · ").map((v,k) => Kit().propRow(MODIFIER_NAMES[k],v))));
+      } else rows.push(Kit().propRow(label,text));
     }
-    if (primary.length === 1) {
-      const p = primary[0], box = el("div",null,"calc-hero-single");
-      box.append(el("div",p.label,"calc-hero-label",{title:p.label}));
-      const line = el("div",null,"calc-hero-val-row");
-      line.append(el("span",p.text,"calc-hero-val"));
-      if (p.alt) line.append(el("span",p.alt,"calc-hero-alt"));
-      box.append(line);
-      out.append(box);
-    } else if (primary.length > 1) {
-      const grid = el("div",null,"calc-hero-grid");
-      for (const p of primary) {
-        const cell = el("div",null,"calc-hero-cell");
-        cell.append(el("div",p.label,"calc-hero-label",{title:p.label}));
-        const line = el("div",null,"calc-hero-val-row");
-        line.append(el("span",p.text,"calc-hero-val"));
-        if (p.alt) line.append(el("span",p.alt,"calc-hero-alt"));
-        cell.append(line);
-        grid.append(cell);
-      }
-      out.append(grid);
-    }
-    if (secondary.length) {
-      const kvList = el("dl",null,"calc-results");
-      for (const s of secondary) {
-        const label = s.label.trim();
-        const row = el("div",null,"calc-kv" + (s.sub ? " is-sub" : ""));
-        row.append(el("dt",label,"calc-kv-k",{title:label}),el("dd",s.text,"calc-kv-v"));
-        kvList.append(row);
-      }
-      out.append(kvList);
-    }
+    if (rows.length) out.append(section("Result", {quiet: true}, ...rows));
     for (const w of result.warnings) out.append(notice("calc-warn","warning",w).node);
   }
   function compute() {
@@ -396,6 +373,7 @@ globalThis.WaffleCalculatorPanel = (() => {
     refresh(true);
   }
   function toggle(show) {
+    if (!root && !Kit()) { G.WaffleLazy.need("WaffleUIKit").then(() => toggle(show), e => host.info(e.message)); return false; }
     if (!root) build();
     const on = show ?? !active();
     root.hidden = !on;
@@ -418,6 +396,7 @@ globalThis.WaffleCalculatorPanel = (() => {
     return on;
   }
   function open(id) {
+    if (!root && !Kit()) { G.WaffleLazy.need("WaffleUIKit").then(() => open(id), e => host.info(e.message)); return null; }
     toggle(true);
     if (specs.has(id)) { current = id; manualPick = true; render(); }
     return root;

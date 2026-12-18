@@ -15,10 +15,13 @@ async function jobSets(page) {
   await show(page, "board");
   await act(page, "output-jobs");
   const dialog = page.locator("dialog.rel-dialog[open]");
+  // Focus starts on the job set, as it did before the dialog moved to the builder.
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Job set", null, {timeout: 5000})
+    .catch(() => { throw Error("Release opens with focus on the Job set select"); });
   // A release of the design as opened (pre-flight wants it saved), then its record removed.
   await step(page, "record a release", async () => {
-    await dialog.getByRole("button", {name: "Run pre-flight, then make the versioned release package"}).click();
-    await page.waitForFunction(() => WaffleNavHost.project().releases?.length === 1).catch(async e => { throw Error("No release was recorded: " + await dialog.locator(".rel-status").innerText() + " / " + e.message); });
+    await dialog.getByRole("button", {name: "Release", exact: true}).click();
+    await page.waitForFunction(() => WaffleNavHost.project().releases?.length === 1).catch(async e => { throw Error("No release was recorded: " + await dialog.locator(".ui-dialog-status").innerText() + " / " + e.message); });
   });
   await dialog.getByRole("tab", {name: /Releases/}).click();
   await dialog.getByRole("radio", {name: /^Compare to /}).check();
@@ -59,20 +62,20 @@ async function clipboardCommands(page) {
 async function revisions(page) {
   await show(page, "board");
   await act(page, "revisions");
-  const dialog = page.locator("dialog[open]").filter({has: page.locator(".revisions-body")});
+  const dialog = page.getByRole("dialog", {name: "Board revisions", exact: true});
   await step(page, "start a revision", () => dialog.getByRole("button", {name: /^Start Rev/}).click());
   await step(page, "revision notes", () => dialog.getByLabel("Revision notes").evaluate(n => { n.value = "First build"; n.dispatchEvent(new Event("change")); }));
   // Release without outputs: the checks run, failures are overridden with a reason, the design freezes.
   await dialog.getByRole("button", {name: /^Release Rev A…/}).click();
   await dialog.locator("#rev-outputs").uncheck();
-  await dialog.getByRole("button", {name: "Run Checks"}).click();
-  await dialog.getByRole("button", {name: "Run Checks Again"}).waitFor();
-  for (const why of await dialog.locator("input.revisions-override").all()) await why.fill("Driver project");
+  await dialog.getByRole("button", {name: "Run checks"}).click();
+  await dialog.getByRole("button", {name: "Run checks again"}).waitFor();
+  for (const why of await dialog.getByRole("textbox", {name: /^Reason to release despite/}).all()) await why.fill("Driver project");
   await step(page, "release a revision", async () => {
     await dialog.getByRole("button", {name: "Release Rev A", exact: true}).click();
     await page.waitForFunction(() => WaffleNavHost.project().revisions?.length === 1);
   });
-  if (await dialog.getByRole("button", {name: "← Back"}).count()) await dialog.getByRole("button", {name: "← Back"}).click();
+  if (await dialog.getByRole("button", {name: "Back", exact: true}).count()) await dialog.getByRole("button", {name: "Back", exact: true}).click();
   await step(page, "mark a revision obsolete", () => dialog.getByRole("button", {name: /^Mark Rev A obsolete/}).click());
   // The design replaced by a stored one (the library as a whole with it): the project's keys are taken out
   // and put back, and undo and redo put them back in their order too.
@@ -205,7 +208,7 @@ async function dontSave(browser) {
     await page.evaluate(() => { WaffleDocTabs.capture(); const h = WaffleNavHost, via = h.doc().items.find(i => i.id === "viaA1"); h.edit(() => { via.drill = .4; h.doc().grid = .5; }, "Edit", [{doc: h.doc(), items: [via], fields: ["grid"]}]); });
     await step(page, "close a tab without saving", async () => {
       const closed = page.evaluate(() => WaffleDocTabs.run(WaffleNavHost, "close", {id: "board"}));
-      await page.locator("dialog.doc-tabs-dialog[open]").getByRole("button", {name: "Don’t Save"}).click();
+      await page.locator("dialog.doc-tabs-dialog[open]").getByRole("button", {name: "Don’t save"}).click();
       await closed;
     });
   } finally { await page.close(); }

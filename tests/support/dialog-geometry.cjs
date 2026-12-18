@@ -69,6 +69,15 @@ async function fields(page, session, scope) {
       if (node.closest(".prf-control")) return "preference controls";
       const named = node.closest("[data-ui-field-column]");
       if (named) return `declared ${named.dataset.uiFieldColumn}`;
+      // A section's heading-row control (K.section actions) and a stacked property row's value (its caption above it,
+      // the value on the content edge) are not on the section's value column.
+      const heading = node.closest(".ui-section-head");
+      if (heading) return `section heading ${group(heading)}`;
+      const stacked = node.closest(".ui-prop-row[data-stacked]");
+      if (stacked) return `stacked row ${group(stacked)}`;
+      // A field's one trailing control (.ui-field-with) keeps its width at the row's end: those ends line up.
+      const withField = node.closest(".ui-field-with");
+      if (withField && !withField.firstElementChild.contains(node)) return "trailing controls of fields";
       if (node.matches("input[type=search]") && !node.closest("label") &&
           node.parentElement.querySelector(":scope > .work-form")) return `standalone form search ${group(node.parentElement)}`;
       const landmark = node.closest("aside[aria-label],[role=toolbar][aria-label],[role=region][aria-label],.work-toolbar");
@@ -107,9 +116,12 @@ async function fields(page, session, scope) {
         node.closest("dialog,[role=dialog]").contains(root))).map((node, index) => {
       node.dataset.geometryField = index;
       const box = node.getBoundingClientRect(), style = getComputedStyle(node);
-      const stepper = node.closest(".ui-stepper,.prf-stepper");
-      // In a property row the unit sits inside the field, so the measure draws the box and the input has none.
-      const boxed = stepper || node.closest(".ui-prop-row > .ui-field-measure, .ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > .ui-field-measure");
+      const stepper = node.closest(".ui-stepper,.prf-stepper"), pager = node.matches(".ui-pager > .ui-pager-input");
+      // Where the unit sits inside the field (a property row, a toolbar field, a table cell, a settings or option row:
+      // components.css, R15), the measure draws the field's box and the input has none. Read that from the rendered
+      // face rather than a copy of the library's selector, so the probe measures the box wherever the library draws it.
+      const measure = node.closest(".ui-field-measure"), drawn = n => parseFloat(getComputedStyle(n).borderLeftWidth) > 0;
+      const boxed = stepper || (measure && drawn(measure) && !drawn(node) ? measure : null);
       const visualField = boxed ? boxed.getBoundingClientRect() : box;
       const visualBorder = boxed ? parseFloat(getComputedStyle(boxed).borderLeftWidth) : parseFloat(style.borderLeftWidth);
       const valueEnd = stepper ? (style.direction === "rtl" ? box.left : box.right) : null;
@@ -146,7 +158,7 @@ async function fields(page, session, scope) {
       return {index, name:node.getAttribute("aria-label") || node.labels?.[0]?.textContent?.trim() || node.name || node.id || node.tagName,
         native, value, probe, date, column:column(node), text:native ? null : textRect(node), height:visualField.height, width:visualField.width, x:visualField.x,
         leftBorder:visualBorder, valueEnd, direction:style.direction, unitNumber:number && !boxed && !!node.parentElement.querySelector(".ui-field-unit,[data-field-unit]"),
-        stepper:Boolean(stepper), touch:matchMedia("(any-pointer:coarse)").matches,
+        stepper:Boolean(stepper), pager, touch:matchMedia("(any-pointer:coarse)").matches,
         search, palette, valueWidth:native ? box.width - ["Left", "Right"].reduce((sum, side) =>
           sum + parseFloat(style[`border${side}Width`]) + parseFloat(style[`padding${side}`]), 0) : null};
     });
@@ -169,7 +181,7 @@ async function fields(page, session, scope) {
 
 function fieldResults(items) {
   const metrics = [], columns = new Map();
-  for (const item of items.filter(item => !item.palette && item.valueEnd === null)) {
+  for (const item of items.filter(item => !item.palette && !item.pager && item.valueEnd === null)) {
     const column = columns.get(item.column) || [];
     column.push(item);
     columns.set(item.column, column);
@@ -194,6 +206,14 @@ function fieldResults(items) {
       metrics.push(...checks.map(([kind, actual, expected]) => ({kind:`palette ${kind}`, label:item.name, actual, expected})));
       continue;
     }
+    // The page field of the library's pager (K.pager({editable}), components.css .ui-pager-input) is the pager's own
+    // part, not a form field: the compact 20 px control (--ctl-h-sm) in every profile, its number centred between the
+    // pager's arrows. A wrong size or an off-centre number still fails; it takes no field inset and is no column member.
+    if (item.pager) {
+      metrics.push({kind:"pager field height", label:item.name, actual:item.height, expected:20});
+      metrics.push({kind:"pager number centred", label:item.name, actual:item.text ? item.text.x + item.text.width / 2 : null, expected:item.x + item.width / 2});
+      continue;
+    }
     // On touch, .ui-stepper grows to --ctl-h-touch (44px) high so its −/+ buttons meet touch target size.
     metrics.push({kind:"field height", label:item.name, actual:item.height, expected:item.stepper && item.touch ? 44 : 28});
     if (item.search) {
@@ -216,7 +236,8 @@ function fieldResults(items) {
       const end = item.direction === "rtl" ? item.text?.x : item.text?.x + item.text?.width;
       metrics.push({kind:"stepper text end", label:item.name, actual:end, expected:item.valueEnd});
     }
-    const column = columns.get(item.column);
+    // A stepper's value is end-aligned by design (its number sits before its − / +), so it is no text column member.
+    const column = item.valueEnd === null ? columns.get(item.column)?.filter(entry => entry.valueEnd === null) : null;
     const columnX = entry => entry?.text == null ? null : entry.direction === "rtl"
       ? entry.text.x + entry.text.width + (entry.search ? 20 : 0)
       : entry.text.x - (entry.search ? 20 : 0);
@@ -240,22 +261,13 @@ function fieldClipResults(items) {
 // Fields still clipped for other causes (issue 528: long option labels and placeholders, hand-set column widths),
 // as [surface, field]. The list can only shrink: an exhaustive run fails on an entry it no longer sees clipped.
 const CLIPPED_FIELDS = [
-  ["AI integration", "Saved project"],
-  ["AI integration", "Workspace root folder"],
-  ["Add New Drawing", "Contents"],
-  ["Bill of Materials", "Filter Line #"],
-  ["Bill of Materials", "Manufacturer part number"],
-  ["Bill of Materials", "Supplier part number"],
-  ["Connector / Header Generator", "Numbering"],
+  ["Bill of materials · Reference", "Filter Line #"],
+  ["Bill of materials · Sensor interface", "Filter Line #"],
+  ["Bill of materials · Sensor interface", "Manufacturer part number"],
+  ["Bill of materials · Sensor interface", "Supplier part number"],
   ["Constraint Manager", "Filter Status"],
-  ["Edit Connector J3", "Numbering"],
-  ["Fabrication outputs", "Origin"],
-  ["HDI Via Setup", "Build-up"],
-  ["IPC-7351B Footprint Wizard", "Package family"],
-  ["Layer Stack Manager", "Copper roughness model"],
-  ["PDN Analyzer", "Upstream rail"],
   ["Panelize", "Check against"],
-  ["Sheet templates and title blocks", "Template name"],
+  ["To-do list", "Linked object"],
 ];
 const clipKey = (surface, label) => JSON.stringify([surface, label]);
 const clippedAllowed = new Set(CLIPPED_FIELDS.map(([surface, label]) => clipKey(surface, label)));
@@ -280,7 +292,8 @@ async function preferenceGeometry(page, {narrow = false} = {}) {
       const rectangles = [], walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const text = walker.currentNode;
-        if (!text.data.trim() || !visible(text.parentElement)) continue;
+        // Text for assistive technology only (a shortcut's spoken words) is not drawn.
+        if (!text.data.trim() || !visible(text.parentElement) || text.parentElement.closest(".visually-hidden")) continue;
         const start = text.data.search(/\S/), end = text.data.trimEnd().length;
         const range = document.createRange(); range.setStart(text, start); range.setEnd(text, end);
         rectangles.push(...[...range.getClientRects()].filter(rect => rect.width && rect.height));

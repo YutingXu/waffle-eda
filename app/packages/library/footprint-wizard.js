@@ -707,21 +707,20 @@ globalThis.WaffleFootprintWizard = (() => {
 
   // ctx: {commit(def, andPlace), info?, spec?} — commit adds the def to the project library.
   function open(ctx = {}) {
-    const L = globalThis.WaffleLibrary, ui = L.ui, el = ui.el;
+    const L = globalThis.WaffleLibrary, ui = L.ui, el = ui.el, K = globalThis.WaffleUIKit;
     globalThis.WaffleI18n?.scope?.(".fw-dialog", ["fpwizard"]);
-    const dlg = ui.dialog("IPC-7351B Footprint Wizard", "fw-dialog");
     let spec = ctx.spec ? JSON.parse(JSON.stringify(ctx.spec)) : defaults("gullwing", "SOIC-8");
     if (!FAMILIES.some(f => f.id === spec.family)) spec = defaults("gullwing", "SOIC-8");
-    let result = null;
-    const presetSel = el("select"), density = el("div", null, "fw-density"), fields = el("section", null, "fw-fields");
-    density.setAttribute("role", "group");
-    density.setAttribute("aria-label", "Density and rounding");
-    fields.setAttribute("aria-label", "Footprint dimensions and outputs");
-    const preview = el("canvas", null, "fw-canvas"), summary = el("div", null, "fw-summary"), status = el("p", null, "lib-error");
+    let result = null, stage = null;
+    const presetSel = el("select", null, "ui-field"), dimensions = K.section("Dimensions");
+    const preview = el("canvas"), well = el("div", null, "ui-cad-well fw-well"), summary = el("div");
+    const name = el("span"), stageHead = el("div", null, "ui-workspace-stage-hd");
+    stageHead.append(name, K.button("Copy", {variant: "quiet", size: "sm", run: () => globalThis.navigator?.clipboard?.writeText(result?.footprint.name || "")}));
+    well.append(preview);
     presetSel.setAttribute("aria-label", "Preset");
     // Family picker: a searchable combobox grouped SMD / THT / Mechanical. Typing also finds presets
     // ("soic-16", "to-220", "0603"); arrows move, Enter picks, Escape closes the list.
-    const famBox = el("div", null, "fw-pick"), famIn = el("input"), famList = el("div", null, "ui-select-list fw-list"); // a library completion list
+    const famBox = el("div", null, "fw-family"), famIn = el("input"), famList = el("div", null, "ui-select-list"); // a library completion list
     famList.dataset.completion = "";
     const listId = "fw-list-" + Math.random().toString(36).slice(2, 8);
     famList.id = listId; famList.setAttribute("role", "listbox"); famList.setAttribute("aria-label", "Package families"); famList.hidden = true;
@@ -751,7 +750,7 @@ globalThis.WaffleFootprintWizard = (() => {
           famList.append(o); options.push({...r, node: o});
         }
       }
-      if (!options.length) famList.append(el("div", "No package matches.", "ui-empty fw-empty"));
+      if (!options.length) famList.append(K.empty({text: "No package matches."}));
       setActive(words.length ? 0 : Math.max(0, options.findIndex(o => o.f.id === spec.family && !o.preset)));
     }
     function setActive(i) {
@@ -783,16 +782,12 @@ globalThis.WaffleFootprintWizard = (() => {
       else if (e.key === "Enter" && !famList.hidden) { e.preventDefault(); e.stopPropagation(); if (active >= 0) choose(options[active]); }
       else if (e.key === "Escape" && !famList.hidden) { e.preventDefault(); e.stopPropagation(); closeList(); }
     };
-    const stage = ui.stage(preview, {kind: "pcb", def: () => result || {name: "", footprint: {pads: [], shapes: []}}, overlay: (c, s) => drawDims(c, s)});
-    const levels = el("div", null, "ui-segmented"); levels.setAttribute("role", "group"); levels.setAttribute("aria-label", "Density level");
-    for (const [k, t, title] of [["A", "A · Most", "Density level A (Most): wave solder, rework, low density"], ["B", "B · Nominal", "Density level B (Nominal): typical reflow"], ["C", "C · Least", "Density level C (Least): high density"]]) {
-      const b = el("button", t, "ui-segment"); b.type = "button"; b.dataset.level = k; b.title = title;
-      b.onclick = () => { spec.density = k; sync(); recompute(true); }; levels.append(b);
-    }
+    const levels = K.segmented([["A", "A · Most"], ["B", "B · Nominal"], ["C", "C · Least"]], {label: "Density level", onChange: k => { spec.density = k; recompute(true); }});
+    ["Density level A (Most): wave solder, rework, low density", "Density level B (Nominal): typical reflow", "Density level C (Least): high density"].forEach((title, i) => { levels.children[i].title = title; });
     // Round-off (house style), kept with the spec (fp.wizard) and remembered for the next wizard run.
     const ROUND_KEY = "atrium.footprintWizard.roundOff";
-    const makeSel = (items, value, label, onChange, cls) => {
-      const s = el("select", null, cls); s.setAttribute("aria-label", label);
+    const makeSel = (items, value, label, onChange) => {
+      const s = el("select", null, "ui-field"); s.setAttribute("aria-label", label);
       for (const item of items) { const [v, t] = Array.isArray(item) ? item : [item, item]; s.add(new Option(t, v)); }
       if (value != null) s.value = String(value);
       s.onchange = () => onChange(s.value);
@@ -803,7 +798,6 @@ globalThis.WaffleFootprintWizard = (() => {
     });
     roundSel.title = "Round-off of the land dimensions Z, G and X";
     if (spec.roundOff == null) { try { const v = globalThis.localStorage?.getItem(ROUND_KEY); if (v) spec.roundOff = v === "kicad" ? v : +v; } catch {} }
-    density.append(levels, roundSel);
     presetSel.onchange = () => { spec = {...defaults(spec.family, presetSel.value), density: spec.density, ...(spec.roundOff != null ? {roundOff: spec.roundOff} : {})}; buildFields(); recompute(true); };
     function buildPresets() {
       presetSel.replaceChildren(new Option("Custom", ""));
@@ -817,89 +811,88 @@ globalThis.WaffleFootprintWizard = (() => {
       i.onkeydown = e => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); const v = Number(i.value) || 0, step = e.shiftKey ? .1 : .01; i.value = r6(v + (e.key === "ArrowUp" ? step : -step)); i.oninput(); } };
       return i;
     }
-    function wideNumber(value, label, write, unit, count = false) {
+    // A number with its unit inside the field's box (the library's measure markup).
+    const measure = (input, unit) => { const m = el("span", null, "ui-field-measure"); m.append(input, el("span", unit, "ui-field-unit")); return m; };
+    const wideNumber = (value, label, write, unit, count = false) => {
       const input = numberInput(value, label, write, count ? "ea" : unit);
-      if (!unit) { input.classList.add("fw-wide"); return input; }
-      const control = el("label", null, "fw-wide ui-field-measure");
-      control.append(input, el("span", unit, "ui-field-unit"));
-      return control;
-    }
+      return unit ? measure(input, unit) : input;
+    };
+    // Min, nom and max share the value column in three equal fields under one head.
+    const tolHead = () => { const h = el("div", null, "fw-tol fw-tol-head"); h.append(el("span", "Min"), el("span", "Nom"), el("span", "Max")); const row = K.propRow("", h); row.setAttribute("aria-hidden", "true"); return row; };
     function buildFields() {
-      fields.replaceChildren();
-      const head = el("div", null, "fw-row fw-head"); head.append(el("span", ""), el("span", "min (mm)"), el("span", "nom (mm)"), el("span", "max (mm)")); fields.append(head);
+      dimensions.replaceChildren(dimensions.firstChild);
+      let head = false;
       for (const [key, label, kind] of FIELDS[spec.family]) {
-        const row = el("div", null, "fw-row"), v = getPath(spec, key);
-        row.append(el("span", label, "fw-label"));
+        const v = getPath(spec, key);
         if (Array.isArray(kind)) {
-          row.append(makeSel(kind, v ?? kind[0][0], label, val => { const num = Number(val); setPath(spec, key, String(num) === val ? num : val); recompute(); }, "fw-wide"));
+          dimensions.append(K.propRow(label, makeSel(kind, v ?? kind[0][0], label, val => { const num = Number(val); setPath(spec, key, String(num) === val ? num : val); recompute(); })));
         } else if (kind === "tol") {
+          if (!head) { dimensions.append(tolHead()); head = true; }
           let t; try { t = tol(v ?? 0); } catch { t = {min: 0, nom: 0, max: 0}; }
-          const cur = {min: t.min, nom: t.nom, max: t.max};
-          for (const part of ["min", "nom", "max"]) row.append(numberInput(r6(cur[part]), label + " " + part, x => {
-            cur[part] = x;
-            const ins = row.querySelectorAll("input");
-            if (part === "nom") { const h = (cur.max - cur.min) / 2; cur.min = r6(x - h); cur.max = r6(x + h); ins[0].value = cur.min; ins[2].value = cur.max; }
-            setPath(spec, key, {min: cur.min, max: cur.max, nom: part === "nom" ? x : r6((cur.min + cur.max) / 2)});
-            if (part !== "nom") ins[1].value = r6((cur.min + cur.max) / 2);
-          }));
+          const cur = {min: t.min, nom: t.nom, max: t.max}, group = el("div", null, "fw-tol"), ins = [];
+          for (const part of ["min", "nom", "max"]) {
+            ins.push(numberInput(r6(cur[part]), label + " " + part, x => {
+              cur[part] = x;
+              if (part === "nom") { const h = (cur.max - cur.min) / 2; cur.min = r6(x - h); cur.max = r6(x + h); ins[0].value = cur.min; ins[2].value = cur.max; }
+              setPath(spec, key, {min: cur.min, max: cur.max, nom: part === "nom" ? x : r6((cur.min + cur.max) / 2)});
+              if (part !== "nom") ins[1].value = r6((cur.min + cur.max) / 2);
+            }));
+            group.append(measure(ins.at(-1), "mm"));
+          }
+          dimensions.append(K.propRow(label, group));
         } else if (kind === "text") {
           const text = Array.isArray(v) ? v.map(o => o && typeof o === "object" ? [o.n, o.x, o.y, o.l, o.w, o.toe || "none"].join(" ") : o).join(v.some(o => o && typeof o === "object") ? "; " : ", ") : v;
-          const i = el("input", null, "fw-wide"); i.value = text ?? ""; i.setAttribute("aria-label", label); i.spellcheck = false;
-          i.oninput = () => { setPath(spec, key, i.value); recompute(); }; row.append(i);
+          const i = K.field({value: text ?? "", label, onInput: value => { setPath(spec, key, value); recompute(); }}); i.spellcheck = false;
+          dimensions.append(K.propRow(label, i));
         } else {
-          row.append(wideNumber(v, label, x => setPath(spec, key, kind === "int" ? Math.round(x) : x), kind === "num" && key !== "pasteCoverage" ? "mm" : null, kind === "int"));
+          dimensions.append(K.propRow(label, wideNumber(v, label, x => setPath(spec, key, kind === "int" ? Math.round(x) : x), kind === "num" && key !== "pasteCoverage" ? "mm" : null, kind === "int")));
         }
-        fields.append(row);
       }
-      const adv = el("details", null, "fw-adv"); adv.append(el("summary", "Tolerances and outputs"));
-      for (const [key, label] of [["fab", "Fabrication tolerance F"], ["place", "Placement tolerance P"]]) {
-        const row = el("div", null, "fw-row"); row.append(el("span", label, "fw-label"), wideNumber(spec[key], label, x => { spec[key] = x; }, "mm")); adv.append(row);
-      }
-      const shapeRow = el("div", null, "fw-row");
-      shapeRow.append(el("span", "Pad shape", "fw-label"), makeSel(["roundrect", "rect", "round", "oval"], spec.padShape || "roundrect", "Pad shape", v => { spec.padShape = v; recompute(); }, "fw-wide"));
-      const symRow = el("label", null, "fw-check"), sym = el("input"); sym.type = "checkbox"; sym.checked = spec.symbol !== false;
-      sym.onchange = () => { spec.symbol = sym.checked; recompute(); }; symRow.append(sym, el("span", "Also create a schematic symbol"));
-      adv.append(shapeRow, symRow); fields.append(adv);
+      const rows = [["fab", "Fabrication tolerance F"], ["place", "Placement tolerance P"]].map(([key, label]) => K.propRow(label, wideNumber(spec[key], label, x => { spec[key] = x; }, "mm")));
+      rows.push(K.propRow("Pad shape", makeSel(["roundrect", "rect", "round", "oval"], spec.padShape || "roundrect", "Pad shape", v => { spec.padShape = v; recompute(); })));
+      rows.push(K.checkbox("Also create a schematic symbol", {checked: spec.symbol !== false, onChange: on => { spec.symbol = on; recompute(); }}));
+      tolerances.replaceWith(tolerances = K.section("Tolerances and outputs", {collapsible: true, open: false}, ...rows));
     }
-    function sync() { for (const b of levels.children) b.setAttribute("aria-pressed", String(b.dataset.level === (spec.density || "B"))); roundSel.value = String(roundOffOf(spec)); if (famList.hidden) showFamily(); }
+    let tolerances = el("div");
+    function sync() { levels.select(spec.density || "B"); roundSel.value = String(roundOffOf(spec)); if (famList.hidden) showFamily(); }
     let frame = 0;
-    let summaryTimer = 0, actions = [];
+    let summaryTimer = 0;
     function recompute(fit) {
-      try { result = generate(spec); status.textContent = ""; }
-      catch (e) { result = null; status.textContent = e.message; }
+      let error = "";
+      try { result = generate(spec); } catch (e) { result = null; error = e.message; }
       // Validation decides whether the result may be added; the detailed summary is debounced.
       const v = result ? L.validateDef(result, {footprintWarnings: false}) : {ok: false, errors: []};
-      if (result && !v.ok) status.textContent = v.errors[0];
-      for (const b of actions) b.disabled = !v.ok;
+      if (result && !v.ok) error = v.errors[0];
+      d.update({status: error && K.statusLine(error, {tone: "danger"})});
+      for (const a of commits) a.button.disabled = !v.ok;
       clearTimeout(summaryTimer); summaryTimer = setTimeout(renderSummary, fit ? 0 : 120);
       if (fit) stage.fit();
       if (!frame) frame = setTimeout(() => { frame = 0; stage.render(); }, 0);
     }
     function renderSummary() {
       summary.replaceChildren();
+      name.textContent = result?.footprint.name || "";
+      stageHead.hidden = !result;
       if (!result) return;
       const fp = result.footprint, i = fp.ipc;
-      const nameRow = el("div", null, "fw-name"); nameRow.append(el("strong", fp.name));
-      nameRow.append(ui.button("Copy", () => globalThis.navigator?.clipboard?.writeText(fp.name), "lib-mini"));
-      summary.append(nameRow);
-      const dl = el("dl");
-      const add = (k, v) => { const d = el("div"); d.append(el("dt", k), el("dd", v)); dl.append(d); };
+      const grid = el("div", null, "ui-stat-grid");
+      const add = (k, v) => { const c = el("div", null, "ui-stat-cell"); c.append(el("span", k, "ui-stat-label"), el("span", v, "ui-stat-value")); grid.append(c); };
       if (i.Z != null) { add("Z (toe span)", i.Z.toFixed(2) + " mm"); add("G (heel gap)", i.G.toFixed(2) + " mm"); add("X (land width)", i.X.toFixed(2) + " mm"); add("Land", i.padLength.toFixed(2) + " × " + i.X.toFixed(2) + " @ ±" + i.padCentre.toFixed(3)); }
       if (i.goal?.toe != null) add("Goals JT/JH/JS", [i.goal.toe, i.goal.heel, i.goal.side].map(v => v.toFixed(2)).join(" / "));
       if (i.roundOff != null) add("Round-off", i.roundOff === "kicad" ? "KiCad" : i.roundOff + " mm");
       if (i.land != null) add("Land Ø", i.land.toFixed(2) + " mm");
       if (i.hole != null) add("Hole Ø", i.hole.toFixed(2) + " mm");
       if (i.balls != null) add("Balls", String(i.balls));
-      if (i.paste) add("EP paste", Math.round(i.paste.coverage * 100) + "% · " + i.paste.windows + " windows");
+      if (i.paste) add("EP paste", Math.round(i.paste.coverage * 100) + " % · " + i.paste.windows + " windows");
       if (i.thermalVias) add("Thermal vias", String(i.thermalVias));
       add("Courtyard", fp.courtyard ? (fp.courtyard[2] - fp.courtyard[0]).toFixed(2) + " × " + (fp.courtyard[3] - fp.courtyard[1]).toFixed(2) + " mm" : "—");
       if (fp.height) add("Height", fp.height.toFixed(2) + " mm");
       add("Pads", String(fp.pads.filter(p => !p.thermalVia).length));
-      summary.append(dl);
-      for (const s of i.sources || []) summary.append(el("p", s, "fw-source"));
-      for (const f of i.flagged || []) summary.append(el("p", "⚑ " + f, "fw-flag"));
-      const issues = L.checkFootprint(fp).filter(x => x.level !== "info");
-      if (issues.length) { const ul = el("ul", null, "fw-issues"); for (const x of issues.slice(0, 6)) ul.append(el("li", x.message)); summary.append(ul); }
+      if (grid.children.length % 2) grid.append(el("div", null, "ui-stat-cell")); // the last row's empty half
+      summary.append(grid);
+      for (const s of i.sources || []) summary.append(el("p", s));
+      for (const f of i.flagged || []) summary.append(K.statusLine("⚑ " + f, {tone: "warning"}));
+      for (const x of L.checkFootprint(fp).filter(x => x.level !== "info").slice(0, 6)) summary.append(K.statusLine(x.message, {tone: "warning"}));
     }
     // Dimension call-outs for Z and G on the preview, in screen space.
     function drawDims(c, s) {
@@ -915,71 +908,82 @@ globalThis.WaffleFootprintWizard = (() => {
       line(-i.Z / 2, i.Z / 2, y, "Z " + i.Z.toFixed(2)); line(-i.G / 2, i.G / 2, top, "G " + i.G.toFixed(2));
       c.restore();
     }
-    const left = el("div", null, "fw-left"), right = el("div", null, "fw-right");
-    const famRow = el("div", null, "fw-top"), famLabel = el("div", null, "lib-field");
-    famLabel.append(el("span", "Family"), famBox); famRow.append(famLabel, ui.label("Preset", presetSel));
-    left.append(famRow, density, fields);
-    right.append(preview, summary, status);
-    const body = el("div", null, "fw-body"); body.append(left, right);
-    const footer = el("div", null, "lib-actions");
+    const rail = el("div", null, "ui-workspace-controls"), stagePane = el("div", null, "ui-workspace-stage"), body = el("div", null, "ui-split-workspace");
+    rail.append(K.section("Package", {}, K.propRow("Family", famBox, {stacked: true}), K.propRow("Preset", presetSel), K.propRow("Density", levels), K.propRow("Round-off", roundSel)), dimensions, tolerances);
+    stagePane.append(stageHead, well, summary);
+    body.append(rail, stagePane);
     const save = async (place, edit) => {
       const fields=globalThis.WaffleNumericFields;
-      if(fields?.pending(dlg) && !await fields.flush(dlg))return;
-      let def;
-      try { def = generate(spec); } catch (e) { status.textContent = e.message; return; }
-      const v = L.validateDef(def, {footprintWarnings: false});
-      if (!v.ok) { status.textContent = v.errors[0]; return; }
+      if(fields?.pending(d) && !await fields.flush(d))return false;
+      let def, error = "";
+      try { def = generate(spec); } catch (e) { error = e.message; }
+      const v = def && L.validateDef(def, {footprintWarnings: false});
+      if (v && !v.ok) error = v.errors[0];
+      if (error) { d.update({status: K.statusLine(error, {tone: "danger"})}); return false; }
       // The dialog stays open if the commit is refused, so nothing typed is lost.
-      if (ctx.commit?.(def, place, edit) === false) return;
-      dlg.close();
+      if (ctx.commit?.(def, place, edit) === false) return false;
     };
-    actions = [ui.button("Open in Footprint Editor", () => save(false, true)), ui.button("Add to library", () => save(false)), Object.assign(ui.button("Add and place", () => save(true)), {className: "lib-primary"})];
-    ui.shortcut(actions[1], "Add to library", "Mod+Enter");
-    footer.append(ui.button("Cancel", () => dlg.close()), ui.button("Batch…", () => openBatch(ui, ctx, status)), ...actions);
-    dlg.append(body, footer);
-    dlg.addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); save(false); } });
+    const commits = [
+      {label: "Open in footprint editor", role: "utility", run: () => save(false, true)},
+      {label: "Add to library", run: () => save(false)},
+      {label: "Add and place", role: "primary", run: () => save(true)}
+    ];
+    const d = WaffleShell.dialog({title: "IPC-7351B footprint wizard", className: "fw-dialog", size: "large", labelWidth: 120, body: [body],
+      actions: [{label: "Batch…", role: "utility", run: () => { openBatch(ctx, () => d.update({status: ""})); return false; }}, commits[0], commits[1], {label: "Cancel", role: "dismiss"}, commits[2]]});
+    ui.shortcut(commits[1].button, "Add to library", "Mod+Enter");
+    d.addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); commits[1].button.click(); } });
+    stage = ui.stage(preview, {kind: "pcb", def: () => result || {name: "", footprint: {pads: [], shapes: []}}, overlay: (c, s) => drawDims(c, s)});
+    // The Z and G call-outs sit outside the courtyard: every fit, the first one included, leaves them room.
+    const fitPattern = stage.fit;
+    stage.fit = r => { fitPattern(r); stage.zoom(.72); };
     preview.tabIndex = 0;
     preview.setAttribute("aria-label", "IPC footprint preview");
-    ui.paletteSurface(dlg, "ipc", preview, stage, {
+    ui.paletteSurface(d, "ipc", preview, stage, {
       pins: () => result?.footprint?.pads || [],
       hitAt: point => result?.footprint?.pads.find(pad => globalThis.WaffleFootprintEditor?.padContains(pad, point)),
       families: () => FAMILIES,
-      chooseFamily: (id, preset) => { const f = FAMILIES.find(row => row.id === id); if (dlg.open && f) choose({f, preset}); },
+      chooseFamily: (id, preset) => { const f = FAMILIES.find(row => row.id === id); if (d.open && f) choose({f, preset}); },
       commands: () => result ? [
-        {key:"cmd:ipc:library", kind:"command", label:"Add to library", detail:"IPC-7351B Footprint Wizard", run:() => save(false)},
-        {key:"cmd:ipc:edit", kind:"command", label:"Open in Footprint Editor", detail:"IPC-7351B Footprint Wizard", run:() => save(false, true)}
+        {key:"cmd:ipc:library", kind:"command", label:"Add to library", detail:"IPC-7351B footprint wizard", run:() => commits[1].button.click()},
+        {key:"cmd:ipc:edit", kind:"command", label:"Open in footprint editor", detail:"IPC-7351B footprint wizard", run:() => commits[0].button.click()}
       ] : []
     });
-    ui.show(dlg);
     buildPresets(); buildFields(); sync(); recompute(true); needModule({id: spec.family});
     stage.observe();
-    return {dialog: dlg, spec: () => spec, result: () => result};
+    return {dialog: d, spec: () => spec, result: () => result};
   }
 
   // Batch dialog: CSV or TSV specs, a result per row, then add every good footprint to the library.
   const BATCH_EXAMPLE = "family,preset,density,pins,pitch\nsop,SOIC-16,B\nqfn,QFN-20 4×4 0.5,B\nchip,0805,C\ndip,DIP-16,B\ngullwing,,B,24,0.65\n";
-  function openBatch(ui, ctx, parentStatus) {
-    const el = ui.el, d = ui.dialog("Batch Footprints", "fw-dialog fw-batch");
-    const help = el("p", "One footprint per line. Columns: family, preset, density, then any dimension (L, W, T, pins, pitch, EP.D…). Ranges: 5.8..6.2 or 6±0.2.", "fw-help");
-    const ta = el("textarea", null, "fw-csv"); ta.rows = 9; ta.spellcheck = false; ta.value = BATCH_EXAMPLE; ta.setAttribute("aria-label", "Footprint specs (CSV)");
-    const list = el("ol", null, "fw-batch-out"), st = el("p", null, "lib-error");
+  function openBatch(ctx, added) {
+    const K = globalThis.WaffleUIKit, el = globalThis.WaffleLibrary.ui.el;
+    const help = el("p", "One footprint per line. Columns: family, preset, density, then any dimension (L, W, T, pins, pitch, EP.D…). Ranges: 5.8..6.2 or 6±0.2.");
+    const ta = el("textarea", null, "ui-field fw-specs"); ta.rows = 9; ta.spellcheck = false; ta.value = BATCH_EXAMPLE; ta.setAttribute("aria-label", "Footprint specs (CSV)");
+    const results = el("div");
     let rows = [];
-    const run = () => {
-      st.textContent = "";
-      try { rows = batch(ta.value); } catch (e) { rows = []; st.textContent = e.message; }
-      list.replaceChildren();
-      for (const r of rows) { const li = el("li", null, r.ok ? "fw-ok" : "fw-bad"); li.append(el("span", String(r.row)), el("strong", r.ok ? r.name : r.error)); list.append(li); }
-      addAll.disabled = !rows.some(r => r.ok);
+    const generate = () => {
+      let error = "";
+      try { rows = batch(ta.value); } catch (e) { rows = []; error = e.message; }
+      const count = K.count(rows.length), table = K.analysisTable(["Line", "Footprint", "Status"], error ? null : rows, r => {
+        const tr = el("tr"), line = el("td", String(r.row), "is-number");
+        tr.append(line, el("td", r.ok ? r.name : r.error), el("td"));
+        tr.lastChild.append(r.ok ? K.badge("Ready", "success") : K.badge("Error", "danger"));
+        return tr;
+      }, {tableClass: "ui-table"});
+      table.querySelector("th").classList.add("is-number");
+      const section = K.section("Results", {}, table);
+      section.querySelector(".ui-section-title").append(" ", count);
+      results.replaceChildren(section, ...(error ? [K.statusLine(error, {tone: "danger"})] : []));
+      addAll.button.disabled = !rows.some(r => r.ok);
+      return false;
     };
-    const addAll = Object.assign(ui.button("Add all to library", () => {
-      for (const r of rows) if (r.ok && ctx.commit?.(r.def, false, false) === false) { st.textContent = r.name; return; }
-      d.close(); parentStatus.textContent = "";
-    }), {className: "lib-primary"});
-    addAll.disabled = true;
-    const foot = el("div", null, "lib-actions"); foot.append(ui.button("Cancel", () => d.close()), ui.button("Generate", run), addAll);
-    const body = el("div", null, "fw-batch-body"); body.append(help, ta, list, st);
-    d.append(body, foot);
-    ui.show(d); ta.focus(); run();
+    const addAll = {label: "Add all to library", role: "primary", disabled: true, run: () => {
+      for (const r of rows) if (r.ok && ctx.commit?.(r.def, false, false) === false) { d.update({status: K.statusLine(r.name, {tone: "danger"})}); return false; }
+      added();
+    }};
+    const d = WaffleShell.dialog({title: "Batch footprints", className: "fw-dialog", size: "large", body: [help, ta, results],
+      actions: [{label: "Generate", role: "utility", run: generate}, {label: "Cancel", role: "dismiss"}, addAll]});
+    generate();
     return d;
   }
 

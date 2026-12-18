@@ -575,7 +575,7 @@ globalThis.WaffleInspectorHost = (() => {
         if (parentSheet) s.append(inspectorButton("Up to " + parentSheet.doc.name + " · " + parentSheet.symbol.name, "sch-hierarchy-up"));
       }
       if (!item && pcb && G.WaffleBoardShape && d.outline.length) {
-        disclosure(panel, "Board Shape", s => { s.classList.add("bsh-section"); G.WaffleBoardShape.properties(s, {doc: d, project, edit: (fn, label, touched) => h.edit(fn, undefined, touched), info: h.info, pickPoint: h.pickPoint}, {compact: true}); });
+        disclosure(panel, "Board shape", s => { s.classList.add("bsh-section"); G.WaffleBoardShape.properties(s, {doc: d, project, edit: (fn, label, touched) => h.edit(fn, undefined, touched), info: h.info, pickPoint: h.pickPoint}, {compact: true}); });
       }
       if (pcb) {
         documentControls(panel, "Layers", (ui, s) => ui.layers(s, {d, defs, view: h.view(), hidden: h.hidden(), availableCopper, btn, el, toggle(k, prune) {

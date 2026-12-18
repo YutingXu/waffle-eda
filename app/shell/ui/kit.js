@@ -335,9 +335,13 @@ globalThis.WaffleUIKit = (() => {
     if (onChange) input.addEventListener("change", () => onChange(Number(input.value), input));
     if (!output) return input;
     const row = el("div", "ui-slider-row"), out = /** @type {HTMLOutputElement} */ (el("output"));
-    const show = () => { out.value = typeof output === "function" ? output(Number(input.value)) : input.value; };
+    const text = v => String(typeof output === "function" ? output(v) : v);
+    const show = () => { out.value = text(Number(input.value)); };
     input.addEventListener("input", show);
     show();
+    // The output holds its widest value (the range's ends, plus 1ch for letters wider than a digit), so the track never
+    // moves as the value changes and "100 %" or "100 mm" never overflows.
+    row.style.setProperty("--ui-slider-output", Math.max(text(min).length, text(max).length) + 1 + "ch");
     row.append(input, out);
     return Object.assign(row, {input});
   }
@@ -372,27 +376,34 @@ globalThis.WaffleUIKit = (() => {
     }
     return g;
   }
-  /** A segmented control of buttons with aria-pressed; arrows move through it (shell/ui/dialog.js).
-   *  Each option may be a string, [value, label] or [value, label, {tone, strong}]. */
+  /** A segmented control: one of two to five short options, a radio group (role=radiogroup of button[role=radio]
+   *  with aria-checked). It is one tab stop, the chosen segment; arrows, Home and End move the choice
+   *  (shell/ui/dialog.js, the keyboard model every group of choices shares, on every document). The node's
+   *  select(value) chooses from code without onChange. Each option may be a string, [value, label] or
+   *  [value, label, {tone, strong}]. */
   function segmented(options, {value, label, onChange, size} = {}) {
     const g = el("div", "ui-segmented");
-    g.setAttribute("role", "group"); if (label) g.setAttribute("aria-label", label);
+    g.setAttribute("role", "radiogroup"); if (label) g.setAttribute("aria-label", label);
     const buttons = options.map(o => {
       const [v, text, meta] = Array.isArray(o) ? o : [o, o, null];
       const b = /** @type {HTMLButtonElement} */ (el("button", "ui-segment", String(text)));
-      b.type = "button"; b.value = String(v); b.setAttribute("aria-pressed", String(String(v) === String(value)));
+      b.type = "button"; b.value = String(v); b.setAttribute("role", "radio");
       if (size) b.dataset.size = size;
       if (meta && typeof meta === "object") {
         if (meta.tone) b.dataset.tone = meta.tone;
         if (meta.strong) b.dataset.strong = "";
       } else if (typeof meta === "string") b.dataset.tone = meta;
-      b.addEventListener("click", () => {
-        for (const other of buttons) other.setAttribute("aria-pressed", String(other === b));
-        onChange?.(b.value, b);
-      });
+      b.addEventListener("click", () => { choose(b.value); onChange?.(b.value, b); });
       return b;
     });
+    // The chosen segment is the tab stop; with none chosen, the first.
+    const choose = chosen => {
+      const on = buttons.find(b => b.value === String(chosen));
+      for (const b of buttons) { b.setAttribute("aria-checked", String(b === on)); b.tabIndex = b === (on || buttons[0]) ? 0 : -1; }
+    };
+    choose(value);
     g.append(...buttons);
+    /** @type {any} */ (g).select = v => choose(v);
     return g;
   }
   /** Tabs: a .ui-tabs tablist of .ui-tab buttons with a roving tabindex. strip: the filled band with a hairline.
@@ -567,8 +578,9 @@ globalThis.WaffleUIKit = (() => {
   /** A list row. Pass selected for the selection fill, checked for a radio-like choice (role "radio",
    *  aria-checked), depth/expanded for a tree row. press marks a row whose run is a command (its title in the
    *  accent ink), not a choice. menu gives the row a context menu (the entries of WaffleContextMenu.dropdown, or a
-   *  function that returns them), headed by its title: Rename, Duplicate, Delete live there, not as glyphs. */
-  function row({title, detail, icon: iconName, meta, actions = [], selected, checked, current, depth, expanded, state, role = "option", reveal = true, run, press, menu} = {}) {
+   *  function that returns them), headed by its title: Rename, Duplicate, Delete live there, not as glyphs. lead puts a
+   *  checkbox or a status dot in the icon's place (the row's one leading item), at its own size. */
+  function row({title, detail, icon: iconName, lead, meta, actions = [], selected, checked, current, depth, expanded, state, role = "option", reveal = true, run, press, menu} = {}) {
     const tree = depth != null || expanded != null;
     const r = el(run ? "button" : "div", "ui-row" + (tree ? " ui-tree-row" : ""));
     if (run) { /** @type {HTMLButtonElement} */ (r).type = "button"; r.addEventListener("click", run); }
@@ -582,7 +594,8 @@ globalThis.WaffleUIKit = (() => {
     if (checked != null) { r.setAttribute("role", "radio"); r.setAttribute("aria-checked", String(!!checked)); }
     if (state) r.dataset.state = state;
     if (tree) r.append(el("span", "ui-disclosure"));
-    if (iconName) { const i = typeof iconName === "string" ? icon(iconName) : iconName; i.classList.add("ui-row-icon"); r.append(i); }
+    if (lead) { lead.classList.add("ui-row-icon", "ui-row-lead"); r.append(lead); }
+    else if (iconName) { const i = typeof iconName === "string" ? icon(iconName) : iconName; i.classList.add("ui-row-icon"); r.append(i); }
     const text = el("span", "ui-row-text");
     text.append(el("span", "ui-row-title", title));
     if (detail) text.append(el("span", "ui-row-detail", detail));
@@ -596,6 +609,7 @@ globalThis.WaffleUIKit = (() => {
    *  why a name is refused (taken, too long): Enter then keeps the field open, invalid, with the reason as its tooltip
    *  and description, and leaving it cancels. Resolves with the name, or null on cancel; the row gets its title back
    *  (the name, or the old title) and the focus. New item: append a K.row for it, name it, remove it on null. */
+  let nameErrors = 0;
   function nameRow(row, {value, label, validate} = {}) {
     const title = row.querySelector(":scope > .ui-row-text > .ui-row-title"), before = title.textContent;
     const input = /** @type {HTMLInputElement} */ (field({value: value ?? before, label, doc: docOf(row) || doc}));
@@ -609,18 +623,27 @@ globalThis.WaffleUIKit = (() => {
         open = false;
         title.textContent = name ?? before;
         input.replaceWith(title);
+        line?.remove();
         delete row.dataset.editing;
         if (row.isConnected) row.focus({preventScroll: true});
         resolve(name);
       };
-      const refuse = why => { input.setAttribute("aria-invalid", "true"); input.dataset.tooltip = why; input.setAttribute("aria-description", why); };
+      // A refused name shows why on the field's error line, under the field inside the row, while the field is open
+      // (STANDARD: an error about one field takes its error line); the row grows by that line and shrinks back.
+      let line = null;
+      const refuse = why => {
+        input.setAttribute("aria-invalid", "true");
+        line ||= el("span", "ui-prop-error", null, docOf(row) || doc);
+        line.id ||= "ui-name-error-" + ++nameErrors;
+        line.textContent = why; input.after(line); input.setAttribute("aria-describedby", line.id);
+      };
       const commit = keepOpen => {
         const name = input.value.trim(), why = name && validate?.(name);
         if (!name || !why) close(name || null);
         else if (keepOpen) refuse(why);
         else close(null);
       };
-      input.addEventListener("input", () => { for (const a of ["aria-invalid", "data-tooltip", "aria-description"]) input.removeAttribute(a); });
+      input.addEventListener("input", () => { input.removeAttribute("aria-invalid"); input.removeAttribute("aria-describedby"); line?.remove(); });
       // Keys and presses stay in the field: the list's own keys (arrows, type-ahead) and the row's selection wait.
       input.addEventListener("keydown", event => {
         event.stopPropagation();
@@ -634,11 +657,117 @@ globalThis.WaffleUIKit = (() => {
   }
   /** A list container for rows (listbox or tree). It lends its rows its columns (data-columns), so their meta and
    *  actions line up. fixed gives a picker's list its fixed height of eight rows, which scrolls inside the dialog's body. */
-  function list(rows, {label, role = "listbox", fixed} = {}) {
+  function list(rows, {label, role = "listbox", fixed, onSelect, search, multi} = {}) {
+    if (multi && role !== "listbox") throw Error(`K.list "${label || ""}": multi needs role listbox.`);
     const l = el("div", "ui-list"); l.setAttribute("role", role); if (label) l.setAttribute("aria-label", label);
     l.dataset.columns = "";
     if (fixed) l.dataset.fixed = "";
-    l.append(...rows); return l;
+    if (multi) l.setAttribute("aria-multiselectable", "true");
+    l.append(...rows);
+    if (role === "listbox" || role === "radiogroup") choices(l, {onSelect, search, multi});
+    return l;
+  }
+  /* The keyboard model of a K.list of choices (role listbox or radiogroup; a list, a tree or a group keeps its own).
+     The list is one tab stop: the selected (checked) row, else the first; only that row's actions take Tab, and
+     leaving the list puts the stop back on the selected row. Rows added or removed later join the order.
+       - radiogroup (rows K.row({checked})): ↑/↓ wrap, Home, End move the choice as native radios do, by clicking the
+         row, so its run or press fires as a click's; Space chooses the focused row. A click checks the row.
+       - listbox: ↑/↓, Home, End move the focus; Enter or Space activates the row as a click does. With onSelect
+         (a picker), a click or that key picks the row: aria-selected moves to it and onSelect(row) runs.
+       - listbox, multi (aria-multiselectable), as a native <select multiple> (main's choosers): ↑/↓, Home, End
+         select that row alone; Shift extends the range from the anchor; Ctrl or ⌘ with them moves the focus only;
+         Space toggles the focused row; Ctrl or ⌘+A selects all. A click selects the row alone, Shift+click the
+         range, Ctrl or ⌘+click toggles. onSelect(rows) gets the selected rows after each change.
+     The keys are read on the document, after the list's and the rows' own handlers: a feature that handles a key
+     itself (it calls preventDefault) keeps it, so the two never both step. A list the caller makes focusable itself
+     (tabindex on the list, an active-descendant list) and a reorderable list (K.reorderable owns ↑/↓ there) keep
+     their own keys and tab stops. A row being named (K.nameRow) keeps its keys in its field; keys on a row's own
+     controls are theirs; the context-menu key still opens a row's menu. No type-ahead: no library list has one.
+     search: a field above the list whose ArrowDown hands the focus in. */
+  const keyedLists = new WeakMap();
+  function choices(l, {onSelect, search, multi}) {
+    l.dataset.keys = "";
+    if (onSelect && !multi) l.dataset.select = "";
+    const radio = l.getAttribute("role") === "radiogroup", state = radio ? "aria-checked" : "aria-selected";
+    const items = () => [...l.children].filter(r => r.matches(radio ? "[role=radio]" : "[role=option]") && r.getAttribute("aria-disabled") !== "true");
+    const stop = () => items().find(r => r.getAttribute(state) === "true") || items()[0];
+    const own = () => l.hasAttribute("tabindex") || "reorder" in l.dataset;
+    // The tab stop, and its row's own actions: Tab goes from the row to its actions and then out of the list.
+    // Written only when it changes: settle() runs from the list's own mutation observer, and a DOM that reports an
+    // attribute write there (the node suites' one does) would otherwise call it again without end.
+    const tab = (n, v) => { if (n.getAttribute("tabindex") !== String(v)) /** @type {HTMLElement} */ (n).tabIndex = v; };
+    const settle = (at = stop()) => { if (own()) return; for (const r of items()) { tab(r, r === at ? 0 : -1);
+      for (const c of r.querySelectorAll(".ui-row-actions :is(button,a,input,select)")) tab(c, r === at ? 0 : -1); } };
+    let anchor = null;
+    const selected = () => items().filter(r => r.getAttribute("aria-selected") === "true");
+    // Multi: set the selection to rows, keep the anchor, tell the caller.
+    const selectRows = (rows, keepAnchor) => {
+      for (const r of items()) r.setAttribute("aria-selected", String(rows.includes(r)));
+      if (!keepAnchor) anchor = rows.at(-1) || null;
+      onSelect?.(selected());
+    };
+    const range = to => { const all = items(), from = all.includes(anchor) ? all.indexOf(anchor) : all.indexOf(to), i = all.indexOf(to);
+      return all.slice(Math.min(from, i), Math.max(from, i) + 1); };
+    const toggle = r => { r.setAttribute("aria-selected", String(r.getAttribute("aria-selected") !== "true")); anchor = r; onSelect?.(selected()); };
+    const pick = r => {
+      if (radio) { for (const o of items()) o.setAttribute("aria-checked", String(o === r)); return; }
+      if (multi || !onSelect) return;
+      for (const o of items()) o.setAttribute("aria-selected", String(o === r));
+      onSelect(r);
+    };
+    keyedLists.set(l, {items, radio, multi, settle, selectRows, range, toggle, mark:r => { anchor = r; }});
+    l.addEventListener("focusin", e => { const r = /** @type {Element} */ (e.target).closest?.("[role=option],[role=radio]"); if (r?.parentElement === l) settle(r); });
+    l.addEventListener("focusout", e => { if (!l.contains(/** @type {Node} */ (e.relatedTarget))) settle(); });
+    l.addEventListener("click", e => {
+      const target = /** @type {Element} */ (e.target), r = target.closest?.("[role=option],[role=radio]"), inner = target.closest?.("button,input,select,a");
+      // A click on a control inside the row (a row action) is that control's, not a pick.
+      if (!r || r.parentElement !== l || r.getAttribute("aria-disabled") === "true" || (inner && inner !== r) || !items().includes(r)) return;
+      const me = /** @type {MouseEvent} */ (e);
+      if (multi) {
+        if (me.shiftKey) selectRows(range(r), true);
+        else if (me.ctrlKey || me.metaKey) toggle(r);
+        else selectRows([r]);
+      } else pick(r);
+      if (r.isConnected) { settle(r); r.focus(); }
+    });
+    if (typeof G.MutationObserver === "function") new G.MutationObserver(() => settle()).observe(l, {childList:true});
+    settle();
+    listKeys(docOf(l) || doc);
+    search?.addEventListener("keydown", e => { if (e.key === "ArrowDown" && !e.altKey) { const at = stop(); if (at) { e.preventDefault(); at.focus(); } } });
+  }
+  const keyedDocs = new WeakSet();
+  function listKeys(d) {
+    if (!d || keyedDocs.has(d)) return;
+    keyedDocs.add(d);
+    d.addEventListener("keydown", e => {
+      if (e.defaultPrevented || e.isComposing || e.altKey) return;
+      const row = /** @type {HTMLElement} */ (e.target), l = row.parentElement, api = l && keyedLists.get(l);
+      if (!api || !row.matches?.("[role=option],[role=radio]") || l.hasAttribute("tabindex") || "reorder" in l.dataset) return;
+      const all = api.items(), at = all.indexOf(row), mod = e.ctrlKey || e.metaKey;
+      if (at < 0) return;
+      const step = ({ArrowDown:1, ArrowUp:-1})[e.key] || 0;
+      const to = step ? (api.radio ? (at + step + all.length) % all.length : Math.max(0, Math.min(all.length - 1, at + step)))
+        : e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : -1;
+      const go = r => { api.settle(r); r.focus(); };
+      if (api.multi) {
+        if (to >= 0) { if (!mod) { if (e.shiftKey) api.selectRows(api.range(all[to]), true); else api.selectRows([all[to]]); } go(all[to]); }
+        else if (e.key === " " && !e.shiftKey) api.toggle(row);
+        else if (mod && !e.shiftKey && e.key.toLowerCase() === "a") api.selectRows(all, true);
+        else return;
+      } else if (e.shiftKey || mod) return;
+      else if (to >= 0) {
+        if (!api.radio) go(all[to]);
+        else {
+          all[to].click();
+          // The click's run may have redrawn the rows: the focus goes to the checked one, else the same place.
+          const live = api.items(), target = live.find(r => r.getAttribute("aria-checked") === "true") || live[to];
+          if (target) go(target);
+        }
+      // A row that is a button (K.row with run) is clicked by Space and Enter natively.
+      } else if ((e.key === " " || (e.key === "Enter" && !api.radio)) && row.localName !== "button") row.click();
+      else return;
+      e.preventDefault();
+    });
   }
   /** Engineering result table. renderRow returns each data row. An empty list is one cell spanning
    *  every column. Null rows leave the body empty so the caller can fill it. */
@@ -766,11 +895,15 @@ globalThis.WaffleUIKit = (() => {
       });
       input.addEventListener("keydown", event => {
         if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); commit(false); }
-        else if (event.key === "Escape") {
+        // Escape reverts an uncommitted edit and keeps the focus in the field, its number selected as on focus; with
+        // nothing to revert it is not the field's: it reaches the surface (a dialog closes), as on main.
+        else if (event.key === "Escape" && !event.isComposing) {
+          const shown = curCount ? String(curIndex + 1) : "";
+          if (input.value === shown && !input.hasAttribute("aria-invalid")) return;
           event.preventDefault(); event.stopPropagation();
-          input.value = curCount ? String(curIndex + 1) : "";
+          input.value = shown;
           input.removeAttribute("aria-invalid");
-          input.blur();
+          input.select();
         }
       });
       input.addEventListener("blur", () => commit(true));
@@ -822,8 +955,10 @@ globalThis.WaffleUIKit = (() => {
   }
   /** A before → after value pair. */
   function diff(before, after) {
-    const d = el("span", "ui-diff");
-    const b = el("del", "ui-diff-before", before), a = el("ins", "ui-diff-after", after), arrow = el("span", "ui-diff-arrow", "→");
+    const d = el("span", "ui-diff"), a = el("ins", "ui-diff-after", after);
+    // A value that did not exist before shows the after value alone with its tint, never a struck "—" (STANDARD v3).
+    if (before == null || String(before).trim() === "" || String(before).trim() === "—") { d.append(a); return d; }
+    const b = el("del", "ui-diff-before", before), arrow = el("span", "ui-diff-arrow", "→");
     arrow.setAttribute("aria-hidden", "true");
     d.append(b, arrow, a);
     return d;
@@ -954,7 +1089,7 @@ globalThis.WaffleUIKit = (() => {
    *  buttons, never a Cancel) at the end. table lets a popover whose body is a table grow from 340 to 480 px. The
    *  feature places it. Without onClose, closing removes it and gives the focus back to its opener: the element that
    *  had the focus when it was built, or opener. */
-  function popover({title, body = [], headActions = [], actions = [], status, table, onClose, opener = doc.activeElement} = {}) {
+  function popover({title, body = [], headActions = [], actions = [], status, table, labelWidth, onClose, opener = doc.activeElement} = {}) {
     const p = el("div", "ui-popover"), head = el("div", "ui-section-head ui-popover-head"), h = el("h2", "ui-section-title", title);
     const close = onClose || (() => { p.remove(); if (opener?.isConnected) opener.focus({preventScroll: true}); });
     p.setAttribute("role", "dialog");
@@ -965,6 +1100,8 @@ globalThis.WaffleUIKit = (() => {
     h.id = "ui-popover-" + ++popovers;
     p.setAttribute("aria-labelledby", h.id);
     if (table) p.dataset.table = "";
+    // The caption column of its property rows, as the builder's labelWidth: 96, 120 or 160 px.
+    if (labelWidth) { if (![96, 120, 160].includes(labelWidth)) throw Error(`labelWidth ${labelWidth} is not 96, 120 or 160`); p.dataset.labelWidth = String(labelWidth); }
     const tail = el("div", "ui-section-actions");
     tail.append(...headActions, closeButton(close, "Close " + title));
     head.append(h, tail);

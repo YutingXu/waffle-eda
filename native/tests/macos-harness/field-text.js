@@ -192,7 +192,7 @@ globalThis.__uiProbes = (() => {
     } finally { WafflePrefs.close(); }
 
     host().act("find-replace");
-    const find = await live(".fr-dialog[open]");
+    const find = await live('[data-tool-surface="find-replace"]');
     try {
       await check(scene, "Find and Replace text field", async () => {
         const field = await live(".fr-find", find);
@@ -201,28 +201,26 @@ globalThis.__uiProbes = (() => {
         return compare(field, field.closest("label").querySelector("span"));
       });
       await check(scene, "Find and Replace Scope select", async () => {
-        const field = await live('select[aria-label="Scope"]', find);
+        const field = await live("select", find);
         return compare(field, field.closest("label").querySelector("span"));
       });
-    } finally {
-      const close = find.querySelector(".fr-close");
-      if (close && box(close).height > 0) await click(close);
-      else { find.close(); find.remove(); }
-    }
+    } finally { WaffleToolSurface.get("find-replace")?.close(); }
 
     host().act("footprint-wizard");
     const wizard = await live(".fw-dialog[open]");
     try {
-      await check(scene, "Footprint Wizard combobox and preset", async () => {
+      await check(scene, "Footprint wizard combobox and preset", async () => {
         const combo = await live('[role="combobox"]', wizard);
         const preset = await live('select[aria-label="Preset"]', wizard);
         combo.blur();
-        // These are vertically paired, with separate captions above. Match the
-        // displayed text in both real controls without applying any form edit.
+        // The family field sits on its own row above Preset. Match the displayed
+        // text in both real controls without applying any form edit, and compare
+        // each one's ink with its own box (the rows' offset taken out).
         combo.value = value(preset);
-        const text = value(preset);
-        if (!text || box(combo).top !== box(preset).top) throw Error("Fixture control row is not aligned");
-        return readMasks([fieldMask(preset, text), fieldMask(combo, text)], text);
+        const text = value(preset), shift = box(combo).top - box(preset).top;
+        if (!text || box(combo).height !== box(preset).height) throw Error("Fixture controls differ in height");
+        const read = await readMasks([fieldMask(preset, text), fieldMask(combo, text)], text);
+        return {...read, baseline:read.baseline - shift, top:read.top - shift};
       });
     } finally { wizard.close(); }
   }
@@ -233,7 +231,7 @@ globalThis.__uiProbes = (() => {
     try {
       await WaffleI18n.setLocale("en");
       await click(await live("dialog.sp-dialog[open] [data-start-action=demo]"));
-      await until(() => host().project().name === "Sensor interface" && !document.querySelector("dialog.sp-dialog[open]"), "Try the Demo did not open");
+      await until(() => host().project().name === "Sensor interface" && !document.querySelector("dialog.sp-dialog[open]"), "Try the demo did not open");
       if (host().doc().kind !== "pcb") await click(await live('#document-tabs [data-kind="pcb"]'));
       await until(() => host().doc().kind === "pcb", "Sensor board did not open");
       for (const theme of ["light", "dark"]) {

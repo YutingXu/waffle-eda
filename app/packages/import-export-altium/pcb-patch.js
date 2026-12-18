@@ -309,13 +309,13 @@ globalThis.WafflePCBPatch = (() => {
       const fields=[...new Set([...Object.keys(before),...Object.keys(after)])].filter(k=>k!=="id"&&k!=="sourceRecord"&&!same(before[k],after[k]));
       if(!fields.length)continue;
       const match=/^((tracks6|vias6|arcs6|pads6|texts6|fills6|regions6|shapebasedregions6)\/data)#(0|[1-9]\d*)$/.exec(record);
-      if(!match)fail(label,"Only existing standalone copper tracks, pads, vias, and standalone arcs support native changes. Undo this edit, or export as KiCad / Save as Waffle Project.");
+      if(!match)fail(label,"Only existing standalone copper tracks, pads, vias, and standalone arcs support native changes. Undo this edit, or export as KiCad / Save as Waffle project.");
       const section=match[2],track=section==="tracks6",arc=section==="arcs6",via=section==="vias6",pad=section==="pads6",type=types[section];
       // Every free primitive keeps its lock in its header; tracks, arcs, vias and pads have editable geometry here.
       const shaped=fields.filter(k=>k!=="locked");
       const line=track&&before.kind==="graphic"&&!before.closed&&!before.fill&&before.points?.length===2;
       const supported=arc?["arc","points","width","net"]:track?(line?["width","net","points"]:["width","net","points","layer"]):via?["x","y","net","diameter","drill"]:pad?[...PAD_FIELDS]:[];
-      if(shaped.length&&((arc?!["graphic","track"].includes(before.kind):track?(!line&&before.kind!=="track"):via?before.kind!=="via":pad?before.kind!=="pad":true)||shaped.some(k=>!supported.includes(k))))fail(label,"Unsupported source edit ("+fields.join(", ")+"). Undo this edit, or export as KiCad / Save as Waffle Project.");
+      if(shaped.length&&((arc?!["graphic","track"].includes(before.kind):track?(!line&&before.kind!=="track"):via?before.kind!=="via":pad?before.kind!=="pad":true)||shaped.some(k=>!supported.includes(k))))fail(label,"Unsupported source edit ("+fields.join(", ")+"). Undo this edit, or export as KiCad / Save as Waffle project.");
       const path=match[1],index=Number(match[3]);
       const g=group(path,type,track),frame=g.rows[index];
       if(!frame)fail(label,"Source record is missing.");
@@ -324,7 +324,7 @@ globalThis.WafflePCBPatch = (() => {
       const setInt=(offset,n)=>d.setInt32(pos+offset,n,true);
       const requireSame=(ok)=>{if(!ok)fail(label,"Record fields differ from the source import.");};
       if(pad&&shaped.length){
-        if(short(7)!==NONE||short(5)!==NONE)fail(label,"Owned or polygon-generated copper requires editing in Altium. Undo this edit, or export as KiCad / Save as Waffle Project.");
+        if(short(7)!==NONE||short(5)!==NONE)fail(label,"Owned or polygon-generated copper requires editing in Altium. Undo this edit, or export as KiCad / Save as Waffle project.");
         const oldNet=short(3);requireSame((before.net||"")===(oldNet===NONE?"":names[oldNet]||"Net "+oldNet));
         requireSame(units(before.x,label)===int(13)&&units(-before.y,label)===int(17));
         if(fields.includes("locked"))requireSame(WafflePCB.primitiveLocked(g.bytes,pos)===(before.locked===true));
@@ -353,8 +353,8 @@ globalThis.WafflePCBPatch = (() => {
         }
       }
       if(shaped.length){
-      if(short(7)!==NONE||short(5)!==NONE)fail(label,"Owned or polygon-generated copper requires editing in Altium. Undo this edit, or export as KiCad / Save as Waffle Project.");
-      if(track&&((byte(1)&2)!==0||(byte(2)&2)!==0||(length>=40&&u32(36)!==0)))fail(label,"Polygon, keepout and union tracks require editing in Altium. Undo this edit, or export as KiCad / Save as Waffle Project.");
+      if(short(7)!==NONE||short(5)!==NONE)fail(label,"Owned or polygon-generated copper requires editing in Altium. Undo this edit, or export as KiCad / Save as Waffle project.");
+      if(track&&((byte(1)&2)!==0||(byte(2)&2)!==0||(length>=40&&u32(36)!==0)))fail(label,"Polygon, keepout and union tracks require editing in Altium. Undo this edit, or export as KiCad / Save as Waffle project.");
       const oldNet=short(3);requireSame(before.net===(oldNet===NONE?"":names[oldNet]||"Net "+oldNet));
       if(arc){
         const s=Waffle.pathArc(before),g=Waffle.pathArc(after);
@@ -373,7 +373,7 @@ globalThis.WafflePCBPatch = (() => {
         }
         if(fields.includes("width"))setInt(41,units(after.width,label,true));
       }else if(track){
-        if(!Array.isArray(after.points)||after.points.length!==2||after.points.some(p=>!Array.isArray(p)||p.length!==2))fail(label,"A native track must have exactly two endpoints (multi-segment rerouted tracks cannot be written to this Altium source format yet). Undo this edit, or export as KiCad / Save as Waffle Project.");
+        if(!Array.isArray(after.points)||after.points.length!==2||after.points.some(p=>!Array.isArray(p)||p.length!==2))fail(label,"A native track must have exactly two endpoints (multi-segment rerouted tracks cannot be written to this Altium source format yet). Undo this edit, or export as KiCad / Save as Waffle project.");
         requireSame(Array.isArray(before.points)&&before.points.length===2&&(line||code(before.layer)===byte(0))&&units(before.width,label,true)===int(29));
         let points=[];
         for(let i=0;i<2;i++){
@@ -530,7 +530,7 @@ globalThis.WafflePCBPatch = (() => {
       const id=before.sourceRecord,label=describeItem(before),m=/^polygons6\/data#(0|[1-9]\d*)$/.exec(id);
       if(!m||after.sourceRecord!==id||!rows[+m[1]])fail(label,"Source polygon is missing.");
       const fields=changed(before,after);
-      if(fields.some(f=>f!=="locked"))fail(label,"Only the lock of a source polygon can be written to this Altium source format. Undo this edit, or export as KiCad / Save as Waffle Project.");
+      if(fields.some(f=>f!=="locked"))fail(label,"Only the lock of a source polygon can be written to this Altium source format. Undo this edit, or export as KiCad / Save as Waffle project.");
       if(!fields.length)continue;
       const r=rows[+m[1]];r.output=lockProp(r.raw,before,after,label);
       changes.push({record:id,object:label,field:"locked",before:before.locked,after:after.locked});records.push(id);
@@ -733,7 +733,7 @@ globalThis.WafflePCBPatch = (() => {
       const index=Number(m[1]),owner=ownerAt[index],r=components[index];
       const fields=changed(before,after);
       if(before.kind!=="part" || fields.some(f=>f!=="x"&&f!=="y"&&f!=="locked"&&f!=="angle"&&f!=="layer"&&f!=="boardLabels"&&f!=="hiddenBoardLabels"&&f!=="pinNets"))
-        fail(label,"Only X/Y translation, rotation, board-side flips and pin-net edits of an existing footprint are supported. Undo this edit ("+fields.join(", ")+"), or export as KiCad / Save as Waffle Project.");
+        fail(label,"Only X/Y translation, rotation, board-side flips and pin-net edits of an existing footprint are supported. Undo this edit ("+fields.join(", ")+"), or export as KiCad / Save as Waffle project.");
       if(!fields.length)continue;
       let output=r.raw;
       if(fields.includes("locked"))output=lockProp(output,before,after,label);
@@ -741,7 +741,7 @@ globalThis.WafflePCBPatch = (() => {
       if(fields.includes("x")||fields.includes("y")||fields.includes("angle")||fields.includes("layer")||fields.includes("boardLabels")||fields.includes("hiddenBoardLabels")){
         // The lock is the user's to override (the editor asks first); a union moves as one in Altium.
         if(Number(prop(r.raw,"UNIONINDEX",label)||0)!==0 || Number(prop(r.raw,"GROUPNUM",label)||0)!==0)
-          fail(label,"Grouped footprints require editing in Altium. Undo this move, or export as KiCad / Save as Waffle Project.");
+          fail(label,"Grouped footprints require editing in Altium. Undo this move, or export as KiCad / Save as Waffle project.");
         const beforeSide=before.layer==="Bottom"?"Bottom":"Top",afterSide=after.layer==="Bottom"?"Bottom":"Top";
         if(after.layer!==undefined&&after.layer!=="Top"&&after.layer!=="Bottom")fail(label,"Footprints can only be placed on Top or Bottom.");
         const flip=beforeSide!==afterSide;
@@ -790,7 +790,7 @@ globalThis.WafflePCBPatch = (() => {
       if(section==="polygons6" || section==="embeddedboards6"){
         for(const r of propBlocks(bytes,stream)){
           const owned=prop(r.raw,"COMPONENT",stream);
-          if(owned!==undefined && moves.has(Number(owned)))fail(moves.get(Number(owned)).label,"A footprint owns an unsupported "+section+" record. Move this placement in Altium, or export as KiCad / Save as Waffle Project.");
+          if(owned!==undefined && moves.has(Number(owned)))fail(moves.get(Number(owned)).label,"A footprint owns an unsupported "+section+" record. Move this placement in Altium, or export as KiCad / Save as Waffle project.");
         }
         continue;
       }
@@ -810,10 +810,10 @@ globalThis.WafflePCBPatch = (() => {
         };
         for(const {raw,refs} of dimensionRecords(bytes,stream)){
           const comp=prop(raw,"COMPONENT",stream);
-          if(comp!==undefined && moves.has(Number(comp)))fail(moves.get(Number(comp)).label,"A dimension references this footprint. Move this placement in Altium, or export as KiCad / Save as Waffle Project.");
+          if(comp!==undefined && moves.has(Number(comp)))fail(moves.get(Number(comp)).label,"A dimension references this footprint. Move this placement in Altium, or export as KiCad / Save as Waffle project.");
           for(const ref of refs){
             const owner=ownerOf(ref.section,ref.index);
-            if(owner!==undefined && moves.has(owner))fail(moves.get(owner).label,"A dimension references a primitive of this footprint. Move this placement in Altium, or export as KiCad / Save as Waffle Project.");
+            if(owner!==undefined && moves.has(owner))fail(moves.get(owner).label,"A dimension references a primitive of this footprint. Move this placement in Altium, or export as KiCad / Save as Waffle project.");
           }
         }
         continue;
@@ -827,8 +827,8 @@ globalThis.WafflePCBPatch = (() => {
         if(geom.size<9)fail(stream,"Missing footprint owner in primitive record.");
         const owner=data.getUint16(geom.start+7,true),move=moves.get(owner);if(!move)continue;
         if(contour?geom.size<22||!["regions6","shapebasedregions6","componentbodies6","shapebasedcomponentbodies6"].includes(section):!coordinateOffsets.length || !sizes.includes(geom.size))
-          fail(move.label,"The footprint owns an unsupported "+key+" record. Move this placement in Altium, or export as KiCad / Save as Waffle Project.");
-        if(data.getUint16(geom.start+5,true)!==NONE)fail(move.label,"Polygon-owned footprint geometry ("+key+") cannot be translated. Undo moving this footprint, or export as KiCad / Save as Waffle Project.");
+          fail(move.label,"The footprint owns an unsupported "+key+" record. Move this placement in Altium, or export as KiCad / Save as Waffle project.");
+        if(data.getUint16(geom.start+5,true)!==NONE)fail(move.label,"Polygon-owned footprint geometry ("+key+") cannot be translated. Undo moving this footprint, or export as KiCad / Save as Waffle project.");
         if(!written){written=new Uint8Array(bytes);output=new DataView(written.buffer);}
         const oldLayer=bytes[geom.start],newLayer=flipLayerByte(oldLayer,move,key);
         if(newLayer!==oldLayer)written[geom.start]=newLayer;
@@ -1077,22 +1077,22 @@ globalThis.WafflePCBPatch = (() => {
     for(const item of removals){
       const m=/^((tracks6|vias6|arcs6)\/data)#(0|[1-9]\d*)$/.exec(item.sourceRecord||"");
       if(!m||kindOf(item)!==m[2]||item.sourcePour!=null)
-        fail(describeItem(item),"Source objects have been added or removed without a matching record. Removed objects cannot be written to this native format. Undo the removal, or export as KiCad / Save as Waffle Project.");
+        fail(describeItem(item),"Source objects have been added or removed without a matching record. Removed objects cannot be written to this native format. Undo the removal, or export as KiCad / Save as Waffle project.");
       if(!removed.has(m[2]))removed.set(m[2],new Set());
       removed.get(m[2]).add(Number(m[3]));
     }
     for(const item of additions){
       const section=kindOf(item),label=describeItem(item);
       if(!section)fail(label,"The document contains a new or unlinked "+item.kind+". Added objects require KiCad or Waffle export.");
-      if(item.unionId)fail(label,"Adding a source object to a union requires editing in Altium. Remove it from the union, or export as KiCad / Save as Waffle Project.");
-      if(!context.afterDoc?.sourceLockVersion&&item.locked===true)fail(label,"Locking a source object requires editing in Altium. Unlock it, or export as KiCad / Save as Waffle Project.");
+      if(item.unionId)fail(label,"Adding a source object to a union requires editing in Altium. Remove it from the union, or export as KiCad / Save as Waffle project.");
+      if(!context.afterDoc?.sourceLockVersion&&item.locked===true)fail(label,"Locking a source object requires editing in Altium. Unlock it, or export as KiCad / Save as Waffle project.");
       if(!added.has(section))added.set(section,[]);
       added.get(section).push(item);
     }
     if(additions.length||removals.length)checkIndexStreams(streams,"tracks, arcs and vias");
     if(context.afterDoc?.sourceDrillDrawing&&(added.has("vias6")||removed.has("vias6"))){
       const firstVia=added.get("vias6")?.[0]||removals.find(i=>kindOf(i)==="vias6");
-      fail(describeItem(firstVia),"The board's drill drawing lists its vias by index. Add or remove vias in Altium, or export as KiCad / Save as Waffle Project.");
+      fail(describeItem(firstVia),"The board's drill drawing lists its vias by index. Add or remove vias in Altium, or export as KiCad / Save as Waffle project.");
     }
     const guids=streams.get("primitiveguids/data");
     const before=context.beforeDoc?.items||[];
@@ -1100,15 +1100,15 @@ globalThis.WafflePCBPatch = (() => {
       const path=section+"/data",type={tracks6:4,arcs6:1,vias6:3}[section],source=streams.get(path)||new Uint8Array(0);
       const rows=primitiveFrames(source,type,path),gone=removed.get(section)||new Set(),fresh=added.get(section)||[];
       if(fresh.length&&guids?.length)for(let p=0;p+24<=guids.length;p+=24)if(new DataView(guids.buffer,guids.byteOffset).getUint32(p,true)===guidCodes[section])
-        fail(describeItem(fresh[0]),"This board gives every "+objectNames[section].toLowerCase()+" a primitive GUID. Add it in Altium, or export as KiCad / Save as Waffle Project.");
+        fail(describeItem(fresh[0]),"This board gives every "+objectNames[section].toLowerCase()+" a primitive GUID. Add it in Altium, or export as KiCad / Save as Waffle project.");
       const unionAt={tracks6:36,arcs6:48}[section];
       for(const index of gone){
         const item=removals.find(i=>i.sourceRecord===path+"#"+index),label=item?describeItem(item):path+"#"+index;
         if(!rows[index])fail(label,"Source record is missing.");
         // A union lists its members (UnionNames, SmartUnions): a track's union word is at 36, an arc's at 48.
         const g=rows[index].geom,v=new DataView(source.buffer,source.byteOffset,source.byteLength);
-        if(v.getUint16(g.start+7,true)!==NONE||v.getUint16(g.start+5,true)!==NONE)fail(label,"Owned or polygon-generated copper requires editing in Altium. Undo the removal, or export as KiCad / Save as Waffle Project.");
-        if(unionAt!=null&&g.size>=unionAt+4&&v.getUint32(g.start+unionAt,true)!==0)fail(label,"Removing a member of an Altium union requires editing in Altium. Undo the removal, or export as KiCad / Save as Waffle Project.");
+        if(v.getUint16(g.start+7,true)!==NONE||v.getUint16(g.start+5,true)!==NONE)fail(label,"Owned or polygon-generated copper requires editing in Altium. Undo the removal, or export as KiCad / Save as Waffle project.");
+        if(unionAt!=null&&g.size>=unionAt+4&&v.getUint32(g.start+unionAt,true)!==0)fail(label,"Removing a member of an Altium union requires editing in Altium. Undo the removal, or export as KiCad / Save as Waffle project.");
       }
       // Old index -> new index for the records that stay.
       const map=new Map();let next=0;
@@ -1135,7 +1135,7 @@ globalThis.WafflePCBPatch = (() => {
         const template=before.find(s=>kindOf(s)===section&&s.sourceRecord?.startsWith(path+"#")&&s.sourcePour==null&&freeRecord(s)&&
           same(Object.fromEntries(Object.entries(s).filter(([k])=>!skip.has(k))),Object.fromEntries(Object.entries(item).filter(([k])=>!skip.has(k)))));
         const unknown=Object.keys(item).filter(k=>!skip.has(k)&&!Object.hasOwn(template||{},k));
-        if(!template||unknown.length)fail(label,"No free source "+objectNames[section].toLowerCase()+" matches the new one's "+(unknown.length?unknown.join(", "):"layer and settings")+", so it cannot be written exactly. Undo this addition, or export as KiCad / Save as Waffle Project.");
+        if(!template||unknown.length)fail(label,"No free source "+objectNames[section].toLowerCase()+" matches the new one's "+(unknown.length?unknown.join(", "):"layer and settings")+", so it cannot be written exactly. Undo this addition, or export as KiCad / Save as Waffle project.");
         // The template is read from the original file, before any edit of this save.
         const row=freeRecord(template);
         if(!row||!origBytes)fail(label,"The matching source record is missing.");

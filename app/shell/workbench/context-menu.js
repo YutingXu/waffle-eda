@@ -49,7 +49,6 @@ globalThis.WaffleContextMenu = (() => {
     "ctx.net_no_copper": "Net {net} has no unlocked tracks or vias.",
     "ctx.net_deleted_one": "Deleted 1 track and via object on net {net}. Undo restores them.",
     "ctx.net_deleted": "Deleted {count} track and via objects on net {net}. Undo restores them.",
-    "ctx.location": "Location {where}",
     "ctx.signal_show": "Show signal {name}",
     "ctx.signal_declare": "Declare signal from {net}",
     "ctx.pair_declare": "Declare differential pair {name} ({positive}, {negative})"
@@ -507,6 +506,9 @@ globalThis.WaffleContextMenu = (() => {
       if (e.checked != null) b.setAttribute("aria-checked", String(e.checked));
       b.disabled = !e.enabled;
       b.append(NC().elementIn(targetDoc, "span", e.label));
+      // An entry's title explains it: the one tooltip owner (tooltip.js) shows it on hover and on keyboard focus, and
+      // it is the entry's description. A title that only repeats the label adds nothing and is not shown.
+      if (e.title && e.title.trim() !== String(e.label).trim()) { b.dataset.tooltip = e.title; b.dataset.tooltipDescribe = ""; b.setAttribute("aria-description", e.title); }
       // The key comes only from the keymap: a command shows its `action`'s binding (tests/maintenance/shortcut_lint.py).
       NC().shortcutBadge(b, e.action && K?.hintKey(e.action, kind));
       b.onclick = () => {
@@ -542,7 +544,8 @@ globalThis.WaffleContextMenu = (() => {
     wrap.classList.add("open"); wrap.firstChild.setAttribute("aria-expanded", "true");
     const inner = wrap.lastChild;
     fitMenu(inner, wrap.firstChild); // menu-fit: replaces the right-edge flip and bottom nudge
-    if (focus) items(inner)[0]?.focus();
+    // As a top menu does: a submenu with no enabled item takes the focus itself, so Escape closes only the submenu.
+    if (focus) { const first = items(inner)[0]; if (first) first.focus(); else { inner.tabIndex = -1; inner.focus(); } }
   }
   function closeSub(wrap) {wrap.classList.remove("open"); wrap.firstChild.setAttribute("aria-expanded", "false"); for (const s of wrap.querySelectorAll(".nav-sub.open")) closeSub(s);}
   function keys(ev) {
@@ -893,7 +896,10 @@ globalThis.WaffleContextMenu = (() => {
     if (ctx?.project) ctx.held = globalThis.WaffleProjectSession.hold(ctx.host, ctx.projectId);
     const menu = root;
     if (anchor?.nodeType === 1) globalThis.WaffleLayer?.watch?.(menu, anchor, () => { if (root === menu) close(false, true); });
-    items(root)[0]?.focus();
+    // The focus moves into the menu even when no item is enabled: the menu itself takes it, so Escape closes the menu
+    // and only the menu, never the dialog behind it.
+    const first = items(root)[0];
+    if (first) first.focus(); else { root.tabIndex = -1; root.focus(); }
     globalThis.WaffleSurfaceMotion?.popover(root, true, {instant:switching});
     return root;
   }
@@ -995,16 +1001,23 @@ globalThis.WaffleContextMenu = (() => {
     if (!fn) {host.info("No automatic fix for this violation. Explain shows the rule and the measured value."); return;}
     return fn.call(F, host, v);
   }
-  function drcExplain(host) {
+  async function drcExplain(host) {
     const v = markerNow(host); if (!v) {host.info("Right-click a DRC marker to explain it."); return;}
     const M = globalThis.WaffleDRCMarkers, d = M?.describe ? M.describe(v, host.units()) : {title:v.ruleName || v.type, measured:v.detail || "", objects:[], where:""};
-    const el = NC().el, body = [el("p", d.measured || "No measurement recorded."), ...(d.detail ? [el("p", d.detail)] : [])];
-    if (d.objects?.length) {const ul = el("ul"); for (const o of d.objects) ul.append(el("li", o)); body.push(ul);}
-    if (d.where) body.push(el("p", t("ctx.location", {where:d.where.replace(/^at /, "")})));
-    body.push(el("p", "The rule comes from Design › Rules. Fix applies a suggested change when one exists. Ignore until next check hides this marker.", "side-note"));
     const S = globalThis.WaffleShell;
     if (!S?.dialog) {host.info(d.title + ": " + d.measured); return;}
-    S.dialog({title:d.title, body, actions:[{label:"Rules…", run:() => {host.act("rules");}}, {label:"Close", primary:true}]});
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit"), el = NC().el;
+    // The facts as rows: what was measured, then the objects and the place when the marker has them.
+    const facts = el("div");
+    // describe() starts the measurement with "Measured", which the caption already says.
+    facts.append(K.propRow("Measured", (d.measured || "").replace(/^Measured /, "") || "No measurement recorded."));
+    if (d.objects?.length) facts.append(K.propRow("Objects", d.objects.join(", ")));
+    if (d.where) facts.append(K.propRow("Where", d.where.replace(/^at /, "")));
+    // describe() titles a marker "<rule name> · <rule kind>"; the dialog names the violation, then the rule when it has its own name.
+    const [name, kind = name] = d.title.split(" · ");
+    S.dialog({title:kind + " violation" + (name === kind ? "" : " · " + name), labelWidth:120, body:[facts, ...(d.detail ? [el("p", d.detail)] : []),
+      el("p", "The rule comes from Design › Rules. Fix applies a suggested change when one exists. Ignore until next check hides this marker.")],
+    actions:[{label:"Rules…", role:"utility", run:() => {host.act("rules");}}, {label:"Close", role:"primary"}]});
   }
   function drcIgnore(host) {
     const v = markerNow(host), list = globalThis.WaffleDRCView?.violations?.(host.currentId());
@@ -1086,7 +1099,7 @@ globalThis.WaffleContextMenu = (() => {
   }
   // A caller's entry for dropdown() and the exported popup(): a command object is enabled unless it says
   // enabled:false (as callers that normalised it themselves did); a button runs its click.
-  const command = entry => isEl(entry) ? {label:entry.textContent, enabled:!entry.disabled, run:() => entry.click()}
+  const command = entry => isEl(entry) ? {label:entry.textContent, title:entry.getAttribute("data-tooltip") || entry.title || undefined, enabled:!entry.disabled, run:() => entry.click()}
     : !entry || typeof entry !== "object" ? entry // the "-" separator: a string, whose legacy String.prototype.sub is truthy
     : entry.sub ? {...entry, items:entry.items.map(command)} : {...entry, enabled:entry.enabled ?? true};
   // heading names a menu whose button is named by its value. A menu above a button in a bar (the status bar's

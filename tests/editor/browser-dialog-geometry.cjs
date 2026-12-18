@@ -87,7 +87,7 @@ async function openFixture(browser, profile) {
       ({source:`app/${name}`, line:Number(line), column:Number(column)}));
     const observe = (element, kind) => {
       const sites = (constructors.get(element) || []).concat(frames());
-      if (["palette", "library-dialog"].includes(element.id)) sites.unshift({source:"app/index.html", template:element.id});
+      if (element.id === "palette") sites.unshift({source:"app/index.html", template:element.id});
       const sources = [...new Set(sites.map(site => site.source))];
       const id = element.dataset.geometrySurface ||= String(++next);
       log[id] = {id, kind, sources, sites, ...(kind === "tool" ? {tool:element.dataset.toolSurface} : {})};
@@ -466,7 +466,9 @@ async function shortcuts(page, session, profile, report) {
       WaffleKeymap.setBindings("new", [chord]);
     }, profile.chord);
     const home = page.locator(".sp-dialog[open] [data-start-action=new]");
-    samples.push(await renderedShortcut(home.locator(shortcut), "Start page"));
+    // A chord of more than three keys would wrap the start action's label: it moves to the row's tooltip (b7-25).
+    if (await page.evaluate(chord => WaffleKeymap.displayKeys(chord)[0].length, profile.chord) <= 3) samples.push(await renderedShortcut(home.locator(shortcut), "Start page"));
+    else assert.ok(await home.getAttribute("data-tooltip-shortcut") && !await home.locator(".ui-shortcut-cap").count(), "a chord of more than three keys is in the New project tooltip, not on the row");
     await auditDialogs(page, session, report, "Start page", "shortcuts", new Set());
     if (profile.touch) {
       report.touchWelcome = await page.locator(".sp-dialog[open] :is([data-start-action=new],[data-start-action=open])").evaluateAll(buttons =>
@@ -576,7 +578,7 @@ async function shortcuts(page, session, profile, report) {
   report.sequence = sequence;
   report.controls.push(await G.changesByPixel(row.locator(shortcut).first(), "column-gap",
     async () => distance(await renderedShortcut(row.locator(shortcut).first(), "Perturbed gap")), "shortcut sequence gap"));
-  await editor.getByRole("button", {name:"Done", exact:true}).click();
+  await editor.getByRole("button", {name:"Close", exact:true}).click();
 }
 
 async function actions(page, kind) {
@@ -661,7 +663,7 @@ async function auditDialogs(page, session, report, action, context, original) {
         assert.equal(refresh.writes, 0, "Refresh keeps Chromium's existing rendered placeholder text.");
         report.controls.push({label:"Insert palette provider refresh", ...refresh});
       }
-      if (surface.name === "Add Comment" && !report.controls.some(probe => probe.label.startsWith("Comment caption text"))) {
+      if (surface.name === "Add comment" && !report.controls.some(probe => probe.label.startsWith("Comment caption text"))) {
         const readComment = async () => (await G.measureFieldText(page,session,locator)).find(item => item.control === "Comment");
         const comment = fieldText.find(item => item.control === "Comment");
         assert.equal(comment?.mode,"multiline","The review form centres its caption on its first visible textarea line.");
@@ -673,23 +675,23 @@ async function auditDialogs(page, session, report, action, context, original) {
           report.controls.push(...await G.assertFieldTextPerturbations(caption,readComment,{move:"caption"}));
         } finally { await field.fill(originalValue); }
       }
-      if (surface.name === "Edit table" && !report.controls.some(probe => probe.label.startsWith("Column width (mm) "))) {
-        // An 11 px caption beside a 12 px field: centred on the field's box, so a 1px move of either must fail.
-        const readWidth = async () => (await G.measureFieldText(page,session,locator)).find(item => item.label === "Column width (mm)");
-        const caption = locator.locator("label.table-field > span", {hasText:/^Column width \(mm\)$/});
+      if (surface.name === "Edit table" && await locator.locator(".ui-workspace-controls").count() && !report.controls.some(probe => probe.label.startsWith("Column width "))) {
+        // The inspector's caption beside a number with its unit inside: centred on the field's box, so a 1px move of either must fail.
+        const readWidth = async () => (await G.measureFieldText(page,session,locator)).find(item => item.label === "Column width");
+        const caption = locator.locator(".ui-prop-row > span", {hasText:/^Column width$/});
         assert.deepEqual(G.failures(G.fieldTextResults([await readWidth()])),[]);
         report.controls.push(...await G.assertFieldTextPerturbations(caption,readWidth,{move:"caption"}));
-        report.controls.push(...await G.assertFieldTextPerturbations(caption.locator("xpath=following-sibling::input[1]"),readWidth,{move:"field"}));
+        report.controls.push(...await G.assertFieldTextPerturbations(caption.locator("xpath=following-sibling::*[1]"),readWidth,{move:"field"}));
       }
-      if (surface.name === "Auto Place (Proposal)" && report.profile === "touch") {
+      if (surface.name === "Auto place · Sensor board" && report.profile === "touch") {
         // The draft opens before the proposal arrives. Check the enlarged, settled form as well.
-        await locator.locator(".autoplace-alt").first().waitFor();
+        await locator.locator(".ui-list[role=radiogroup] > .ui-row").first().waitFor();
         const current = () => G.measureFieldText(page,session,locator);
         const prepared = (await current()).filter(row => ["Place","Strategy","Seed"].includes(row.label));
         assert.equal(prepared.length,3);
         assert.deepEqual(G.failures(G.fieldTextResults(prepared)),[]);
         const readPlace = async () => (await current()).find(item => item.label === "Place");
-        const caption = locator.locator("label.autoplace-field > span",{hasText:/^Place$/});
+        const caption = locator.locator("label.ui-toolbar-field > span",{hasText:/^Place$/});
         report.controls.push(...await G.assertFieldTextPerturbations(caption,readPlace,{move:"caption"}));
       }
       report.strays.push(...strays.map(issue => ({...issue, surface:surface.name})));

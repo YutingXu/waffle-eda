@@ -71,7 +71,7 @@ module.exports = async function panelsMenu(browser) {
   page.setDefaultTimeout(8000);
   try {
     await page.goto(pathToFileURL(path.join(APP, "index.html")).href);
-    const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the Demo", exact:true});
+    const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the demo", exact:true});
     await demo.waitFor(); await demo.click();
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
     await page.waitForFunction(() => !!globalThis.WaffleDock?.current?.());
@@ -482,7 +482,7 @@ module.exports = async function panelsMenu(browser) {
     });
     const act = a => page.evaluate(async a => { const n = WaffleLazy.forAction(a, document.body.dataset.kind); if (n) await WaffleLazy.need(n); WaffleNavHost.act(a); }, a);
     // The board in both panes (View Configuration is a board card), the second one active.
-    for (const card of [{action:"selection-memory", api:"WaffleSelectionMemory", sel:".sm-panel", check:true},
+    for (const card of [{action:"selection-memory", api:"WaffleSelectionMemory", sel:".selection-memory-card", check:true},
       {action:"view-config", api:"WaffleViewConfig", sel:".vc-panel"}]) {
       await page.locator('#document-tabs [data-kind="pcb"]').first().click(); await settle();
       await page.evaluate(() => WaffleNavHost.openSplit("right", WaffleNavHost.doc().id)); await settle();

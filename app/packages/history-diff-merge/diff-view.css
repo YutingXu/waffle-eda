@@ -32,7 +32,7 @@
 /* body */
 .dv-body{display:grid;grid-template-columns:184px minmax(0,1fr) var(--dv-side-w,340px);min-height:0}
 .dv-docs{overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:var(--s-6) 0}
-.dv-docs-h,.dv-recents h3{margin:0 var(--s-8) var(--s-4);font-size:var(--fs-11);font-weight:var(--fw-medium);color:var(--muted);text-transform:none}
+.dv-docs-h{margin:0 var(--s-8) var(--s-4);font-size:var(--fs-11);font-weight:var(--fw-medium);color:var(--muted);text-transform:none}
 .dv-doc{display:flex;align-items:center;gap:var(--s-6);width:100%;border:0;background:transparent;color:var(--text);padding:var(--s-4) var(--s-8);text-align:left}
 .dv-doc:hover{background:var(--hover)}
 .dv-doc[aria-current="true"]{background:var(--selection);color:var(--selection-ink);box-shadow:inset 2px 0 0 var(--sel-bar)}
@@ -126,28 +126,10 @@
 .dv-topo-pin{fill:var(--text);font-family:var(--mono);font-size:var(--fs-10)}
 .dv-topo-wire{fill:none;stroke:var(--warning);stroke-width:1.2}
 
-/* popovers, live region, picker, document menu */
-/* Its own content sets the width, not the room right of the anchor, so the shared menu fit can move it whole. */
-.dv-pop{position:absolute;z-index:var(--z-popover);width:max-content;min-width:260px;max-width:min(560px,90%);max-height:60%;overflow:auto;padding:var(--s-8) var(--s-12);display:grid;gap:var(--s-6)}
+/* The chips' popovers (K.popover) are placed under their chip and scroll when the comparison is short. */
+.dv-pop{position:absolute;z-index:var(--z-popover);max-height:60%;overflow:auto}
 .dv-matches th,.dv-matches td:not(:last-child){white-space:nowrap}
 .dv-matches td.is-review{color:var(--warn-ink)}
-.dv-pop h3,.dv-pop h4{margin:0;font-size:var(--fs-12);font-weight:var(--fw-semibold)}
-.dv-pop h4.dv-new{color:var(--danger)}
-.dv-pop h4.dv-fixed{color:var(--success)}
-.dv-pop button{text-align:left}
-.dv-pop .dv-link-btn{border:0;background:transparent;color:var(--accent-text);min-height:0}
-.dv-drc-list{margin:0;padding-left:var(--s-16)}
-.dv-picker{width:min(720px,94vw)}
-.dv-intro{color:var(--muted);margin:0 0 var(--s-12)}
-.dv-pick-grid{display:grid;grid-template-columns:1fr auto 1fr;gap:var(--s-8);align-items:end}
-.dv-pick-side{display:grid;gap:var(--s-4)}
-.dv-pick-side span{font-size:var(--fs-11);color:var(--muted)}
-.dv-pick-side select{height:var(--ctl-h-lg);min-width:0}
-.dv-pick-doc{margin-top:var(--s-12)}
-.dv-pick-status{flex:0 1 auto;margin:0 auto 0 0;color:var(--muted);font-size:var(--fs-11);line-height:var(--lh-loose);white-space:normal;align-self:center}
-.dv-recents{display:grid;gap:var(--s-2);margin-top:var(--s-12)}
-.dv-recents h3{margin:0}
-.dv-recent{text-align:left;font-family:var(--mono);font-size:var(--fs-11)}
 
 @media (max-width: 1100px){.dv-body{grid-template-columns:140px minmax(0,1fr) min(var(--dv-side-w,300px),40vw)}}
 @media (max-width: 900px){

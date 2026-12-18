@@ -254,7 +254,7 @@ async function check(browser, root) {
       assert.deepEqual(await page.evaluate(() => WafflePCBDraw.session.pts[0]),boardAnchor);
       await clickWorld([22,5]); await clickWorld([22,15]);
       if (id !== "pcb-dim-linear") await page.keyboard.press("Enter");
-      if (id === "pcb-polygon") await page.locator("dialog[open]").getByRole("button",{name:"OK",exact:true}).click();
+      if (id === "pcb-polygon") await page.locator("dialog[open]").getByRole("button",{name:"Pour",exact:true}).click();
       await wait(n => WaffleNavHost.undoSteps().history.length > n,n);
       const item = await page.evaluate(() => WaffleNavHost.doc().items.at(-1));
       if (id === "pcb-polygon") assert.equal(item.kind,"polygon");
@@ -299,7 +299,8 @@ async function check(browser, root) {
       if (id === "drc") await wait(() => /rule violation|no violations|completed|no .*violations/i.test(document.getElementById("status").textContent));
       else {
         const modal = page.locator("dialog[open]" + selector);
-        await modal.getByRole("button",{name:"Close",exact:true}).last().click();
+        // The head's × (Close), or the footer's Cancel where the footer has one.
+        await modal.getByRole("button",{name:/^(Close|Cancel)$/}).last().click();
         await modal.waitFor({state:"hidden"});
       }
       assert.equal(await page.evaluate(id => pcbCommandLog.filter(v => v === id).length,id),n+1);

@@ -2606,7 +2606,7 @@ globalThis.WaffleSchChannels = (() => {
     if (mark) focusBack(card, mark);
     else if (!reuse) {
       G.WaffleSurfaceMotion?.popover?.(card, true);
-      displaySeg.querySelector("[aria-pressed=true]")?.focus({preventScroll: true});
+      displaySeg.querySelector("[aria-checked=true]")?.focus({preventScroll: true});
     }
   }
 
@@ -2626,8 +2626,8 @@ globalThis.WaffleSchChannels = (() => {
       title: chLabel + " is linked to " + masterLabel,
       body: [p],
       actions: [
-        {label: "Cancel", focus: true},
-        {label: "Unlink and " + verb.toLowerCase() + " here", run: () => {
+        {label: "Cancel", role: "dismiss", focus: true},
+        {label: "Unlink and " + verb.toLowerCase() + " here", role: "alternative", run: () => {
           choice = () => {
             copy();
             const targetIds = new Set(targets.map(t => t.id));
@@ -2643,7 +2643,7 @@ globalThis.WaffleSchChannels = (() => {
             HOST.select?.([], null);
           };
         }},
-        {label: verb + " in all channels", variant: "danger", run: () => {
+        {label: verb + " in all channels", role: "primary", variant: "danger", run: () => {
           choice = () => {
             copy();
             // A channel frame goes in every channel; any other object goes from the master and settles out of the rest.
@@ -2918,13 +2918,10 @@ globalThis.WaffleSchChannels = (() => {
       sharedNets: new Set()
     };
 
-    // A form, so Enter in a field repeats: WaffleNumericFields submits the form after it takes a typed count.
-    const card = K.el("form", "ui-popover sch-channels-card");
-    card.noValidate = true;
-    card.addEventListener("submit", e => { e.preventDefault(); commit(); });
-    trackModal(card);
-    card.setAttribute("role", "dialog");
-    card.setAttribute("aria-label", "Repeat as channels");
+    // The body is a form, so Enter in a field repeats: WaffleNumericFields submits the form after it takes a typed count.
+    const form = K.el("form", "sch-channels-body");
+    form.noValidate = true;
+    form.addEventListener("submit", e => { e.preventDefault(); commit(); });
 
     // The numeric field (WaffleNumericFields) rejects a count out of range and marks the field invalid;
     // Repeat stays disabled until the field holds a count it accepted.
@@ -2970,9 +2967,9 @@ globalThis.WaffleSchChannels = (() => {
       if (Number.isFinite(parsed) && parsed >= 0) e.target.value = String(U.value(parsed, unit));
     });
     const refSelect = K.select([
-      ["suffix", "Channel suffix (R1_CH1, R1_CH2…)"],
-      ["index", "Channel index (R101, R201…)"],
-      ["sequence", "Sequential (R1, R2, R3…)"]
+      ["suffix", "Suffix (R1_CH1…)"],
+      ["index", "Index (R101, R201…)"],
+      ["sequence", "Sequential (R1, R2…)"]
     ], {
       value: state.designatorMode,
       label: "Designator naming",
@@ -2989,41 +2986,30 @@ globalThis.WaffleSchChannels = (() => {
     });
     const netChips = K.chips([], "Nets shared across channels");
     const netNote = K.el("p", "ui-section-note");
-    // A switch whose caption is short; its accessible name says what it does.
-    const switchProp = (caption, label, checked, onChange) => {
-      const row = K.switchRow("", {checked, onChange});
-      row.firstElementChild.remove();
-      row.querySelector("input").setAttribute("aria-label", label);
-      const prop = K.propRow(caption, row);
-      prop.title = label;
-      return prop;
-    };
+    // Options applied with Repeat: checkboxes that say what they do.
     const attachCount = initialCollect.attachedIds.length;
     const options = [
-      ...attachCount ? [switchProp("Attached", "Include " + plural(attachCount, "attached wire or label", "attached wires and labels"), state.includeAttached,
-        on => { state.includeAttached = on; renderNets(); recompute(); })] : [],
-      switchProp("Frames", "Wrap each channel in a frame", state.wrapFrames, on => { state.wrapFrames = on; recompute(); }),
-      switchProp("Fit view", "Fit the view to the channels after repeating", state.fitView, on => { state.fitView = on; })
+      ...attachCount ? [K.checkbox("Include " + plural(attachCount, "attached wire or label", "attached wires and labels"), {checked: state.includeAttached,
+        onChange: on => { state.includeAttached = on; renderNets(); recompute(); }})] : [],
+      K.checkbox("Wrap each channel in a frame", {checked: state.wrapFrames, onChange: on => { state.wrapFrames = on; recompute(); }}),
+      K.checkbox("Fit the view to the channels after repeating", {checked: state.fitView, onChange: on => { state.fitView = on; }})
     ];
 
     const summary = K.statusLine("");
-    // The warnings, one to a line: nets the channels would join first, as they change the circuit.
+    // The warnings, one to a line above the footer: nets the channels would join first, as they change the circuit.
     const warnings = K.el("div");
-    const cancelBtn = K.button("Cancel", {run: () => closeSession(true)});
     const goBtn = K.button("Repeat", {variant: "primary", run: () => commit()});
-    const actions = K.el("div", "ui-dialog-actions");
-    actions.append(cancelBtn, goBtn);
-    G.WaffleUI?.orderActions?.(actions);
 
-    // The body scrolls when the stage is short; the summary, the warnings, Cancel and Repeat stay in view below it.
-    const body = K.el("div", "sch-channels-body");
-    body.append(
-      K.section("Repeat as channels", {actions: [K.iconButton("fit", "Show all channels", {size: "sm", run: () => fitBeside(session?.plan?.bounds)})]},
-        K.propRow("Channels", countStepper), K.propRow("Prefix", prefixInput), K.propRow("Layout", layoutSeg),
-        K.propRow("Gap", gapField), K.propRow("Designators", refSelect)),
+    // A popover that commits: its head with Show all channels and the ×, which cancel as Escape does; the body
+    // scrolls when the stage is short, and the warnings, the count and Repeat stay in view below it.
+    form.append(K.propRow("Channels", countStepper), K.propRow("Prefix", prefixInput), K.propRow("Layout", layoutSeg),
+      K.propRow("Gap", gapField), K.propRow("Designators", refSelect),
       K.section("Nets", {}, K.propRow("Naming", netModeSelect), netChips, netNote),
       K.section("Options", {}, ...options));
-    card.append(body, summary, warnings, actions);
+    const card = K.popover({title: "Repeat as channels", body: [form, warnings], status: summary, actions: [goBtn], opener,
+      headActions: [K.iconButton("fit", "Show all channels", {size: "sm", run: () => fitBeside(session?.plan?.bounds)})], onClose: () => closeSession(true)});
+    card.classList.add("sch-channels-card");
+    trackModal(card);
     activeStage().append(card);
 
     session = {docId: doc.id, card, state, opener, plan: null, prevOffsets: null, morphT: 1, morphTrack: null, issues: null, obstacles: null, follow};

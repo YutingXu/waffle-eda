@@ -4,7 +4,7 @@
 globalThis.WaffleImportSaveView = (() => {
   const t = WaffleI18n.define({
     "import_save.source": "Imported from {format}",
-    "import_save.waffle": "Save as Waffle Project…",
+    "import_save.waffle": "Save as Waffle project…",
     "import_save.report": "Import Report",
     "import_save.question": "Save “{name}” as a Waffle project?",
     "import_save.detail": "This design was imported from {format}. Saving as a Waffle project keeps everything you add and makes saves instant and Git-friendly. Your original {format} files stay untouched.",
@@ -19,7 +19,8 @@ globalThis.WaffleImportSaveView = (() => {
     "import_save.remember_session": "Remember while this import is open",
     "import_save.export": "Export",
     "import_save.portable_question": "Download “{name}” as a Waffle project ZIP?",
-    "import_save.download_zip": "Download Format 2 ZIP"
+    "import_save.portable_detail": "This browser can’t save into a project folder, so the project downloads as one ZIP file. Open the ZIP in Waffle to keep working, or unzip it into a folder.",
+    "import_save.download_zip": "Download ZIP"
   });
   const countText = value => WaffleI18n.number?.(value) ?? value.toLocaleString("en");
   let banner, active;
@@ -69,23 +70,26 @@ globalThis.WaffleImportSaveView = (() => {
       anchor.focus({preventScroll:true});
     else WaffleShell.focusEditor();
   }
-  function sheet(title, options, content, buttons, cancelled, {totals,remember} = {}) {
+  // The first-Save dialogs, centred on the visual viewport (pinch zoom, an on-screen keyboard). buttons are the
+  // answers ({label, role, value()}): the primary has the focus. A confirmation stacks its buttons, the primary on top,
+  // where the viewport is narrow; a report keeps one footer row.
+  function sheet(title, options, content, buttons, cancelled, {frame = "plain", footStart = [], stack = frame === "plain"} = {}) {
     const anchor = options.anchor || document.activeElement, signal = options.signal;
     if (signal?.aborted) return Promise.resolve(cancelled);
     let choice = cancelled;
-    const actions = buttons.map(item => ({
-      label:item.label,primary:item.primary,focus:item.primary,size:"lg",run(){choice=item.value();}
-    }));
-    const dialog = WaffleShell.dialog({title,body:[totals,content,remember],actions,sheet:true,className:"import-save-sheet no-i18n"});
+    const actions = buttons.map(item => ({label:item.label,role:item.role,focus:item.role === "primary",run(){choice=item.value();}}));
+    const dialog = WaffleShell.dialog({title,frame,body:[content],footStart,actions,className:"import-save-sheet no-i18n"});
     dialog.dataset.returnFocus = "opener";
-    if (content?.getAttribute("role") === "region") content.setAttribute("aria-labelledby",dialog.getAttribute("aria-labelledby"));
-    const description = totals || content;
-    if (description?.id) dialog.setAttribute("aria-describedby",description.id);
-    const footer = dialog.querySelector(".ui-split-foot-end"), desktopOrder = [...footer.children];
-    const narrowOrder = actions.map(action => action.button).reverse();
+    if (content?.id) dialog.setAttribute("aria-describedby",content.id);
+    // A report scrolls in the banded body: one tab stop named by the title, so the keys scroll it.
+    if (frame === "banded") {
+      const region = dialog.querySelector(":scope > .ui-dialog-body");
+      region.tabIndex = 0; region.setAttribute("role","region"); region.setAttribute("aria-labelledby",dialog.getAttribute("aria-labelledby"));
+    }
+    const footer = dialog.querySelector(".ui-split-foot-end"), desktopOrder = [...footer.children], narrowOrder = desktopOrder.slice().reverse();
     const viewport = globalThis.visualViewport;
     function fit() {
-      const stacked = (viewport?.width ?? document.documentElement.clientWidth) <= 480;
+      const stacked = stack && (viewport?.width ?? document.documentElement.clientWidth) <= 480;
       if (stacked !== dialog.hasAttribute("data-stacked")) {
         const focused = footer.contains(document.activeElement) ? document.activeElement : null;
         dialog.toggleAttribute("data-stacked",stacked);
@@ -153,77 +157,59 @@ globalThis.WaffleImportSaveView = (() => {
         } catch (error) {if (signal?.aborted) return "cancel";throw error;}
         finally {if (!signal?.aborted) restore(anchor);}
       }
-      const choices = [{label:labels.cancel,value:()=>"cancel"}];
+      const choices = [{label:labels.cancel,role:"dismiss",value:()=>"cancel"}];
       if (canExport) choices.push({label:labels.export,value:()=>"export"});
-      choices.push({label:labels.save,primary:true,value:()=>"waffle"});
+      choices.push({label:labels.save,role:"primary",value:()=>"waffle"});
       const detail = el("p","import-save-description",labels.detail);
       detail.id = "import-save-description";
       return sheet(labels.title,options,detail,choices,"cancel");
     });
   }
+  // What an export to the source format keeps, converts and loses: one section per group with its count, one row per
+  // feature (its count as the meta, its detail and more details under it).
   function report(options) {
     const cancelled = {proceed:false,remember:false};
     return single("report",options,cancelled,() => {
-      const body = el("div","import-save-report");
-      body.tabIndex = 0;
-      body.setAttribute("role","region");
-      const totals = el("dl","import-save-totals");
-      totals.id = "import-save-totals";
+      const K = WaffleUIKit, body = el("div","import-save-report");
       const groups = [["kept",t("import_save.kept")],["converted",t("import_save.converted")],["lost",t("import_save.lost")]];
       for (const [group,heading] of groups) {
         const features = options[group] || [];
-        const count = features.reduce((sum,feature) => sum+(feature.count ?? 1),0);
-        const total = el("div",group === "lost" && count > 0 ? "has-loss" : "");
-        total.append(el("dt","",heading),el("dd","",countText(count)));
-        totals.append(total);
         if (!features.length) continue;
-        const section = el("section","import-save-group");
-        section.append(el("h3","",heading));
-        const list = el("ul");
-        for (const feature of features) {
-          const row = el("li"), label = el("span","import-save-feature",typeof feature === "string" ? feature : feature.label);
-          label.dir = "auto"; row.append(label);
-          if (feature.count > 1) {
-            row.append(el("span","import-save-count","×"+countText(feature.count)));
-          }
-          if (feature.detail) {
-            const detail = el("small","import-save-detail",feature.detail); detail.dir="auto"; row.append(detail);
-          }
+        const count = features.reduce((sum,feature) => sum+(feature.count ?? 1),0);
+        const rows = features.map(feature => {
+          const row = K.row({title:typeof feature === "string" ? feature : feature.label, detail:feature.detail,
+            meta:feature.count > 1 ? "×"+countText(feature.count) : undefined, role:"listitem"});
+          for (const text of row.querySelectorAll(".ui-row-title,.ui-row-detail")) text.dir = "auto";
           if (feature.additionalDetails?.length) {
-            const more = el("details","import-save-detail");
-            more.append(el("summary","",t("import_save.more_details",{count:feature.additionalDetails.length})));
-            function showReasons() {
+            const more = K.section(t("import_save.more_details",{count:feature.additionalDetails.length}),{collapsible:true,open:false,level:4});
+            more.addEventListener("toggle",function showReasons() {
               if (!more.open) return;
               more.removeEventListener("toggle",showReasons);
               for (const message of feature.additionalDetails) {
-                const detail = el("div","",message); detail.dir="auto"; more.append(detail);
+                const detail = el("div","ui-row-detail",message); detail.dir="auto"; more.append(detail);
               }
-            }
-            more.addEventListener("toggle",showReasons);
-            row.append(more);
+            });
+            row.querySelector(".ui-row-text").append(more);
           }
-          list.append(row);
-        }
-        section.append(list);body.append(section);
+          return row;
+        });
+        body.append(K.section(heading,{actions:[K.count(count,{tone:group === "lost" ? "danger" : undefined})]},K.list(rows,{label:heading,role:"list"})));
       }
-      let remember, field;
-      if (options.allowRemember) {
-        field = el("label","import-save-remember ui-checkbox-row");
-        remember = el("input","ui-checkbox"); remember.type="checkbox";
-        const label = options.rememberScope === "session" ? t("import_save.remember_session") : t("import_save.remember");
-        field.append(remember,el("span","",label));
-      }
+      const remember = options.allowRemember ?
+        K.checkbox(options.rememberScope === "session" ? t("import_save.remember_session") : t("import_save.remember")) : null;
       const title = t("import_save.export_title",{name:options.name,format:options.formatLabel});
       return sheet(title,options,body,[
-        {label:t("import_save.cancel"),value:()=>cancelled},
-        {label:t("import_save.export"),primary:true,value:()=>({proceed:true,remember:!!remember?.checked})}
-      ],cancelled,{totals,remember:field});
+        {label:t("import_save.cancel"),role:"dismiss",value:()=>cancelled},
+        {label:t("import_save.export"),role:"primary",value:()=>({proceed:true,remember:!!remember?.querySelector("input").checked})}
+      ],cancelled,{frame:"banded",footStart:remember ? [remember] : []});
     });
   }
   function confirmPortable(options) {
-    return single("portable",options,false,() => sheet(t("import_save.portable_question",{name:options.name}),options,null,[
-      {label:t("import_save.cancel"),value:()=>false},
-      {label:t("import_save.download_zip"),primary:true,value:()=>true}
+    const detail = el("p","",t("import_save.portable_detail"));
+    detail.id = "import-save-description";
+    return single("portable",options,false,() => sheet(t("import_save.portable_question",{name:options.name}),options,detail,[
+      {label:t("import_save.cancel"),role:"dismiss",value:()=>false},
+      {label:t("import_save.download_zip"),role:"primary",value:()=>true}
     ],false));
   }
   return Object.freeze({hint,clearHint,firstSave,report,confirmPortable});

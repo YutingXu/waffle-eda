@@ -82,7 +82,7 @@ async function snapGrid(page) {
     await dialog.getByRole("button", {name:"Apply"}).click();
     await page.waitForFunction(() => {
       const current = document.querySelector("dialog.keys-grid[open]");
-      return current?.querySelector('input[aria-invalid="true"]') || current?.querySelector(".keys-grid-note").textContent;
+      return current?.querySelector('input[aria-invalid="true"]') || current?.querySelector(".ui-prop-error").textContent;
     });
     await dialog.getByRole("button", {name:"Cancel"}).click();
   };
@@ -172,15 +172,19 @@ async function statusBarCustomization(page) {
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".status-sep-coords")).display), "none");
   assert.deepEqual(await page.evaluate(() => WafflePrefs.get("workbench.statusBar")), {version:1, hidden:["coords"]});
 
-  // 2. Open Preferences › Toolbars directly on the Status Bar tab from the context menu.
+  // 2. Open Preferences › Toolbars directly at the Status bar group from the context menu.
   await bar.click({button:"right", position:{x:120, y:12}});
   await menu.waitFor();
   assert.equal(await menu.getByRole("menuitemcheckbox", {name:"Coordinates", exact:true}).getAttribute("aria-checked"), "false");
   assert.equal(await menu.getByRole("menuitem", {name:"Reset status bar", exact:true}).isDisabled(), false);
   await menu.getByRole("menuitem", {name:"Customise status bar…", exact:true}).click();
-  const statusTab = page.locator('.prf-page [role="tab"]', {hasText:"Status Bar"});
-  await statusTab.waitFor();
-  assert.equal(await statusTab.getAttribute("aria-selected"), "true");
+  const statusGroup = page.locator(".prf-page .ui-settings-group", {has:page.locator(".ui-settings-group-title", {hasText:"Status bar"})});
+  await statusGroup.waitFor();
+  await page.waitForFunction(() => {
+    const group = [...document.querySelectorAll(".prf-page .ui-settings-group")].find(g => g.querySelector(".ui-settings-group-title")?.textContent.startsWith("Status bar"));
+    const box = group?.getBoundingClientRect(), view = group?.closest(".prf-page")?.getBoundingClientRect();
+    return box && view && box.top >= view.top - 1 && box.top < view.bottom;
+  });
 
   // 3. Toggle Coordinates back on and reorder Grid and units to first via Alt+ArrowUp and row menu.
   const coordsSwitch = page.locator('.prf-page [role="switch"][aria-label="Show Coordinates"]');
@@ -211,10 +215,10 @@ async function statusBarCustomization(page) {
   await zoomSwitch.click();
   await page.waitForFunction(() => getComputedStyle(document.querySelector(".view-palette")).display === "none");
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".status-sep-view")).display), "none");
-  await page.locator(".prf-page button", {hasText:"Reset"}).first().click();
+  await statusGroup.getByRole("button", {name:"Reset", exact:true}).click();
   await page.waitForFunction(() => (WafflePrefs.get("workbench.statusBar") ?? null) === null);
   await page.waitForFunction(() => !!document.activeElement?.closest(".prf-page .ui-row"), null, {timeout:2000}); // Reset hands focus to the first row
-  assert.equal(await page.locator('.prf-page [role="tabpanel"]').count(), 1, "the tab strip controls a labelled tab panel");
+  assert.equal(await page.locator('.prf-page [role="tablist"]').count(), 0, "both bars are groups on one page, with no tab strip");
   assert.deepEqual(await page.evaluate(() => ({
     coords:getComputedStyle(document.getElementById("coords")).display !== "none",
     zoom:getComputedStyle(document.querySelector(".view-palette")).display !== "none",
@@ -494,7 +498,7 @@ module.exports = async function statusBar(browser) {
       await zoomMenu.getByRole("menuitemradio",{name:"100% (Actual size)",exact:true}).click();
       await page.waitForFunction(() => document.getElementById("zoom-value").textContent === "100%");
       await bar.getByRole("button",{name:"Fit design",exact:true}).press("Enter");
-      const variant = bar.getByRole("combobox",{name:"Active assembly variant",exact:true}), revision = bar.getByRole("button",{name:/Open Board Revisions/});
+      const variant = bar.getByRole("combobox",{name:"Active assembly variant",exact:true}), revision = bar.getByRole("button",{name:/Open board revisions/});
       const variantId = await page.evaluate(() => {
         const h = WaffleNavHost;
         let id;
@@ -551,7 +555,7 @@ module.exports = async function statusBar(browser) {
       return id;
     });
     const variantControl = bar.getByRole("combobox",{name:"Active assembly variant",exact:true});
-    const revisionControl = bar.getByRole("button",{name:/Open Board Revisions/});
+    const revisionControl = bar.getByRole("button",{name:/Open board revisions/});
     await variantControl.waitFor();
     await revisionControl.waitFor();
     await page.evaluate(() => WaffleNavHost.markUnsaved());
@@ -583,7 +587,7 @@ module.exports = async function statusBar(browser) {
     await page.waitForFunction(id => WaffleNavHost.project().activeVariant === id, narrowVariant);
     await more.click();
     await overflow.getByRole("menuitem",{name:/Rev A · Draft/}).click();
-    const revisions = page.getByRole("dialog",{name:"Board Revisions",exact:true});
+    const revisions = page.getByRole("dialog",{name:"Board revisions",exact:true});
     await revisions.waitFor();
     await page.keyboard.press("Escape");
     await revisions.waitFor({state:"hidden"});

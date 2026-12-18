@@ -219,7 +219,7 @@ async function checkToggleMotion(browser, failures) {
     });
 
     const group = page.locator("#ui-segmented .ui-segmented").first();
-    await group.getByRole("button", {name:"Split", exact:true}).click();
+    await group.getByRole("radio", {name:"Split", exact:true}).click();
     const [slide] = await page.evaluate(() => window.probed.splice(0));
     const near = (a, b) => Math.abs(a - b) < 0.05;
     const between = (v, a, b) => v > Math.min(a, b) + 0.1 && v < Math.max(a, b) - 0.1;
@@ -237,7 +237,7 @@ async function checkToggleMotion(browser, failures) {
     }
     await page.waitForFunction(() => !document.querySelector("#ui-segmented .ui-segmented[data-sliding]"));
     await page.evaluate(() => { document.documentElement.dataset.motion = "reduce"; });
-    await group.getByRole("button", {name:"3D", exact:true}).click();
+    await group.getByRole("radio", {name:"3D", exact:true}).click();
     const [reduced] = await page.evaluate(() => { delete document.documentElement.dataset.motion; return window.probed.splice(0); });
     if (reduced && (reduced.animated || reduced.sliding !== null)) failures.push("segmented: Reduced motion changes at once " + JSON.stringify(reduced));
 

@@ -8,7 +8,7 @@ The **Scripting console** (Tools › Scripting console) runs short JavaScript ag
 - **Ctrl/⌘+Enter** runs, **Tab** indents, **Stop** ends a run, **Clear** empties the output.
 - **Snippets…** inserts a built-in example. **Save…** keeps a script for you, or in the project so it travels with the design (a project's scripts never run by themselves: you choose to run them).
 - Each run gets a **fresh sandboxed worker**, ended when the script finishes: no DOM, no network, no storage, no editor globals. It runs with `read:project`, `write:edits`, `outputs:write` and dialogs.
-- Runs stop after **5 s** by default; the **Limit (s)** field changes it (up to 600 s).
+- Runs stop after **5 s** by default; the **Time limit** field changes it (up to 600 s).
 - **Consecutive transactions from one run share an Undo step.** An editor action, another script or Undo between transactions starts a new step for the next script edit. The console reports the number of steps the run actually created. Switching to another project ends the run's permission to change the previous design.
 
 ```js

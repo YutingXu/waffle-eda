@@ -26,8 +26,8 @@ chip model, and select the package to see its symbol and footprint together. Use
 also shows the family and chip headings. Click an exact package row to start placement, or focus the
 row to review both previews and choose **Place**.
 
-1. Choose **Manage families…**, select **New family…**, and enter the family name. Find each existing
-   library definition with **Component to add** and choose **Add component**. Set the same **Chip model**
+1. Choose **Manage families…**, select **New family…**, and enter the family name. Under **New member**,
+   find each existing library definition with **Find** and **Component**, and choose **Add**. Set the same **Chip model**
    for definitions that represent package options for one chip. Give each distinct chip its own label,
    then choose **Save family**.
 2. For a symbol without a footprint, select it and choose **Attach footprint…**. From a standalone

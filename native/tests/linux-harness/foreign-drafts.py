@@ -37,7 +37,7 @@ class ForeignDraftProbe(Probe):
     def review(self, window):
         self.on_gtk(window.close)
         wait_for("per-project native Quit review", lambda: self.js(window,
-            "return document.querySelector('.foreign-import-close p')?.textContent==='Not saved yet (imported from KiCad)'"))
+            "return !!document.querySelector('.foreign-import-close p')?.textContent.includes('was imported from KiCad and is not saved yet.')"))
 
     def first_save(self, window):
         panel = self.dialog(window, Gtk.MessageDialog)
@@ -47,7 +47,7 @@ class ForeignDraftProbe(Probe):
         )
         assert self.on_gtk(lambda: panel.get_response_for_widget(panel.get_default_widget())) == Gtk.ResponseType.ACCEPT
         confirm = self.on_gtk(lambda: panel.get_widget_for_response(Gtk.ResponseType.ACCEPT).get_label())
-        assert confirm.replace("_", "") == "Save as Waffle Project…"
+        assert confirm.replace("_", "") == "Save as Waffle project…"
         return panel
 
     def run(self):

@@ -355,7 +355,7 @@ module.exports = async function gerberTools(browser) {
     }));
 
     // Test Mismatch (XOR) mode + Datum nudge moves Gerber against fixed PCB reference in GPU mode
-    await page.locator(".go-panel").getByRole("button", {name: "Mismatch (XOR)"}).click();
+    await page.locator(".go-panel").getByRole("radio", {name: "Mismatch (XOR)"}).click();
     await page.waitForTimeout(120);
     const xorAligned = await sampleOverlayStage();
     if (autoGpu || hasWebGL2) {
@@ -388,7 +388,7 @@ module.exports = async function gerberTools(browser) {
     assert.ok(Math.abs(await page.evaluate(() => WaffleGerberOverlay.state().dx)) < 0.05, "Auto-Align recenters offset back onto board outline");
 
     // Verify Tint mode renders cleanly in GPU mode and projected panel docs stay excluded like 2D
-    await page.locator(".go-panel").getByRole("button", {name: "Tint"}).click();
+    await page.locator(".go-panel").getByRole("radio", {name: "Tint"}).click();
     await page.waitForTimeout(80);
     const overlayRendered = await sampleOverlayStage();
     assert.ok(overlayRendered.nonZeroAlpha, "PCB canvas renders Gerber overlay artwork");
@@ -405,8 +405,8 @@ module.exports = async function gerberTools(browser) {
     await relDlg.locator(".ui-row").filter({hasText: /Gerber/i}).first().click();
     const previewBtn = relDlg.getByRole("button", {name: /Preview/i});
     if (await previewBtn.count()) await previewBtn.first().click();
-    await page.locator("dialog.rel-dialog[open] .rel-insp-files button", {hasText: "Inspect in Viewer…"}).waitFor({timeout: 8000});
-    await page.locator("dialog.rel-dialog[open] .rel-insp-files button", {hasText: "Inspect in Viewer…"}).click();
+    await page.locator("dialog.rel-dialog[open] .rel-insp-files button", {hasText: "Inspect in viewer…"}).waitFor({timeout: 8000});
+    await page.locator("dialog.rel-dialog[open] .rel-insp-files button", {hasText: "Inspect in viewer…"}).click();
     await page.locator(".gv-root").waitFor();
     await page.waitForFunction(() => (WaffleGerberViewer.current()?.layers()?.length || 0) > 0, null, {timeout: 8000});
     assert.ok((await page.evaluate(() => WaffleGerberViewer.current()?.layers()?.length || 0)) > 0, "Release 'Inspect in Viewer…' opens generated CAM layers");
@@ -443,7 +443,7 @@ module.exports = async function gerberTools(browser) {
 
     // Cycle all 5 view modes and confirm Baseline (A) and Target (B) composited canvases render in GPU mode
     for (const label of ["Side by side", "Onion skin", "Swipe", "Blink", "XOR Diff"]) {
-      await page.locator(".gd-root").getByRole("button", {name: label}).click();
+      await page.locator(".gd-root").getByRole("radio", {name: label}).click();
       await page.waitForTimeout(80);
       if (label !== "XOR Diff") {
         const beforeState = await page.evaluate(() => {

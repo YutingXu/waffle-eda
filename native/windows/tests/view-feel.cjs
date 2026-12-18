@@ -41,7 +41,7 @@ async function importBoard(name) {
   WafflePrefs.set("general.autosave", false);
   const accept = setInterval(() => {
     const button = [...document.querySelectorAll("dialog[open] button")].find(b =>
-      ["Open here", "Replace project", "Don’t Save"].includes(b.textContent.trim()));
+      ["Open here", "Replace project", "Don’t save"].includes(b.textContent.trim()));
     button?.click();
   }, 50);
   let opened;

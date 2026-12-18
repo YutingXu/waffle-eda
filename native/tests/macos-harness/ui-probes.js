@@ -114,7 +114,7 @@ globalThis.__uiProbes = (() => {
       }
       const demo = sp.querySelector("[data-start-action=demo]");
       await clickEl(demo);
-      log(await until(3000, () => !sp.open && host().project().name === "Sensor interface" && !host().isDirty()), "Try the Demo opens the Sensor interface project");
+      log(await until(3000, () => !sp.open && host().project().name === "Sensor interface" && !host().isDirty()), "Try the demo opens the Sensor interface project");
     }
     await cleanup();
     const sup = {
@@ -480,7 +480,7 @@ globalThis.__uiProbes = (() => {
     const typed = input.value;
     await key("Enter");
     const applied = await until(2000, () => Q?.applied?.());
-    const count = p.querySelector(".query-count")?.textContent || "";
+    const count = p.querySelector(".ui-status-text")?.textContent || "";
     await shot("filter-panel");
     const r = rect(p);
     log(typed === "IsVia" && !!applied && onScreen(r), "Filter panel: typing IsVia and Enter applies the filter", {typed, count, applied: !!applied, err: p.querySelector(".query-error")?.textContent});
@@ -1017,11 +1017,11 @@ globalThis.__uiProbes = (() => {
     const buttons = ask ? [...ask.querySelectorAll("button")].map(b => b.textContent) : [];
     if (ask) {await wait(300); await clickEl([...ask.querySelectorAll("button")].find(b => b.textContent === "Cancel"));}
     await wait(300);
-    log(opened && ask && ["Cancel", "Don’t Save", "Save"].every(b => buttons.includes(b)) && !h.isStarter() && h.isDirty(),
+    log(opened && ask && ["Cancel", "Don’t save", "Save"].every(b => buttons.includes(b)) && !h.isStarter() && h.isDirty(),
       "a mouse click on Close project with unsaved edits asks first; Cancel keeps the project", buttons);
     opened = await closeFromPanel();
     ask = await until(2000, () => [...document.querySelectorAll("dialog.close-project-dialog[open]")].at(-1));
-    if (ask) {await wait(300); await clickEl([...ask.querySelectorAll("button")].find(b => b.textContent === "Don’t Save"));}
+    if (ask) {await wait(300); await clickEl([...ask.querySelectorAll("button")].find(b => b.textContent === "Don’t save"));}
     const sp = await until(4000, () => document.querySelector("dialog.sp-dialog[open]"));
     log(opened && !!sp && h.isStarter() && !h.isDirty() && h.project().documents.every(d => !d.items.length) && document.title === "Waffle",
       "Don't Save closes the project and returns to Home with an empty workspace", {starter: h.isStarter(), title: document.title});
@@ -1332,16 +1332,16 @@ globalThis.__uiProbes = (() => {
     await inspect("stop");
     note("touch bridge "+JSON.stringify(out));
     log(!bad.length,"Touch display fingers and emulated mouse pan 1:1 with no selection box; two fingers zoom; real mouse and trackpad subtype-touch drags still box-select; a finger on chrome still clicks (sheet and board)",bad.length?{bad,out}:out);
-    // Help › Troubleshooting › Input Diagnostics lists the host's events and what the touch scheme took.
+    // Help › Troubleshooting › Input diagnostics lists the host's events and what the touch scheme took.
     act("input-diagnostics");
     const panel=await until(4000,()=>document.querySelector("dialog.input-diagnostics-dialog[open]"));
     if(panel){const at=emptyPoint();if(at)await fingers(false)(...at);}
-    const textOk=await until(3000,()=>{const t=panel?.querySelector("textarea")?.value||"";return /Host events/.test(t)&&/touch scheme/.test(t)&&/taken/.test(t)&&t;});
-    log(!!panel&&!!textOk&&!document.querySelector("dialog[open]:modal"),"Input Diagnostics opens beside the canvas (not modal) and lists host events, their routes and what the touch scheme took",(textOk||panel?.querySelector("textarea")?.value||"no panel").slice(0,1200));
+    const textOk=await until(3000,()=>{const t=panel?.querySelector("[role=log]")?.textContent||"";return /Host events/.test(t)&&/touch scheme/.test(t)&&/taken/.test(t)&&t;});
+    log(!!panel&&!!textOk&&!document.querySelector("dialog[open]:modal"),"Input diagnostics opens beside the canvas (not modal) and lists host events, their routes and what the touch scheme took",(textOk||panel?.querySelector("[role=log]")?.textContent||"no panel").slice(0,1200));
     panel?.close();
     const stopped=await until(1500,async()=> (await inspect("read"))?.rows?.length===0);
     if(panel){const at=emptyPoint();if(at)await fingers(false)(...at);}
-    log(stopped&&(await inspect("read"))?.rows?.length===0,"closing Input Diagnostics clears the native ring and leaves collection off");
+    log(stopped&&(await inspect("read"))?.rows?.length===0,"closing Input diagnostics clears the native ring and leaves collection off");
     // Harness mouse events carry no physical button state, so within the host's half-second after a finger
     // they would read as that finger's emulated mouse: let it pass before moving the mouse to clear touch mode.
     await wait(700);

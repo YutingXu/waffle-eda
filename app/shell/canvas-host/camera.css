@@ -7,13 +7,10 @@
 }
 .cam-head{display:flex;align-items:center;min-height:28px;padding:0 4px 0 8px;background:var(--panel-head);border-bottom:1px solid var(--line);border-radius:var(--r-lg) var(--r-lg) 0 0}
 .cam-title{flex:1;font-weight:var(--fw-semibold)}
-.sm-body{overflow:auto;padding:4px 0}
-.sm-row{display:flex;align-items:center;gap:4px;min-height:var(--ctl-h);padding:0 8px}
-.sm-row:hover{background:var(--hover)}
-.sm-key{flex:none;width:20px;display:grid;place-items:center}
-.sm-text{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sm-row.empty .sm-text{color:var(--faint)}
-.sm-foot{margin:0;padding:6px 8px;border-top:1px solid var(--line);color:var(--muted);font-size:var(--fs-11)}
+/* Selection memory: main's card width, so at the stage's top end it sits under the Active Bar rather than in the gap
+   beside it (which a wider bar of another editor closes); its slots scroll in the height placeCard leaves it. */
+.selection-memory-card{width:min(362px,100% - 2 * var(--s-8))}
+.selection-memory-card > .ui-list{flex:0 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain}
 .cam-minimap{position:absolute;right:12px;bottom:12px;z-index:var(--z-float);width:220px;height:150px;
   border:1px solid var(--line-strong);border-radius:var(--r-md);box-shadow:var(--elev-2);overflow:hidden;background:var(--canvas-bg)}
 .cam-minimap canvas{position:absolute;left:0;top:0;display:block}
@@ -21,8 +18,3 @@
 .cam-minimap-tip{position:absolute;inset-inline-start:var(--s-4);inset-inline-end:auto;inset-block-end:var(--s-4);max-inline-size:calc(100% - var(--s-8));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
 .cam-close{position:absolute;right:2px;top:2px;width:24px;height:22px}
 :where(:root:not([data-pointer=touch])) .cam-minimap:not(:hover) .cam-minimap-close:not(:focus-visible){opacity:0;pointer-events:none}
-.cam-keys{display:grid;grid-template-columns:max-content 1fr;gap:8px 12px;margin:0;font-size:var(--fs-12)}
-.cam-keys dt{font-family:var(--mono);color:var(--text)}
-.cam-keys dd{margin:0;color:var(--muted)}
-.sm-panel{width:min(362px,100% - 2 * var(--s-8))}
-@media (max-width:700px){.sm-row{flex-wrap:wrap}}

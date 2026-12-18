@@ -117,22 +117,24 @@ async function partRows(page) {
 async function dialogs(page) {
   await step(page, "symbol styles", async () => {
     await act(page, "symbols");
-    const styles = page.locator("dialog.symbol-styles-dialog[open]");
+    const styles = page.getByRole("dialog", {name: "Symbol styles", exact: true});
     await styles.getByLabel("Resistors").selectOption({index: 1});
     await styles.getByRole("button", {name: "Apply to project"}).click();
-    await styles.getByRole("button", {name: "Done"}).click().catch(() => {});
+    await styles.getByRole("button", {name: "Close", exact: true}).click().catch(() => {});
   });
   await select(page, ["R1"]);
   await act(page, "related-components");
-  const related = page.locator("dialog.related-components-dialog[open]");
+  const related = page.getByRole("dialog", {name: "Related components", exact: true});
   await step(page, "add a related component", async () => { await related.getByLabel("Manufacturer part number").fill("RC0603FR-0710KL"); await related.getByRole("button", {name: "Add", exact: true}).click(); });
   await step(page, "remove a related component", () => related.getByRole("button", {name: "Remove"}).first().click());
   await related.evaluate(d => d.close());
   await select(page, ["R2"]);
   await step(page, "replace a component", async () => {
     await act(page, "swap-library");
-    const pick = page.locator("dialog.swap-pick[open]");
+    // A press selects the part; Replace replaces it.
+    const pick = page.getByRole("dialog", {name: "Replace R2", exact: true});
     await pick.getByRole("option").filter({hasText: "Capacitor"}).first().click();
+    await pick.getByRole("button", {name: "Replace", exact: true}).click();
   });
 }
 
@@ -170,7 +172,10 @@ async function generics(page) {
   await select(page, ["GR"]);
   await step(page, "bind a manufacturer part", async () => {
     await page.locator(box).getByRole("button", {name: "Bind to Manufacturer Part…"}).click();
-    await page.locator("dialog[open] .gp-candidate").first().click();
+    // A press selects a matching part; Bind binds it.
+    const d = page.locator("dialog[open]").last();
+    await d.getByRole("option").first().click();
+    await d.getByRole("button", {name: "Bind", exact: true}).click();
   });
   await select(page, ["GR"]);
   await step(page, "unbind a manufacturer part", () => page.locator(box).getByRole("button", {name: "Unbind"}).click());
@@ -199,7 +204,7 @@ async function placeholders(page) {
   await step(page, "resolve a placeholder", async () => {
     await page.locator(box).getByRole("button", {name: "Resolve…"}).click();
     const d = page.locator("dialog[open]").last();
-    await d.locator(".ph-row").first().click();
+    await d.getByRole("option").first().click();
     await d.getByRole("button", {name: "Apply"}).click();
   });
   await select(page, ["GO"]);
@@ -220,14 +225,15 @@ async function dynamic(page) {
     h.select([part.id]);
   }));
   await act(page, "dynamic-connector-pins");
-  const pins = page.locator("dialog.ds-dialog[open]");
+  const pins = page.getByRole("dialog", {name: /^Dynamic connector pins · /});
   await step(page, "name a dynamic connector pin", () => pins.getByLabel("Name of pin 1").evaluate(i => { i.value = "TX"; i.dispatchEvent(new Event("change")); }));
-  await step(page, "renumber a dynamic connector pin", () => pins.getByLabel("Move down pin 1").click());
-  await step(page, "dynamic connector header rows", () => pins.locator(".ds-rows input").click());
+  // The moves are row actions: they show on the row under the pointer.
+  await step(page, "renumber a dynamic connector pin", async () => { await pins.locator("tbody tr").first().hover(); await pins.getByLabel("Move down pin 1").click(); });
+  await step(page, "dynamic connector header rows", () => pins.getByRole("checkbox", {name: "Two-row header footprint"}).click());
   await step(page, "dynamic connector part on another sheet", async () => {
-    await pins.getByRole("button", {name: "Add Part on Another Sheet…"}).click();
+    await pins.getByRole("button", {name: "Add part on another sheet…"}).click();
     const add = page.locator("dialog[open]").last();
-    await add.getByRole("button", {name: "Add Part"}).click();
+    await add.getByRole("button", {name: "Add part", exact: true}).click();
     await page.waitForFunction(() => WaffleNavHost.doc().id === "second");
   });
   await page.evaluate(() => { const h = WaffleNavHost, DS = WaffleDynamicSymbol; h.selectDocument("sheet"); h.select([h.doc().items.find(i => i.kind === "part" && DS.isDynamic(h.project().library.find(x => x.id === i.def))).id]); });
@@ -235,7 +241,7 @@ async function dynamic(page) {
   await step(page, "finalise a dynamic connector", async () => {
     await act(page, "dynamic-connector-finalise");
     const d = page.locator("dialog[open]").last();
-    await d.locator(".gp-check input").check();
+    await d.getByRole("checkbox", {name: "Also save it to a library"}).check();
     await d.getByRole("button", {name: "Finalise"}).click();
   }, {steps: 2});
 }
@@ -266,7 +272,7 @@ async function sources(page) {
     await dock.locator(".lib-row").filter({hasText: "Source cap"}).first().click();
     await dock.getByRole("button", {name: /^Review/}).first().click();
     const d = page.locator("dialog[open]").last();
-    if (button === "Update selected designators") { const boxes = d.locator(".ld-body input[type=checkbox]"); for (let i = 1; i < await boxes.count(); i++) await boxes.nth(i).uncheck(); }
+    if (button === "Update selected designators") { const boxes = d.locator(".ld-refs input[type=checkbox]"); for (let i = 1; i < await boxes.count(); i++) await boxes.nth(i).uncheck(); }
     await d.getByRole("button", {name: button}).click();
   };
   await change(2, 2.54);
@@ -286,21 +292,21 @@ async function dockDialogs(page) {
   await step(page, "save a component family", async () => {
     await more(page, DOCK, /^Group component/);
     await top().getByLabel("Family name").fill("Passives");
-    await top().getByLabel("Component to add").selectOption({index: 1});
-    await top().getByRole("button", {name: "Add component"}).click();
+    await top().getByLabel("Component", {exact: true}).selectOption({index: 1});
+    await top().getByRole("button", {name: "Add", exact: true}).click();
     await top().getByRole("button", {name: "Save family"}).click();
   });
   await choose(page, DOCK, "Capacitor");
   await step(page, "add a package to a component", async () => {
     await more(page, DOCK, /^Add package/);
-    await top().getByLabel("Footprint to use").selectOption({index: 1});
+    await top().getByRole("listbox", {name: "Footprints"}).getByRole("option").first().click();
     await top().getByLabel("Component name").fill("Capacitor large");
     await top().getByRole("button", {name: "Add package"}).click();
   });
   await choose(page, DOCK, "Capacitor");
   await step(page, "save a component to a library", async () => {
     await more(page, DOCK, /^Save to library/);
-    await top().getByRole("button", {name: "Save and export .atrlib"}).click();
+    await top().getByRole("button", {name: "Save and export…"}).click();
     await page.waitForFunction(() => !!WaffleNavHost.project().library.find(d => d.id === "std-c").libraryRef);
   });
   await choose(page, DOCK, "Capacitor");

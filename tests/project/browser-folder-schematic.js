@@ -120,13 +120,13 @@ function input() {
   await page.waitForFunction(()=>WaffleNavHost.currentId()==="root");
   console.log("PASS folder tree, hover on loaded sheets, explicit graph loading and View Back/Forward");
   await clickMenu("file","export",/^Export$/);
-  const k=page.getByRole("dialog",{name:"Export Design",exact:true});
+  const k=page.getByRole("dialog",{name:"Export design",exact:true});
   await k.getByRole("button",{name:"Export",exact:true}).click();
   await page.waitForFunction(()=>exportsMade.some(f=>f.name.endsWith(".kicad_sch")));
   assert.ok(!(await reads()).some(p=>p.endsWith(".wpcb")));
   assert.equal(await page.evaluate(()=>firstBoardPaint),null);
   await clickMenu("file","export-altium",/^Export$/);
-  const a=page.getByRole("dialog",{name:"Export Altium Project (ASCII)",exact:true});
+  const a=page.getByRole("dialog",{name:"Export Altium project (ASCII)",exact:true});
   await a.getByRole("button",{name:"Export…",exact:true}).click();
   await page.waitForFunction(()=>exportsMade.some(f=>f.name.endsWith("-altium-ascii.zip")));
   assert.ok((await reads()).includes("Board layout.wpcb"));
@@ -171,7 +171,7 @@ function input() {
     assert.deepEqual(await nets.evaluate(()=>storedReads),[...data,"Child.wsch","Spare.wsch"],
       "the explicit Nets panel reads schematic owners through the folder grant without reading the board or its definitions");
     await nets.evaluate(()=>WaffleNavHost.act("navigator-panel"));
-    await nets.getByRole("searchbox",{name:"Search the Navigator"}).fill("OTHER");
+    await nets.getByRole("searchbox",{name:"Filter objects"}).fill("OTHER");
     await nets.getByRole("tree",{name:"Compiled design"}).locator('.navp-row[data-type="net"]').getByText("OTHER",{exact:true}).waitFor();
     assert.deepEqual(await nets.evaluate(()=>storedReads),[...data,"Child.wsch","Spare.wsch"]);
     assert.deepEqual(errors,[]);

@@ -1,6 +1,6 @@
 "use strict";
 
-// View Configuration panel for the 2D board view, modelled on Altium's
+// View configuration card for the 2D board view, modelled on Altium's
 // Ctrl+L panel: layers grouped as signal, mechanical and other layers with
 // visibility, colors and opacity, system colors, object transparency and the
 // single-layer mode. Colors persist through WafflePCBAppearance; visibility
@@ -93,76 +93,70 @@ globalThis.WaffleViewConfig=(()=>{
   }
   function swatch(ink,apply,label,custom){
     const b=el("button","vc-swatch"+(custom?" custom":""));b.type="button";b.style.setProperty("--swatch", ink);
-    b.title="Change color of "+label+" ("+ink.toUpperCase()+")";b.setAttribute("aria-label",b.title);
+    b.title="Change colour of "+label+" ("+ink.toUpperCase()+")";b.setAttribute("aria-label",b.title);
     b.onclick=()=>choose(ink,apply,label,b);
     return b;
   }
-  function section(parent,title,keys){
-    const box=el("section","vc-group"),head=el("div","vc-group-head");
-    const open=el("button","vc-disclose",title);open.type="button";open.setAttribute("aria-expanded","true");
-    const list=el("div","vc-rows");
-    open.onclick=()=>{const on=open.getAttribute("aria-expanded")!=="true";open.setAttribute("aria-expanded",String(on));list.hidden=!on;};
-    if(keys?.length)head.append(eye(keys,title.toLowerCase()));else head.append(el("span","vc-eye-space"));
-    head.append(open);box.append(head,list);parent.append(box);
-    return list;
+  // Waffle's own group names in sentence case; layer names stay as stored (they are data).
+  const groupTitle=title=>title.replace(" Layers"," layers");
+  const collapsed=new Set();
+  // A group is a tree row with its disclosure (and its eye when it holds layers); its rows follow it while open.
+  function group(K,rows,title,keys,children){
+    const open=!collapsed.has(title),lead=keys?.length?eye(keys,groupTitle(title).toLowerCase()):undefined;
+    const row=K.row({title:groupTitle(title),icon:lead,depth:0,expanded:open,role:"treeitem"});
+    row.addEventListener("click",e=>{if(e.target.closest("button,input"))return;if(open)collapsed.add(title);else collapsed.delete(title);render();});
+    rows.push(row);
+    if(open)rows.push(...children());
   }
-  function layerRow(list,k,current){
-    const hidden=hiddenSet(),row=el("div","vc-row"+(hidden.has(k)?" off":"")+(k===current?" current":""));
+  function lead(...nodes){const n=el("span","ui-row-icons vc-lead");n.append(...nodes);return n;}
+  function layerRow(K,k,current){
+    const row=K.row({title:PCB.name(k),depth:1,role:"treeitem",current:k===current,state:hiddenSet().has(k)?"off":undefined,reveal:false,
+      icon:lead(eye([k],PCB.name(k)),swatch(PCB.color(k),v=>{if(PCB.setColor(k,v))notify("color");},PCB.name(k),PCB.isCustom(k))),
+      meta:k===current?K.badge("Current"):undefined,actions:[layerAlpha(k)]});
     row.dataset.layer=k;
-    row.append(eye([k],PCB.name(k)),swatch(PCB.color(k),v=>{if(PCB.setColor(k,v))notify("color");},PCB.name(k),PCB.isCustom(k)),
-      el("span","vc-name",PCB.name(k)));
-    if(k===current)row.append(el("small","vc-tag","Current"));
-    row.append(layerAlpha(k));
-    list.append(row);
+    return row;
   }
-  // Layer opacity, multiplied by the object-kind transparency (View Options). Stored with the colours.
+  // Layer opacity, multiplied by the object-kind transparency (View options). Stored with the colours.
   function layerAlpha(k){
     const v=Math.round((PCB.layerAlpha?PCB.layerAlpha(k):1)*100),label=PCB.name(k)+" opacity";
-    const input=el("input","ui-slider vc-alpha"+(v<100?" custom":""));input.type="range";input.min="0";input.max="100";input.step="5";input.value=String(v);
-    input.setAttribute("aria-label",label);input.title=label+": "+v+"%";
-    input.oninput=()=>{if(PCB.setLayerOpacity?.(k,+input.value/100)){input.title=label+": "+input.value+"%";input.classList.toggle("custom",+input.value<100);notify("opacity");}};
+    const input=el("input","ui-slider vc-alpha");input.type="range";input.min="0";input.max="100";input.step="5";input.value=String(v);
+    input.setAttribute("aria-label",label);input.title=label+": "+v+" %";
+    input.oninput=()=>{if(PCB.setLayerOpacity?.(k,+input.value/100)){input.title=label+": "+input.value+" %";notify("opacity");}};
     input.ondblclick=()=>{input.value="100";input.oninput();};
     return input;
   }
-  function layersTab(body){
-    const groups=discover(),current=value(ctx?.layer);
+  function layersTab(K,body){
+    const groups=discover(),current=value(ctx?.layer),rows=[];
     for(const [title,keys] of Object.entries(groups)){
-      if(!keys.length)continue;
-      const list=section(body,title,keys);
-      for(const k of keys)layerRow(list,k,current);
+      if(keys.length)group(K,rows,title,keys,()=>keys.map(k=>layerRow(K,k,current)));
     }
-    const sys=section(body,"System Colors");
-    for(const [key,label] of Object.entries(PCB.systemNames)){
-      const row=el("div","vc-row");
-      row.append(el("span","vc-eye-space"),swatch(PCB.system[key],v=>{if(PCB.setSystem(key,v))notify("system");},label,PCB.isCustomSystem?PCB.isCustomSystem(key):PCB.system[key]!==PCB.defaultSystem[key]),el("span","vc-name",label));
-      sys.append(row);
-    }
+    group(K,rows,"System colours",null,()=>Object.entries(PCB.systemNames).map(([key,label])=>K.row({title:label,depth:1,role:"treeitem",
+      icon:lead(swatch(PCB.system[key],v=>{if(PCB.setSystem(key,v))notify("system");},label,PCB.isCustomSystem?PCB.isCustomSystem(key):PCB.system[key]!==PCB.defaultSystem[key]))})));
+    body.append(K.list(rows,{role:"tree",label:"Layers and colours"}));
   }
-  function optionsTab(body){
+  // A value with its slider and its percentage, as View options shows every opacity.
+  function opacityRow(K,key,label,lead){
+    const slider=K.slider({value:Math.round(PCB.opacity[key]*100),min:0,max:100,step:5,label:label+" opacity",output:v=>v+" %",
+      onInput:v=>{PCB.setOpacity(key,+v/100);notify("opacity");}});
+    const row=K.propRow(label,slider),caption=row.firstElementChild;
+    caption.id="vc-opacity-"+key;slider.querySelector("output").setAttribute("aria-labelledby",caption.id);
+    if(lead)caption.prepend(lead);
+    return row;
+  }
+  function optionsTab(K,body){
     if(typeof ctx?.setLayerMode==="function"){
-      const list=section(body,"General Settings"),row=el("div","vc-field");
-      row.append(el("span","vc-name","Single Layer Mode"));
-      const seg=el("div","vc-segment ui-segmented vc-layer-mode"),mode=value(ctx.layerMode)||"all";
-      for(const [m,label,tip] of [["all","Off","Show all layers"],["dim","Monochrome","Other layers in monochrome"],["single","Hide","Hide other layers"]]){
-        const b=el("button","ui-segment",label);b.type="button";b.dataset.size="sm";b.dataset.layerHelp=tip;b.setAttribute("aria-pressed",String(m===mode));
-        b.onclick=()=>{ctx.setLayerMode(m);notify("mode");render();};seg.append(b);
-      }
-      row.append(seg);list.append(row);
+      const seg=K.segmented([["all","Off"],["dim","Monochrome"],["single","Hide"]],{value:value(ctx.layerMode)||"all",label:"Single layer mode",
+        onChange:m=>{ctx.setLayerMode(m);notify("mode");render();}});
+      seg.classList.add("vc-layer-mode");
+      const tips={all:"Show all layers",dim:"Other layers in monochrome",single:"Hide other layers"};
+      for(const b of seg.querySelectorAll(".ui-segment"))b.dataset.layerHelp=tips[b.value];
+      body.append(K.section("General",{quiet:true},K.propRow("Single layer mode",seg,{stacked:true})));
       layerModeShortcuts();
     }
-    const list=section(body,"Object Visibility");
     const doc=value(ctx?.doc);
-    for(const [key,label,layer] of [["track","Tracks"],["pad","Pads"],["via","Vias"],["pour","Polygons","Source pours"]]){
-      const row=el("div","vc-field vc-slider");
-      if(layer && doc?.pcbDrawing?.pours?.length)row.append(eye([layer],label.toLowerCase()));else row.append(el("span","vc-eye-space"));
-      const caption=el("span","vc-name",label);caption.id="vc-opacity-"+key;row.append(caption);
-      const input=el("input","ui-slider");input.type="range";input.min="0";input.max="100";input.step="5";
-      input.value=String(Math.round(PCB.opacity[key]*100));input.setAttribute("aria-label",label+" opacity");
-      const out=el("output","vc-value",input.value+"%");out.setAttribute("aria-labelledby",caption.id);
-      input.oninput=()=>{PCB.setOpacity(key,+input.value/100);out.textContent=input.value+"%";notify("opacity");};
-      row.append(input,out);list.append(row);
-    }
-    themeSection(body);
+    body.append(K.section("Object visibility",{quiet:true},...[["track","Tracks"],["pad","Pads"],["via","Vias"],["pour","Polygons","Source pours"]]
+      .map(([key,label,layer])=>opacityRow(K,key,label,layer&&doc?.pcbDrawing?.pours?.length?eye([layer],label.toLowerCase()):null))));
+    themeSection(K,body);
   }
   // Canvas colours and the UI theme: the theme can supply system colours (a black
   // workspace in high contrast); this switch keeps the standard palette instead.
@@ -174,18 +168,14 @@ globalThis.WaffleViewConfig=(()=>{
   }
   globalThis.WaffleKeymap?.onChange(layerModeShortcuts);
 
-  function themeSection(body){
+  function themeSection(K,body){
     const T=globalThis.WaffleTheme;if(!T?.get)return;
-    const list=section(body,"Theme"),row=el("div","vc-field");
-    row.append(el("span","vc-name","Canvas colours"));
-    const seg=el("div","vc-segment ui-segmented"),follow=T.get().canvas.follow;
-    for(const [on,label,tip] of [[true,"Follow theme","System colours follow the UI theme"],[false,"Standard","Keep the standard canvas palette in every theme"]]){
-      const b=el("button","ui-segment",label);b.type="button";b.dataset.size="sm";b.title=tip;b.setAttribute("aria-pressed",String(on===follow));
-      b.onclick=()=>{try{T.set({canvas:{follow:on}});}catch{}notify("theme");render();};seg.append(b);
-    }
-    row.append(seg);list.append(row);
-    const more=el("div","vc-field"),open=el("button","vc-reset ui-button","Appearance preferences…");open.type="button";
-    open.onclick=()=>T.open?.();more.append(open);list.append(more);
+    const seg=K.segmented([["follow","Follow theme"],["standard","Standard"]],{value:T.get().canvas.follow?"follow":"standard",label:"Canvas colours",
+      onChange:v=>{try{T.set({canvas:{follow:v==="follow"}});}catch{}notify("theme");render();}});
+    const tips={follow:"System colours follow the UI theme",standard:"Keep the standard canvas palette in every theme"};
+    for(const b of seg.querySelectorAll(".ui-segment"))b.title=tips[b.value];
+    body.append(K.section("Theme",{quiet:true},K.propRow("Canvas colours",seg),
+      K.propRow("",K.button("Appearance preferences",{variant:"quiet",size:"sm",run:()=>T.open?.()}))));
   }
   // Theme changes move system colours under an open panel; show them.
   PCB.onChange?.(kind=>{if(kind==="theme"&&panel&&!panel.hidden)render();});
@@ -196,46 +186,27 @@ globalThis.WaffleViewConfig=(()=>{
       (Array.isArray(layers)?layers.join("|"):"")+"/"+(doc?.id||"")+"/"+(doc?.items?.length??"");
   }
   function render(){
-    if(!panel)return;
+    const K=globalThis.WaffleUIKit;
+    if(!panel||!K)return;
     lastSignature=signature();
     const body=panel.querySelector(".vc-body"),scroll=body.scrollTop;
     body.replaceChildren();
-    for(const b of panel.querySelectorAll(".vc-tabs button")){
-      const selected=b.dataset.tab===tab;
-      b.setAttribute("aria-selected",String(selected));b.tabIndex=selected?0:-1;
-      if(selected)body.setAttribute("aria-labelledby",b.id);
-    }
-    if(tab==="layers")layersTab(body);else optionsTab(body);
+    if(tab==="layers")layersTab(K,body);else optionsTab(K,body);
     body.scrollTop=scroll;
   }
-  function build(){
-    panel=el("div","vc-panel ui-popover");panel.dataset.anchor="right";
-    panel.setAttribute("role","dialog");panel.setAttribute("aria-labelledby","vc-title");
-    const head=el("div","vc-head");
-    const title=el("span","vc-title","View Configuration");title.id="vc-title";head.append(title);
-    const close=el("button","ui-button ui-close vc-close","×");close.type="button";close.dataset.variant="quiet";close.dataset.size="sm";WaffleNavCommon.shortcutTitle(close,"Close","Escape");close.setAttribute("aria-label","Close View Configuration");
-    close.onclick=()=>api.close();head.append(close);
-    const tabs=el("div","vc-tabs ui-tabs");tabs.dataset.strip="";tabs.setAttribute("role","tablist");tabs.setAttribute("aria-labelledby",title.id);
-    for(const [id,label] of [["layers","Layers & Colors"],["options","View Options"]]){
-      const b=el("button","ui-tab",label);b.type="button";b.dataset.tab=id;b.setAttribute("role","tab");
-      b.id="vc-tab-"+id;b.setAttribute("aria-controls","vc-tab-panel");
-      b.onclick=()=>{tab=id;render();};tabs.append(b);
-    }
-    tabs.addEventListener("keydown",e=>{
-      const index=[...tabs.children].indexOf(e.target);
-      if(index<0 || !["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
-      e.preventDefault();e.stopPropagation();
-      const next=e.key==="Home"?tabs.firstElementChild:e.key==="End"?tabs.lastElementChild:tabs.children[1-index];
-      next.click();next.focus({preventScroll:true});
-    });
-    const body=el("div","vc-body");body.id="vc-tab-panel";body.setAttribute("role","tabpanel");
-    const foot=el("div","vc-foot"),reset=el("button","vc-reset ui-button","Reset to Altium®-style defaults");reset.type="button";
-    reset.title="Restore the Altium-style default layer colors and transparency, and the theme's system colors";
-    reset.onclick=()=>{PCB.reset();notify("reset");render();};
-    foot.append(reset);
-    panel.append(head,tabs,body,foot);
-    panel.addEventListener("keydown",e=>{if(e.key==="Escape"&&!e.isComposing){e.preventDefault();e.stopPropagation();api.close();}});
-    // Drag by the title bar, like a floating Altium panel, within the canvas stage; it then keeps its place there.
+  // A canvas card with two views: the popover head (title and ×), plain tabs that switch only its body, and the
+  // reset in its footer.
+  function build(K){
+    const body=el("div","vc-body");
+    const tabs=K.tabs([["layers","Layers and colours"],["options","View options"]],{value:tab,label:"View configuration",panel:body,onChange:v=>{tab=v;render();}});
+    const reset=K.button("Reset to Altium®-style defaults",{title:"Restore the Altium-style default layer colours and transparency, and the theme's system colours",
+      run:()=>{PCB.reset();notify("reset");render();}});
+    // The reset is a utility; the popover's footer has no start slot for one, so it takes the end group.
+    panel=K.popover({title:"View configuration",body:[tabs,body],actions:[reset],onClose:()=>api.close()});
+    panel.classList.add("vc-panel");panel.dataset.anchor="right";
+    const head=panel.querySelector(".ui-popover-head");head.classList.add("vc-head");
+    WaffleNavCommon.shortcutTitle(head.querySelector(".ui-close"),"Close","Escape");
+    // Drag by the head, like a floating Altium panel, within the canvas stage; it then keeps its place there.
     head.addEventListener("pointerdown",e=>{
       if(e.target.closest("button"))return;
       const r=panel.getBoundingClientRect(),dx=e.clientX-r.left,dy=e.clientY-r.top;
@@ -261,11 +232,13 @@ globalThis.WaffleViewConfig=(()=>{
   const api={
     open(next){
       ctx=next||ctx||{};
-      if(!panel)build();
+      const K=globalThis.WaffleUIKit;
+      if(!K){globalThis.WaffleLazy.need("WaffleUIKit").then(()=>api.open(),e=>WaffleNavHost.info(e.message));return null;}
+      if(!panel)build(K);
       showPanel(true);
       render();
       WafflePaneHost.placeCard(panel);
-      panel.querySelector(".vc-tabs button[aria-selected=true]")?.focus({preventScroll:true});
+      panel.querySelector(".ui-tab[aria-selected=true]")?.focus({preventScroll:true});
       return panel;
     },
     close(){if(panel){const inside=panel.contains(document.activeElement);showPanel(false);if(inside)globalThis.WaffleNavHost?.canvas?.()?.focus();try{ctx?.closed?.();}catch{}}},

@@ -70,13 +70,14 @@ function cases(page) {
   const assertMeasures = async target => {
     const layouts = await target.locator(".ui-field-measure:visible:has(input.ui-field-number)").evaluateAll(nodes => nodes.map(node => {
       const input = node.querySelector("input"), unit = node.querySelector(".ui-field-unit");
-      // In a property row the measure is the field's box and holds the unit; elsewhere the unit follows the field.
-      const inside = node.matches(".ui-prop-row > .ui-field-measure, .ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > .ui-field-measure");
+      // Where the library puts the unit inside the field, the measure is the field's box (it has the border and the input
+      // none) and holds the unit; elsewhere the unit follows the field.
+      const drawn = n => parseFloat(getComputedStyle(n).borderLeftWidth) > 0, inside = drawn(node) && !drawn(input);
       const field = (inside ? node : input).getBoundingClientRect(), marker = unit.getBoundingClientRect();
       return {
         name:input.getAttribute("aria-label") || input.labels?.[0]?.textContent?.trim(), inside, width:field.width, height:field.height,
         gap:inside ? field.right - marker.right : marker.left - field.right,
-        targetHeight:(input.closest("label") || node.parentElement).getBoundingClientRect().height,
+        targetHeight:(input.closest("label, .ui-prop-row") || node.parentElement).getBoundingClientRect().height,
         touch:matchMedia("(any-pointer:coarse)").matches,
       };
     }));
@@ -95,14 +96,124 @@ function cases(page) {
   const reportPrint = {
     name:"Print a Bill of Materials using the shared report dialog",
     async open() {
-      const bom = await openFor("pcb",null,"bom",/^Bill of Materials/);
+      const bom = await openFor("pcb",null,"bom",/^Bill of materials/);
       await button(bom,"Print…").click();
       const target = page.locator("dialog.print-report-dialog[open]");
       await target.getByRole("combobox",{name:"Paper",exact:true}).waitFor();
-      await target.locator(".print-thumb img").first().waitFor();
+      await target.locator(".ui-thumb img").first().waitFor();
     },
   };
+  // The demo board with a sheet repeated as two channels, its parts and channel rooms synced to the board (Update
+  // board from channels): the state the board-level channel designators and Copy room formats need.
+  const repeatedChannels = async () => {
+    await page.evaluate(async () => {
+      await WaffleLazy.need(["WaffleSchObjects", "WaffleMultichannel", "WaffleRooms"]);
+      const host = WaffleNavHost, project = structuredClone(globalThis.geometryDemoProject);
+      const sheet = project.documents.find(doc => doc.kind === "schematic"), part = sheet.items.find(item => item.kind === "part");
+      const channel = Waffle.sheet("schematic", "Channel");
+      channel.items.push({...structuredClone(part), id:Waffle.id(), ref:"R101", link:Waffle.id(), x:0, y:0});
+      sheet.items.push({...WaffleSchObjects.make("sheetsymbol", [200, 0], {name:"Repeat(CH,1,2)", sheet:channel.id}), id:Waffle.id()});
+      project.documents.push(channel);
+      await host.replaceProject(project, {force:true, dirty:false});
+      await host.selectDocument(project.documents.find(doc => doc.kind === "pcb").id);
+      host.act("mc-sync");
+    });
+    await page.waitForFunction(() => (WaffleNavHost.doc().rooms || []).length >= 2);
+  };
+  // The dialogs that share a constructor with a surface now on the builder keep their own fixture.
+  const siblings = [
+    {
+      name:"Board-level channel designators for a repeated sheet",
+      async open() {
+        await repeatedChannels();
+        await runLoaded("board-channel-overrides");
+        await dialog("Board-level channel designators").getByRole("searchbox").waitFor();
+      },
+      finish:demo,
+    },
+    {
+      name:"Copy room formats between channel rooms",
+      async open() {
+        await repeatedChannels();
+        await runLoaded("room-replicate");
+        await dialog("Copy room formats").getByRole("combobox", {name:"Reference room", exact:true}).waitFor();
+      },
+      finish:demo,
+    },
+    {
+      name:"Save a captured layout block",
+      async open() {
+        await select("pcb");
+        await runLoaded("blocks");
+        await button(dialog("Layout blocks"), "Capture area").click();
+        await page.evaluate(() => { WaffleBlocks.canvasClick([-100, -100]); WaffleBlocks.canvasClick([100, 100]); });
+        await dialog("Save layout block").getByRole("textbox").waitFor();
+      },
+    },
+    {
+      name:"Describe an assembly variant",
+      async open() {
+        await page.evaluate(async () => {
+          await WaffleLazy.need("WaffleVariants");
+          const host = WaffleNavHost;
+          host.edit(() => WaffleVariants.create(host.project(), {name:"Low cost"}));
+          host.act("variants");
+        });
+        await dialog("Variant management").locator(".ui-manager-side .ui-row").filter({hasText:"Low cost"}).click({button:"right"});
+        await page.getByRole("menuitem", {name:"Edit description…", exact:true}).click();
+        await dialog("Description · Low cost").getByRole("textbox").waitFor();
+      },
+      finish:demo,
+    },
+    // A circuit repeated as channels on the demo sheet (Repeat as channels, as tests/schematic/browser-channels.js
+    // commits it): its group card, and the guard a delete in a linked channel raises.
+    {
+      name:"Channel group card of a repeated circuit",
+      async open() {
+        await select("schematic");
+        await page.evaluate(async () => {
+          const C = await WaffleLazy.need("WaffleSchChannels"), host = WaffleNavHost, doc = host.doc();
+          const parts = doc.items.filter(item => item.kind === "part").slice(0, 2).map(item => item.id);
+          host.edit(() => C.applyPlan(host.project(), doc, C.buildPlan(host.project(), doc, host.defs(), parts, {count:2, wrapFrames:true})), "Repeat");
+          const group = doc.channelGroups[0];
+          C.openGroupPopover(group.id, group.channels[0].id);
+        });
+        await page.locator('.sch-channels-card[aria-label^="Channels"]').waitFor();
+      },
+      finish:demo,
+    },
+    {
+      name:"Delete in a linked channel",
+      async open() {
+        await select("schematic");
+        await page.evaluate(async () => {
+          const C = await WaffleLazy.need("WaffleSchChannels"), host = WaffleNavHost, doc = host.doc();
+          const parts = doc.items.filter(item => item.kind === "part").slice(0, 2).map(item => item.id);
+          host.edit(() => C.applyPlan(host.project(), doc, C.buildPlan(host.project(), doc, host.defs(), parts, {count:2, wrapFrames:true})), "Repeat");
+          const linked = doc.channelGroups[0].channels.find(channel => channel.role !== "master");
+          host.select([doc.items.find(item => item.kind === "part" && C.findOwner(doc, item.id)?.channel?.id === linked.id).id]);
+          host.act("delete");
+        });
+        await dialog(/ is linked to /).getByRole("button", {name:"Cancel", exact:true}).waitFor();
+      },
+      finish:demo,
+    },
+    {
+      name:"Smart paste of copied net labels",
+      async open() {
+        await select("schematic");
+        await page.evaluate(() => {
+          const host = WaffleNavHost;
+          host.select(host.doc().items.filter(item => item.kind === "netlabel").map(item => item.id));
+          host.act("copy");
+        });
+        await runLoaded("sch-smart-paste");
+        await dialog("Smart Paste").getByRole("combobox").first().waitFor();
+      },
+    },
+  ];
   return [
+    ...siblings,
     ...(hasReportPrint ? [reportPrint] : []),
     {
       name:"Export a PCB from the File menu",
@@ -112,35 +223,35 @@ function cases(page) {
         await file.locator(":scope > summary").click();
         await file.getByRole("menuitem", {name:"Export", exact:true}).click();
         await file.getByRole("menuitem", {name:"PDF…", exact:true}).click();
-        const target = dialog("Export PDF");
+        const target = dialog(/^Export PDF · /);
         await target.getByRole("combobox", {name:"Paper", exact:true}).waitFor();
-        await button(target, "Current document").click();
+        await target.getByRole("radio", {name:"Current document", exact:true}).click();
         const documents = target.getByRole("group", {name:"Documents", exact:true});
         assert.equal(await documents.getByRole("checkbox", {checked:true}).count(), 1);
         assert.ok(await documents.getByRole("checkbox", {name:/ \(board\)$/}).isChecked(), "Current document includes the PCB.");
         await target.getByRole("img", {name:/^Sensor board — /}).first().waitFor();
-        assert.equal(await target.locator('.ui-dialog-actions [data-variant="primary"]').textContent(), "Export PDF…");
+        assert.equal(await target.locator('.ui-split-foot [data-variant="primary"]').textContent(), "Export PDF…");
       },
     },
     {
       name:"PCB Find Similar with a selected track",
       async open() {
-        const target = await openFor("pcb", "track", "find-similar", "Find Similar Objects");
+        const target = await openFor("pcb", "track", "find-similar", "Find similar objects");
         await target.locator("select").first().waitFor();
       },
     },
     {
       name:"Schematic Find Similar with a selected component",
       async open() {
-        const target = await openFor("schematic", "part", "find-similar", "Find Similar Objects");
+        const target = await openFor("schematic", "part", "find-similar", "Find similar objects");
         await target.locator("select").first().waitFor();
       },
     },
     {
       name:"Via Stack in Full Stack mode",
       async open() {
-        const target = await openFor("pcb", "via", "viaStack", "Via stack");
-        await target.getByRole("radio", {name:"Full Stack", exact:true}).click();
+        const target = await openFor("pcb", "via", "viaStack", /^Via stack · /);
+        await target.getByRole("radio", {name:"Full stack", exact:true}).click();
         await target.locator(".vs-table input").first().waitFor();
         await assertMeasures(target);
       },
@@ -148,7 +259,7 @@ function cases(page) {
     {
       name:"Via Templates reached from a selected via",
       async open() {
-        const target = await openFor("pcb", "via", "viaStack", "Via stack");
+        const target = await openFor("pcb", "via", "viaStack", /^Via stack · /);
         await button(target, "Templates…").click();
         await dialog(/via templates/i).waitFor();
       },
@@ -160,8 +271,8 @@ function cases(page) {
         await run("board-shape");
         const target = page.locator('[data-tool-surface="board-shape"]');
         await target.waitFor();
-        await target.getByRole("tab", {name:"Dimensions & Corners", exact:true}).click();
-        await target.locator(".bsh-num:visible").first().waitFor();
+        await target.getByRole("tab", {name:"Dimensions and corners", exact:true}).click();
+        await target.getByRole("textbox",{name:"Width (mm)",exact:true}).waitFor();
         await assertMeasures(target);
       },
     },
@@ -178,20 +289,20 @@ function cases(page) {
       },
     },
     {
-      name:"Symbol Editor pin table for a placed component",
+      name:"Symbol editor pin table for a placed component",
       async open() {
-        const target = await openFor("schematic", "part", "edit-symbol", /^Symbol Editor/);
+        const target = await openFor("schematic", "part", "edit-symbol", /^Symbol editor/);
         // The Symbol Editor's inspector views are a tab strip (role tab).
-        await target.getByRole("tab", {name:"Pin table", exact:true}).click();
-        await target.locator(".se-table input").first().waitFor();
+        await target.getByRole("tab", {name:"Pins", exact:true}).click();
+        await target.locator(".ed-pin-table input").first().waitFor();
         await assertLauncher(target);
       },
     },
     {
-      name:"Footprint Editor for a placed component",
+      name:"Footprint editor for a placed component",
       async open() {
-        const target = await openFor("pcb", "part", "edit-footprint", /^Footprint Editor/);
-        await target.locator(".fe-props input").first().waitFor();
+        const target = await openFor("pcb", "part", "edit-footprint", /^Footprint editor/);
+        await target.locator(".ed-props input").first().waitFor();
         await assertMeasures(target);
         await assertLauncher(target);
       },
@@ -199,22 +310,30 @@ function cases(page) {
     {
       name:"IPC footprint wizard package family choices",
       async open() {
-        const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B Footprint Wizard");
+        const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B footprint wizard");
         const family = target.getByRole("combobox", {name:"Package family", exact:true});
         await family.press("ArrowDown");
         await target.getByRole("option").first().waitFor();
         await assertMeasures(target);
         await assertLauncher(target);
-        const widths = await target.locator(".fw-row input.ui-field-number:visible").evaluateAll(inputs => inputs.map(input => input.getBoundingClientRect().width));
-        assert.ok(widths.length > 3 && widths.every(width => width === 80), "the IPC dimension table keeps its 80px numeric fields");
+        // Min, nom and max share the value column in three equal fields that end where the other rows' fields end.
+        const rows = await target.locator(".ui-prop-row:has(> .fw-tol .ui-field-measure):visible").evaluateAll(rows => rows.map(row => {
+          const boxes = [...row.querySelectorAll(".ui-field-measure")].map(box => box.getBoundingClientRect());
+          return {widths:boxes.map(box => box.width), end:boxes.at(-1).right, field:row.closest(".ui-section").querySelector(".ui-prop-row > select").getBoundingClientRect().right};
+        }));
+        assert.ok(rows.length > 3, "the IPC dimensions have toleranced rows");
+        for (const row of rows) {
+          assert.ok(Math.max(...row.widths) - Math.min(...row.widths) < 1, "min, nom and max are one width");
+          assert.ok(Math.abs(row.end - row.field) < 0.5, "the max field ends on the value column's end");
+        }
       },
     },
     {
-      name:"Nested Batch Footprints",
+      name:"Nested Batch footprints",
       async open() {
-        const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B Footprint Wizard");
+        const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B footprint wizard");
         await button(target, "Batch…").click();
-        await dialog("Batch Footprints").getByRole("textbox", {name:"Footprint specs (CSV)"}).waitFor();
+        await dialog("Batch footprints").getByRole("textbox", {name:"Footprint specs (CSV)"}).waitFor();
       },
     },
     {
@@ -223,7 +342,7 @@ function cases(page) {
         await select("pcb", "track");
         await run("copy");
         await run("paste-array");
-        await dialog("Paste Array").getByRole("textbox").first().waitFor();
+        await dialog("Paste array").getByRole("textbox").first().waitFor();
       },
     },
     {
@@ -232,11 +351,11 @@ function cases(page) {
         await select("pcb");
         await page.evaluate(() => {
           const parts = WaffleNavHost.doc().items.filter(item => item.kind === "part").slice(0,2);
-          if (parts.length !== 2) throw Error("Align Objects needs two placed PCB parts.");
+          if (parts.length !== 2) throw Error("Align objects needs two placed PCB parts.");
           WaffleNavHost.select(parts.map(part => part.id));
           WaffleNavHost.act("align-dialog");
         });
-        await dialog("Align Objects").getByRole("textbox", {name:/Horizontal spacing/}).waitFor();
+        await dialog("Align objects").getByRole("textbox", {name:/Horizontal spacing/}).waitFor();
       },
     },
     {
@@ -254,7 +373,7 @@ function cases(page) {
           host.select([id]);
           host.act("swap-library");
         });
-        await dialog(/^Replace .+ with$/).getByRole("option").first().waitFor();
+        await dialog(/^Replace [^ ]+$/).getByRole("option").first().waitFor();
       },
     },
     {
@@ -302,17 +421,17 @@ function cases(page) {
           extensions.setSafeMode(true);
           WaffleNavHost.act("simulate");
         });
-        await dialog("Simulate").getByRole("button", {name:"Resume Extensions", exact:true}).waitFor();
+        await dialog("Resume extensions to simulate?").getByRole("button", {name:"Resume extensions", exact:true}).waitFor();
       },
     },
     {
-      name:"What’s New with live keyboard hints",
+      name:"What’s new with live keyboard hints",
       async open() {
         await page.evaluate(async () => {
           await WaffleLazy.need("WaffleWhatsNew");
           WaffleNavHost.act("whats-new");
         });
-        await dialog("What’s New").getByRole("button", {name:"Close", exact:true}).waitFor();
+        await dialog("What’s new").getByRole("button", {name:"Close", exact:true}).waitFor();
       },
     },
     {
@@ -405,7 +524,7 @@ function cases(page) {
         await page.waitForFunction(() => globalThis.geometryWorkshopOpen !== null, null, {timeout:5000});
         assert.deepEqual(await page.evaluate(() => globalThis.geometryWorkshopOpen), {result:true},
           "The Workshop native folder opens through the ordinary project intake.");
-        const target = await openFor("drawing", null, "drawing-view", "Add Drawing View");
+        const target = await openFor("drawing", null, "drawing-view", "Add drawing view");
         await target.getByRole("combobox", {name:"View", exact:true}).selectOption("assembly");
         await target.getByRole("combobox", {name:"Side", exact:true}).waitFor();
       },
@@ -413,39 +532,25 @@ function cases(page) {
     {
       name:"Report print dialog from the Bill of Materials",
       async open() {
-        const bom = await openFor("schematic", null, "bom", "Bill of Materials");
+        const bom = await openFor("schematic", null, "bom", /^Bill of materials/);
         await button(bom, "Print…").click();
-        await dialog("Print").locator(".print-pages").waitFor({state:"attached"});
+        await dialog(/^Print · /).locator(".ui-thumbs").waitFor({state:"attached"});
       },
     },
     {
-      name:"Input Diagnostics from Help",
+      name:"Input diagnostics from Help",
       async open() {
-        const target = await openFor("pcb", null, "input-diagnostics", "Input Diagnostics");
-        await target.getByRole("textbox", {name:"Input events", exact:true}).waitFor();
+        const target = await openFor("pcb", null, "input-diagnostics", "Input diagnostics");
+        await target.getByRole("log", {name:"Input events", exact:true}).waitFor();
       },
     },
     {
-      name:"Rename component class dialog from Component Classes",
-      async open() {
-        await select("pcb");
-        await run("component-classes");
-        const tool = page.locator('[data-tool-surface="component-classes"]');
-        await tool.waitFor();
-        await tool.getByRole("textbox", {name:"New class name", exact:true}).fill("RenameProbe");
-        await button(tool, "New").click();
-        await button(tool, "Rename…").click();
-        const target = dialog("Rename component class");
-        await target.getByRole("textbox", {name:"Class name", exact:true}).waitFor();
-      },
-    },
-    {
-      name:"Title Block Editor for a drawing",
+      name:"Title block editor for a drawing",
       async open() {
         await demo();
         await select("drawing");
         await runLoaded("drawing-title-block");
-        await dialog("Title Block Editor").getByRole("combobox", {name:"Title block style", exact:true}).waitFor();
+        await dialog("Title block editor").getByRole("combobox", {name:"Title block style", exact:true}).waitFor();
       },
     },
     {
@@ -463,10 +568,10 @@ function cases(page) {
         await demo();
         await select("pcb");
         await runLoaded("fab");
-        const outputs = dialog("Fabrication outputs");
+        const outputs = dialog(/^Fabrication outputs · /);
         await outputs.getByRole("tab", {name:"Assembly", exact:true}).click();
-        await button(outputs, "Overrides & preview…").click();
-        await dialog("Pick-and-place centroids & rotation offsets").getByRole("combobox").first().waitFor();
+        await button(outputs, "Overrides and preview…").click();
+        await dialog("Pick-and-place centroids and rotation offsets").getByRole("combobox").first().waitFor();
       },
     },
     {
@@ -496,7 +601,7 @@ function cases(page) {
           host.select([symbol.id], symbol.id);
         });
         await runLoaded("sch-sync-entries");
-        await dialog("Synchronize sheet entries and ports").getByRole("combobox").first().waitFor();
+        await dialog("Synchronise sheet entries and ports").getByRole("combobox").first().waitFor();
       },
     },
     {
@@ -545,6 +650,30 @@ function cases(page) {
         await dialog("Snap targets").waitFor();
       },
       finish:() => page.evaluate(() => document.querySelector(".ui-popover:has(> .ui-popover-head)")?.remove()),
+    },
+    // The library's manager composition, which features migrate onto: a side list under its heading (K.section with +),
+    // a second side section with a note, and a main pane with its bar, a detail pane and a list. Library specimens
+    // must be in this suite's reach, so a layout rule fails here before it fails every dialog built on it.
+    {
+      name:"Manager frame with a side list",
+      async open() {
+        await page.evaluate(async () => {
+          const K = await WaffleLazy.need("WaffleUIKit");
+          const sideList = (noun, titles) => { const list = K.list(titles.map(title => K.row({title, meta:"7", actions:[K.iconButton("delete", "Delete " + title, {size:"sm"})]})), {label:noun});
+            list.classList.add("ui-manager-side-list"); return list; };
+          const side = K.el("div", "ui-manager-side"), main = K.el("div", "ui-manager-main"), bar = K.el("div", "ui-manager-bar"), detail = K.el("div");
+          side.append(K.section("Variants", {quiet:true, actions:[K.iconButton("plus", "New variant", {size:"sm"})]}, sideList("Variants", ["Base design", "Low cost"])),
+            K.section("Shared", {quiet:true, note:"Variants other boards use."}, sideList("Shared", ["Evaluation kit"])));
+          bar.append(K.el("span", null, "Low cost"), K.button("Duplicate", {size:"sm"}));
+          // A text field and a stepper in one column: the stepper's end-aligned value is not a misaligned text column.
+          detail.append(K.section("Fitted", {}, K.propRow("Parts", "54 of 62"), K.propRow("Name", K.field({value:"Low cost", label:"Name"})),
+            K.propRow("Copies", K.stepper({value:"2", min:1, max:9, label:"Copies"}))));
+          main.append(bar, detail, K.list([K.row({title:"R12", meta:"Not fitted"})], {label:"Changes"}));
+          const split = K.el("div", "ui-split-manager"); split.append(side, main);
+          WaffleShell.dialog({title:"Manager specimen", size:"large", frame:"banded", body:[split], actions:[{label:"Close", role:"dismiss"}]});
+        });
+        await dialog("Manager specimen").waitFor();
+      },
     },
   ];
 }

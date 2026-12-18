@@ -118,7 +118,7 @@ async function placeFrame(page, plan) {
     if (board) h.selectDocument(board.id);
   });
   await menu(page, "panels", "navigator-panel");
-  await page.getByRole("searchbox", {name: "Search the Navigator", exact: true}).fill("QA circuit");
+  await page.getByRole("searchbox", {name: "Filter objects", exact: true}).fill("QA circuit");
   await page.locator(".navp-count:visible").filter({hasText: /^1\/\d+$/}).waitFor();
   await page.locator('.navp-row[data-type="frame"]:visible').filter({hasText: "QA circuit"}).click();
   await page.waitForFunction(({doc, id}) => WaffleNavHost.currentId() === doc && WaffleNavHost.selection().includes(id), {doc: plan.doc, id: frame.id});

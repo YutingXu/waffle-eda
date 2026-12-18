@@ -1,25 +1,15 @@
 /* Library catalogue v2 (catalogue.js, lazy): Place › Component facets | tree | preview, the Library
    panel filter and previews, and the category tree. Design tokens only. */
 
-/* ---------------- Place › Component: three columns */
-#library-dialog.cat-wide {width:min(980px,var(--dialog-avail-w));height:min(680px,86vh,var(--dialog-avail-h));max-height:var(--dialog-avail-h)}
-.cat-shell {flex:1;min-height:0;display:grid;grid-template-columns:184px minmax(0,1fr) 272px;border-top:1px solid var(--line)}
-.cat-shell > #library-list {min-height:0;padding:4px 6px 8px}
-.cat-col {min-height:0;overflow-y:auto;overscroll-behavior:contain;background:var(--panel)}
-.cat-facet-col {border-right:1px solid var(--line);padding:4px 0 8px}
-.cat-preview {border-left:1px solid var(--line);padding:8px 12px}
-@media (max-width:850px) {
-  .cat-shell {grid-template-columns:140px minmax(0,1fr) 218px}
-}
-@media (max-width:700px) {
-  .cat-shell {grid-template-columns:minmax(0,1fr) 216px}
-  .cat-facet-col {display:none}
-}
-@media (max-width:510px) {
-  .cat-shell {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,144px)}
-  .cat-preview {border-inline-start:0;border-top:1px solid var(--line)}
-  .cat-shell .cat-pv-pics canvas {height:68px}
-}
+/* ---------------- Place › Component (catalogue.js open): the facets side, then the tree beside the detail */
+.cat-main {display:grid;grid-template-columns:minmax(0,1fr) 264px}
+.cat-col {min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.cat-dialog .ui-sheet-toolbar > .ui-search {flex:1 1 auto} /* the search is the band's one field: it takes the row */
+.cat-list {padding:var(--s-4) var(--s-8) var(--s-8)}
+.cat-preview {border-inline-start:1px solid var(--line);padding:var(--s-12) var(--s-16)}
+.cat-pv-pics > .ui-cad-well > canvas {block-size:104px}
+.cat-side .ui-checkbox-row[data-zero] {color:var(--faint)}
+@media (max-width:700px) {.cat-main {grid-template-columns:minmax(0,1fr)} .cat-preview {border-inline-start:0;border-block-start:1px solid var(--line)}}
 
 /* ---------------- facets (placement only; controls use app/ui/) */
 .cat-facets {font-size:var(--fs-12);color:var(--ink)}
@@ -43,7 +33,6 @@
 .cat-node > summary small {color:var(--muted);font-weight:var(--fw-regular)}
 .cat-node .cat-node > summary {padding-left:var(--s-16);font-weight:var(--fw-medium)}
 .cat-node .cat-node > .cat-rows {padding-left:var(--s-8)}
-.cat-group + .cat-group {border-top:1px solid var(--line)}
 .cat-family {border-bottom:1px solid var(--line)}
 .cat-family > summary span,.cat-family-chip > summary span {min-width:0;overflow-wrap:anywhere}
 .cat-family > summary small,.cat-family-chip > summary small {margin-inline-start:auto;white-space:nowrap}
@@ -51,7 +40,6 @@
 
 /* rows in Place › Component */
 .cat-tags {display:flex;gap:var(--s-4)}
-@media (max-width:850px) {#library-list .cat-tags {display:none}}
 
 /* ---------------- preview: symbol | footprint, then parameters */
 .cat-pv {display:flex;flex-direction:column;gap:8px;font-size:var(--fs-12);color:var(--ink)}
@@ -59,10 +47,9 @@
 .cat-pv-title {display:flex;flex-direction:column;gap:2px;min-width:0;overflow-wrap:anywhere}
 .cat-pv-title strong {font-size:var(--fs-13);font-weight:var(--fw-semibold)}
 .cat-pv-title small {color:var(--muted);font-size:var(--fs-11)}
-.cat-preview .cat-place {flex:none}
 .cat-pv-pics {display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .cat-pv-pics figure {margin:0;display:flex;flex-direction:column;gap:2px;min-width:0}
-.cat-pv-pics canvas {width:100%;height:104px;display:block;border:1px solid var(--line);border-radius:var(--r-md);background:var(--canvas-bg)}
+.cat-pv-pics figure canvas {width:100%;height:104px;display:block;border:1px solid var(--line);border-radius:var(--r-md);background:var(--canvas-bg)}
 .cat-pv-pics figure:first-child canvas {background:var(--sheet)}
 .cat-pv-pics figure.empty canvas {background:var(--field)}
 .cat-pv-pics figcaption {color:var(--muted);font-size:var(--fs-11);text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -75,6 +62,8 @@
 .cat-pv-desc {margin:0;color:var(--muted);font-size:var(--fs-11);line-height:var(--lh-loose)}
 .cat-pv-pins > summary {cursor:default;color:var(--ink)}
 .cat-pv-pins > summary:focus-visible {outline:var(--focus-w) solid var(--focus)}
+.cat-pv-pins > summary.ui-disclosure-marker {display:flex;align-items:center;gap:var(--s-4);list-style:none}
+.cat-pv-pins > summary.ui-disclosure-marker::-webkit-details-marker {display:none}
 .cat-pv-pins table {width:100%;border-collapse:collapse;margin-block-start:4px;text-align:start}
 .cat-pv-pins :is(th,td) {border-bottom:1px solid var(--line);padding:2px 4px;text-align:start;overflow-wrap:anywhere}
 .cat-pv-pins th {white-space:nowrap}

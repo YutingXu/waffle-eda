@@ -24,9 +24,9 @@ async function checkWelcomeGeometry(home) {
     const node = selector => dialog.querySelector(selector);
     const rect = selector => node(selector).getBoundingClientRect();
     const inGrid = (grid, child) => [...node(grid).querySelectorAll(child)];
-    const widths = nodes => nodes.map(el => el.getBoundingClientRect().width);
+    const widths = nodes => nodes.map(el => Math.round(el.getBoundingClientRect().width));
     const middle = b => b.top + b.height / 2;
-    const head = rect(".sp-right-head"), title = rect(".sp-page-title"), close = rect(".sp-skip");
+    const head = rect(".sp-right-head"), title = rect(".sp-page-title"), close = rect(".sp-right-head > .ui-close");
     const coming = rect(".sp-coming"), templates = rect(".sp-template-section"), learn = rect(".sp-docs");
     return {
       shell:dialog.getBoundingClientRect().width, content:head.width,
@@ -34,7 +34,7 @@ async function checkWelcomeGeometry(home) {
       titleY:inGrid(".sp-origins", "strong").map(el => el.getBoundingClientRect().top),
       subtitles:inGrid(".sp-origins", "span").map(el => [el.textContent,el.getBoundingClientRect().height]),
       itemWeights:[getComputedStyle(node(".sp-origin strong")).fontWeight,getComputedStyle(node(".sp-card strong")).fontWeight],
-      headingWeights:[getComputedStyle(node(".sp-coming h2")).fontWeight,getComputedStyle(node(".sp-template-head h2")).fontWeight],
+      headingWeights:[getComputedStyle(node(".sp-coming .ui-section-title")).fontWeight,getComputedStyle(node(".sp-template-section .ui-section-title")).fontWeight],
       close:[close.width,close.height,close.right-head.right,middle(close)-middle(title)],
       gap:[coming.top-head.bottom,templates.top-coming.bottom,learn.top-templates.bottom],
       leftBottom:getComputedStyle(node(".sp-left")).paddingBottom
@@ -43,12 +43,12 @@ async function checkWelcomeGeometry(home) {
   assert.equal(measure.shell,1048);
   assert.equal(measure.content,702);
   assert.deepEqual(measure.origins,Array(5).fill(134));
-  assert.deepEqual(measure.cards,Array(6).fill(226));
+  assert.deepEqual(measure.cards,Array(6).fill(229),"three cards a row, 8 px apart");
   assert.equal(new Set(measure.titleY).size,1,"every origin title starts on the same baseline");
   assert.deepEqual(measure.subtitles,[["Altium keys",15],["KiCad keys",15],["Function keys",15],["One-letter tools",15],["Waffle defaults",15]]);
   assert.deepEqual(measure.itemWeights,["500","500"]);
   assert.deepEqual(measure.headingWeights,["600","600"]);
-  assert.deepEqual(measure.close,[28,24,0,0],"Close uses the shared icon box and aligns with the title and content edge");
+  assert.deepEqual(measure.close,[24,24,0,0],"Close is the library close and aligns with the title and content edge");
   assert.deepEqual(measure.gap,[24,24,24]);
   assert.equal(measure.leftBottom,"24px");
 }
@@ -96,7 +96,7 @@ module.exports = async function homeProjects(browser) {
     await welcome.waitFor();
     assert.deepEqual(await page.evaluate(() => [WaffleTheme.get().followSystem,document.documentElement.dataset.theme]),[true,"dark"]);
     await checkWelcomeGeometry(home);
-    const newProject = home.getByRole("button",{name:"New Project…",exact:true});
+    const newProject = home.getByRole("button",{name:"New project…",exact:true});
     assert.ok(await home.evaluate(d => d === document.activeElement && getComputedStyle(d).outlineStyle === "none"));
     assert.equal(await newProject.evaluate(b => b.matches(":focus-visible")),false);
     await page.keyboard.press("Tab");
@@ -120,7 +120,7 @@ module.exports = async function homeProjects(browser) {
     const guide = page.getByRole("dialog",{name:"Getting started",exact:true});
     await guide.getByRole("heading",{name:"Welcome and recent projects",exact:true}).waitFor();
     const paletteKeys = await page.evaluate(() => WaffleKeymap.displayKeys("Mod+Shift+P", true)[0].join("+"));
-    assert.ok((await guide.locator('kbd.ui-shortcut[data-variant="inline"] .shortcut-spoken').allTextContents()).includes(paletteKeys),
+    assert.ok((await guide.locator('kbd.ui-shortcut[data-variant="inline-keycap"] .shortcut-spoken').allTextContents()).includes(paletteKeys),
       "the local guide renders the palette keys through the shared platform shortcut control");
     await page.keyboard.press("Escape");
     await guide.waitFor({state:"hidden"});
@@ -202,7 +202,7 @@ module.exports = async function homeProjects(browser) {
     await chooser.setFiles([]);
     // A cancelled chooser leaves Home exactly as it was (browser-welcome-open.js covers Import too).
     assert.equal(await page.evaluate(()=>WaffleStartPage.isOpen()),true,"cancelling Open from Home keeps Home");
-    await page.getByRole("button", {name: "Try the Demo", exact: true}).click();
+    await page.getByRole("button", {name: "Try the demo", exact: true}).click();
     await page.waitForFunction(() => WaffleNavHost.project().name === "Sensor interface" && !WaffleStartPage.isOpen());
     await page.evaluate(async()=>{
       const host=WaffleNavHost;
@@ -351,7 +351,7 @@ module.exports = async function homeProjects(browser) {
       await menu().locator(".nav-menu-item", {hasText: "Close project"}).click();
       const ask = page.locator("dialog.close-project-dialog[open]");
       await ask.waitFor();
-      assert.deepEqual(await ask.locator("button").allInnerTexts(), ["Cancel", "Don’t Save", "Save"]);
+      assert.deepEqual(await ask.locator("button").allInnerTexts(), ["Don’t save", "Cancel", "Save"]);
       await ask.getByRole("button", {name: answer, exact: true}).click();
     };
     const historySize = () => page.evaluate(() => {
@@ -378,7 +378,7 @@ module.exports = async function homeProjects(browser) {
     await closeProject("Cancel");
     assert.deepEqual(await page.evaluate(() => [WaffleNavHost.isStarter(), WaffleNavHost.isDirty(), WaffleNavHost.project().name]), [false, true, "Sensor interface"], "Cancel keeps the project");
     assert.deepEqual(await historySize(), retained, "Cancel keeps the workspace history");
-    await closeProject("Don’t Save");
+    await closeProject("Don’t save");
     await page.waitForFunction(() => WaffleNavHost.isStarter() && WaffleStartPage.isOpen());
     assert.ok(await page.evaluate(() => !WaffleNavHost.isDirty() && WaffleNavHost.project().documents.every(d => !d.items.length) && document.title === "Waffle"),
       "Don't Save returns to Home with an empty workspace");
@@ -449,7 +449,7 @@ module.exports = async function homeProjects(browser) {
     const close = home.getByRole("button",{name:"Continue to editor",exact:true});
     await close.scrollIntoViewIfNeeded();
     const box = await close.boundingBox();
-    assert.deepEqual([box.width,box.height],[28,24]);
+    assert.deepEqual([box.width,box.height],[24,24]);
     await mobile.touchscreen.tap(box.x+box.width+5,box.y+box.height/2);
     await home.waitFor({state:"hidden"});
   } finally { await touch.close(); }

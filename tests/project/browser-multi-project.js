@@ -1,6 +1,6 @@
 "use strict";
 // Multi-project support in one window (issue #239):
-//  1. New Project, Start page templates, Try the Demo and Open here add projects to the same window
+//  1. New Project, Start page templates, Try the demo and Open here add projects to the same window
 //     without prompting to close or save the open project.
 //  2. The Projects panel lists every open project with independent trees, warning dirty indicators,
 //     per-project tree labels, roving keyboard navigation (ArrowLeft/ArrowRight collapse/expand
@@ -40,7 +40,7 @@ module.exports = async function multiProject(browser) {
     await page.evaluate(() => WaffleNavHost.act("new"));
     const newDlg = page.getByRole("dialog", {name: "New project", exact: true});
     await newDlg.getByRole("textbox").fill("Power supply");
-    await newDlg.getByRole("button", {name: "Apply", exact: true}).click();
+    await newDlg.getByRole("button", {name: "Create", exact: true}).click();
     await page.waitForFunction(() => WaffleNavHost.project().name === "Power supply");
     assert.equal(await page.locator("dialog[open]").count(), 0, "New Project opens alongside without a close/save prompt");
 
@@ -84,7 +84,7 @@ module.exports = async function multiProject(browser) {
       "ArrowRight expands inactive project tree without activating");
     assert.equal(await page.evaluate(() => WaffleNavHost.project().name), "Power supply");
 
-    // 4. Start page template and Try the Demo must NOT prompt to close open projects.
+    // 4. Start page template and Try the demo must NOT prompt to close open projects.
     await page.evaluate(() => WaffleNavHost.act("start-page"));
     const home = page.locator("dialog.sp-dialog[open]");
     await home.waitFor();
@@ -96,7 +96,7 @@ module.exports = async function multiProject(browser) {
     await home.waitFor();
     await home.locator("[data-start-action=demo]").click();
     await home.waitFor({state: "hidden"});
-    assert.equal(await page.evaluate(() => WaffleNavHost.projects().length), 4, "Try the Demo adds a fourth project");
+    assert.equal(await page.evaluate(() => WaffleNavHost.projects().length), 4, "Try the demo adds a fourth project");
     // The click leaves the document strip to the next frame: draw the views now.
     await page.evaluate(() => WaffleNavHost.flushChrome());
 
@@ -365,7 +365,7 @@ module.exports = async function multiProject(browser) {
     await menu.waitFor();
     await menu.getByRole("menuitem", {name: "Close project", exact: true}).click();
     await closeAsk.waitFor();
-    await closeAsk.getByRole("button", {name: "Don’t Save", exact: true}).click();
+    await closeAsk.getByRole("button", {name: "Don’t save", exact: true}).click();
     await page.waitForFunction(id => !WaffleNavHost.projects().some(p => p.id === id), dirtyInactive);
     assert.equal(await page.evaluate(() => WaffleNavHost.activeProjectId()), activeBeforeDirtyClose,
       "Don't Save on dirty inactive project closes it without switching active project");
@@ -415,7 +415,7 @@ module.exports = async function multiProject(browser) {
     await menu.getByRole("menuitem", {name: "Close project", exact: true}).click();
     if (p1Dirty) {
       await closeAsk.waitFor();
-      await closeAsk.getByRole("button", {name: "Don’t Save", exact: true}).click();
+      await closeAsk.getByRole("button", {name: "Don’t save", exact: true}).click();
     }
     await page.waitForFunction(id => !WaffleNavHost.projects().some(p => p.id === id), firstId);
     const cdp = await page.context().newCDPSession(page);
@@ -437,7 +437,7 @@ module.exports = async function multiProject(browser) {
       if (dirty) {
         const ask = page.locator("dialog.close-project-dialog[open]");
         await ask.waitFor();
-        await ask.getByRole("button", {name: "Don’t Save", exact: true}).click();
+        await ask.getByRole("button", {name: "Don’t save", exact: true}).click();
       }
       if (left > 1) {
         await page.waitForFunction(n => WaffleNavHost.projects().length === n, left - 1);

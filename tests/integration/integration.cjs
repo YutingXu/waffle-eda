@@ -141,11 +141,17 @@ async function setup({demo=true,coldScripts=[]}={}) {
     pickFile:async()=>ruleFiles.shift()||null,exportFile:write,open:async()=>Array.from(files,([name,bytes])=>new File([bytes],name)),setDirty(){}
   };
   const interval=globalThis.setInterval;
+  // LinkeDOM hands attribute records to an observer that asked only for childList, so an observer that sets an
+  // attribute in its callback (K.list's tab stop) would call itself for ever. A browser delivers only what was asked.
+  class MutationObserver extends window.MutationObserver{
+    constructor(callback){let options={};super((records,observer)=>{const kept=records.filter(r=>r.type!=="attributes"||options.attributes||options.attributeFilter);if(kept.length)callback(kept,observer);});this.options=o=>{options=o;};}
+    observe(target,options={}){this.options(options);return super.observe(target,options);}
+  }
   Object.assign(globalThis,{
     window,self:window,document,location:new URL(pathToFileURL(path.join(app,"index.html"))),WaffleHost:host,
     Option:class {constructor(name,value){const o=document.createElement("option");o.value=value;o.textContent=name;return o;}},
     addEventListener:window.addEventListener,removeEventListener:window.removeEventListener,dispatchEvent:window.dispatchEvent,
-    Event:window.Event,CustomEvent:window.CustomEvent,MutationObserver:window.MutationObserver,HTMLElement:window.HTMLElement,
+    Event:window.Event,CustomEvent:window.CustomEvent,MutationObserver,HTMLElement:window.HTMLElement,
     CSS:{escape:s=>Array.from(String(s),c=>"\\"+(c.codePointAt(0)||0xfffd).toString(16)+" ").join("")},
     requestAnimationFrame:cb=>setTimeout(()=>cb(performance.now()),0),cancelAnimationFrame:clearTimeout,
     requestIdleCallback:cb=>setTimeout(()=>cb({didTimeout:false,timeRemaining:()=>8}),0),cancelIdleCallback:clearTimeout,
@@ -238,8 +244,8 @@ async function run(){
     node(row).click();
     await openPanel("properties");
   }
-  // Opening into this window: "Replace project" for a saved project, "Don’t Save" for one with unsaved changes.
-  const replaceChoice=()=>[...document.querySelectorAll("dialog[open] button")].find(n=>["Replace project","Don’t Save"].includes(n.textContent));
+  // Opening into this window: "Replace project" for a saved project, "Don’t save" for one with unsaved changes.
+  const replaceChoice=()=>[...document.querySelectorAll("dialog[open] button")].find(n=>["Replace project","Don’t save"].includes(n.textContent));
   function button(selector,label){const buttons=[...document.querySelectorAll(selector)],b=buttons.find(n=>n.textContent.includes(label));assert.ok(b,selector+" "+label+"; available: "+buttons.map(n=>n.textContent.trim()).join(", "));b.click();}
   function change(label,value){const input=node('[aria-label="'+label+'"]');input.value=value;input.dispatchEvent(new window.Event("change",{bubbles:true}));}
   function key(k){const e=new window.Event("keydown",{bubbles:true,cancelable:true});Object.assign(e,{key:k,code:k});node("#canvas").dispatchEvent(e);}
@@ -250,7 +256,8 @@ async function run(){
   function pointer(x,y){pointerEvent("pointerdown",x,y);pointerEvent("pointerup",x,y);}
   const status=()=>node("#status").textContent;
   const save=folders.save;
-  function closeDialog(){const dlg=node("dialog[open]");dlg.close();if(dlg.isConnected && dlg.id!=="library-dialog")dlg.remove();}
+  function closeDialog(){const dlg=node("dialog[open]");dlg.close();if(dlg.isConnected)dlg.remove();}
+  const catalogue=()=>[...document.querySelectorAll("dialog[open]")].find(d=>d.querySelector(".ui-dialog-title")?.textContent==="Component library");
   await until(()=>calls.get("stroke")>0,"first frame");
   assert.equal(node("#doc-name").textContent,"Sensor board");
   {
@@ -332,26 +339,26 @@ async function run(){
   openSection("Connectivity");
   const toggleSelector='#inspector [data-action="unrouted"]',overlay=node(toggleSelector).getAttribute("aria-pressed");
   node(toggleSelector).click();assert.notEqual(node(toggleSelector).getAttribute("aria-pressed"),overlay);
-  action("connectivity");await until(()=>document.querySelector('dialog[open] h2')?.textContent==="Board connectivity","board connectivity");
-  const search=node('[aria-label="Find a net or terminal"]');search.value="VIN";search.oninput();
-  const gap=node("dialog[open] .review-line");
+  action("connectivity");await until(()=>/^Board connectivity · /.test(document.querySelector('dialog[open] h2')?.textContent||""),"board connectivity");
+  const search=node('[aria-label="Filter nets or terminals"]');search.value="VIN";search.oninput();
+  const gap=node("dialog[open] .ui-row");
   assert.match(gap.textContent,/VIN/);assert.match(gap.textContent,/R1/);
   const pinpoint=[...gap.querySelectorAll("button")].find(b=>b.getAttribute("aria-label").includes("R1"));
   assert.ok(pinpoint,"R1 disconnected terminal");pinpoint.click();assert.equal(node('[aria-label="Designator"]').value,"R1");
   action("undo");
-  const exportReady=()=>until(()=>[...document.querySelectorAll("dialog[open] .work-actions button")].some(b=>b.textContent==="Export" && !b.disabled),"Export preview ready");
+  const exportReady=()=>until(()=>[...document.querySelectorAll("dialog[open] .ui-split-foot button")].some(b=>b.textContent==="Export" && !b.disabled),"Export preview ready");
   await save(); // The external documents below must reflect the current saved owner state.
-  action("export");assert.equal(node('dialog[open] h2').textContent,"Export Design");
-  assert.ok([...document.querySelectorAll("dialog[open] .work-actions button")].find(b=>b.textContent==="Export").disabled,"native export waits for its reviewed output");
+  action("export");assert.equal(node('dialog[open] h2').textContent,"Export design");
+  assert.ok([...document.querySelectorAll("dialog[open] .ui-split-foot button")].find(b=>b.textContent==="Export").disabled,"native export waits for its reviewed output");
   await exportReady();
-  button("dialog[open] .work-actions button","Export");await until(()=>writes.at(-1)?.name.endsWith(".kicad_pcb") && !document.querySelector("dialog[open]"),"KiCad board export");
+  button("dialog[open] .ui-split-foot button","Export");await until(()=>writes.at(-1)?.name.endsWith(".kicad_pcb") && !document.querySelector("dialog[open]"),"KiCad board export");
   assert.match(writes.at(-1).text,/^\(kicad_pcb/);assert.match(writes.at(-1).text,/\(segment /);assert.match(writes.at(-1).text,/"VIN"/);
   // The legacy CSV BOM left Export design: it offers no BOM format and points to the Active BOM.
   action("export");assert.ok(![...node('[aria-label="Format"]').options].some(o=>o.value==="bom"),"no legacy CSV BOM");
-  assert.match(node("dialog[open] .review-bom-note").textContent,/Active BOM/);button("dialog[open] .work-actions button","Cancel");
+  assert.ok([...document.querySelectorAll("dialog[open] .ui-split-foot-start button")].some(b=>b.textContent==="Open active BOM…"),"Export design points to the Active BOM");button("dialog[open] .ui-split-foot button","Cancel");
   await step();
   action("export");change("Document",baseline.documents.find(d=>d.kind==="schematic").id);
-  assert.equal(node('[aria-label="Format"]').value,"schematic");await exportReady();button("dialog[open] .work-actions button","Export");
+  assert.equal(node('[aria-label="Format"]').value,"schematic");await exportReady();button("dialog[open] .ui-split-foot button","Export");
   await until(()=>writes.at(-1)?.name.endsWith(".kicad_sch") && !document.querySelector("dialog[open]"),"KiCad schematic export");
   assert.match(writes.at(-1).text,/^\(kicad_sch/);assert.match(writes.at(-1).text,/\(lib_symbols/);assert.match(writes.at(-1).text,/47 kΩ/);
   const rul="RULEKIND=Width|NAME=Bench width|ENABLED=TRUE|LAYERKIND=SameLayer|NETSCOPE=AnyNet|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|MINLIMIT=10mil";
@@ -386,8 +393,8 @@ async function run(){
   action("import-report");await until(()=>document.querySelector(".doc-view.import-report:not([hidden])"),"retained rules report");
   assert.match(document.querySelector(".doc-view.import-report:not([hidden])").textContent,/bench\.RUL/);
   await host.selectDocument(sampleBoard.id);
-  const discard=archive.discard();await until(()=>document.querySelector('dialog[aria-label="Discard Import Data"]'),"discard rules");
-  button('dialog[aria-label="Discard Import Data"] button',"Discard selected import");assert.equal(await discard,true);
+  const discard=archive.discard();await until(()=>document.querySelector('dialog[aria-label="Discard import data"]'),"discard rules");
+  button('dialog[aria-label="Discard import data"] button',"Discard selected import");assert.equal(await discard,true);
   await save();assert.deepEqual(host.folderProject().importIndexes(),[]);
   assert.deepEqual(host.project().rules,updated.rules,"discarding source data leaves translated rules intact");
   host.act("undo");await save();assert.equal(host.folderProject().importIndexes().length,1);
@@ -396,13 +403,16 @@ async function run(){
   // Place › Component: the Library panel with its search focused; Enter on a row places it like the catalogue dialog.
   let focused=null;const realFocus=window.HTMLElement.prototype.focus;window.HTMLElement.prototype.focus=function(...a){focused=this;return realFocus?.apply(this,a);};
   action("library");await until(()=>focused?.matches?.(".panel-library input[type=search]"),"Library panel search focused");window.HTMLElement.prototype.focus=realFocus;
-  assert.ok(!node("#library-dialog").open,"Place › Component opens the Library panel, not the dialog");
+  assert.ok(!catalogue(),"Place › Component opens the Library panel, not the dialog");
   {const lib=node(".panel-library"),search=focused;search.value="test point";search.dispatchEvent(new window.Event("input",{bubbles:true}));
     const find=()=>[...lib.querySelectorAll(".lib-row")].find(r=>/test point/i.test(r.textContent));await until(find,"a Test point row");const row=find();
     row.click();const e=new window.Event("keydown",{bubbles:true,cancelable:true});e.key="Enter";row.dispatchEvent(e);
     await until(()=>WaffleNavHost.tool?.()==="place","placing from the Library panel");key("Escape");}
-  action("library-catalogue");assert.ok(node("#library-dialog").open);
-  button("#library-list button","Test point");pointer(560,105);
+  action("library-catalogue");await until(()=>catalogue()?.querySelector(".library-row"),"the Component library");
+  // Enter on a row places it (a press only selects).
+  {const row=[...catalogue().querySelectorAll(".library-row")].find(n=>n.textContent.includes("Test point"));assert.ok(row,"a Test point row");
+    const e=new window.Event("keydown",{bubbles:true,cancelable:true});e.key="Enter";row.dispatchEvent(e);}
+  pointer(560,105);
   const part=host.doc().items.find(i=>i.kind==="part"&&i.ref==="J1");
   const pad=Waffle.pins(part,host.defs().get(part.def),"pcb").find(p=>part.pinNets[p.number]),view=host.view();
   view.restoreCamera({...view.camera(),cx:pad.at[0]+1.5,cy:pad.at[1],scale:40});host.redraw();
@@ -415,7 +425,7 @@ async function run(){
     assert.equal(count(board(snapshot)),count(board(baseline))+1,kind+" was added");
   }
   action("new");node("dialog[open] input").value="Fresh board";
-  node("dialog[open] form").onsubmit({preventDefault(){}});
+  node("dialog[open] button.is-primary").click();
   await until(()=>node("#project-name").textContent==="Fresh board","new project");
   await openPanel("components");
   await until(()=>document.querySelector("#parts .side-note")?.textContent==="No components placed","empty component list");
@@ -445,10 +455,10 @@ async function run(){
     await save();await folders.reopen();await host.selectDocument(pcb.id);await host.folderProject().ensureImportReports();
     assert.equal(WaffleImportReports.recent(pcb.id).scopeId,designScope,"a standalone rule file preserves the PCB's design report");
     assert.deepEqual(WaffleImportReports.sourceDocument(host.doc()).sourceRules,[rul]);
-    const importedRules=archive.discard();await until(()=>document.querySelector('dialog[aria-label="Discard Import Data"] select'),"select only rule data");
-    const list=node('dialog[aria-label="Discard Import Data"] select');
+    const importedRules=archive.discard();await until(()=>document.querySelector('dialog[aria-label="Discard import data"] select'),"select only rule data");
+    const list=node('dialog[aria-label="Discard import data"] select');
     const selected=[...list.options].find(o=>o.textContent==="bench.RUL");assert.ok(selected);list.value=selected.value;
-    button('dialog[aria-label="Discard Import Data"] button',"Discard selected import");
+    button('dialog[aria-label="Discard import data"] button',"Discard selected import");
     assert.equal(await importedRules,true);await save();await folders.reopen();await host.selectDocument(pcb.id);await host.folderProject().ensureImportReports();
     const design=WaffleImportReports.recent(pcb.id);assert.equal(design.scopeId,designScope);
     const boardSource=(await archive.originalFiles(design.index)).find(file=>file.name==="Panel.PcbDoc");
@@ -495,7 +505,7 @@ async function run(){
     input.dispatchEvent(new window.Event("input",{bubbles:true}));
     input.value=previous;
   };
-  typeRepour(node("#library-search"));
+  typeRepour(node(".panel-library input[type=search]"));
   assert.equal(spec.stats.intents.palette ?? 0,paletteIntents,"library input is outside pour intent");
   typeRepour(node("#palette input"));
   assert.equal(spec.stats.intents.palette,paletteIntents+1,"the real palette input signals pour intent");

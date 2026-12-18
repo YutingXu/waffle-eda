@@ -61,7 +61,7 @@ function cases(page) {
         });
         const target = dialog("Interactive bus routing");
         await target.getByRole("combobox",{name:"Group",exact:true}).selectOption("class:Timing data");
-        assert.equal(await target.locator("ol > li").count(),2);
+        assert.equal(await target.getByRole("listbox",{name:"Member order",exact:true}).locator(".ui-row").count(),2);
         assert.ok(await target.getByRole("button",{name:"Start",exact:true}).isEnabled());
       },
     },
@@ -100,8 +100,8 @@ function cases(page) {
         await onBoard();
         await act("pcb-polygon");
         await page.locator("#inspector").getByRole("button",{name:"Pour the board outline…",exact:true}).click();
-        await dialog("Polygon Pour").getByRole("combobox",{name:"Connect to net",exact:true}).selectOption("DATA0");
-        await dialog("Polygon Pour").getByRole("radio",{name:"Hatched (Tracks)",exact:true}).click();
+        await dialog("Polygon pour").getByRole("combobox",{name:"Connect to net",exact:true}).selectOption("DATA0");
+        await dialog("Polygon pour").getByRole("radio",{name:"Hatched (Tracks)",exact:true}).click();
       },
     },
     {
@@ -114,9 +114,9 @@ function cases(page) {
         });
         await canvas.focus();
         await page.keyboard.press("x");
-        const target = dialog("Coordinate entry");
+        const target = page.getByRole("region",{name:/^Coordinate entry/});
         await target.getByRole("textbox",{name:"Command",exact:true}).waitFor();
-        assert.equal(await target.evaluate(node => node.matches(":modal")),false);
+        assert.equal(await target.evaluate(node => !!node.closest("dialog:modal")),false);
       },
     },
     {
@@ -124,7 +124,7 @@ function cases(page) {
       // shared the height out, so a three-line description drew over the next row's title.
       name:"Autorouter strategies and the Net scope",
       async open() {
-        const target = await open("autoroute-all", "Autorouter");
+        const target = await open("autoroute-all", "Autorouter · Sensor board");
         const rows = await target.locator(".ar-strategy").evaluateAll(rows => rows.map(row => {
           const box = row.getBoundingClientRect();
           return {label:row.querySelector(".ui-row-title").textContent, top:box.top, bottom:box.bottom, overflow:row.scrollHeight - row.clientHeight};
@@ -134,22 +134,38 @@ function cases(page) {
           assert.ok(row.overflow <= 0.5, `${row.label}: its text runs ${row.overflow} px past its row`);
           if (index) assert.ok(row.top >= rows[index - 1].bottom - 0.5, `${row.label} overlaps the row above it`);
         }
-        await target.getByRole("tab", {name:"Net", exact:true}).click();
-        // The dialog scrolls under its sticky action row: at the end of the scroll the scope's list clears the row.
+        await target.getByRole("radio", {name:"Net", exact:true}).click();
+        // The rail scrolls above the footer: at the end of its scroll the scope's list clears the foot band.
         const gap = await target.evaluate(dialog => {
-          dialog.scrollTop = dialog.scrollHeight;
-          const actions = [...dialog.querySelectorAll(":scope > .ui-dialog-actions")].find(row => !row.hidden);
-          return actions.getBoundingClientRect().top - dialog.querySelector(".ar-scope-body").getBoundingClientRect().bottom;
+          const rail = dialog.querySelector(".ui-workspace-controls");
+          rail.scrollTop = rail.scrollHeight;
+          return dialog.querySelector(".ui-split-foot").getBoundingClientRect().top - rail.getBoundingClientRect().bottom;
         });
-        assert.ok(gap >= -0.5, `The Net scope ends ${-gap} px under the action row`);
+        assert.ok(gap >= -0.5, `The rail runs ${-gap} px under the foot band`);
+      },
+    },
+    {
+      // A single-ended profile's table shows every column (Z0 to Model) at the dialog's 880 px without a sideways scroll.
+      name:"Layer stack manager Impedance tab with a profile",
+      async open() {
+        const target = await open("stackup", "Layer stack manager · Sensor board");
+        await target.getByRole("tab", {name:"Impedance", exact:true}).click();
+        await target.getByRole("button", {name:"Add profile", exact:true}).click();
+        const table = target.getByRole("table", {name:"Profile values per layer", exact:true});
+        await table.getByText(/Ω$/).first().waitFor();
+        const {scroll, nodes} = await overrun(target, ".ui-dialog-body", "th, .stk-imp-values");
+        assert.ok(scroll <= 0.5, `The Impedance tab scrolls ${scroll} px sideways`);
+        assert.ok(nodes.length > 10 && nodes.every(right => right <= 0.5), `A column or the values run past the body: ${nodes}`);
+        const own = await table.evaluate(node => node.scrollWidth - node.clientWidth);
+        assert.ok(own <= 0.5, `The profile table scrolls ${own} px sideways`);
       },
     },
     {
       // A library button trims its label to cap height; a label cut with an ellipsis keeps its descenders in its box.
-      name:"Layer Sets names keep their descenders",
+      name:"Layer sets names keep their descenders",
       async open() {
-        const target = await open("layer-sets", "Layer Sets");
-        const labels = await clippedText(target, ".ls-pick");
+        const target = await open("layer-sets", "Layer sets");
+        const labels = await clippedText(target, ".ui-row-title");
         assert.ok(labels.length);
         for (const {label, cut} of labels) assert.ok(cut <= 0.5, `${label} is cut by ${cut} px`);
       },
@@ -157,8 +173,8 @@ function cases(page) {
     {
       name:"Compare picker labels keep their descenders",
       async open() {
-        const target = await open("diff-compare-with", "Compare Sensor board with…");
-        const labels = await clippedText(target, ".gp-slot-value,.gp-side-label");
+        const target = await open("diff-compare-with", "Compare Sensor board");
+        const labels = await clippedText(target, ".gp-slot,.gp-side .ui-row-title,.gp-side .ui-row-detail");
         assert.ok(labels.some(item => item.label === "Working design"));
         for (const {label, cut} of labels) assert.ok(cut <= 0.5, `${label} is cut by ${cut} px`);
       },
@@ -181,29 +197,30 @@ function cases(page) {
       name:"Annotate's sheet table fits its column",
       async open() {
         const target = await open("annotate", "Annotate schematics");
-        const {scroll, nodes} = await overrun(target, ".ann-sheet-wrap", "th, .ann-suffix");
-        assert.ok(scroll <= 0.5, `The sheets table runs ${scroll} px past its column`);
+        const {scroll, nodes} = await overrun(target, ".ui-workspace-controls", ".ann-sheets th, .ann-suffix");
+        assert.ok(scroll <= 0.5, `The sheets table runs ${scroll} px past the rail`);
         assert.ok(nodes.every(right => right <= 0.5), `A column runs past the table's edge: ${nodes}`);
       },
     },
     {
-      name:"Fab Preset change and limit tables fit the detail",
+      name:"Apply fab profile change and limit tables fit the detail",
       async open() {
-        const target = await open("fab-preset", "Fab preset");
-        const {scroll, nodes} = await overrun(target, ".fps-body", ".fps-table");
+        const target = await open("fab-preset", /^Apply fab profile · /);
+        const {scroll, nodes} = await overrun(target, ".fps-detail", ".fps-table");
         assert.ok(scroll <= 0.5, `The detail scrolls ${scroll} px sideways`);
         assert.ok(nodes.length && nodes.every(right => right <= 0.5), `A table runs past the dialog's padding: ${nodes}`);
       },
     },
     {
       // The empty stage shows its field, not the board colour, behind the empty state's ink.
-      name:"Logo Creator before an image is loaded",
+      name:"Logo creator before an image is loaded",
       async open() {
-        const target = await open("logo", "Logo Creator");
+        const target = await open("logo", "Logo creator");
         // The stage paints on the frame after the dialog opens.
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const lines = await target.evaluate(dialog => {
-          const rgb = colour => colour.match(/[\d.]+/g).slice(0, 3).map(Number);
+          // rgb() channels are 0–255; color(srgb …) channels (a colour-mixed ink) are 0–1.
+          const rgb = colour => colour.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => colour.startsWith("color(") ? v * 255 : v);
           const luminance = colour => colour.map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
             .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
           const canvas = dialog.querySelector(".logo-preview"), stage = dialog.querySelector(".logo-stage");

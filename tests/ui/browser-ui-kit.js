@@ -263,6 +263,12 @@ module.exports = async function uiKit(browser) {
   await ownerDialog(browser);
   for (const platform of ["MacIntel", "Win32"]) await builderFrames(browser, platform);
   for (const touch of [false, true]) { await libraryParts(browser, touch); await alignmentScales(browser, touch); }
+  for (const touch of [false, true]) assert.deepEqual(await toolEdges(browser, touch),
+    {floating:{title:12, caption:12, toolbarLead:12, field:16, toolbarTrail:16, foot:16}, docked:{title:null, caption:8, toolbarLead:8, field:8, toolbarTrail:8, foot:8}},
+    `E2: a tool's body, toolbar and foot keep its title's edges, floating and docked (${touch ? "touch" : "desktop"})`);
+  assert.deepEqual(await productListKeys(browser), {from:0, to:1}, "Drawing templates' own arrows and the kit's list keys move one row, not two");
+  assert.deepEqual(await productEnter(browser), {align:{open:true, moved:false}, annotate:{open:true, renamed:false}},
+    "Align objects and Positional re-annotate PCB: Enter after a number only commits it, as on main");
   console.log("PASS shared UI kit in Chromium · button themes and sizes, primary-last order, safe defaults, forms, keyboard selection, nested modal focus and the dialog standard's library parts");
 };
 
@@ -321,6 +327,28 @@ async function inkCentres(page, rects) {
       for (let y = y0; y < y1; y++) { let m = 0; for (let px = x0; px < x1; px++) m = Math.max(m, Math.abs(bg - lum((y * img.width + px) * 4))); rows.push([y, m]); deepest = Math.max(deepest, m); }
       const ink = rows.filter(([, m]) => m > deepest / 2).map(([y]) => y);
       return clip.y + (ink[0] + ink.at(-1) + 1) / 2 / scale;
+    }, {png, clip, rect}));
+  }
+  return out;
+}
+
+// The bottom row of the ink inside each rectangle (CSS px, page coordinates): where flat-bottomed glyphs stand.
+async function inkBottoms(page, rects) {
+  const out = [];
+  for (const rect of rects) {
+    const clip = {x:Math.floor(rect.x) - 1, y:Math.floor(rect.y) - 1, width:Math.ceil(rect.width) + 3, height:Math.ceil(rect.height) + 3};
+    const png = (await page.screenshot({clip})).toString("base64");
+    out.push(await page.evaluate(async ({png, clip, rect}) => {
+      const img = new Image(); img.src = "data:image/png;base64," + png; await img.decode();
+      const c = Object.assign(document.createElement("canvas"), {width:img.width, height:img.height}), x = c.getContext("2d"), scale = img.width / clip.width;
+      x.drawImage(img, 0, 0);
+      const data = x.getImageData(0, 0, img.width, img.height).data, lum = i => (data[i] + data[i + 1] + data[i + 2]) / 3;
+      const x0 = Math.max(0, Math.round((rect.x - clip.x) * scale)), x1 = Math.min(img.width, Math.round((rect.x + rect.width - clip.x) * scale));
+      const y0 = Math.max(0, Math.round((rect.y - clip.y) * scale)), y1 = Math.min(img.height, Math.round((rect.y + rect.height - clip.y) * scale));
+      const bg = lum((y0 * img.width + x0) * 4), rows = [];
+      let deepest = 0;
+      for (let y = y0; y < y1; y++) { let m = 0; for (let px = x0; px < x1; px++) m = Math.max(m, Math.abs(bg - lum((y * img.width + px) * 4))); rows.push([y, m]); deepest = Math.max(deepest, m); }
+      return clip.y + (rows.filter(([, m]) => m > deepest / 2).at(-1)[0] + 1) / scale;
     }, {png, clip, rect}));
   }
   return out;
@@ -693,6 +721,858 @@ async function alignmentScales(browser, touch) {
   }
 }
 
+// Manager layouts (a banded builder dialog holding a .ui-split-manager), measured as the dialog geometry suite measures
+// section heads: every head keeps at least the bare library head's height below its top border and padding
+// (tests/support/dialog-geometry.cjs, "head height lost under its top inset"). The side list's heading noun starts on
+// the rows' text and its + ends on their trailing edge (E1, E2); several sections in one side keep their own height and
+// stand 12 px apart; a section note in the side starts on the rows' text; the main pane's detail and list text start
+// on the bar's text edge (16 px), as a flush table's cells do.
+async function managerLayouts(page) {
+  await installCapProbe(page);
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), {inkEdges} = window.capProbe, out = [];
+    const box = n => n.getBoundingClientRect(), on = (label, value, target) => out.push([label, +(value - target).toFixed(2)]);
+    const bare = K.el("div", "ui-section-head"), bareTitle = K.el("h3", "ui-section-title", "Section");
+    bare.append(bareTitle); bare.style.cssText = "position:fixed;inset:0 auto auto -100000px"; document.body.append(bare);
+    const below = n => { const cs = getComputedStyle(n); return box(n).height - parseFloat(cs.borderTopWidth) - parseFloat(cs.paddingTop); };
+    const bareBelow = below(bare); bare.remove();
+    const sideList = (noun, titles) => { const list = K.list(titles.map((title, i) => K.row({title, meta:String(i + 3), actions:[K.iconButton("delete", "Delete " + title, {size:"sm"})]})), {label:noun});
+      list.classList.add("ui-manager-side-list"); return list; };
+    const side = K.el("div", "ui-manager-side");
+    side.append(K.section("Variants", {quiet:true, actions:[K.iconButton("plus", "New variant", {size:"sm"})]}, sideList("Variants", ["Base design", "Low cost"])),
+      K.section("Shared", {quiet:true, note:"Variants other boards use."}, sideList("Shared", ["Evaluation kit"])));
+    // A heading with no action (Shared, above) and a quiet family sub-head inside a side list keep their height too.
+    side.querySelector(".ui-manager-side-list").prepend(K.section("Resistors", {quiet:true}));
+    // Rows with a count and no action under a heading with + (Layer sets, Component classes): the counts end where the
+    // + ends.
+    const counted = K.list(["Signal", "Plane"].map((title, i) => K.row({title, meta:String(4 + i)})), {label:"Layer sets"});
+    counted.classList.add("ui-manager-side-list");
+    side.append(K.section("Layer sets", {quiet:true, actions:[K.iconButton("plus", "New layer set", {size:"sm"})]}, counted));
+    const main = K.el("div", "ui-manager-main"), bar = K.el("div", "ui-manager-bar"), detail = K.section("Fitted", {}, K.propRow("Parts", "54 of 62"));
+    bar.append(K.el("span", null, "Low cost"), K.button("Duplicate", {size:"sm"}));
+    // A band a feature builds and pads itself (Component classes' preview well, filter bar) keeps its own place.
+    const band = K.el("div", "feature-band"); band.append(K.el("span", null, "Preview"));
+    main.append(bar, detail, K.list([K.row({title:"R12", meta:"Not fitted"})], {label:"Changes"}), band);
+    const split = K.el("div", "ui-split-manager"); split.append(side, main); split.style.blockSize = "420px"; // taller than its content, as a manager is
+    const dialog = WaffleShell.dialog({title:"Variants", size:"large", frame:"banded", body:[split], actions:[{label:"Close", role:"dismiss"}]});
+    const [first, second] = side.querySelectorAll(":scope > .ui-section");
+    for (const head of dialog.querySelectorAll(".ui-section-head")) on(`head height lost under its top inset (${head.textContent.trim()})`, Math.max(0, bareBelow - below(head)), 0);
+    const rowText = box(side.querySelector(".ui-row-title")).left, rowEnd = inkEdges(side.querySelector(".ui-row-actions > :last-child")).right;
+    const firstHead = first.querySelector(".ui-section-head");
+    on("side heading noun on the rows' text", inkEdges(firstHead.querySelector(".ui-section-title")).left, rowText);
+    on("side heading + ink on the rows' trailing edge", inkEdges(firstHead.querySelector(".ui-section-actions > :last-child")).right, rowEnd);
+    on("side heading 8 px under the side's top", box(firstHead).top - box(side).top, 8);
+    // Where a side section's content ends: its list's last row and the list's own bottom padding.
+    const listEnd = section => { const list = section.querySelector(".ui-list"); return box(list.lastElementChild).bottom + parseFloat(getComputedStyle(list).paddingBottom); };
+    on("side sections stand 12 px apart (the first is as tall as its content)", box(second).top - listEnd(first), 12);
+    on("a side note starts on the rows' text", inkEdges(second.querySelector(".ui-section-note")).left, rowText);
+    const plus = side.querySelector(":scope > .ui-section:last-child .ui-section-actions > :last-child");
+    for (const meta of counted.querySelectorAll(".ui-row-meta")) on("a count under a heading's + ends where the + ink ends", meta.getBoundingClientRect().right, inkEdges(plus).right);
+    const edge = box(main).left + 16;
+    on("main bar text on the main's edge", box(bar.firstElementChild).left, edge);
+    on("main detail section title on the main's edge", inkEdges(detail.querySelector(".ui-section-title")).left, edge);
+    on("main detail caption on the main's edge", inkEdges(detail.querySelector(".ui-prop-row > span")).left, edge);
+    on("main list row title on the main's edge", box(main.querySelector(".ui-list .ui-row-title")).left, edge);
+    on("a feature's own band in the main pane takes no margin", parseFloat(getComputedStyle(band).marginLeft) + parseFloat(getComputedStyle(band).marginTop) + parseFloat(getComputedStyle(band).marginBottom), 0);
+    // A main pane without a bar that pads itself (Customise Waffle's step pane): its sections take no rhythm margin.
+    const barless = K.el("div", "ui-manager-main"), stepSection = K.section("Coming from", {}, K.propRow("Preset", "Altium")); barless.append(stepSection); main.after(barless);
+    on("a main pane without a bar adds no margin to its sections", parseFloat(getComputedStyle(stepSection).marginLeft) + parseFloat(getComputedStyle(stepSection).marginTop), 0);
+    dialog.close();
+    return out;
+  });
+}
+
+// Lists under E2 and E3: with no actions in any row the meta ends on the trailing edge; a tree (role=tree) and a
+// reorderable list share their meta and action columns between rows, so the meta ends on one x down the list, while the
+// tree keeps its disclosure, icon and text at its depth (8 + depth x 16 px, then the 12 px disclosure) and the
+// reorderable list its handle.
+async function listColumns(page) {
+  await installCapProbe(page);
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), {inkEdges} = window.capProbe, out = [];
+    const box = n => n.getBoundingClientRect(), on = (label, value, target) => out.push([label, +(value - target).toFixed(2)]);
+    const glyph = n => K.iconButton("delete", "Remove " + n, {size:"sm"});
+    const plain = K.list([K.row({title:"R12", meta:"0402"}), K.row({title:"C4", meta:"10 µF 0805"})], {label:"Parts"});
+    const tree = K.list([K.row({title:"Board", meta:"3 sheets", depth:0, expanded:true, icon:"board"}),
+      K.row({title:"Power", meta:"12 parts", depth:1, expanded:false, actions:[glyph("Power")], reveal:false}),
+      K.row({title:"Regulator", meta:"4", depth:2, icon:"board"})], {label:"Documents"});
+    tree.setAttribute("role", "tree");
+    const reorder = K.list([K.row({title:"Place", meta:"P", actions:[glyph("Place")], reveal:false}), K.row({title:"Route single track", meta:"Ctrl+Shift+X"})], {label:"Toolbar"});
+    K.reorderable(reorder, {onMove() {}});
+    const dialog = WaffleShell.dialog({title:"Lists", size:"medium", body:[plain, tree, reorder], actions:[{label:"Close", role:"dismiss"}]});
+    const edge = box(plain).right - 8; // the trailing text edge: the list overhangs it by its rows' 8 px inset
+    const metaEnds = list => [...list.querySelectorAll(".ui-row-meta")].map(n => box(n).right);
+    for (const [i, end] of metaEnds(plain).entries()) on(`no actions: row ${i + 1} meta on the trailing edge`, end, edge);
+    for (const [name, list] of [["tree", tree], ["reorderable", reorder]]) {
+      const ends = metaEnds(list);
+      for (const [i, end] of ends.entries()) on(`${name}: row ${i + 1} meta in line`, end, ends[0]);
+    }
+    const rowLeft = n => box(n).left;
+    for (const [i, row] of [...tree.children].entries()) {
+      const depth = i, start = rowLeft(row) + 8 + depth * 16, icon = row.querySelector(".ui-row-icon");
+      on(`tree: row ${i + 1} disclosure at its depth`, box(row.querySelector(".ui-disclosure")).left, start);
+      on(`tree: row ${i + 1} text at its depth`, inkEdges(row.querySelector(".ui-row-title")).left, start + 24 + (icon ? 16 : 0));
+      if (icon) on(`tree: row ${i + 1} icon at its depth`, box(icon).left, start + 18);
+    }
+    for (const [i, row] of [...reorder.children].entries()) on(`reorderable: row ${i + 1} handle on the row's inset`, box(row.querySelector(".ui-drag-handle")).left, rowLeft(row) + 8);
+    // Sharing columns moves no title: each stands where the same row puts it on its own (approved 2026-11-27).
+    const own = reorder.cloneNode(true); own.removeAttribute("data-columns"); reorder.after(own);
+    for (const [i, row] of [...reorder.children].entries()) on(`reorderable: row ${i + 1} title where its row puts it`,
+      box(row.querySelector(".ui-row-title")).left - rowLeft(row), box(own.children[i].querySelector(".ui-row-title")).left - rowLeft(own.children[i]));
+    dialog.close();
+    return out;
+  });
+}
+
+// A caption table (.ui-table[data-caption]): its first column is a caption, so its second column's text stands on the
+// dialog's caption line, where a property row's value text does, at each of the builder's label widths.
+async function captionTables(page) {
+  await installCapProbe(page);
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), {inkEdges} = window.capProbe, out = {};
+    for (const labelWidth of [96, 120, 160]) {
+      const table = K.el("table", "ui-table"); table.dataset.caption = "";
+      table.innerHTML = "<tbody><tr><td>Net</td><td>VREF_2V5</td></tr><tr><td>Layer</td><td>Top copper</td></tr></tbody>";
+      const facts = K.propRow("Board", "Sensor board");
+      const dialog = WaffleShell.dialog({title:"Change", size:"medium", labelWidth, body:[facts, table], actions:[{label:"Close", role:"dismiss"}]});
+      out[labelWidth] = [...table.rows].map(tr => +(inkEdges(tr.cells[1]).left - inkEdges(facts.querySelector(".ui-prop-value")).left).toFixed(2));
+      dialog.close();
+    }
+    return out;
+  });
+}
+
+// A CAD well is positioned, so K.overlayLabel sits in its end corner (6 px in); a drawing inside it (svg or canvas) takes
+// the face's ink (--canvas-ink on the canvas face, --sheet-ink on paper), readable on the well in light and dark; the
+// overlay label keeps the theme's ink on its own surface.
+async function cadWells(page) {
+  const out = {};
+  for (const preset of ["light", "dark"]) {
+    out[preset] = await page.evaluate(async preset => {
+      WaffleTheme.set({preset, followSystem:false});
+      const K = await WaffleLazy.need("WaffleUIKit"), result = {};
+      for (const face of ["canvas", "paper"]) {
+        const well = K.el("div", "ui-cad-well"); if (face === "paper") well.dataset.face = "paper";
+        well.style.cssText = "inline-size:200px;block-size:120px";
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.setAttribute("viewBox", "0 0 20 12");
+        svg.innerHTML = '<rect x="5" y="2" width="10" height="8" fill="none" stroke="var(--ink)"/><circle cx="3" cy="6" r="1" fill="currentColor"/>';
+        const label = K.overlayLabel("U3"); well.append(svg, label); document.body.append(well);
+        // Computed colours come as rgb() (0 to 255) or color(srgb …) (0 to 1).
+        const cs = n => getComputedStyle(n), rgb = c => c.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => c.startsWith("color(") ? v * 255 : v);
+        const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+        const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+        const w = well.getBoundingClientRect(), l = label.getBoundingClientRect(), stroke = cs(svg.querySelector("rect")).stroke;
+        result[face] = {positioned:cs(well).position !== "static", labelInCorner:Math.abs(w.right - 1 - l.right - 6) <= .5 && Math.abs(w.bottom - 1 - l.bottom - 6) <= .5,
+          drawingReads:ratio(stroke, cs(well).backgroundColor) >= 3 && cs(svg).color === stroke, labelReads:ratio(cs(label).color, cs(label).backgroundColor) >= 4.5};
+        well.remove();
+      }
+      return result;
+    }, preset);
+  }
+  await page.evaluate(() => WaffleTheme.set({preset:"light", followSystem:false}));
+  return out;
+}
+
+// An empty state in a well, inside a builder dialog: its title and its line both take the well's ink (a dialog styles
+// every p muted), reading at 4.5:1 or better on the canvas and paper faces, in light and dark.
+async function wellEmpties(page) {
+  const out = {};
+  for (const preset of ["light", "dark"]) {
+    out[preset] = await page.evaluate(async preset => {
+      WaffleTheme.set({preset, followSystem:false});
+      const K = await WaffleLazy.need("WaffleUIKit"), wells = ["canvas", "paper"].map(face => {
+        const w = K.el("div", "ui-cad-well"); if (face === "paper") w.dataset.face = "paper"; w.style.blockSize = "120px";
+        w.append(K.empty({title:"No preview", text:"Pick a part to see it here.", centred:true})); return [face, w]; });
+      const dialog = WaffleShell.dialog({title:"Preview", body:wells.map(([, w]) => w), actions:[{label:"Close", role:"dismiss"}]});
+      const cs = n => getComputedStyle(n), rgb = c => c.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => c.startsWith("color(") ? v * 255 : v);
+      const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+      const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+      const result = Object.fromEntries(wells.map(([face, w]) => [face, ["ui-empty-title", "ui-empty"].map(cls =>
+        +ratio(cs(w.querySelector(cls === "ui-empty" ? ".ui-empty > p:not(.ui-empty-title)" : ".ui-empty-title")).color, cs(w).backgroundColor).toFixed(2))]));
+      dialog.close();
+      return result;
+    }, preset);
+  }
+  await page.evaluate(() => WaffleTheme.set({preset:"light", followSystem:false}));
+  return out;
+}
+
+// Defects and options the dialog migrations reported (items 18 to 32 of the library-gaps list), each in the frame where
+// it was found. Returns one result per item; the caller states what each must be.
+async function migrationGaps(page) {
+  await installCapProbe(page);
+  const out = await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), {inkEdges, fieldTextX, textCap} = window.capProbe, box = n => n.getBoundingClientRect(), r2 = v => +v.toFixed(2), res = {};
+    // 18: a row being named ends its field before the meta, keeping the title's x and the row's height.
+    {
+      const row = K.row({title:"Signal", meta:"4 layers"}), list = K.list([row], {label:"Layer sets"});
+      const d = WaffleShell.dialog({title:"Layer sets", body:[list], actions:[{label:"Close", role:"dismiss"}]});
+      const x = box(row.querySelector(".ui-row-title")).left, h = box(row).height;
+      K.nameRow(row, {label:"Layer set name"}); const input = row.querySelector("input");
+      res.nameRow = {overlap:r2(Math.max(0, box(input).right - box(row.querySelector(".ui-row-meta")).left)), x:Math.abs(fieldTextX(input) - x) <= .5, height:box(row).height === h};
+      input.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true})); d.close();
+    }
+    // 19: help and error under a stacked value and after a caption-less field start on the value's text.
+    {
+      const stacked = K.propRow("Description", K.field({value:"Power stage", label:"Description"}), {stacked:true, help:"Shown in the BOM."});
+      const stackedText = K.propRow("Origin", "Library part", {stacked:true, error:"The part is missing."});
+      const lone = K.field({value:"VREF", label:"Net name"}), help = K.el("span", "ui-prop-help", "Letters, digits and _ only.");
+      const d = WaffleShell.dialog({title:"Rename net", body:[stacked, stackedText, lone, help], actions:[{label:"Close", role:"dismiss"}]}); lone.after(help);
+      res.help = {stacked:r2(inkEdges(stacked.querySelector(".ui-prop-help")).left - fieldTextX(stacked.querySelector("input"))),
+        stackedError:r2(inkEdges(stackedText.querySelector(".ui-prop-error")).left - inkEdges(stackedText.querySelector(".ui-prop-value")).left),
+        oneColumn:getComputedStyle(stacked).gridTemplateColumns.split(" ").length, lone:r2(inkEdges(help).left - fieldTextX(lone)),
+        faces:[getComputedStyle(help).fontSize, getComputedStyle(help).color === getComputedStyle(stacked.querySelector(".ui-prop-help")).color]};
+      d.close();
+    }
+    // 21: a docked dialog keeps its own height over the builder's height option.
+    {
+      const d = WaffleShell.dialog({title:"Tuning", frame:"banded", height:300, body:[K.el("p", null, "x")], actions:[{label:"Close", role:"dismiss"}]});
+      const free = box(d).height; d.dataset.docked = "true"; const docked = box(d).height; d.close();
+      res.height = {free, dockedOwn:docked !== 300};
+    }
+    // 22: a stage head's quiet action, a field-with's quiet end, a body toolbar's quiet end and a library panel's head
+    // glyph end on their trailing edge (ink).
+    {
+      const stage = K.el("div", "ui-workspace-stage"), stageHd = K.el("div", "ui-workspace-stage-hd");
+      stageHd.append(K.el("span", null, "Preview"), K.button("Fit", {variant:"quiet", size:"sm"})); stage.append(stageHd);
+      const ws = K.el("div", "ui-split-workspace"), rail = K.el("div", "ui-workspace-controls"); rail.append(K.propRow("Pitch", "1.27 mm")); ws.append(rail, stage);
+      const withField = K.fieldWith(K.field({value:"Sensor board", label:"Project"}), K.button("Browse", {variant:"quiet", size:"sm"}));
+      const bar = K.toolbar([K.button("Add pad", {size:"sm"}), "->", K.button("Clear", {variant:"quiet", size:"sm"})], {label:"Pads"});
+      const d = WaffleShell.dialog({title:"Panelize", size:"large", body:[ws], actions:[{label:"Close", role:"dismiss"}]});
+      const d2 = WaffleShell.dialog({title:"Project", body:[K.propRow("Project", withField), bar], actions:[{label:"Close", role:"dismiss"}]});
+      const stageEdge = box(stage).right - parseFloat(getComputedStyle(stage).paddingRight);
+      const valueEnd = box(withField).right, barEnd = box(bar).right;
+      const panel = K.panel({title:"Layers", actions:[K.iconButton("plus", "Add layer", {size:"sm"})], body:[K.el("p", null, "x")]});
+      panel.style.cssText = "position:fixed;inset:40px auto auto 40px;inline-size:260px"; document.body.append(panel);
+      const head = panel.querySelector(".ui-panel-head"), headEdge = box(head).right - parseFloat(getComputedStyle(head).paddingRight);
+      res.trailing = {stage:r2(inkEdges(stageHd.lastElementChild).right - stageEdge), fieldWith:r2(inkEdges(withField.lastElementChild).right - valueEnd),
+        toolbar:r2(inkEdges(bar.lastElementChild).right - barEnd), panel:r2(inkEdges(head.lastElementChild).right - headEdge)};
+      d.close(); d2.close(); panel.remove();
+    }
+    // 23: a compact field in a dialog stays 20 px; a dot or a lead keeps its own size in a row's leading place.
+    {
+      const compact = K.el("input", "ui-compact-field"), dot = K.dot("warning", {label:"Stale"}), check = K.el("input", "ui-checkbox"); check.type = "checkbox";
+      const rows = K.list([K.row({title:"Stale", icon:dot}), K.row({title:"Fitted", lead:check})], {label:"Parts"});
+      const d = WaffleShell.dialog({title:"Compact", body:[compact, rows], actions:[{label:"Close", role:"dismiss"}]});
+      // A feature's own mark in the icon place (Customise Waffle's step number) keeps the place's 16 px, as on main.
+      const mark = K.el("span", null, "1"), marked = K.list([K.row({title:"Coming from", icon:mark})], {role:"list", label:"Steps"}); rows.after(marked);
+      res.sizes = {compact:box(compact).height, dot:box(dot).width, check:box(check).width, mark:box(mark).width}; d.close();
+    }
+    // 30: a lead narrower than its column (a dot) sits on the centre of the icon column the list's other rows use, and
+    // on the title's cap centre.
+    {
+      const lead = K.dot("warning", {label:"Stale"}), rows = K.list([K.row({title:"Room", icon:"part"}), K.row({title:"Room", lead})], {label:"Parts"});
+      const d = WaffleShell.dialog({title:"Lead", body:[rows], actions:[{label:"Close", role:"dismiss"}]});
+      const icon = rows.querySelector(".ui-row-icon:not(.ui-row-lead)"), title = lead.closest(".ui-row").querySelector(".ui-row-title");
+      const mid = n => [(box(n).left + box(n).right) / 2, (box(n).top + box(n).bottom) / 2];
+      res.lead = {narrower:box(lead).width < box(icon).width, x:r2(mid(lead)[0] - mid(icon)[0]), y:Math.abs(mid(lead)[1] - textCap(title)) <= .5}; d.close();
+    }
+    // 24: a stacked row's caption above its select is not trimmed as a same-row caption.
+    {
+      const row = K.propRow("Scope", K.select(["Board", "Selection"], {label:"Scope"}), {stacked:true});
+      const d = WaffleShell.dialog({title:"Teardrops", body:[row], actions:[{label:"Close", role:"dismiss"}]});
+      res.stackedCaption = getComputedStyle(row.firstElementChild).textBoxTrim || "none"; d.close();
+    }
+    // 26: a popover's and a tool's caption column take labelWidth, as the builder's does.
+    {
+      const pop = K.popover({title:"Snap", labelWidth:120, body:[K.propRow("Grid", "0.1 mm")], onClose() {}});
+      pop.style.cssText = "position:fixed;inset:40px auto auto 40px"; document.body.append(pop);
+      const T = await WaffleLazy.need("WaffleToolSurface"), tool = T.specimen({id:"label-width", title:"Tool", host:"window", labelWidth:160, content:K.propRow("Clearance", "0.2 mm")});
+      const host = K.el("div"); host.style.cssText = "position:fixed;inset:200px auto auto 40px;inline-size:520px;block-size:200px;display:flex"; host.append(tool); document.body.append(host);
+      const col = row => r2(box(row.querySelector(".ui-prop-value")).left - box(row.firstElementChild).left - 8);
+      res.labelWidth = {popover:col(pop.querySelector(".ui-prop-row")), tool:col(tool.querySelector(".ui-prop-row"))};
+      pop.remove(); host.remove();
+    }
+    // 27: aria-disabled dims a table row and a property row; 28: a check row's title wraps.
+    {
+      const t = K.el("table", "ui-table"); t.innerHTML = "<tbody><tr aria-disabled='true'><td>Ignored</td></tr></tbody>";
+      const prop = K.propRow("Value", K.field({value:"10k", label:"Value"})); prop.setAttribute("aria-disabled", "true");
+      const check = K.list([K.row({title:"Include every unrouted connection in the report, also those inside a component", checked:true})], {label:"Options"});
+      check.style.inlineSize = "220px";
+      const d = WaffleShell.dialog({title:"Columns", body:[t, prop, check], actions:[{label:"Close", role:"dismiss"}]});
+      const title = check.querySelector(".ui-row-title");
+      res.dimmed = [getComputedStyle(t.rows[0].cells[0]).opacity, getComputedStyle(prop).opacity];
+      res.wraps = box(title).height > parseFloat(getComputedStyle(title).lineHeight) * 1.5; d.close();
+    }
+    // 29: the icon set has up and down chevrons and a swap glyph.
+    res.icons = ["chevron-up", "chevron-down", "swap"].map(n => !!document.getElementById("i-" + n));
+    // 32: update() changes a banded dialog's meta and badges in place: the head keeps its ×, and a focused × keeps
+    // the focus.
+    {
+      const d = WaffleShell.dialog({title:"History", frame:"banded", meta:"3 commits", close:true, actions:[], body:[K.el("p", null, "x")]});
+      const closer = d.querySelector(".ui-close"); closer.focus();
+      d.update({meta:"5 commits", badges:[["Draft", "warning"]]});
+      res.update = [d.querySelector(".ui-split-meta")?.textContent, d.querySelector(".ui-split-head-main .ui-badge")?.textContent,
+        d.querySelector(".ui-close") === closer, document.activeElement === closer]; d.close();
+    }
+    // 14: a section in a plain body stands 12 px from the part before and after it, whatever it is; two property rows
+    // keep the rows' rhythm.
+    {
+      const sec = () => K.section({title:"Scope", body:[K.propRow("Prefix", K.field({value:"R", label:"Prefix"}))]});
+      const row = () => K.propRow("Change summary", K.field({value:"Rename", label:"Change summary"})), list = () => K.list([K.row({title:"R1"})], {label:"Parts"});
+      res.bodyRhythm = {};
+      for (const [name, body] of [["sectionRow", [sec(), row()]], ["rowSection", [row(), sec()]], ["sectionSection", [sec(), sec()]],
+        ["sectionList", [sec(), list()]], ["listSection", [list(), sec()]], ["rowRow", [row(), row()]]]) {
+        const d = WaffleShell.dialog({title:"Propose naming conventions", body, actions:[{label:"Close", role:"dismiss"}]});
+        res.bodyRhythm[name] = r2(box(body[1]).top - box(body[0]).bottom); d.close();
+      }
+    }
+    return res;
+  });
+  // 20: a menu with no enabled item takes the focus, and Escape closes only the menu.
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), row = K.row({title:"Base design", menu:[{label:"Rename", enabled:false}, {label:"Delete", enabled:false}]});
+    window.menuDialog = WaffleShell.dialog({title:"Variants", body:[K.list([row], {label:"Variants"})], actions:[{label:"Close", role:"dismiss"}]});
+  });
+  await page.locator(".ui-row", {hasText:"Base design"}).click({button:"right"});
+  await page.locator(".nav-menu").waitFor();
+  const inMenu = await page.evaluate(() => !!document.activeElement.closest(".nav-menu"));
+  await page.keyboard.press("Escape"); await page.waitForTimeout(150);
+  out.emptyMenu = {inMenu, ...await page.evaluate(() => ({menuClosed:!document.querySelector(".nav-menu"), dialogOpen:window.menuDialog.open}))};
+  await page.evaluate(() => window.menuDialog.close());
+  // A submenu with no enabled item, opened by key: it takes the focus, and Escape closes only the submenu.
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), row = K.row({title:"Low cost", menu:[{label:"Rename", run() {}}, {sub:"Move to", items:[{label:"Base design", enabled:false}]}]});
+    window.menuDialog = WaffleShell.dialog({title:"Variants", body:[K.list([row], {label:"Variants"})], actions:[{label:"Close", role:"dismiss"}]});
+  });
+  await page.locator(".ui-row", {hasText:"Low cost"}).click({button:"right"});
+  await page.locator(".nav-menu").first().waitFor();
+  await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowRight");
+  const inSub = await page.evaluate(() => document.activeElement.getAttribute("aria-label"));
+  await page.keyboard.press("Escape"); await page.waitForTimeout(150);
+  out.emptySub = {inSub, ...await page.evaluate(() => ({subClosed:!document.querySelector(".nav-sub.open"), menuOpen:!!document.querySelector(".nav-menu"),
+    focus:document.activeElement.textContent.trim(), dialogOpen:window.menuDialog.open}))};
+  await page.keyboard.press("Escape"); await page.waitForTimeout(150);
+  await page.evaluate(() => window.menuDialog.close());
+  // 31: a menu entry's title is its tooltip, on hover and on keyboard focus, and its description; one without has none.
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit");
+    window.menuButton = K.menuButton("Export", [{label:"Report (HTML)", title:"Every change with its before and after.", run() {}}, {label:"Patch", run() {}},
+      {label:"Gerber", title:"Gerber", run() {}}]);
+    // The mark works only on menu entries: a button whose tooltip repeats its whole label stays quiet with it.
+    window.marked = K.button("Apply"); window.marked.dataset.tooltip = "Apply"; window.marked.dataset.tooltipDescribe = "";
+    window.menuDialog = WaffleShell.dialog({title:"Export", body:[window.menuButton, window.marked], actions:[{label:"Close", role:"dismiss"}]});
+  });
+  await page.evaluate(() => window.menuButton.click());
+  const entry = page.locator(".nav-menu-item", {hasText:"Report (HTML)"}), plain = page.locator(".nav-menu-item", {hasText:"Patch"});
+  await entry.waitFor();
+  const tip = () => page.evaluate(() => { const t = [...document.querySelectorAll(".ui-tooltip")].find(n => n.getBoundingClientRect().width && getComputedStyle(n).visibility !== "hidden" && getComputedStyle(n).display !== "none"); return t?.textContent || ""; });
+  await entry.hover(); await page.waitForTimeout(900); const hovered = await tip();
+  await plain.hover(); await page.waitForTimeout(900); const plainHover = await tip();
+  const same = page.locator(".nav-menu-item", {hasText:"Gerber"}); await same.hover(); await page.waitForTimeout(900);
+  const sameHover = await tip(), sameDescription = await same.getAttribute("aria-description");
+  await page.mouse.move(0, 0); await page.keyboard.press("Home"); await page.waitForTimeout(900); // the first entry, by key
+  const keyed = await page.evaluate(() => document.activeElement.textContent) + " | " + await tip();
+  const description = await entry.getAttribute("aria-description");
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.marked.focus()); await page.waitForTimeout(900); const markedFocus = await tip();
+  out.menuTips = {hovered, plainHover, sameHover, sameDescription, markedFocus, keyed, description};
+  await page.evaluate(() => window.menuDialog.close()); await page.mouse.move(0, 0);
+  return out;
+}
+
+// Enter in a number field (the numeric engine attached, as features attach it) inside a builder dialog. With form:true
+// (a dialog that was a <form> on main) it commits the value and then runs the default action, as the form's submit did;
+// with default:false on the primary it only commits; without form it only commits, as builder dialogs did on main.
+async function enterInNumber(page) {
+  const out = {};
+  for (const [name, form, dflt] of [["form", true, true], ["formNoDefault", true, false], ["noForm", false, true]]) {
+    await page.evaluate(async ({form, dflt}) => {
+      const K = await WaffleLazy.need("WaffleUIKit"), ui = await WaffleLazy.need("WaffleNumericFields"), f = K.field({type:"number", value:"3", label:"Mitre"});
+      window.ran = 0;
+      window.enterDialog = WaffleShell.dialog({title:"Length tuning", form, body:[K.propRow("Mitre", f)],
+        actions:[{label:"Cancel", role:"dismiss"}, {label:"Apply", role:"primary", ...(dflt ? {} : {default:false}), run:() => { window.ran++; }}]});
+      ui.attach(f, {}); f.focus(); f.select();
+    }, {form, dflt});
+    await page.keyboard.type("5"); await page.keyboard.press("Enter"); await page.waitForTimeout(400);
+    out[name] = await page.evaluate(() => { const r = {ran:window.ran, open:window.enterDialog.open}; if (window.enterDialog.open) window.enterDialog.close(); return r; });
+  }
+  return out;
+}
+
+// A: K.segmented is a radio group with one tab stop; arrows, Home and End move the choice wherever it sits: a toolbar
+// band outside any dialog, a popover and a builder dialog. select(value) chooses without onChange.
+async function segmentKeys(page) {
+  const out = {};
+  for (const where of ["band", "popover", "dialog"]) {
+    await page.evaluate(async where => {
+      const K = await WaffleLazy.need("WaffleUIKit");
+      window.segChanges = [];
+      const seg = K.segmented([["all", "All"], ["net", "Net"], ["connection", "Connection"], ["component", "Component"]], {value:"net", label:"Scope", onChange:v => window.segChanges.push(v)});
+      window.segHost = where === "dialog" ? WaffleShell.dialog({title:"Autorouter", body:[seg], actions:[{label:"Close", role:"dismiss"}]})
+        : where === "popover" ? Object.assign(K.popover({title:"Scope", body:[seg], onClose() {}}), {}) : K.toolbar([seg], {label:"Scope"});
+      if (where !== "dialog") { window.segHost.style.cssText = "position:fixed;inset:40px auto auto 40px"; document.body.append(window.segHost); }
+      window.seg = seg; seg.querySelector("[aria-checked=true]").focus();
+    }, where);
+    const state = () => page.evaluate(() => ({focus:document.activeElement.value, checked:window.seg.querySelector("[aria-checked=true]")?.value,
+      stops:[...window.seg.children].filter(b => b.tabIndex === 0).length}));
+    const steps = {start:await state()};
+    await page.keyboard.press("ArrowRight"); steps.right = await state();
+    await page.keyboard.press("End"); steps.end = await state();
+    await page.keyboard.press("ArrowRight"); steps.wrap = await state();
+    await page.keyboard.press("Home"); steps.home = await state();
+    await page.keyboard.press("ArrowLeft"); steps.left = await state();
+    steps.changes = await page.evaluate(() => { window.seg.select("net"); const r = [...window.segChanges, window.seg.querySelector("[aria-checked=true]").value, window.seg.getAttribute("role"),
+      [...window.seg.children].every(b => b.getAttribute("role") === "radio" && !b.hasAttribute("aria-pressed"))];
+      if (window.segHost.close) window.segHost.close(); else window.segHost.remove(); return r; });
+    out[where] = steps;
+  }
+  return out;
+}
+
+// B: a K.list of choices is one tab stop with arrows, in each of its modes (radiogroup, listbox, multi), with rows
+// replaced after it is built, beside K.reorderable, a row being named, a row's menu and a caller that handles the
+// arrows itself (they never both step).
+async function listKeys(page) {
+  const out = {};
+  const focusTitle = () => page.evaluate(() => document.activeElement.querySelector?.(".ui-row-title")?.textContent ?? document.activeElement.className);
+  const stops = sel => page.evaluate(sel => [...document.querySelector(sel).children].filter(r => r.tabIndex === 0).length, sel);
+  // Radiogroup (the gallery's Strategy shape): moving chooses, by the row's click; a caller that redraws keeps the focus.
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit");
+    window.runs = [];
+    const draw = chosen => ["Balanced", "Shortest first", "Fanout first"].map(title => K.row({title, checked:title === chosen, run:() => { window.runs.push(title); redraw(title); }}));
+    const l = K.list(draw("Balanced"), {role:"radiogroup", label:"Strategy"}); l.id = "keys-radio";
+    const redraw = chosen => l.replaceChildren(...draw(chosen));
+    window.keysDialog = WaffleShell.dialog({title:"Autorouter", body:[l], actions:[{label:"Close", role:"dismiss"}]});
+    l.querySelector("[aria-checked=true]").focus();
+  });
+  const radio = {stops:await stops("#keys-radio")};
+  await page.keyboard.press("ArrowDown"); radio.down = await focusTitle();
+  await page.keyboard.press("ArrowUp"); await page.keyboard.press("ArrowUp"); radio.wrap = await focusTitle();
+  radio.after = await page.evaluate(() => ({runs:window.runs, checked:document.querySelector("#keys-radio [aria-checked=true] .ui-row-title").textContent}));
+  radio.stopsAfter = await stops("#keys-radio");
+  await page.evaluate(() => window.keysDialog.close());
+  // Listbox: arrows move the focus only; Enter and Space click the row.
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit");
+    window.clicks = [];
+    const l = K.list(["U1", "U2", "U3"].map(title => K.row({title})), {label:"Alternatives"}); l.id = "keys-listbox";
+    l.addEventListener("click", e => window.clicks.push(e.target.closest(".ui-row").textContent));
+    window.keysDialog = WaffleShell.dialog({title:"Auto place", body:[l], actions:[{label:"Close", role:"dismiss"}]});
+    l.firstElementChild.focus();
+  });
+  const box = {stops:await stops("#keys-listbox")};
+  await page.keyboard.press("ArrowDown"); box.down = await focusTitle();
+  await page.keyboard.press("End"); box.end = await focusTitle();
+  await page.keyboard.press("ArrowDown"); box.clamped = await focusTitle();
+  await page.keyboard.press("Enter"); await page.keyboard.press("Home"); await page.keyboard.press(" ");
+  box.clicks = await page.evaluate(() => window.clicks); box.open = await page.evaluate(() => window.keysDialog.open);
+  // Rows replaced after the list is built: still one tab stop, and arrows still move.
+  await page.evaluate(async () => { const K = await WaffleLazy.need("WaffleUIKit"); const l = document.querySelector("#keys-listbox");
+    l.replaceChildren(...["Q1", "Q2"].map(title => K.row({title}))); await null; l.firstElementChild.focus(); }); // new rows join on the next microtask
+  box.replacedStops = await stops("#keys-listbox"); await page.keyboard.press("ArrowDown"); box.replaced = await focusTitle();
+  await page.evaluate(() => window.keysDialog.close());
+  // Multi-select, as a native <select multiple>: ↓ selects alone, Shift+↓ extends, Ctrl+↓ moves only, Space toggles.
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit");
+    window.picked = [];
+    const l = K.list(["GND", "VCC", "SDA", "SCL"].map(title => K.row({title, selected:false})), {label:"Nets", multi:true,
+      onSelect:rows => window.picked.push(rows.map(r => r.textContent).join(","))}); l.id = "keys-multi";
+    window.keysDialog = WaffleShell.dialog({title:"Autorouter", body:[l], actions:[{label:"Close", role:"dismiss"}]});
+    l.firstElementChild.focus();
+  });
+  const sel = () => page.evaluate(() => [...document.querySelectorAll("#keys-multi [aria-selected=true]")].map(r => r.textContent).join(","));
+  const multi = {stops:await stops("#keys-multi"), multiselectable:await page.evaluate(() => document.querySelector("#keys-multi").getAttribute("aria-multiselectable"))};
+  await page.keyboard.press("ArrowDown"); multi.down = await sel();
+  await page.keyboard.press("Shift+ArrowDown"); await page.keyboard.press("Shift+ArrowDown"); multi.extended = await sel();
+  await page.keyboard.press("Control+ArrowUp"); multi.moved = [await focusTitle(), await sel()];
+  await page.keyboard.press(" "); multi.toggled = await sel();
+  await page.keyboard.press("Control+a"); multi.all = await sel();
+  multi.reported = await page.evaluate(() => window.picked.at(-1));
+  await page.evaluate(() => window.keysDialog.close());
+  // Beside K.reorderable (it owns ↑/↓ there), a row being named, a row's menu and a caller's own arrows: one step.
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit");
+    const r = K.list(["A", "B", "C"].map(title => K.row({title})), {label:"Order"}); r.id = "keys-reorder"; K.reorderable(r, {onMove() {}});
+    const own = K.list(["M1", "M2", "M3", "M4"].map(title => K.row({title})), {label:"Search matches"}); own.id = "keys-own";
+    own.addEventListener("keydown", e => { const rows = [...own.children], i = rows.indexOf(document.activeElement), to = {ArrowDown:i + 1, ArrowUp:i - 1}[e.key];
+      if (to == null || i < 0) return; e.preventDefault(); rows[Math.max(0, Math.min(rows.length - 1, to))].focus(); });
+    const named = K.list(["Base", "Low cost"].map(title => K.row({title, menu:[{label:"Rename", run() {}}]})), {label:"Variants"}); named.id = "keys-named";
+    window.keysDialog = WaffleShell.dialog({title:"Lists", body:[r, own, named], actions:[{label:"Close", role:"dismiss"}]});
+    r.firstElementChild.focus();
+  });
+  const mixed = {};
+  await page.keyboard.press("ArrowDown"); mixed.reorder = await focusTitle();
+  await page.evaluate(() => document.querySelector("#keys-own").firstElementChild.focus());
+  await page.keyboard.press("ArrowDown"); mixed.own = await focusTitle();
+  await page.evaluate(async () => { const K = await WaffleLazy.need("WaffleUIKit"); const row = document.querySelector("#keys-named").firstElementChild; K.nameRow(row, {label:"Variant name"}); });
+  await page.keyboard.press("ArrowDown");
+  mixed.naming = await page.evaluate(() => document.activeElement.localName + " " + (document.activeElement.closest(".ui-row")?.dataset.editing != null));
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => document.querySelector("#keys-named").firstElementChild.focus());
+  await page.keyboard.press("Shift+F10"); await page.locator(".nav-menu").first().waitFor();
+  mixed.menu = await page.evaluate(() => !!document.activeElement.closest(".nav-menu"));
+  await page.keyboard.press("Escape"); await page.waitForTimeout(100);
+  await page.evaluate(() => window.keysDialog.close());
+  return {radio, box, multi, mixed};
+}
+
+// D: the editable pager's page field and Escape. Unedited, one Escape is the dialog's (it closes); after an edit the
+// first Escape reverts the number, keeps the focus in the field with the number selected, and a second one closes.
+async function pagerEscape(page) {
+  const open = () => page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), p = K.pager({unit:"page", editable:true, onJump() {}});
+    p.set(2, 12); window.pagerDialog = WaffleShell.dialog({title:"Datasheet", body:[p], actions:[{label:"Close", role:"dismiss"}]});
+    p.querySelector("input").focus();
+  });
+  const state = () => page.evaluate(() => ({open:window.pagerDialog.open, inField:document.activeElement.matches(".ui-pager-input"),
+    value:window.pagerDialog.open ? window.pagerDialog.querySelector(".ui-pager-input").value : null}));
+  const out = {};
+  await open(); await page.keyboard.press("Escape"); out.unedited = await state();
+  await open(); await page.keyboard.type("7"); await page.keyboard.press("Escape"); out.edited = await state();
+  // The number is selected after the revert (a number field hides its selection): the next digit replaces it.
+  await page.keyboard.type("5"); out.selected = (await state()).value; await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape"); out.second = await state();
+  return out;
+}
+
+// A caller that handles the arrows itself (Drawing templates: on each row) and the kit's list keys: ↓ moves one row.
+async function productListKeys(browser) {
+  const page = await browser.newPage({viewport:{width:1440, height:960}, reducedMotion:"reduce"});
+  try {
+    await page.goto(appURL);
+    await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
+    await page.evaluate(async () => {
+      // The demo has no drawing: add a blank one, as the dialog geometry suite does.
+      await WaffleLazy.need("WaffleDrawing");
+      const project = structuredClone(WaffleNavHost.project()), board = project.documents.find(d => d.kind === "pcb");
+      project.documents.push(WaffleDrawing.create(project, {board:board.id, preset:"blank"}));
+      await WaffleNavHost.replaceProject(project, {force:true, dirty:false});
+      const drawing = WaffleNavHost.project().documents.find(d => d.kind === "drawing"); await WaffleNavHost.selectDocument(drawing.id);
+      await WaffleLazy.need(WaffleLazy.forAction("drawing-templates", "drawing") || []); WaffleNavHost.act("drawing-templates");
+    });
+    const rows = page.locator("dialog[open] .ui-list [data-template-id]"); await rows.first().waitFor();
+    const at = () => page.evaluate(() => [...document.querySelectorAll("dialog[open] .ui-list [data-template-id]")].indexOf(document.activeElement));
+    await rows.first().focus(); const from = await at();
+    await page.keyboard.press("ArrowDown"); await page.waitForTimeout(150);
+    return {from, to:await at()};
+  } finally { await page.close(); }
+}
+
+// E: a K.toolbar's ends on the frame's edges (E1, E2). A quiet first control's ink starts on the text edge (the title's
+// ink) and a quiet last control's ink ends on the trailing edge (the footer's last button box), in a plain body, in a
+// manager bar of a banded dialog (Variant management's Actions), in a section head, and in a tool's content beside its
+// foot. Returns, per case, the leading and trailing misses in px.
+async function toolbarEdges(page) {
+  await installCapProbe(page);
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), {inkEdges} = window.capProbe, box = n => n.getBoundingClientRect(), r2 = v => +v.toFixed(2);
+    const quiet = label => K.button(label, {variant:"quiet", size:"sm"});
+    const lastInk = n => n.querySelector(":scope > svg > use") ? inkEdges(n).right : inkEdges(n.querySelector(":scope > span") || n).right;
+    const firstInk = n => inkEdges(n.querySelector(":scope > span") || n).left;
+    const ends = (bar, lead, trail) => ({lead:r2(firstInk(bar.firstElementChild) - lead), trail:r2(lastInk(bar.lastElementChild) - trail)});
+    const footEnd = d => box([...d.querySelectorAll(".ui-dialog-actions button, .ui-split-foot button, .ui-tool-foot button")].filter(b => b.getClientRects().length).at(-1)).right;
+    const out = {};
+    {
+      const bar = K.toolbar([quiet("Options"), "->", quiet("Clear")], {label:"Find"});
+      const d = WaffleShell.dialog({title:"Find text", body:[bar, K.propRow("Find", K.field({value:"R1", label:"Find"}))], actions:[{label:"Close", role:"dismiss"}, {label:"Find all", role:"primary"}]});
+      out.body = ends(bar, inkEdges(d.querySelector(".ui-dialog-title")).left, footEnd(d)); d.close();
+    }
+    {
+      const bar = K.toolbar([quiet("Expand all"), "->", quiet("Collapse all")], {label:"Results"});
+      const d = WaffleShell.dialog({title:"Results", body:[K.section("Matches", {actions:[bar]}, K.propRow("Find", K.field({value:"R1", label:"Find"})))], actions:[{label:"Close", role:"dismiss"}]});
+      out.sectionHead = {trail:r2(lastInk(bar.lastElementChild) - footEnd(d))}; d.close();
+    }
+    {
+      const side = K.el("div", "ui-manager-side"); side.append(K.section("Variants", {quiet:true}, K.list([K.row({title:"Low cost"})], {label:"Variants"})));
+      const main = K.el("div", "ui-manager-main"), head = K.el("div", "ui-manager-bar"), tools = K.toolbar([quiet("Make active"), K.menuButton("Actions", [{label:"Duplicate", run() {}}])], {label:"Variant"});
+      head.append(K.el("span", null, "Low cost"), tools); main.append(head, K.section("Fitted", {}, K.propRow("Parts", "54 of 62")));
+      const split = K.el("div", "ui-split-manager"); split.append(side, main); split.style.blockSize = "300px";
+      const d = WaffleShell.dialog({title:"Variant management", size:"large", frame:"banded", body:[split], actions:[{label:"Close", role:"dismiss"}]});
+      out.managerBar = {trail:r2(lastInk(tools.lastElementChild) - footEnd(d)), box:r2(box(tools.lastElementChild).right - footEnd(d))}; d.close();
+    }
+    return out;
+  });
+}
+
+// E2: a real tool's edges, floating at 560 px (its title is the window strip's tab, 12 px in; its trailing edge clears
+// the resize corner, 16 px) and docked in the right side bar (a narrow tool: 8 px). The captions, a toolbar's quiet
+// ends, the fields and the foot's last button sit on those edges.
+async function toolEdges(browser, touch) {
+  const page = await browser.newPage({viewport:{width:1440, height:960}, reducedMotion:"reduce", hasTouch:touch});
+  try {
+    await page.goto(appURL);
+    await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
+    await installCapProbe(page);
+    return await page.evaluate(async () => {
+      const K = await WaffleLazy.need("WaffleUIKit"), T = await WaffleLazy.need("WaffleToolSurface"), {inkEdges} = window.capProbe;
+      const box = n => n.getBoundingClientRect(), r2 = v => +v.toFixed(2), wait = ms => new Promise(r => setTimeout(r, ms));
+      const quiet = label => K.button(label, {variant:"quiet", size:"sm"});
+      const bar = K.toolbar([quiet("Options"), "->", quiet("Clear")], {label:"Find"}), body = K.el("div");
+      body.append(bar, K.propRow("Find", K.field({value:"R1", label:"Find"})));
+      const handle = T.open({id:"edge-probe", title:"Find and replace", defaultSize:{w:560, h:320}, rememberPosition:false,
+        build:() => ({content:body, footer:K.button("Find all", {variant:"primary"})})});
+      const measure = async () => {
+        await wait(400);
+        const tool = document.querySelector("[data-tool-surface=edge-probe]"), t = box(tool), floating = tool.closest(".dock-float");
+        const tab = floating && [...floating.querySelectorAll(".ui-editor-tab, [role=tab]")].find(n => n.textContent.includes("Find and replace"));
+        const text = n => { const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (w.currentNode.data.trim()) { const r = document.createRange(); r.selectNodeContents(w.currentNode); return r.getBoundingClientRect(); } };
+        const foot = box([...tool.querySelectorAll(":scope > .ui-tool-foot button")].at(-1)).right;
+        return {title:tab ? r2(text(tab).left - t.left) : null, caption:r2(inkEdges(body.querySelector(".ui-prop-row > span")).left - t.left),
+          toolbarLead:r2(text(bar.firstElementChild).left - t.left), field:r2(t.right - box(body.querySelector(".ui-prop-row input")).right),
+          toolbarTrail:r2(t.right - text(bar.lastElementChild).right), foot:r2(t.right - foot)};
+      };
+      const out = {floating:await measure()};
+      handle.dock("right"); out.docked = await measure();
+      handle.close();
+      return out;
+    });
+  } finally { await page.close(); }
+}
+
+// F: a closing menu leaves the document even when its exit cannot run. An entry that opens a file chooser hides the
+// window while the menu fades out; motion.js pauses animations in a hidden document, so the faded, inert menu stayed
+// until the window was shown again, and opening the menu again left two in the document. Also when the exit is
+// cancelled from outside. Returns, per case, whether the exit was running and how many menus are left after it.
+async function menuExits(page) {
+  const out = {};
+  for (const how of ["hidden", "cancelled"]) {
+    await page.evaluate(async () => {
+      const K = await WaffleLazy.need("WaffleUIKit");
+      document.documentElement.dataset.motion = "full"; document.documentElement.setAttribute("data-motion-input", "pointer");
+      window.exitButton = K.menuButton("File", [{label:"Open…", run() {}}, {label:"Save", run() {}}]);
+      window.exitBar = K.toolbar([window.exitButton], {label:"Menu"}); window.exitBar.style.cssText = "position:fixed;inset:40px auto auto 40px";
+      document.body.append(window.exitBar);
+    });
+    await page.locator(".action-menu-button", {hasText:"File"}).click();
+    const item = page.locator(".nav-menu:not([inert]) .nav-menu-item", {hasText:"Open…"}); await item.waitFor();
+    await page.waitForTimeout(250);
+    await item.click();
+    out[how] = await page.evaluate(async how => {
+      const menu = [...document.querySelectorAll(".nav-menu")].at(-1), running = !!menu?.getAnimations().length;
+      if (how === "hidden") {
+        Object.defineProperty(document, "visibilityState", {configurable:true, get:() => "hidden"});
+        document.dispatchEvent(new Event("visibilitychange"));
+      } else for (const a of menu?.getAnimations() || []) a.cancel();
+      await new Promise(r => setTimeout(r, 50));
+      const left = document.querySelectorAll(".nav-menu").length;
+      delete document.visibilityState; document.dispatchEvent(new Event("visibilitychange"));
+      window.exitBar.remove(); delete document.documentElement.dataset.motion;
+      return {running, left};
+    }, how);
+  }
+  return out;
+}
+
+// Two builder dialogs on main that hold number fields and no form: Enter after typing a number only commits it, as on
+// main. Align objects keeps its dialog open and does not move the parts; Positional re-annotate PCB keeps its dialog
+// open and renames nothing.
+async function productEnter(browser) {
+  const page = await browser.newPage({viewport:{width:1440, height:960}, reducedMotion:"reduce"});
+  try {
+    await page.goto(appURL);
+    await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
+    await page.evaluate(async () => {
+      const pcb = WaffleNavHost.project().documents.find(d => d.kind === "pcb"); await WaffleNavHost.selectDocument(pcb.id);
+      await WaffleLazy.need(WaffleLazy.forAction("align-dialog", "pcb") || []);
+      const parts = WaffleNavHost.doc().items.filter(i => i.kind === "part").slice(0, 2);
+      WaffleNavHost.select(parts.map(p => p.id)); window.before = JSON.stringify(parts.map(p => [p.x, p.y]));
+      WaffleNavHost.act("align-dialog");
+    });
+    const align = page.getByRole("dialog", {name:"Align objects", exact:true}), spacing = align.getByRole("textbox", {name:/Horizontal spacing/});
+    await spacing.waitFor(); await spacing.click(); await spacing.fill(""); await spacing.pressSequentially("3", {delay:20}); await page.waitForTimeout(200);
+    await spacing.press("Enter"); await page.waitForTimeout(900);
+    const out = {align:await page.evaluate(() => { const ids = WaffleNavHost.selection(), items = WaffleNavHost.doc().items.filter(i => ids.includes(i.id));
+      return {open:[...document.querySelectorAll("dialog[open]")].some(d => d.textContent.includes("Align objects")), moved:JSON.stringify(items.map(p => [p.x, p.y])) !== window.before}; })};
+    await page.evaluate(() => document.querySelectorAll("dialog[open]").forEach(x => x.close()));
+    await page.evaluate(async () => { await WaffleLazy.need(WaffleLazy.forAction("pcb-annotate", "pcb") || []);
+      window.names = JSON.stringify(WaffleNavHost.doc().items.filter(i => i.kind === "part").map(p => p.ref || p.designator || p.name)); WaffleNavHost.act("pcb-annotate"); });
+    const annotate = page.getByRole("dialog", {name:"Positional re-annotate PCB", exact:true}); await annotate.waitFor(); await page.waitForTimeout(400);
+    const band = annotate.getByRole("textbox", {name:/band tolerance/i}).or(annotate.getByRole("spinbutton", {name:/band tolerance/i})).first();
+    await band.click(); const v = await band.inputValue(); await band.fill(""); await band.pressSequentially(v || "1", {delay:20}); await page.waitForTimeout(300);
+    await band.press("Enter"); await page.waitForTimeout(1200);
+    out.annotate = await page.evaluate(() => ({open:[...document.querySelectorAll("dialog[open]")].some(d => d.textContent.includes("Positional re-annotate PCB")),
+      renamed:JSON.stringify(WaffleNavHost.doc().items.filter(i => i.kind === "part").map(p => p.ref || p.designator || p.name)) !== window.names}));
+    return out;
+  } finally { await page.close(); }
+}
+
+
+// A picker list (K.list with onSelect), with real keys: one tab stop (the selected row, else the first); Up, Down, Home
+// and End move the focus without picking; Enter and Space pick (aria-selected moves, onSelect runs); a click picks; a
+// row's own action is not a pick; ArrowDown in the search field above hands the focus in; Tab leaves the list.
+async function pickerList(page) {
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), search = K.search({label:"Find a variant"});
+    window.picks = [];
+    const rows = ["Base design", "Low cost", "Evaluation kit", "Prototype"].map(title => K.row({title, actions:title === "Prototype" ? [K.iconButton("delete", "Delete Prototype", {size:"sm"})] : [], reveal:false}));
+    const list = K.list(rows, {label:"Variants", onSelect:row => window.picks.push(row.querySelector(".ui-row-title").textContent), search:search.input});
+    window.pickerDialog = WaffleShell.dialog({title:"Pick a variant", size:"medium", body:[search, list, K.button("After")], actions:[{label:"Close", role:"dismiss"}]});
+    search.input.focus();
+  });
+  const state = () => page.evaluate(() => ({focus:document.activeElement.querySelector?.(":scope > .ui-row-text .ui-row-title")?.textContent || document.activeElement.getAttribute("aria-label") || document.activeElement.textContent,
+    selected:[...document.querySelectorAll(".ui-list[data-select] > [aria-selected=true] .ui-row-title")].map(n => n.textContent), picks:window.picks.splice(0),
+    stops:[...document.querySelectorAll(".ui-list[data-select] > [role=option]")].filter(n => n.tabIndex === 0).length}));
+  const steps = {};
+  await page.keyboard.press("ArrowDown"); steps.handIn = await state();
+  await page.keyboard.press("ArrowDown"); steps.down = await state();
+  await page.keyboard.press("End"); steps.end = await state();
+  await page.keyboard.press("ArrowDown"); steps.pastEnd = await state();
+  await page.keyboard.press("Home"); steps.home = await state();
+  await page.keyboard.press("ArrowUp"); steps.pastStart = await state();
+  await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); steps.enter = await state();
+  await page.keyboard.press("ArrowDown"); await page.keyboard.press(" "); steps.space = await state();
+  await page.keyboard.press("Tab"); steps.tabOut = await state();
+  await page.keyboard.press("Shift+Tab"); steps.tabIn = await state();
+  await page.locator(".ui-list[data-select] > [role=option]", {hasText:"Base design"}).click(); steps.click = await state();
+  await page.getByRole("button", {name:"Delete Prototype"}).click(); steps.rowAction = await state();
+  await page.evaluate(() => window.pickerDialog.close());
+  await page.mouse.move(0, 0); // the clicked glyph's tooltip goes with the pointer
+  return steps;
+}
+
+// The close is bare at rest inside a builder dialog and an older hand-built dialog, as everywhere else, except a × that
+// follows a field in an older dialog (the field's own remove control, Sheet templates), which keeps the adopted face; a slider's
+// output holds its widest value (the range's ends) without overflowing and without moving the track.
+async function smallParts(page) {
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), closes = [K.closeButton(() => {}, "Close"), K.closeButton(() => {}, "Close"), K.closeButton(() => {}, "Remove field")];
+    const formats = {"percent":v => v + "\u00a0%", "decimal":v => v.toFixed(1) + "\u00a0%", "millimetres":v => v + "\u00a0mm"};
+    const sliders = Object.entries(formats).map(([k, output]) => [k, K.slider({value:100, min:0, max:100, output, label:k})]);
+    const dialog = WaffleShell.dialog({title:"Parts", size:"medium", body:sliders.map(([, s]) => s), actions:[{label:"Close", role:"dismiss"}]});
+    dialog.querySelector(".ui-dialog-title").after(closes[0]);
+    const legacy = K.el("dialog", "work-dialog ui-dialog"), head = K.el("div", "legacy-head"), row = K.el("div", "legacy-field-row");
+    head.append(K.el("h2", null, "Templates"), closes[1]); row.append(K.field({value:"Title", label:"Field caption"}), closes[2]);
+    legacy.append(head, row); document.body.append(legacy); legacy.show();
+    const bare = closes.map(c => getComputedStyle(c).backgroundColor === "rgba(0, 0, 0, 0)");
+    const fits = Object.fromEntries(sliders.map(([k, s]) => {
+      const out = s.querySelector("output"), r = document.createRange(), width = () => out.getBoundingClientRect().width;
+      r.selectNodeContents(out); const atMax = width(), text = r.getBoundingClientRect().width;
+      s.input.value = "0"; s.input.dispatchEvent(new Event("input"));
+      return [k, text <= atMax && width() === atMax];
+    }));
+    dialog.close(); legacy.remove();
+    return {bare, fits};
+  });
+}
+
+// K.codeBlock keeps its own face (6/8 px padding, 11 px mono on the soft well) inside a hand-built dialog whose legacy
+// rules style every pre, and inside a property row's value it is not clipped: its well's outdent shows whole.
+async function codeBlocks(page) {
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), legacy = K.el("dialog", "work-dialog ui-dialog");
+    const block = K.codeBlock(["kicad-cli pcb export gerbers", "  --layers F.Cu,B.Cu"]), value = K.el("div", "ui-prop-value");
+    const inRow = K.codeBlock("make fab"); value.append(inRow);
+    const row = K.propRow("Command", value); legacy.append(block, row); document.body.append(legacy); legacy.show();
+    const cs = getComputedStyle(block), b = inRow.getBoundingClientRect(), v = value.getBoundingClientRect();
+    const out = {padding:cs.padding, font:[cs.fontSize, cs.fontFamily.includes("mono") || cs.fontFamily.includes("Menlo") || cs.fontFamily.includes("monospace")],
+      clipped:getComputedStyle(value).overflowX !== "visible" && (b.left < v.left - .5 || b.right > v.right + .5)};
+    legacy.remove();
+    return out;
+  });
+}
+
+// A property row's help line starts on its value's text edge: under a field, a read-only value and a headline value.
+async function helpLines(page) {
+  await installCapProbe(page);
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), {inkEdges, fieldTextX} = window.capProbe;
+    const rows = {field:K.propRow("Name", K.field({value:"VREF", label:"Name"}), {help:"Shown on the schematic."}),
+      "read-only":K.propRow("Package", "SOT-23-5", {help:"From the library part."}),
+      headline:K.propRow("Total", "54 parts", {headline:true, help:"Fitted on this board."})};
+    const dialog = WaffleShell.dialog({title:"Help lines", size:"medium", body:Object.values(rows), actions:[{label:"Close", role:"dismiss"}]});
+    const out = Object.fromEntries(Object.entries(rows).map(([k, row]) => {
+      const value = row.querySelector("input") ? fieldTextX(row.querySelector("input")) : inkEdges(row.querySelector(".ui-prop-value")).left;
+      return [k, +(inkEdges(row.querySelector(".ui-prop-help")).left - value).toFixed(2)];
+    }));
+    dialog.close();
+    return out;
+  });
+}
+
+// A quiet toggle button (STANDARD: a lone mode or state in a toolbar) pressed: the same face as a pressed secondary
+// button (selection fill, accent edge), its label readable on it, in light, dark and high-contrast themes.
+async function quietPressed(page) {
+  const out = {};
+  for (const preset of ["light", "dark", "hc"]) {
+    out[preset] = await page.evaluate(async preset => {
+      WaffleTheme.set({preset, followSystem:false});
+      const K = await WaffleLazy.need("WaffleUIKit"), quiet = K.button("Pin", {variant:"quiet", pressed:true}), secondary = K.button("Pin", {pressed:true}), off = K.button("Pin", {variant:"quiet"});
+      const bar = K.toolbar([quiet, secondary, off]);
+      document.body.append(bar);
+      const cs = n => getComputedStyle(n), rgb = c => c.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => c.startsWith("color(") ? v * 255 : v);
+      const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+      const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+      const result = {sameFace:cs(quiet).backgroundColor === cs(secondary).backgroundColor && cs(quiet).borderTopColor === cs(secondary).borderTopColor,
+        filled:cs(quiet).backgroundColor !== cs(off).backgroundColor, readable:ratio(cs(quiet).color, cs(quiet).backgroundColor) >= 4.5};
+      bar.remove();
+      return result;
+    }, preset);
+  }
+  await page.evaluate(() => WaffleTheme.set({preset:"light", followSystem:false}));
+  return out;
+}
+
+// A number's unit inside its field (R15) in a property row, a settings row, a table cell, a toolbar field and an option
+// row: the box carries the field's face (the input inside has none), it is the field's 28 px, the unit ends 9 px inside
+// it (its 8 px padding and border), and the unit stands on the value's baseline (rendered: the ink bottoms of "1.27"
+// and "mm" on one pixel row).
+async function fieldUnits(page) {
+  await page.mouse.move(0, 0); // no tooltip over the fields measured in pixels
+  const found = await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), f = () => K.field({type:"number", value:"1.27", unit:"mm", label:"Clearance"});
+    const table = K.el("table", "ui-table"); table.innerHTML = "<tbody><tr><td></td></tr></tbody>"; table.rows[0].cells[0].append(f());
+    const option = K.checkbox("Round to"); option.append(f());
+    const where = {"property row":K.propRow("Width", f()), "settings row":K.settingRow("Clearance", f()), "table cell":table,
+      "toolbar field":K.toolbar([K.toolbarField("Clearance", f())]), "option row":option};
+    const dialog = WaffleShell.dialog({title:"Units", size:"medium", body:Object.values(where), actions:[{label:"Close", role:"dismiss"}]});
+    window.unitsDialog = dialog;
+    document.activeElement?.blur(); // the dialog focuses its first field: its caret is not ink
+    const r = n => { const b = n.getBoundingClientRect(); return {x:b.left, y:b.top, width:b.width, height:b.height, right:b.right}; };
+    return Object.fromEntries(Object.entries(where).map(([k, host]) => {
+      const m = host.querySelector(".ui-field-measure"), input = m.querySelector("input"), unit = m.querySelector(".ui-field-unit"), box = r(m), u = r(unit);
+      return [k, {face:[getComputedStyle(m).borderTopWidth, getComputedStyle(input).borderTopWidth], height:box.height, unitEnd:+(box.right - u.right).toFixed(2),
+        value:{x:box.x + 4, y:box.y + 3, width:24, height:box.height - 6}, unit:{x:u.x, y:box.y + 3, width:u.width, height:box.height - 6}}];
+    }));
+  });
+  const out = {};
+  // Dialogs closed by earlier checks fade out over this one: wait for every finite animation before reading pixels.
+  await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect?.getComputedTiming().endTime !== Infinity).map(a => a.finished.catch(() => {}))));
+  for (const [k, v] of Object.entries(found)) {
+    const [value, unit] = await inkBottoms(page, [v.value, v.unit]);
+    out[k] = {face:v.face, height:v.height, unitEnd:v.unitEnd, baseline:Math.abs(value - unit) <= .5 || `${unit} vs ${value}`};
+  }
+  await page.evaluate(() => window.unitsDialog.close());
+  return out;
+}
+
+// Empty states (STANDARD: at the top of what they describe, on the text edge; centred only in a well or a whole empty
+// pane): under a section head, in a list, in a popover, in a settings group and in a well.
+async function emptyStates(page) {
+  await installCapProbe(page);
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), {inkEdges} = window.capProbe, out = [];
+    const box = n => n.getBoundingClientRect(), on = (label, value, target) => out.push([label, +(value - target).toFixed(2)]);
+    const line = text => K.empty({text});
+    const section = K.section("Results", {}, line("No results yet. Click Run to check the board."));
+    const list = K.list([], {label:"Variants"}); list.append(line("No variants yet."));
+    // A feature's own margin for its empty state (Compare's choose-revisions list: .gp-empty) wins over the library's.
+    const own = K.list([], {label:"Revisions"}), ownEmpty = line("No revisions."), sheet = K.el("style", null, ".feature-empty {margin:16px}");
+    ownEmpty.classList.add("feature-empty"); own.append(ownEmpty); document.head.append(sheet);
+    const listed = K.section("Variants", {}, list), group = K.settingGroup("Keyboard", {}, line("No shortcuts match."));
+    const well = K.el("div", "ui-cad-well"); well.style.blockSize = "160px"; well.append(K.empty({title:"No preview", text:"Pick a part to see it.", centred:true}));
+    const dialog = WaffleShell.dialog({title:"Empty states", size:"medium", body:[section, listed, group, well, own], actions:[{label:"Close", role:"dismiss"}]});
+    const pop = K.popover({title:"Matches", body:[line("No matches.")], onClose() {}});
+    pop.style.cssText = "position:fixed;inset:40px auto auto 40px"; document.body.append(pop);
+    const text = empty => inkEdges(empty.querySelector("p")).left;
+    on("under a section head: on the title's text edge", text(section.querySelector(".ui-empty")), inkEdges(section.querySelector(".ui-section-title")).left);
+    on("in a list: on the rows' text edge", text(list.querySelector(".ui-empty")), box(list).left + 8);
+    on("in a settings group: on the group title's edge", text(group.querySelector(".ui-empty")), inkEdges(group.querySelector(".ui-settings-group-title")).left);
+    on("in a popover: on the title's text edge", text(pop.querySelector(".ui-empty")), inkEdges(pop.querySelector(".ui-section-title")).left);
+    on("at the top: 4 px under a section head", box(section.querySelector(".ui-empty")).top - box(section.querySelector(".ui-section-head")).bottom, 4);
+    const w = box(well), e = box(well.querySelector(".ui-empty"));
+    on("in a well: centred", (e.left + e.right) / 2, (w.left + w.right) / 2);
+    on("a feature's own margin wins (top)", box(ownEmpty).top - box(own).top - parseFloat(getComputedStyle(own).paddingTop), 16);
+    on("a feature's own margin wins (start)", box(ownEmpty).left - box(own).left - parseFloat(getComputedStyle(own).paddingLeft), 16);
+    dialog.close(); pop.remove(); sheet.remove();
+    return out;
+  });
+}
+
 // A manager's side list under its heading: + appends a row named in place (K.nameRow), the way a rename works.
 // The field's text sits on the title's x and baseline and the row keeps its height; Enter commits, a refused name
 // stays open and says why, Escape and an empty name drop the row and give the focus back to +.
@@ -749,8 +1629,11 @@ async function sideList(page) {
   assert.deepEqual(await field.evaluate(n => [n.value, n.selectionStart, n.selectionEnd, n === document.activeElement]), ["Variant 3", 0, 9, true]);
   await field.fill("Low cost");
   await field.press("Enter");
-  assert.deepEqual(await field.evaluate(n => [n.isConnected, n.getAttribute("aria-invalid"), n.dataset.tooltip, n.getAttribute("aria-description")]),
-    [true, "true", "A variant named Low cost exists", "A variant named Low cost exists"], "a refused name stays open and says why");
+  // The reason is rendered on the field's error line under it, inside the 240 px side list, and describes the field.
+  assert.deepEqual(await field.evaluate(n => { const line = n.parentElement.querySelector(":scope > .ui-prop-error"), side = n.closest(".ui-manager-side").getBoundingClientRect(), r = line?.getBoundingClientRect();
+    return [n.isConnected, n.getAttribute("aria-invalid"), line?.textContent, !!r && r.height > 0 && r.top >= n.getBoundingClientRect().bottom - .5 && r.right <= side.right && getComputedStyle(line).visibility === "visible",
+      document.getElementById(n.getAttribute("aria-describedby"))?.textContent]; }),
+    [true, "true", "A variant named Low cost exists", true, "A variant named Low cost exists"], "a refused name stays open and shows why on its error line");
   await field.press("Escape");
   assert.equal(await field.count(), 0);
   assert.equal(await focused(), "New variant", "Escape drops the row and focus returns to +");
@@ -763,7 +1646,8 @@ async function sideList(page) {
   await field.press("Enter");
   assert.deepEqual(await page.evaluate(() => [window.sideNames, [...window.side.querySelectorAll(".ui-row-title")].map(n => n.textContent), document.activeElement.textContent]),
     [["Base design", "Low cost", "Prototype"], ["Base design", "Low cost", "Prototype"], "Prototype"], "Enter creates the item and the focus is on its row");
-  assert.equal(await page.evaluate(() => document.activeElement.matches(".ui-row[tabindex='-1']")), true);
+  // The named row is the list's one tab stop (the keys of a K.list of choices).
+  assert.deepEqual(await page.evaluate(() => [document.activeElement.tabIndex, [...window.side.querySelectorAll(".ui-row")].filter(r => r.tabIndex === 0).length]), [0, 1]);
   await page.evaluate(() => window.side.remove());
 }
 
@@ -899,6 +1783,85 @@ async function libraryParts(browser, touch) {
       return out;
     });
     assert.deepEqual(heights, touch ? {sm:44, md:44, menu:44, plain:44} : {sm:20, md:24, menu:20, plain:20}, "L5: a button with an icon paints at its size");
+    {
+      const gaps = await migrationGaps(page), tip = "Every change with its before and after.";
+      for (const [k, v] of Object.entries(gaps.trailing)) assert.ok(Math.abs(v) <= .5, `the trailing edge: ${k} is ${v} px off`);
+      delete gaps.trailing;
+      assert.deepEqual(gaps, {nameRow:{overlap:0, x:true, height:true}, help:{stacked:0, stackedError:0, oneColumn:1, lone:0, faces:["11px", true]},
+        height:{free:300, dockedOwn:true}, sizes:{compact:20, dot:8, check:14, mark:16}, stackedCaption:"none", labelWidth:{popover:120, tool:160},
+        dimmed:["0.45", "0.45"], wraps:true, icons:[true, true, true], update:["5 commits", "Draft", true, true], emptyMenu:{inMenu:true, menuClosed:true, dialogOpen:true},
+        emptySub:{inSub:"Move to", subClosed:true, menuOpen:true, focus:"Move to", dialogOpen:true},
+        lead:{narrower:true, x:0, y:true}, bodyRhythm:{sectionRow:12, rowSection:12, sectionSection:12, sectionList:12, listSection:12, rowRow:0},
+        menuTips:{hovered:tip, plainHover:"", sameHover:"", sameDescription:null, markedFocus:"", keyed:"Report (HTML) | " + tip, description:tip}},
+        "the migrations' defects and options (items 14 and 18 to 32)");
+    }
+    assert.deepEqual(await enterInNumber(page), {form:{ran:1, open:false}, formNoDefault:{ran:0, open:true}, noForm:{ran:0, open:true}},
+      "Enter in a number field runs the default action in a form dialog (not with default:false); without form it only commits, as on main");
+    for (const [preset, faces] of Object.entries(await wellEmpties(page))) for (const [face, ratios] of Object.entries(faces))
+      assert.ok(ratios.every(r => r >= 4.5), `an empty state's title and line in a ${face} well read at 4.5:1 (${preset}): ${ratios}`);
+    assert.deepEqual(await page.evaluate(async () => { const K = await WaffleLazy.need("WaffleUIKit");
+      return [K.diff("1.27 mm", "0.95 mm"), K.diff(null, "0.95 mm"), K.diff("", "0.95 mm"), K.diff("—", "0.95 mm")].map(d => [...d.children].map(n => n.className)); }),
+      [["ui-diff-before", "ui-diff-arrow", "ui-diff-after"], ["ui-diff-after"], ["ui-diff-after"], ["ui-diff-after"]], "K.diff with no before value shows the after value alone");
+    assert.deepEqual(await page.evaluate(async () => {
+      const K = await WaffleLazy.need("WaffleUIKit"), gap = (a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().bottom;
+      const q = K.section("Quiet", {quiet:true}, K.propRow("A", "1")), n = K.section("Next", {}, K.propRow("B", "2"));
+      const ws = K.el("div", "ui-split-workspace"), rail = K.el("div", "ui-workspace-controls"), s1 = K.section("One", {}, K.propRow("A", "1")), s2 = K.section("Two", {}, K.propRow("B", "2"));
+      rail.append(s1, s2); ws.append(rail, K.el("div", "ui-workspace-stage"));
+      const d1 = WaffleShell.dialog({title:"Sections", body:[q, n], actions:[{label:"Close", role:"dismiss"}]});
+      const d2 = WaffleShell.dialog({title:"Rail", size:"large", body:[ws], actions:[{label:"Close", role:"dismiss"}]});
+      const out = [gap(q, n), gap(s1, s2)]; d1.close(); d2.close(); return out;
+    }), [12, 12], "12 px between sections: after a quiet one, and in a workspace rail");
+    // A plain row of start-aligned small buttons in a body is K.toolbar: its first button's box on the content edge.
+    assert.deepEqual(await page.evaluate(async () => {
+      const K = await WaffleLazy.need("WaffleUIKit"), bar = K.toolbar([K.button("Add pad", {size:"sm"}), K.button("Renumber", {size:"sm"})], {label:"Pads"});
+      const title = K.section("Pads", {}, K.propRow("Count", "12")), inSection = K.toolbar([K.button("Import", {size:"sm"})], {label:"Import"}); title.append(inSection);
+      const d = WaffleShell.dialog({title:"Pads", body:[bar, title], actions:[{label:"Close", role:"dismiss"}]});
+      const edge = title.querySelector(".ui-section-head").getBoundingClientRect().left;
+      const out = [bar, inSection].map(t => +(t.firstElementChild.getBoundingClientRect().left - edge).toFixed(2)); d.close(); return out;
+    }), [0, 0], "a toolbar in a body starts its first button on the content edge");
+    assert.deepEqual(await captionTables(page), {96:[0, 0], 120:[0, 0], 160:[0, 0]}, "a caption table's second column stands on the dialog's caption line");
+    assert.deepEqual(await cadWells(page), Object.fromEntries(["light", "dark"].map(p => [p, Object.fromEntries(["canvas", "paper"].map(f => [f,
+      {positioned:true, labelInCorner:true, drawingReads:true, labelReads:true}]))])), "a CAD well holds an overlay label and gives its drawing the face's ink");
+    {
+      const edges = await toolbarEdges(page), near = v => Math.abs(v) <= .5;
+      assert.ok(near(edges.body.lead) && near(edges.body.trail) && near(edges.sectionHead.trail) && near(edges.managerBar.trail),
+        `E1/E2: a toolbar's quiet ends sit on the title's text edge and the footer's trailing edge (body, section head, manager bar): ${JSON.stringify(edges)}`);
+    }
+    assert.deepEqual(await menuExits(page), {hidden:{running:true, left:0}, cancelled:{running:true, left:0}},
+      "F: a closing menu leaves the document when its exit cannot run (the document hidden) or is cancelled");
+    const segSteps = {start:{focus:"net", checked:"net", stops:1}, right:{focus:"connection", checked:"connection", stops:1}, end:{focus:"component", checked:"component", stops:1},
+      wrap:{focus:"all", checked:"all", stops:1}, home:{focus:"all", checked:"all", stops:1}, left:{focus:"component", checked:"component", stops:1},
+      changes:["connection", "component", "all", "all", "component", "net", "radiogroup", true]};
+    assert.deepEqual(await segmentKeys(page), {band:segSteps, popover:segSteps, dialog:segSteps},
+      "A: a segmented control is a radio group with one tab stop; arrows, Home and End move the choice in a toolbar band, a popover and a dialog");
+    assert.deepEqual(await listKeys(page), {
+      radio:{stops:1, down:"Shortest first", wrap:"Fanout first", after:{runs:["Shortest first", "Balanced", "Fanout first"], checked:"Fanout first"}, stopsAfter:1},
+      box:{stops:1, down:"U2", end:"U3", clamped:"U3", clicks:["U3", "U1"], open:true, replacedStops:1, replaced:"Q2"},
+      multi:{stops:1, multiselectable:"true", down:"VCC", extended:"VCC,SDA,SCL", moved:["SDA", "VCC,SDA,SCL"], toggled:"VCC,SCL", all:"GND,VCC,SDA,SCL", reported:"GND,VCC,SDA,SCL"},
+      mixed:{reorder:"B", own:"M2", naming:"input true", menu:true}},
+      "B: a K.list of choices: one tab stop and arrows in each mode, beside reorderable, naming, a row menu and a caller's own arrows");
+    assert.deepEqual(await pagerEscape(page), {unedited:{open:false, inField:false, value:null}, edited:{open:true, inField:true, value:"3"},
+      selected:"5", second:{open:false, inField:false, value:null}},
+      "D: the pager's Escape reverts only an edit and keeps the focus in the field; unedited, one Escape closes the dialog");
+    assert.deepEqual(await pickerList(page), {
+      handIn:{focus:"Base design", selected:[], picks:[], stops:1}, down:{focus:"Low cost", selected:[], picks:[], stops:1},
+      end:{focus:"Prototype", selected:[], picks:[], stops:1}, pastEnd:{focus:"Prototype", selected:[], picks:[], stops:1},
+      home:{focus:"Base design", selected:[], picks:[], stops:1}, pastStart:{focus:"Base design", selected:[], picks:[], stops:1},
+      enter:{focus:"Low cost", selected:["Low cost"], picks:["Low cost"], stops:1}, space:{focus:"Evaluation kit", selected:["Evaluation kit"], picks:["Evaluation kit"], stops:1},
+      tabOut:{focus:"After", selected:["Evaluation kit"], picks:[], stops:1}, tabIn:{focus:"Evaluation kit", selected:["Evaluation kit"], picks:[], stops:1},
+      click:{focus:"Base design", selected:["Base design"], picks:["Base design"], stops:1}, rowAction:{focus:"Delete Prototype", selected:["Base design"], picks:[], stops:1}},
+      "a picker list: one tab stop, arrows move, Enter, Space and a click pick, the search field hands the focus in");
+    assert.deepEqual(await smallParts(page), {bare:[true, true, false], fits:{percent:true, decimal:true, millimetres:true}},
+      "the close is bare at rest in dialogs; a slider's output holds its widest value");
+    for (const [check, off] of await listColumns(page)) assert.ok(Math.abs(off) <= .5, `list columns: ${check} is ${off} px off`);
+    assert.deepEqual(await codeBlocks(page), {padding:"6px 8px", font:["11px", true], clipped:false}, "a code block keeps its face in a hand-built dialog and is not clipped in a property value");
+    for (const [value, off] of Object.entries(await helpLines(page))) assert.ok(Math.abs(off) <= .5, `a help line under a ${value} value is ${off} px off its text`);
+    assert.deepEqual(await quietPressed(page), Object.fromEntries(["light", "dark", "hc"].map(p => [p, {sameFace:true, filled:true, readable:true}])),
+      "a pressed quiet button shows the pressed face, readable, in light, dark and high contrast");
+    for (const [where, unit] of Object.entries(await fieldUnits(page)))
+      assert.deepEqual(unit, {face:["1px", "0px"], height:28, unitEnd:9, baseline:true}, `a number's unit inside its field in a ${where} (${touch ? "touch" : "desktop"})`);
+    for (const [check, off] of await emptyStates(page)) assert.ok(Math.abs(off) <= .5, `empty state: ${check} is ${off} px off (${touch ? "touch" : "desktop"})`);
+    for (const [check, off] of await managerLayouts(page)) assert.ok(Math.abs(off) <= .5, `manager layout: ${check} is ${off} px off (${touch ? "touch" : "desktop"})`);
     await sideList(page);
     await rowMenus(page);
     if (touch) { assert.deepEqual(errors, []); return; }

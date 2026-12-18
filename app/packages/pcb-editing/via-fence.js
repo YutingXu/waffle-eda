@@ -1151,10 +1151,11 @@ globalThis.WaffleViaFence = (() => {
   }
   const MODE_TITLES = {path:"Fence", edge:"Edge", area:"Area", return:"Return path"};
   // open(ctx, {mode, polygonId, fenceId}) — ctx: {doc, defs, project, edit, info, revision(), selection(), preview(p), select(ids), units}
-  function open(ctx, o = {}) {
+  async function open(ctx, o = {}) {
     let doc = ctx.doc, defs = ctx.defs;
     if (!doc || doc.kind !== "pcb") { ctx.info?.("Open a board layout first."); return null; }
     ensureCss();
+    const K = await WaffleLazy.need("WaffleUIKit");
 
     let closed = false, timer = 0, reuseFn = null, repaintFn = null, winFn = () => globalThis.window, offs = [];
     // The tool stays open while the design changes under it. Undo, redo and a Mirror's forwarded
@@ -1172,7 +1173,8 @@ globalThis.WaffleViaFence = (() => {
 
     return globalThis.WaffleShell.openTool({
       id: "via-fence",
-      title: "Via Fencing",
+      title: "Via fencing",
+      labelWidth: 120,
       scope: "pcb",
       defaultHost: "float",
       preferredDockArea: "right",
@@ -1265,10 +1267,11 @@ globalThis.WaffleViaFence = (() => {
         };
 
         const body = vel("div", {class:"ui-split-workspace"});
-        const formPane = vel("div", {class:"ui-workspace-controls vf-form"});
+        // (One block in the rail: the sections keep the library's spacing between them, not the rail's gap as well.)
+        const rail = vel("div", {class:"ui-workspace-controls vf-form"}), formPane = vel("div");
+        rail.append(formPane);
         const stagePane = vel("div", {class:"ui-workspace-stage vf-stage"});
-        const stageHd = vel("div", {class:"ui-workspace-stage-hd"}), stageBadge = vel("span", {class:"ui-badge", text:"Live preview"});
-        stageHd.append(vel("span", {text:"Fence preview"}), stageBadge);
+        const stageBadge = vel("span", {class:"ui-split-meta", text:"Live preview"});
         const cadWell = vel("div", {class:"ui-cad-well"});
         const canvas = vel("canvas", {class:"vf-canvas", role:"img", "aria-label":"Live PCB via fence preview"});
         cadWell.append(canvas);
@@ -1281,8 +1284,8 @@ globalThis.WaffleViaFence = (() => {
         const stPlaced = mkStat("Placed"), stSkipped = mkStat("Skipped"), stGap = mkStat("Largest gap"), stNet = mkStat("Stitch net");
         const reason = vel("p", {class:"vf-reason", role:"status", "aria-live":"polite", text:"Preview updates live with mode and geometry. Vias also preview directly on the active board canvas."});
         const list = vel("div", {class:"vf-list"});
-        stagePane.append(stageHd, cadWell, statGrid, reason, list);
-        body.append(formPane, stagePane);
+        stagePane.append(K.section("Fence preview", {actions:[stageBadge]}, cadWell, statGrid, reason), list);
+        body.append(rail, stagePane);
 
         const rootWrap = vel("div", {class:"vf-root"});
         rootWrap.append(tabs, body);
@@ -1302,12 +1305,6 @@ globalThis.WaffleViaFence = (() => {
           }
           return vel("label", {class:"ui-prop-row"}, vel("span", {text:label}), unit ? vel("span", {class:"ui-field-measure"}, control, vel("span", {class:"ui-field-unit", text:unit})) : control);
         };
-        const pairRow = (label, leftCtl, rightCtl) => vel("div", {class:"ui-prop-row"}, vel("span", {text:label}), vel("div", {class:"vf-pair"}, leftCtl, rightCtl));
-        const measureCtl = (input, unit, ariaLabel) => {
-          input.classList.add("ui-field", "ui-field-number");
-          if (ariaLabel) input.setAttribute("aria-label", ariaLabel);
-          return vel("span", {class:"ui-field-measure"}, input, vel("span", {class:"ui-field-unit", text:unit}));
-        };
         const num = (key, step = "0.05", min = "0", placeholder = "", onChange) => {
           const i = vel("input", {type:"number", step, min, placeholder, "data-numeric-unit":key==="frequency"?"GHz":key==="fraction"?"":key==="rows"?"ea":"mm", value:state.P[key] ?? ""});
           i.oninput = () => { state.P[key] = i.value === "" ? null : +i.value; onChange?.(); schedule(); };
@@ -1321,12 +1318,12 @@ globalThis.WaffleViaFence = (() => {
           s.onchange = () => { state.P[key] = s.value === "true" ? true : s.value === "false" ? false : s.value; onChange?.(); schedule(); };
           return s;
         };
-        const check = (key, label) => {
-          const i = vel("input", {class:"ui-checkbox", type:"checkbox", checked:!!state.P[key]});
-          i.onchange = () => { state.P[key] = i.checked; schedule(); };
-          return vel("label", {class:"ui-checkbox-row"}, i, vel("span", {text:label}));
-        };
-        const section = (titleText, ...kids) => vel("section", {class:"ui-workspace-sec"}, vel("div", {class:"ui-workspace-sec-hd"}, vel("span", {text:titleText})), ...kids);
+        // An option applied with Place, in the value column.
+        const check = (key, label) => K.propRow("", K.checkbox(label, {checked:!!state.P[key], onChange:on => { state.P[key] = on; schedule(); }}));
+        const section = (titleText, ...kids) => K.section(titleText, {}, ...kids.filter(Boolean));
+        const note = text => vel("p", {class:"ui-section-note", text});
+        // Rows: a stepper of whole rows.
+        const rowsRow = rowsInput => { rowsInput.classList.add("ui-field"); return K.propRow("Rows", K.adoptStepper(rowsInput, {label:"Rows"})); };
         function netSelect(value, onChange, auto, ariaLabel) {
           const s = vel("select", {class:"ui-field"});
           if (ariaLabel) s.setAttribute("aria-label", ariaLabel);
@@ -1361,10 +1358,11 @@ globalThis.WaffleViaFence = (() => {
           return section("Via",
             propRow("Stitch net", netSelect(state.P.net, v => { state.P.net = v; }, "Auto (GND / pour net)", "Stitch net")),
             propRow("Template", t),
-            pairRow("Size (⌀ / Hole)", measureCtl(num("diameter", "0.01", "0.05", "0.60"), "mm", "Via diameter (mm)"), measureCtl(num("drill", "0.01", "0.05", "0.30"), "mm", "Via hole (mm)")));
+            propRow("Diameter", num("diameter", "0.01", "0.05", "0.60"), "mm"),
+            propRow("Hole", num("drill", "0.01", "0.05", "0.30"), "mm"));
         }
         function pitchRows() {
-          const lam = vel("small", {class:"vf-note"});
+          const lam = note("");
           const upd = () => {
             lam.textContent = "";
             if (state.P.pitchMode !== "lambda") return;
@@ -1379,24 +1377,24 @@ globalThis.WaffleViaFence = (() => {
           upd();
           if (state.P.pitchMode === "lambda") {
             return [
-              pairRow("Pitch", mode, measureCtl(freq, "GHz", "Max frequency (GHz)")),
+              propRow("Pitch", mode),
+              propRow("Max frequency", freq, "GHz"),
               propRow("Fraction n", fr),
               lam
             ];
           }
-          return [pairRow("Pitch", mode, measureCtl(num("pitch", "0.05", "0.1", "1.0"), "mm", "Pitch (mm)"))];
+          return [propRow("Pitch", mode), propRow("Spacing", num("pitch", "0.05", "0.1", "1.0"), "mm")];
         }
         function pourSection() {
           const selEl = vel("select", {class:"ui-field", "aria-label":"Stitch copper"});
           for (const [v, t] of [["auto", "Auto (where stitch net pours)"], ["none", "Not required"], ...copperKeys(doc, defs).map(k => [k, "Only " + k])]) addOpt(selEl, t, v);
           selEl.value = Array.isArray(state.P.pourLayers) ? state.P.pourLayers[0] : state.P.pourLayers;
           selEl.onchange = () => { state.P.pourLayers = selEl.value === "auto" || selEl.value === "none" ? selEl.value : [selEl.value]; schedule(); };
-          return section("Copper & Keep-outs",
+          return section("Copper and keep-outs",
             propRow("Stitch copper", selEl),
-            vel("div", {class:"vf-checks"},
-              check("avoidOtherPours", "Keep out of other nets' pours"),
-              check("avoidFlex", "Keep out of flex regions"),
-              check("nudge", "Nudge blocked vias to legal spot")));
+            check("avoidOtherPours", "Keep out of other nets' pours"),
+            check("avoidFlex", "Keep out of flex regions"),
+            check("nudge", "Nudge blocked vias to legal spot"));
         }
         function build() {
           for (const b of tabs.children) {
@@ -1412,17 +1410,17 @@ globalThis.WaffleViaFence = (() => {
             formPane.append(
               sourceSection(),
               viaSection(),
-              section("Pitch & Placement",
+              section("Pitch and placement",
                 ...pitchRows(),
-                pairRow("Layout", choice("sides", [["both", "Both sides"], ["left", "Left"], ["right", "Right"], ["outer", "Outer (pairs)"]], null, "Sides"), measureCtl(rowsInput, "row", "Rows")),
+                propRow("Layout", choice("sides", [["both", "Both sides"], ["left", "Left"], ["right", "Right"], ["outer", "Outer (pairs)"]], null, "Layout")),
+                rowsRow(rowsInput),
                 multiRows ? propRow("Row spacing", num("rowSpacing", "0.05", "0"), "mm") : null,
                 propRow("Extra offset", num("offset", "0.05", "0"), "mm"),
                 propRow("Track ends", choice("ends", [["cap", "Cap around the end"], ["terminate", "Stop abreast of the end"]], null, "Track ends")),
-                vel("div", {class:"vf-checks"},
-                  check("useRuleClearance", "Start at rule clearance"),
-                  multiRows ? check("stagger", "Stagger rows") : null,
-                  check("cornerVias", "Via at every corner"),
-                  isPair ? check("between", "Pairs: also between P and N") : null)),
+                check("useRuleClearance", "Start at rule clearance"),
+                multiRows ? check("stagger", "Stagger rows") : null,
+                check("cornerVias", "Via at every corner"),
+                isPair ? check("between", "Pairs: also between P and N") : null),
               pourSection());
           } else if (state.mode === "edge") {
             const along = vel("select", {class:"ui-field", "aria-label":"Fence along"});
@@ -1434,16 +1432,16 @@ globalThis.WaffleViaFence = (() => {
             along.onchange = () => { const [k, id] = along.value.split(/:(.*)/s); state.source = !k ? {} : k === "region" ? {regionId:id} : {polygonId:id, ...(k === "pour" ? {poured:true} : {})}; schedule(); };
             const rowsInput = num("rows", "1", "1", "1", () => { if ((Number(state.P.rows || 1) > 1) !== multiRows) build(); });
             formPane.append(
-              section("Follow", propRow("Along", along), vel("small", {class:"vf-note", text:"Pour and region fences sit inside the copper, a via radius plus the pour margin from its edge."})),
+              section("Follow", propRow("Along", along), note("Pour and region fences sit inside the copper, a via radius plus the pour margin from its edge.")),
               viaSection(),
-              section("Pitch & Edge",
+              section("Pitch and edge",
                 ...pitchRows(),
-                pairRow("Inset / Rows", measureCtl(num("inset", "0.05", "0", "auto"), "mm", "Inset (mm)"), measureCtl(rowsInput, "row", "Rows")),
+                propRow("Inset", num("inset", "0.05", "0", "auto"), "mm"),
+                rowsRow(rowsInput),
                 multiRows ? propRow("Row spacing", num("rowSpacing", "0.05", "0"), "mm") : null,
-                vel("div", {class:"vf-checks"},
-                  multiRows ? check("stagger", "Stagger rows") : null,
-                  check("cutouts", "Also around cutouts"),
-                  check("cornerVias", "Via at every corner"))),
+                multiRows ? check("stagger", "Stagger rows") : null,
+                check("cutouts", "Also around cutouts"),
+                check("cornerVias", "Via at every corner")),
               pourSection());
           } else if (state.mode === "area") {
             const p = vel("select", {class:"ui-field", "aria-label":"Polygon region"}); for (const q of polys) addOpt(p, (q.name || "Polygon") + " · " + (q.net || "no net") + " · " + q.layer, q.id);
@@ -1452,7 +1450,8 @@ globalThis.WaffleViaFence = (() => {
             formPane.append(
               section("Region",
                 propRow("Polygon", p),
-                pairRow("Grid", choice("pattern", [["hex", "Hexagonal"], ["grid", "Grid"]], null, "Pattern"), measureCtl(num("pitch", "0.1", "0.2", "2.0"), "mm", "Pitch (mm)")),
+                propRow("Grid", choice("pattern", [["hex", "Hexagonal"], ["grid", "Grid"]], null, "Grid")),
+                propRow("Pitch", num("pitch", "0.1", "0.2", "2.0"), "mm"),
                 propRow("Edge margin", num("margin", "0.05", "0"), "mm")),
               viaSection(),
               pourSection());
@@ -1463,8 +1462,9 @@ globalThis.WaffleViaFence = (() => {
             formPane.append(
               section("Signal vias",
                 propRow("Check", scope),
-                pairRow("Distance / Count", measureCtl(num("distance", "0.1", "0.1", "2.0"), "mm", "Max distance D (mm)"), choice("count", [["1", "1 via"], ["2", "2 (both sides)"]], () => { state.P.count = +state.P.count; }, "Vias to add")),
-                vel("small", {class:"vf-note", text:"Signal vias that change reference planes need a reference via within D. Missing ones are proposed at the nearest legal spot."})),
+                propRow("Distance", num("distance", "0.1", "0.1", "2.0"), "mm"),
+                propRow("Count", choice("count", [["1", "1 via"], ["2", "2 (both sides)"]], () => { state.P.count = +state.P.count; }, "Count")),
+                note("Signal vias that change reference planes need a reference via within D. Missing ones are proposed at the nearest legal spot.")),
               viaSection(),
               pourSection());
           }
@@ -1619,7 +1619,7 @@ globalThis.WaffleViaFence = (() => {
             if (s.skipped) stSkipped.dataset.tone = "warning"; else delete stSkipped.dataset.tone;
             stGap.textContent = (+s.largestGap || 0).toFixed(2) + " mm";
             stNet.textContent = s.net || "—";
-            footMeta.textContent = "Net " + (s.net || "—") + (s.pitch ? " · pitch " + (+s.pitch).toFixed(3) + " mm" : "") + " · " + (+s.ms).toFixed(1) + " ms";
+            footMeta.textContent = "Net " + (s.net || "—") + (s.pitch ? " · pitch " + (+s.pitch).toFixed(3) + " mm" : "");
             reason.textContent = rs ? "Skipped: " + rs : state.mode === "return" ? (s.checked || 0) + " signal vias checked for return via within D." : "Preview updates live with mode and geometry. Vias also preview directly on the active board canvas.";
             delete reason.dataset.state;
             place.disabled = !s.placed && !(editing && current.remove.length);
@@ -1661,13 +1661,15 @@ globalThis.WaffleViaFence = (() => {
           list.replaceChildren();
           if (!st.length) return;
           const t = vel("table", {class:"ui-table vf-table"}), tb = vel("tbody");
-          t.append(vel("thead", {}, vel("tr", {}, vel("th", {text:"Fence"}), vel("th", {text:"Net"}), vel("th", {text:"Vias"}), vel("th", {text:""}))), tb);
-          for (const f of st) tb.append(vel("tr", {"data-stale":String(f.stale)}, vel("td", {text:f.name}), vel("td", {text:f.net || ""}), vel("td", {text:String(f.vias)}),
-            vel("td", {}, vel("span", {class:"vf-row-acts"}, f.stale ? vel("span", {class:"ui-badge", "data-tone":"warning", text:"stale"}) : null,
+          t.append(vel("thead", {}, vel("tr", {}, vel("th", {text:"Fence"}), vel("th", {text:"Net"}), vel("th", {text:"Vias", class:"is-number"}), vel("th", {text:""}), vel("th", {}, vel("span", {class:"visually-hidden", text:"Actions"})))), tb);
+          // A fence's commands follow the row rule: on the selected row, on hover and on focus, always on touch.
+          for (const f of st) tb.append(vel("tr", {"data-stale":String(f.stale)}, vel("td", {text:f.name}), vel("td", {text:f.net || ""}), vel("td", {text:String(f.vias), class:"is-number"}),
+            vel("td", {}, f.stale ? vel("span", {class:"ui-badge", "data-tone":"warning", text:"stale"}) : null),
+            vel("td", {}, vel("span", {class:"ui-row-actions", "data-reveal":""},
               vel("button", {type:"button", class:"ui-button", "data-size":"sm", text:"Select", onclick:() => ctx.select?.((doc.items || []).filter(i => fenceOfItem(i) === f.id).map(i => i.id))}),
               vel("button", {type:"button", class:"ui-button", "data-size":"sm", text:"Regenerate", onclick:() => { if (!rebind()) return; const p = regenerate(doc, defs, [f.id], {project:proj(), revision:ctx.revision?.()}); ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()}), undefined, touchedBy(doc, p)); ctx.info?.("Fence regenerated · " + p.stats.placed + " vias"); paintList(); run(); }}),
-              vel("button", {type:"button", class:"ui-button", "data-size":"sm", "data-variant":"danger", text:"Remove", onclick:() => { if (!rebind()) return; const p = removePlan(doc, [f.id]); ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()}), undefined, touchedBy(doc, p)); if (editing?.id === f.id) editing = null; ctx.info?.("Fence removed"); paintList(); run(); }})))));
-          list.append(vel("details", {class:"vf-existing", open:true}, vel("summary", {class:"ui-disclosure-marker", text:"Fences on this board (" + st.length + ")"}), vel("div", {class:"vf-table-wrap"}, t)));
+              vel("button", {type:"button", class:"ui-button", "data-size":"sm", text:"Remove", onclick:() => { if (!rebind()) return; const p = removePlan(doc, [f.id]); ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()}), undefined, touchedBy(doc, p)); if (editing?.id === f.id) editing = null; ctx.info?.("Fence removed"); paintList(); run(); }})))));
+          list.append(K.section("Fences on this board", {collapsible:true, actions:[K.count(st.length)]}, vel("div", {class:"vf-table-wrap"}, t)));
         }
         reuseFn = nextOpts => {
           if (closed) return;

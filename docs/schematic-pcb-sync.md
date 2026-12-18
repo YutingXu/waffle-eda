@@ -11,8 +11,8 @@ Waffle keeps the schematic and the board in step the way Altium does: **Design �
 - **One plain sentence per row**, for example `R12: footprint 0402 → 0603`, `U1 pin 7: net NRST → RESET` or `Add D1 (0603 · Green)`. The Altium term sits underneath (Change footprint, Pad net, …).
 - **Search and filters.** The search box matches designators, nets and terms. The chips show All, Conflicts, Changed since last sync, Excluded, Never sync and Problems.
 - **Linked preview.** Click a row and the affected parts are selected and framed on the target canvas, with their net highlighted. The dialog docks to the right so that the canvas stays visible. New parts appear as dashed ghosts where they will arrive. Closing without executing returns you to the document you were on.
-- **Never sync this.** Each row has a Never Sync button (it shows on hover). It adds a rule that leaves that difference alone in every later update, for example a footprint you deliberately changed on the board only.
-  - **Sync Settings** (the dialog's header button, or **Design › Sync settings…**) lists the rules. **Sync Again** removes a rule.
+- **Never sync this.** Each row has a Never sync button (it shows on hover). It adds a rule that leaves that difference alone in every later update, for example a footprint you deliberately changed on the board only.
+  - **Sync settings…** (the head button, or **Design › Sync settings…**) lists the rules. **Sync again** removes a rule.
 
 ## Which side changed: origins and conflicts
 
@@ -24,11 +24,11 @@ After each Execute, Waffle remembers the values that both sides agreed on (desig
 | Board → schematic | Only the board changed (for example, you swapped a footprint while placing) | Copied back to the schematic, even from Update PCB. Nothing newer is overwritten. |
 | Conflict | Both sides changed, to different values | Skipped until you pick **Schematic: …** or **Board: …** in the row |
 
-**Sync Settings › Forget Sync History** clears these remembered values. Differences then simply follow the update direction, as in Altium.
+**Sync settings › Forget sync history** clears these remembered values. Differences then simply follow the update direction, as in Altium.
 
 ## Validate, Execute, report
 
-- **Validate Changes** runs the ticked changes on a copy and explains anything you should know first:
+- **Validate changes** runs the ticked changes on a copy and explains anything you should know first:
   - conflicts that have no choice yet
   - footprints to be removed that still have routed copper (with a count)
   - removed nets that carry copper
@@ -57,7 +57,7 @@ The check is cheap. When the editor is idle after an edit, Waffle takes a finger
 - **Moving a group.** Each group is labelled with its sheet name. Drag the label to move the whole group (one undo step). The label disappears once the group's parts are on the board.
 - **Rooms.** **Create a room per sheet** (remembered between sessions) adds a room around each group, as Altium does.
 - **Arranging inside the board.** **Arrange new parts inside the board** packs the parts inside the outline instead (off by default).
-- **The hint.** A small hint explains the groups the first time. It has a "Don't show again" box. **Sync Settings › Show the Grouping Hint Again** brings it back.
+- **The hint.** A small hint explains the groups the first time. It has a "Don't show again" box. **Sync settings › Show the grouping hint again** brings it back.
 
 ## Place support components
 

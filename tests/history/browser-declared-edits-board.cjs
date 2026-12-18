@@ -36,11 +36,14 @@ const sections = {
   // Layer sets: save the layers shown, rename the set, delete it.
   async layerSets(page) {
     await act(page, "layer-sets");
-    const sets = page.locator("dialog.ls-dialog[open]");
-    await step(page, "save a layer set", async () => { await sets.getByLabel("New layer set name").fill("Mine"); await sets.getByRole("button", {name: "Save current"}).click(); });
-    await step(page, "rename a layer set", async () => { await page.evaluate(() => { globalThis.prompt = () => "Yours"; }); await sets.getByRole("button", {name: "Rename"}).click(); });
-    await step(page, "delete a layer set", () => sets.getByRole("button", {name: "Delete"}).click());
-    await sets.getByRole("button", {name: "Done"}).click();
+    const sets = page.getByRole("dialog", {name: "Layer sets"});
+    // A set is named in place on its row: the + adds one, the row's menu renames or deletes it.
+    const name = async (label, text) => { const field = sets.getByLabel(label); await field.fill(text); await field.press("Enter"); };
+    const menu = async (set, command) => { await sets.getByRole("option", {name: set}).click({button: "right"}); await page.getByRole("menuitem", {name: command}).click(); };
+    await step(page, "save a layer set", async () => { await sets.getByRole("button", {name: "Save the layers shown now"}).click(); await name("Name for the layers shown now", "Mine"); });
+    await step(page, "rename a layer set", async () => { await menu(/^Mine/, "Rename…"); await name("Layer set name", "Yours"); });
+    await step(page, "delete a layer set", () => menu(/^Yours/, "Delete"));
+    await sets.getByRole("button", {name: "Close"}).click();
   },
 
   // Rooms: the placement tool, then fit, lock, move (with the part and the pour inside) and delete.
@@ -96,14 +99,14 @@ const sections = {
   async boardShape(page) {
     await need(page, ["WafflePCBDraw", "WaffleBoardShapeEditing"]);
     const shape = page.locator("#inspector .bsh-section");
-    const openShape = async () => { await select(page, []); if (!await shape.getByLabel("Width (mm)").isVisible()) await page.locator("#inspector").getByText("Board Shape", {exact: true}).click(); };
+    const openShape = async () => { await select(page, []); if (!await shape.getByLabel("Width (mm)").isVisible()) await page.locator("#inspector").getByText("Board shape", {exact: true}).click(); };
     await step(page, "resize the board", async () => { await openShape(); const f = shape.getByLabel("Width (mm)"); await f.fill("44"); await f.press("Enter"); await page.waitForFunction(() => WaffleNavHost.doc().outline.some(p => p[0] === 44)); });
     await step(page, "set the board origin", async () => { await openShape(); await shape.getByRole("button", {name: "Centre"}).click(); });
     await step(page, "clear the board origin", async () => { await openShape(); await shape.getByRole("button", {name: "Clear"}).click(); });
     await act(page, "board-cutout-rect");
     await step(page, "place a board cutout", async () => { await click(page, [30, 22]); await click(page, [36, 27]); });
     await escape(page);
-    await step(page, "delete a cutout in Properties", async () => { await openShape(); await shape.getByRole("button", {name: "Delete cutout 1"}).click(); });
+    await step(page, "delete a cutout in Properties", async () => { await openShape(); await shape.getByRole("listitem").filter({hasText: "Cutout 1"}).hover(); await shape.getByRole("button", {name: "Delete cutout 1"}).click(); });
     await act(page, "board-edit-vertices");
     await step(page, "move a board vertex", () => drag(page, [44, 30], [45, 31]));
     await act(page, "board-edit-vertices");
@@ -111,13 +114,13 @@ const sections = {
     await escape(page);
   },
 
-  // The Board Shape tool: cutouts (add, resize, round, delete), the wizard and Define from Selection.
+  // The Board Shape tool: cutouts (add, resize, round, delete), the wizard and Define from selection.
   async boardShapeTool(page) {
     const tool = page.locator(".bsh-dialog"), field = async (label, value) => { const f = tool.getByLabel(label); await f.fill(value); await f.press("Enter"); };
     const cutouts = () => page.evaluate(() => JSON.stringify(WaffleNavHost.doc().boardShape?.cutouts || []));
     await act(page, "board-cutouts");
     await field("Width (mm)", "6"); await field("Height (mm)", "4"); await field("Lower-left X (mm)", "5"); await field("Lower-left Y (mm)", "5");
-    await step(page, "add a cutout in Board Shape", () => tool.getByRole("button", {name: "Add Cutout", exact: true}).click());
+    await step(page, "add a cutout in Board Shape", () => tool.getByRole("button", {name: "Add cutout", exact: true}).click());
     const pick = () => tool.getByRole("listbox", {name: "Existing board cutouts"}).getByText("Cutout 1 · ").click();
     await pick();
     await step(page, "resize a cutout", async () => { const was = await cutouts(); await field("Width (mm)", "8"); await page.waitForFunction(was => JSON.stringify(WaffleNavHost.doc().boardShape?.cutouts || []) !== was, was); });
@@ -126,9 +129,9 @@ const sections = {
     await step(page, "round a cutout's corners", () => tool.getByRole("button", {name: "Round corners"}).click());
     await step(page, "delete a cutout in Board Shape", () => tool.getByRole("button", {name: "Delete cutout 1"}).click());
     await act(page, "board-wizard");
-    await tool.getByRole("button", {name: "Create Board"}).waitFor();
+    await tool.getByRole("button", {name: "Create board"}).waitFor();
     await tool.locator("input[type=checkbox]").check();
-    const made = await step(page, "create a board in the wizard", () => tool.getByRole("button", {name: "Create Board"}).click());
+    const made = await step(page, "create a board in the wizard", () => tool.getByRole("button", {name: "Create board"}).click());
     assert.ok(JSON.parse(made.after.json).documents[1].items.length > JSON.parse(made.before.json).documents[1].items.length, "the wizard added mounting holes");
     await page.evaluate(() => {
       const h = WaffleNavHost, d = h.doc(), lines = [[[2, 2], [30, 2]], [[30, 2], [30, 20]], [[30, 20], [2, 20]], [[2, 20], [2, 2]]];
@@ -136,14 +139,14 @@ const sections = {
       h.select(lines.map((_, k) => "line" + k));
     });
     await act(page, "board-shape");
-    await step(page, "define the board from selected lines", () => tool.getByRole("button", {name: "Define Board Shape"}).click());
+    await step(page, "define the board from selected lines", () => tool.getByRole("button", {name: "Define board shape"}).click());
     // Import DXF: a closed outline as the board shape, then the same drawing as graphics.
     const square = [[0, 0], [24, 0], [24, 12], [0, 12]], pairs = [0, "SECTION", 2, "ENTITIES"];
     square.forEach(([x, y], i) => { const [a, b] = square[(i + 1) % 4]; pairs.push(0, "LINE", 8, "EDGE", 10, x, 20, y, 11, a, 21, b); });
     pairs.push(0, "ENDSEC", 0, "EOF");
     const importDXF = async as => {
       await act(page, "import-dxf");
-      const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tool.getByRole("button", {name: "Choose DXF file…"}).click()]);
+      const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tool.getByRole("button", {name: "Open file…"}).click()]);
       await chooser.setFiles({name: "square.dxf", mimeType: "application/dxf", buffer: Buffer.from(pairs.join("\n") + "\n")});
       await tool.getByLabel("Import as", {exact: true}).selectOption(as);
       await recorded(page, () => tool.getByRole("button", {name: "Import", exact: true}).click());
@@ -164,7 +167,8 @@ const sections = {
     await step(page, "place a via fence", () => place.click());
     await select(page, []);
     await act(page, "via-fence");
-    await step(page, "regenerate a fence from the list", () => panel.getByRole("button", {name: "Regenerate"}).first().click());
+    // A fence's commands show on its row's hover, as every row's do.
+    await step(page, "regenerate a fence from the list", async () => { await panel.locator(".vf-table tbody tr").first().hover(); await panel.getByRole("button", {name: "Regenerate"}).first().click(); });
     await step(page, "remove a fence from the list", () => panel.getByRole("button", {name: "Remove", exact: true}).first().click());
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await step(page, "regenerate every fence", () => act(page, "fence-regenerate"));

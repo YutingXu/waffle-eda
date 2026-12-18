@@ -13,7 +13,8 @@
 .dv-props tr.is-changed th{color:var(--text);font-weight:var(--fw-medium)}
 .dv-props tr.is-changed td:nth-child(2){background:var(--tint-danger);text-decoration:line-through;text-decoration-color:var(--danger)}
 .dv-props tr.is-changed td:nth-child(3){background:var(--tint-success);font-weight:var(--fw-medium)}
-.dv-props td.is-up{color:var(--warning)}
-.dv-props td.is-down{color:var(--success)}
+/* A longer (up) and a shorter (down) value, in the property table and the routing delta. */
+:is(.dv-props,.dv-route) td.is-up{color:var(--warning)}
+:is(.dv-props,.dv-route) td.is-down{color:var(--success)}
 .dv-props-pick{display:flex;gap:var(--s-4);align-items:baseline;cursor:default}
 .dv-props-pick input{margin:0}

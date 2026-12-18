@@ -60,17 +60,17 @@ function cases(page, profile = "light") {
     {name:"Collaboration status and editable display name",async open() {
       await restore();
       await action("collab-status");
-      await dialog("Collaboration").getByRole("textbox",{name:/Your display name/}).waitFor();
+      await dialog("Collaboration").getByRole("textbox",{name:"Your display name"}).waitFor();
     }},
     {name:"Enable live sessions",async open() {
       await realtime(false);
       await action("collab-live");
-      await button(dialog("Live Session"),"Turn On Live Sessions").waitFor();
+      await button(dialog("Live session"),"Turn on live sessions").waitFor();
     }},
     {name:"Live session address and code fields",async open() {
       await realtime(true);
       await action("collab-live");
-      const target = dialog("Live Session");
+      const target = dialog("Live session");
       await target.getByRole("textbox",{name:/^Invitation/}).fill("127.0.0.1:48765");
       await target.getByRole("textbox",{name:/^Session code/}).waitFor();
     }},
@@ -81,10 +81,10 @@ function cases(page, profile = "light") {
         window.WaffleHost = {lanAvailable:true,lanStart() {throw Error("The geometry fixture cannot start a listener.");}};
       });
       await action("collab-live");
-      const live = dialog("Live Session");
+      const live = dialog("Live session");
       await live.getByRole("checkbox",{name:"Visible on this network",exact:true}).check();
-      await button(live,"Start Session").click();
-      await button(dialog("Local network access"),"Continue").waitFor();
+      await button(live,"Start session").click();
+      await button(dialog("Let Waffle use the local network?"),"Continue").waitFor();
       await page.evaluate(() => { delete window.WaffleHost; });
     }},
     {name:"Save unsaved edits before joining a live session",async open() {
@@ -96,10 +96,10 @@ function cases(page, profile = "light") {
         return T.invitation({relay:"ws://127.0.0.1:1",roomKey:T.newRoomKey(),host:"p"+"H".repeat(22),salt:T.newSalt()}).link;
       });
       await action("collab-live");
-      const live = dialog("Live Session");
+      const live = dialog("Live session");
       await live.getByRole("textbox",{name:/^Invitation/}).fill(invite);
-      await button(live,"Join Session").click();
-      await button(dialog(/^Save changes to “.+” before joining\?$/),"Save and Join").waitFor();
+      await button(live,"Join session").click();
+      await button(dialog(/^Save changes to “.+” before joining\?$/),"Save and join").waitFor();
     }},
     {name:"Live session roster with a local verified peer",async open() {
       await restore();
@@ -110,7 +110,7 @@ function cases(page, profile = "light") {
     }},
     {name:"Guest holds edits while the host restores a shared version",async open() {
       await page.evaluate(() => geometryRestoreCheck("check"));
-      await dialog("Restoring shared version").getByText("The host is restoring a shared version…",{exact:true}).waitFor();
+      await dialog("Restoring a shared version").getByText("The host is restoring a shared version. You can edit again when it finishes.",{exact:true}).waitFor();
     }},
     {name:"Add a review comment on a selected component",async open() {
       await page.evaluate(() => {
@@ -125,7 +125,7 @@ function cases(page, profile = "light") {
         host.select([item.id],item.id);
       });
       await action("comment-add");
-      const target = dialog("Add Comment");
+      const target = dialog("Add comment");
       await target.getByRole("combobox",{name:"Attach to"}).waitFor();
       await target.getByRole("textbox",{name:"Comment",exact:true}).waitFor();
     }},
@@ -145,9 +145,9 @@ function cases(page, profile = "light") {
       });
       try {
         await action("review-changes");
-        const target = dialog("Could not open comparison");
-        await button(target, "Cancel").waitFor();
-        await button(target, "Retry").waitFor();
+        const target = dialog("Comparison could not open");
+        await button(target, "Close").waitFor();
+        await button(target, "Try again").waitFor();
         // The body says what failed, as History could not open does.
         assert.match(await target.getByRole("alert").textContent(), /diff-view\.js/);
       } finally {
@@ -158,7 +158,7 @@ function cases(page, profile = "light") {
     {name:"Open Board Revisions and start the first draft",async open() {
       await sheet("pcb");
       await action("revisions");
-      const target = dialog("Board Revisions");
+      const target = dialog("Board revisions");
       await target.getByRole("textbox",{name:"First revision"}).waitFor();
       await button(target,"Start Rev A").waitFor();
     }},
@@ -168,14 +168,14 @@ function cases(page, profile = "light") {
       const menu = page.getByRole("menu",{name:/^Project actions for /});
       await menu.getByRole("menuitem",{name:/^Connections: /}).press("Enter");
       const target = dialog("Cross-sheet connections");
-      await target.getByRole("combobox",{name:"Net identifier scope"}).waitFor();
+      await target.getByRole("group",{name:"Net identifier scope"}).waitFor();
       await button(target,"Apply").waitFor();
     }},
     {name:"Close project with an unsaved design edit",async open() {
       await page.evaluate(() => WaffleNavHost.edit(() => { WaffleNavHost.project().name += " edited"; },"Edit project name"));
       await action("close-project");
       const target = dialog(/^Save changes to “.+” before closing\?$/);
-      await button(target,"Don’t Save").waitFor();
+      await button(target,"Don’t save").waitFor();
     }},
     {name:"Explain a rule violation found in a real PCB check",async open() {
       await restore();
@@ -200,7 +200,7 @@ function cases(page, profile = "light") {
         window.geometryReviewOpen = WaffleNavHost.openFiles([new File([bytes],"Sense pad.wlib")]);
       },bytes.toString("base64"));
       const target = dialog("Sense pad");
-      await button(target,"Edit Footprint…").waitFor();
+      await button(target,"Edit footprint…").waitFor();
       await button(target,"Save").waitFor();
     }},
   ];

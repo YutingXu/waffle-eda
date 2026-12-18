@@ -3868,12 +3868,10 @@
     "library:footprint-wizard"
    ],
    "labels": [
-    "IPC footprint wizard\u2026",
-    "IPC-7351B footprint wizard"
+    "IPC footprint wizard\u2026"
    ],
    "menus": [
-    "design",
-    "toolbar"
+    "design"
    ],
    "sources": [
     "index.html",
@@ -10332,12 +10330,10 @@
    ],
    "labels": [
     "Symbol wizard\u2026",
-    "Symbol from a datasheet pin table",
     "Symbol wizard (from a pin table)\u2026"
    ],
    "menus": [
-    "design",
-    "toolbar"
+    "design"
    ],
    "sources": [
     "index.html",

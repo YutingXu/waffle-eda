@@ -23,7 +23,9 @@ globalThis.WaffleMessages = (() => {
     "messages.net_pair.hide_label": "Collapse findings for {pair}"
   });
   const CLASSES = ["Fatal", "Error", "Warning", "Info"];
-  const LABEL = {Fatal:"Fatal Error", Error:"Error", Warning:"Warning", Info:"Info"};
+  const LABEL = {Fatal:"Fatal error", Error:"Error", Warning:"Warning", Info:"Info"};
+  // Exports (CSV, HTML, the printed report) are data that other tools read: their class words stay as they were written.
+  const EXPORT_LABEL = {...LABEL, Fatal:"Fatal Error"};
   const PLURAL = {Fatal:"fatal errors", Error:"errors", Warning:"warnings", Info:"info"};
   const RANK = {Fatal:0, Error:1, Warning:2, Info:3};
   const COLUMNS = [["class", "Class"], ["document", "Document"], ["source", "Source"], ["text", "Message"], ["time", "Time"], ["no", "No."]];
@@ -122,13 +124,13 @@ globalThis.WaffleMessages = (() => {
   const csvCell = v => /[",\n\r]/.test(v) || /^[=+\-@\t\r]/.test(v) ? '"' + (/^[=+\-@\t\r]/.test(v) ? "'" : "") + v.replace(/"/g, '""') + '"' : v;
   function toCSV(list) {
     const rows = [["Class", "Document", "Source", "Message", "Date", "Time", "No."]];
-    for (const m of list) rows.push([LABEL[m.class], m.document, m.source, m.text, dateText(m.time), timeText(m.time), String(m.no ?? "")]);
+    for (const m of list) rows.push([EXPORT_LABEL[m.class], m.document, m.source, m.text, dateText(m.time), timeText(m.time), String(m.no ?? "")]);
     return rows.map(r => r.map(v => csvCell(String(v))).join(",")).join("\r\n") + "\r\n";
   }
   const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"})[c]);
   function toHTML(list, {title = "Messages"} = {}) {
     const s = summarize(list), when = new Date();
-    const rows = list.map(m => "<tr class=\"" + m.class.toLowerCase() + "\"><td>" + esc(LABEL[m.class]) + "</td><td>" + esc(m.document) + "</td><td>" + esc(m.source) +
+    const rows = list.map(m => "<tr class=\"" + m.class.toLowerCase() + "\"><td>" + esc(EXPORT_LABEL[m.class]) + "</td><td>" + esc(m.document) + "</td><td>" + esc(m.source) +
       "</td><td>" + esc(m.text) + "</td><td>" + esc(dateText(m.time) + " " + timeText(m.time)) + "</td><td>" + esc(m.no ?? "") + "</td></tr>").join("\n");
     return "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" + esc(title) + "</title>\n" +
       "<style>:root{color-scheme:light dark}body{font:13px/1.45 system-ui,sans-serif;margin:24px}h1{font-size:18px;margin:0 0 4px}p{margin:0 0 16px;opacity:.75}" +
@@ -692,7 +694,7 @@ globalThis.WaffleMessages = (() => {
     if (motion) motion.layout(ui.tbody, ":scope > tr[data-motion-key]", row => row.dataset.motionKey, paint, {viewport:ui.grid});
     else paint();
     const shown = visible.length === list.length ? "" : " · " + visible.length + " shown";
-    ui.summary.textContent = status || all.text + shown;
+    ui.summary.textContent = status || (list.length ? all.text + shown : "");
     syncActions();
     const sig = [state.view, ui.context.textContent, ui.rerun.hidden, ui.rerun.textContent, ui.options.hidden, ui.extra.textContent, ui.clearButton.hidden,
       ...CLASSES.map(c => all.counts[c])].join("\u0001");
@@ -724,7 +726,8 @@ globalThis.WaffleMessages = (() => {
     tr.dataset.motionKey = motionKey(m); tr.setAttribute("aria-selected", String(m.no === state.selected)); tr.tabIndex = -1;
     if (m.objectId || m.activate) tr.classList.add("msg-locatable");
     const severity = m.netGroup ? "hint" : m.problem?.severity;
-    const cls = el("td", null, "msg-col-class"); cls.append(iconFor(m.class), el("span", "[" + (severity === "hint" ? "Hint" : LABEL[m.class]) + "]"));
+    // The severity's word is plain text, the first item of the row's detail line; its mark carries the colour.
+    const cls = el("td", null, "msg-col-class"); cls.append(iconFor(m.class), el("span", severity === "hint" ? "Hint" : LABEL[m.class]));
     if (severity) tr.dataset.sev = severity;
     const text = el("td", m.text, "msg-col-text"); // no title: no hover pop-ups (the full text is in the row)
     if (m.netGroup) {
@@ -757,8 +760,10 @@ globalThis.WaffleMessages = (() => {
     const focusedPair = ui.tbody.contains(active) && active?.dataset.pair;
     const focusedRow = !focusedPair && ui.tbody.contains(active) && active.matches?.("tr[data-no]");
     if (!list.length) {
-      const none = state.view === "problems" ? "No problems." : "No messages.";
-      const tr = el("tr", null, "msg-empty"), td = el("td"), box = el("div", ui.drcStatus || (ui.counted?.length ? "No messages match the filter." : none), "ui-empty");
+      // One empty state: a status or a filter that matched nothing is its line; an empty list is its title.
+      const line = ui.drcStatus || (ui.counted?.length ? "No messages match the filter." : null);
+      const tr = el("tr", null, "msg-empty"), td = el("td"), box = el("div", null, "ui-empty");
+      box.append(line ? el("p", line) : el("p", state.view === "problems" ? "No problems" : "No messages", "ui-empty-title"));
       td.colSpan = shownColumns().length; td.append(box); tr.append(td);
       ui.tbody.replaceChildren(tr); ui.win = null; if (focusedPair) focusPair(focusedPair); else if (focusedRow) ui.grid.focus({preventScroll:true}); return;
     }
@@ -796,7 +801,7 @@ globalThis.WaffleMessages = (() => {
     return {title, name:(name || "Project") + " messages.pdf",
       subtitle:[name, summarize(list).text, dateText(date) + " " + timeText(date)].filter(Boolean).join(" · "),
       sections:[{columns:[{label:"Class"}, {label:"Document"}, {label:"Source"}, {label:"Message"}, {label:"Time"}, {label:"No.", numeric:true}],
-        rows:list.map(m => [LABEL[m.class], m.document, m.source, m.text, (dateText(m.time) + " " + timeText(m.time)).trim(), m.no ?? ""]), empty:"No messages."}]};
+        rows:list.map(m => [EXPORT_LABEL[m.class], m.document, m.source, m.text, (dateText(m.time) + " " + timeText(m.time)).trim(), m.no ?? ""]), empty:"No messages."}]};
   }
   async function printReport(mode) {
     const ctx = state.ctx, list = visibleRows(viewList());
