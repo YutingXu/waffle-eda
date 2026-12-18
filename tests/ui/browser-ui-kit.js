@@ -103,8 +103,9 @@ module.exports = async function uiKit(browser) {
         await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
         await page.evaluate(() => { WaffleNavHost.act("rule-sets"); });
         const rules = page.locator("dialog.rset-dialog[open]");
+        await rules.getByRole("button", {name:"New rule set", exact:true}).click();
         await rules.getByRole("textbox", {name:"Rule set name"}).fill("Board rule fixture");
-        await rules.getByRole("button", {name:"New", exact:true}).click();
+        await page.keyboard.press("Enter");
         await rules.getByRole("option", {name:/Board rule fixture/, selected:true}).waitFor();
       }
       assert.deepEqual(errors, []);

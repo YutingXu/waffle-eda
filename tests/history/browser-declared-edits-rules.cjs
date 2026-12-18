@@ -117,7 +117,7 @@ async function ruleRecords(browser) {
     await page.evaluate(() => { globalThis.prompt = () => "House rules"; WaffleNavHost.act("rule-sets"); });
     const sets = "dialog.rset-dialog[open]";
     await page.locator(sets).waitFor();
-    await press(page, "Fab & Library Presets", sets);
+    await press(page, "Fab and library presets", sets);
     await step(page, "rule sets: save the board rules as a set", () => press(page, "Save board rules", sets));
     await step(page, "rule sets: make a set active", () => press(page, "Make active", sets));
     await step(page, "rule sets: add a set to the board", () => press(page, "Add to board", sets));
@@ -126,8 +126,8 @@ async function ruleRecords(browser) {
       await page.locator(".nav-menu [role=menuitem], .nav-menu button").filter({hasText: item}).first().click();
     };
     await step(page, "rule sets: delete a set", () => menu("Library preset actions", "Delete"));
-    await press(page, "Board Sets", sets);
-    await step(page, "board rule sets: create a set", async () => { await page.locator(sets + ' input[aria-label="Rule set name"]').fill("Bench"); await press(page, "New", sets); });
+    await press(page, "Board sets", sets);
+    await step(page, "board rule sets: create a set", async () => { await page.locator(sets + ' button[aria-label="New rule set"]').click(); await page.locator(sets + ' input[aria-label="Rule set name"]').fill("Bench"); await page.keyboard.press("Enter"); });
     await step(page, "board rule sets: duplicate a set", () => menu("Board set actions", "Duplicate"));
     await closeDialogs(page);
     // A constraint cell is a rule: the edit stores the board's rules.
