@@ -7,7 +7,9 @@
 }
 .cam-head{display:flex;align-items:center;min-height:28px;padding:0 4px 0 8px;background:var(--panel-head);border-bottom:1px solid var(--line);border-radius:var(--r-lg) var(--r-lg) 0 0}
 .cam-title{flex:1;font-weight:var(--fw-semibold)}
-/* Selection memory's slots scroll in the height placeCard leaves the card, so it stays clear of the minimap. */
+/* Selection memory: main's card width, so at the stage's top end it sits under the Active Bar rather than in the gap
+   beside it (which a wider bar of another editor closes); its slots scroll in the height placeCard leaves it. */
+.selection-memory-card{width:min(362px,100% - 2 * var(--s-8))}
 .selection-memory-card > .ui-list{flex:0 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain}
 .cam-minimap{position:absolute;right:12px;bottom:12px;z-index:var(--z-float);width:220px;height:150px;
   border:1px solid var(--line-strong);border-radius:var(--r-md);box-shadow:var(--elev-2);overflow:hidden;background:var(--canvas-bg)}
