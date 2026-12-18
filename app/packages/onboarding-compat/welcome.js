@@ -201,16 +201,29 @@ globalThis.WaffleWelcome = (() => {
     const mounted = ui;
     pending = setTimeout(() => { if (ui === mounted && ui.open === step) advance(step, false); }, 450);
   }
-  // Radio cards, or with rows the library's radio rows (a label and its sentence): native radios, so arrow keys
-  // move and choose as in any radio group.
-  function radios(step, part, label, options, cls, rows) {
-    const g = el(rows ? "fieldset" : "div", rows ? "ui-radio-group" : "wl-options " + (cls || "")), name = nextId(step);
+  // Radio cards: native radios, so arrow keys move and choose as in any radio group.
+  function radios(step, part, label, options, cls) {
+    const g = el("div", "wl-options " + (cls || ""));
     g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", label);
-    const inputs = [];
     for (const o of options) {
-      const l = el("label", rows ? "ui-radio-row" : "wl-option ui-choice ui-choice-focus"), i = el("input", rows ? "ui-radio" : null);
-      const text = el("span", rows ? "ui-option-text" : "wl-option-text");
-      i.type = "radio"; i.name = name; i.value = String(o.value);
+      const l = el("label", "wl-option ui-choice ui-choice-focus"), i = el("input"), text = el("span", "wl-option-text");
+      i.type = "radio"; i.value = String(o.value);
+      if (o.swatch) l.append(o.swatch);
+      text.append(el("strong", null, o.title)); if (o.help) text.append(el("span", null, o.help));
+      l.append(i, text); g.append(l);
+    }
+    return choose_(g, step, part, options);
+  }
+  // The dialog's radio rows: the library's radio group, each option a label and its sentence.
+  function radioRows(step, part, label, options) {
+    return choose_(G.WaffleUIKit.radioGroup(options.map(o => ({value: o.value, label: o.title, detail: o.help})), {label}), step, part, options);
+  }
+  // Wire a group's radios to the step: a choice applies through its owner, and stays in step with the setting.
+  function choose_(g, step, part, options) {
+    const name = nextId(step), inputs = [...g.querySelectorAll("input[type=radio]")];
+    inputs.forEach((i, k) => {
+      const o = options[k];
+      i.name = name;
       // Activation also fires for a selected radio. Keyboard selection can arrive as
       // a change alone. Apply the choice once across the two native events.
       i.onclick = i.onchange = () => {
@@ -221,20 +234,16 @@ globalThis.WaffleWelcome = (() => {
         const clicked = pressed === i; pressed = null;
         if (clicked && !part && AUTO.has(step)) later(step);
       };
-      l.addEventListener("pointerup", () => { pressed = i; });
-      if (o.swatch) l.append(o.swatch);
-      if (rows) { text.append(el("span", null, o.title)); if (o.help) { text.append(el("span", "ui-row-detail", o.help)); l.dataset.detail = ""; } }
-      else { text.append(el("strong", null, o.title)); if (o.help) text.append(el("span", null, o.help)); }
-      l.append(i, text); g.append(l); inputs.push(i);
-    }
+      i.closest("label").addEventListener("pointerup", () => { pressed = i; });
+    });
     const s = () => { const v = String(value(step, part) ?? ""); for (const i of inputs) i.checked = i.value === v; };
     ui.syncs.push(s); s();
     return g;
   }
   // A captioned select; with row, the library's property row.
   function select(step, part, label, options, row) {
-    const w = el("label", row ? "ui-prop-row" : "wl-field"), s = el("select", "ui-field");
-    w.append(el("span", null, label), s);
+    const s = el("select", "ui-field"), w = row ? G.WaffleUIKit.propRow(label, s) : el("label", "wl-field");
+    if (!row) w.append(el("span", null, label), s);
     const fill = () => {
       const v = String(value(step, part) ?? ""), list = typeof options === "function" ? options() : options;
       if (s.dataset.sig !== JSON.stringify(list)) {
@@ -269,30 +278,37 @@ globalThis.WaffleWelcome = (() => {
     new: ["New to PCB design", "Waffle's default keys, which the tutorial and guides use; the wheel zooms."]
   };
   const KEY_PREVIEW = [["route", "pcb", "Route a track"], ["library", "schematic", "Place a component"], ["fit-document", "pcb", "Fit the view"], ["command-palette", "pcb", "Every command"]];
-  // A section of the library: its head (title) over the content.
-  function section(title, ...content) {
-    const s = el("section", "ui-section"), head = el("div", "ui-section-head");
-    head.append(el("h3", "ui-section-title", title));
-    s.append(head, ...content);
-    return s;
+  // Coming from: on the start page a card of options, selects and a preview; in the dialog (inDialog) radio rows,
+  // the presets as property rows and the keys as keycaps, each under its section head.
+  function bodyFrom(b, inDialog) {
+    const options = FROM_ORDER.map(id => ({value: id, title: FROM_TEXT[id][0], help: FROM_TEXT[id][1]}));
+    const presets = () => (K()?.presets?.() || []).map(p => [p.id, p.title]), wheels = [["zoom", "Zooms"], ["altium", "Scrolls; Ctrl/⌘+wheel zooms"]];
+    if (inDialog) return dialogFrom(b, options, presets, wheels);
+    b.append(radios("from", "", "Coming from", options, "wl-list"));
+    const fine = el("div", "wl-fields");
+    fine.append(select("from", "keys", "Keyboard preset", presets), select("from", "wheel", "Mouse wheel", wheels));
+    const keys = el("dl", "wl-keys");
+    const fill = () => {
+      keys.replaceChildren();
+      for (const [id, kind, text] of KEY_PREVIEW) { let k = ""; try { k = K()?.hintFor?.(id, kind) || ""; } catch {} keys.append(el("dt", null, k || "—"), el("dd", null, text)); }
+    };
+    ui.syncs.push(fill); fill();
+    b.append(fine, preview("Keys with this preset", keys));
   }
-  function bodyFrom(b) {
-    b.append(radios("from", "", "Coming from", FROM_ORDER.map(id => ({value: id, title: FROM_TEXT[id][0], help: FROM_TEXT[id][1]})), null, true));
-    const keys = section("Keys with this preset");
-    keys.setAttribute("aria-label", "Keys with this preset");
+  function dialogFrom(b, options, presets, wheels) {
+    const Kit = G.WaffleUIKit, keys = Kit.section("Keys with this preset");
     const fill = () => {
       // Each key in its keycaps, its command in the value column.
       keys.replaceChildren(keys.firstChild, ...KEY_PREVIEW.map(([id, kind, text]) => {
         let k = ""; try { k = K()?.hintKey?.(id, kind) || ""; } catch {}
-        const row = el("div", "ui-prop-row"), caption = el("span");
-        caption.append(k ? G.WaffleShortcut.render(k, {variant: "keycap"}) : "—");
-        row.append(caption, el("span", "ui-prop-value", text));
+        const row = Kit.propRow("", text);
+        row.firstChild.append(k ? G.WaffleShortcut.render(k, {variant: "keycap"}) : "—");
         return row;
       }));
     };
     ui.syncs.push(fill); fill();
-    b.append(section("Keyboard and mouse", select("from", "keys", "Keyboard preset", () => (K()?.presets?.() || []).map(p => [p.id, p.title]), true),
-      select("from", "wheel", "Mouse wheel", [["zoom", "Zooms"], ["altium", "Scrolls; Ctrl/⌘+wheel zooms"]], true)), keys);
+    b.append(Kit.section("Coming from", {}, radioRows("from", "", "Coming from", options)),
+      Kit.section("Keyboard and mouse", {}, select("from", "keys", "Keyboard preset", presets, true), select("from", "wheel", "Mouse wheel", wheels, true)), keys);
   }
   // Theme cards show each theme's own colours; library themes get theirs once theme-library.js is in.
   function swatch(id) {
@@ -604,9 +620,9 @@ globalThis.WaffleWelcome = (() => {
     if (!next) ui.done();
   }
   // A step's body, built once: its builder registers the syncs that keep its controls current.
-  function body(id, into) {
+  function body(id, into, inDialog) {
     ui.syncs = into.syncs ||= [];
-    if (!into.dataset.built) { into.dataset.built = "1"; DEFS[id][2](into); }
+    if (!into.dataset.built) { into.dataset.built = "1"; DEFS[id][2](into, inDialog); }
     return into;
   }
 
@@ -730,7 +746,8 @@ globalThis.WaffleWelcome = (() => {
     G.WaffleStartPage?.close();
     const host = G.WaffleNavHost, lead = "Choices apply immediately. Open another step or choose Next to keep the settings shown.";
     const side = el("div", "ui-manager-side"), main = el("div", "ui-manager-main wl-main"), split = el("div", "ui-split-manager");
-    const list = Kit.list([], {role: "group", label: "Steps"}), rows = new Map(), bodies = new Map();
+    // The steps: a list whose current item is the open step (aria-current="step"); a dot ends a done or skipped step.
+    const list = Kit.list([], {role: "list", label: "Steps"}), rows = new Map(), bodies = new Map();
     const sideList = el("div", "ui-manager-side-list");
     sideList.append(list); side.append(sideList); split.append(side, main);
     const ids = () => steps(), last = () => ui.open === ids().at(-1);
@@ -752,8 +769,9 @@ globalThis.WaffleWelcome = (() => {
       say(text, error) { dialog.update({status: text ? Kit.statusLine(text, {tone: error ? "danger" : undefined}) : lead}); },
       paint(s, p) {
         for (const [id, row] of rows) {
-          row.setAttribute("aria-pressed", String(id === ui.open));
+          if (id === ui.open) row.setAttribute("aria-current", "step"); else row.removeAttribute("aria-current");
           row.querySelector(".ui-row-detail").textContent = summary(id, s);
+          row.querySelector(".wl-step-state").replaceChildren(...s.done[id] ? [Kit.dot("success", {label: "Done"})] : s.skipped[id] ? [Kit.dot(undefined, {label: "Skipped"})] : []);
         }
         metaLine.textContent = p.done + " of " + p.total + " done";
         const all = ids(), at = all.indexOf(ui.open);
@@ -765,9 +783,9 @@ globalThis.WaffleWelcome = (() => {
         let part = bodies.get(id);
         if (!part) {
           // The step's title heads its first controls; the sections it brings follow.
-          const box = body(id, el("div")), nodes = [...box.childNodes], first = nodes.findIndex(n => n.matches?.(".ui-section"));
+          const box = body(id, el("div"), true), nodes = [...box.childNodes], first = nodes.findIndex(n => n.matches?.(".ui-section"));
           const lead = first < 0 ? nodes : nodes.slice(0, first);
-          part = {syncs: box.syncs, nodes: [section(DEFS[id][0], ...lead), ...nodes.slice(lead.length)]};
+          part = {syncs: box.syncs, nodes: lead.length ? [Kit.section(DEFS[id][0], {}, ...lead), ...nodes.slice(lead.length)] : nodes};
           bodies.set(id, part);
         }
         ui.syncs = part.syncs;
@@ -777,9 +795,15 @@ globalThis.WaffleWelcome = (() => {
       },
       restep() {
         list.replaceChildren(...ids().map((id, i) => {
-          const row = rows.get(id) || Kit.row({title: DEFS[id][0], detail: DEFS[id][1], icon: el("span", null, String(i + 1)), selected: false, run: () => expand(id, true)});
+          let row = rows.get(id);
+          if (!row) {
+            row = Kit.row({title: DEFS[id][0], detail: DEFS[id][1], icon: el("span"), meta: el("span", "ui-row-meta wl-step-state"), role: "listitem"});
+            row.tabIndex = 0;
+            row.addEventListener("click", () => expand(id, true));
+            row.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target === row) { e.preventDefault(); expand(id, true); } });
+            rows.set(id, row);
+          }
           row.querySelector(".ui-row-icon").textContent = String(i + 1);
-          rows.set(id, row);
           return row;
         }));
       },

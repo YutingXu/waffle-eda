@@ -92,7 +92,7 @@ def main():
             check(page.get_attribute('.wl-step[data-step="from"] .wl-head', "aria-expanded") == "true", "the first step is open")
             page.wait_for_timeout(400)
             shot(page, "01-first-launch-dark")
-            page.click('.wl-step[data-step="from"] label.ui-radio-row:has(input[value="altium"])')
+            page.click('.wl-step[data-step="from"] label.wl-option:has(input[value="altium"])')
             got = page.evaluate("({keys: WaffleKeymap.preset(), wheel: WafflePrefs.get('mouse.wheel')})")
             check(got == {"keys": "altium", "wheel": "altium"}, "Coming from Altium: Altium keys, the wheel scrolls")
             page.click('.wl-step[data-step="from"] .wl-next')
