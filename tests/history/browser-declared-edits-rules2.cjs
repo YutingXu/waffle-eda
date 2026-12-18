@@ -193,7 +193,12 @@ async function records(browser) {
     await page.evaluate(() => WaffleNavHost.act("variants"));
     await page.locator(vr).waitFor();
     await step(page, "variants: not fitted in the base design", async () => { await page.locator(vr + ' input[aria-label="Select R1"]').check(); await press(page, "Not fitted", vr); });
-    await step(page, "variants: new variant", async () => { await page.locator(vr + ' input[aria-label="New variant name"]').fill("Lite"); await press(page, "New", vr); });
+    // A new variant: the side list's + adds a row named in place; Enter keeps the name.
+    await step(page, "variants: new variant", async () => {
+      await page.locator(vr + ' button[aria-label="New variant"]').click();
+      const name = page.locator(vr + ' input[aria-label="New variant name"]');
+      await name.fill("Lite"); await name.press("Enter");
+    });
     await step(page, "variants: not fitted in a variant", async () => { await page.locator(vr + ' input[aria-label="Select R2"]').check(); await press(page, "Not fitted", vr); });
     await closeDialogs(page);
     // Bill of materials: a view saved in the project, then deleted.

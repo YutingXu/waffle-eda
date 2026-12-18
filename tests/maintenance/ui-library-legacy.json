@@ -19,7 +19,6 @@
   "dialog | app/packages/editor-tools/find-similar-dialog.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/editor-tools/logo-creator.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/editor-tools/paste-special.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/editor-tools/variants.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/erc/erc.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/fab-outputs/fab-outputs.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/fab-outputs/fab-presets.js |  | hand-built <dialog>": 1,

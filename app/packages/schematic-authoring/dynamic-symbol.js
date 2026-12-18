@@ -287,7 +287,9 @@ globalThis.WaffleDynamicSymbol = (() => {
     const K = await WaffleLazy.need("WaffleUIKit");
     const def = () => host.project().library.find(x => x.id === part.def);
     let d = null, message = "";
-    const safe = fn => (...a) => { try { message = ""; fn(...a); } catch (e) { message = e.message; paint(); } };
+    // An error takes the footer status until the next edit.
+    const report = text => { message = text; paint(); };
+    const safe = fn => (...a) => { try { message = ""; fn(...a); } catch (e) { report(e.message); } };
     const table = el("table", null, "ui-table ui-sheet-fields"), head = el("tr"), body = el("tbody"), thead = el("thead");
     for (const [t, cls] of [["Pin", "is-number"], ["Name"], ["Side"], [""]]) head.append(el("th", t, cls));
     head.children[1].style.inlineSize = "100%"; // the Name column takes the room the others leave
@@ -333,7 +335,7 @@ globalThis.WaffleDynamicSymbol = (() => {
       let frozen = null;
       const touched = [];
       try { host.edit(() => { frozen = freeze(host.project(), part.def, {touched}); }, undefined, () => touched); }
-      catch (e) { message = e.message; paint(); return false; }
+      catch (e) { report(e.message); return false; }
       host.info(frozen.name + " is now a normal library symbol.");
       const L = globalThis.WaffleLibrary;
       if (L?.openSymbolEditor) queueMicrotask(() => L.openSymbolEditor({info: host.info, currentProject: host.project, edit: host.edit, placeDef: null}, host.project().library.find(x => x.id === frozen.id)));

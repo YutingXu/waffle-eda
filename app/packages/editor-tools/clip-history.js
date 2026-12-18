@@ -762,8 +762,8 @@ globalThis.WaffleClipHistory = (() => {
   let picker = null, pickUi = null, pickSel = null, pointerAt = null;
   // A picker row: the thumbnail as its icon, the name and its Current badge, the counts, source and time as its
   // detail, and Pinned as its meta.
-  function pickRow(e, o) {
-    const K = WaffleUIKit, {frame, thumb} = thumbFrame(e);
+  function pickRow(K, e, o) {
+    const {frame, thumb} = thumbFrame(e);
     const r = K.row({title:nameOf(e), icon:frame, meta:e.pinned ? "Pinned" : null,
       detail:[butter() && e.media, describe(e.counts), e.source, ago(e.time)].filter(Boolean).join(" · ")});
     r.classList.add("clip-item");
@@ -771,8 +771,8 @@ globalThis.WaffleClipHistory = (() => {
     return finishRow(r, e, o, thumb);
   }
   // The key hints in the footer status: inline keycaps from the keymap's own names.
-  function hints() {
-    const K = WaffleUIKit, line = K.statusLine(""), text = line.querySelector(".ui-status-text");
+  function hints(K) {
+    const line = K.statusLine(""), text = line.querySelector(".ui-status-text");
     for (const [key, verb, i] of [["Enter", "pastes", 0], ["Space", "copies", 1], ["P", "pins", 2]])
       text.append(...(i ? [" · "] : []), WaffleShortcut.render(key, {variant:"inline-keycap", node:el("span")}), " " + verb);
     return line;
@@ -784,10 +784,10 @@ globalThis.WaffleClipHistory = (() => {
     const listBox = K.list([], {label:"Clipboard history", fixed:true}); listBox.tabIndex = 0;
     const empty = K.empty({}), search = searchBar(paintPicker, {picker:true});
     const paste = {label:"Paste", role:"primary", run:() => { const id = pickSel; queueMicrotask(() => recopy(id, {paste:true})); }};
-    const opened = picker = WaffleShell.dialog({title:"Clipboard history", className:"clip-picker", body:[search.bar, listBox, empty], status:hints(),
+    const opened = picker = WaffleShell.dialog({title:"Clipboard history", className:"clip-picker", body:[search.bar, listBox, empty], status:hints(K),
       actions:[{label:"Open clipboard panel", role:"utility", run:() => { queueMicrotask(() => toggle(true)); }}, {label:"Cancel", role:"dismiss"}, paste],
       initialFocus:listBox, onClose:() => { watch?.close(); if (picker === opened) { picker = null; pickUi = null; } }});
-    pickUi = {list:listBox, empty, search, paste:paste.button, watch:globalThis.WaffleHistoryArtwork?.watch(listBox)};
+    pickUi = {list:listBox, empty, search, paste:paste.button, make:(e, o) => pickRow(K, e, o), watch:globalThis.WaffleHistoryArtwork?.watch(listBox)};
     const watch = pickUi.watch;
     bindList(listBox, {panel: false});
     // A press outside the dialog closes it, as a picker at the pointer does.
@@ -810,7 +810,7 @@ globalThis.WaffleClipHistory = (() => {
   function paintPicker() {
     if (!pickUi) return;
     const visible=pickUi.search.items();if(!visible.some(e=>e.id===pickSel))pickSel=visible[0]?.id||null;
-    paintRows(pickUi,visible,{prefix:"clip-pick-",selected:pickSel,make:pickRow,title:"Click or Enter to paste"});
+    paintRows(pickUi,visible,{prefix:"clip-pick-",selected:pickSel,make:pickUi.make,title:"Click or Enter to paste"});
     pickUi.list.setAttribute("aria-activedescendant", pickSel ? "clip-pick-" + pickSel : "");
     pickUi.list.hidden = !visible.length; pickUi.empty.hidden = !!visible.length; pickUi.paste.disabled = !pickSel;
     if (!visible.length) {

@@ -612,13 +612,6 @@ globalThis.WaffleVariants = (() => {
   // ------------------------------------------------------------ UI
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function btn(text, fn, cls) {
-    const b = el("button", text, cls); b.type = "button";
-    b.classList.add("ui-button"); b.dataset.size = "lg";
-    if (cls === "primary" || cls === "danger") b.dataset.variant = cls;
-    b.onclick = fn;
-    return b;
-  }
   let host = null, switcher = null, switchSig = "";
   // Where every variant edit but one writes: these two fields of the project (the base design's fitted flags are on the parts).
   const FIELDS = Object.freeze({fields: ["variants", "activeVariant"]});
@@ -637,21 +630,14 @@ globalThis.WaffleVariants = (() => {
     host?.invalidate?.();
   }
 
-  // ---- Variant Management dialog
-  function open(ctx) {
+  // ---- Variant management dialog
+  // Banded large at one height for both tabs. Assembly is a manager: the side list (its heading with a quiet +, a new
+  // row named in place, each row's commands in its context menu) beside the detail of the selected variant. The bulk
+  // part commands are footer utilities and the status says what is selected or what the last command did.
+  async function open(ctx) {
     if (!hasDOM()) throw Error("The variant manager needs a window.");
     document.querySelector("dialog.variants-dialog[open]")?.close();
-    const c = contextFrom(ctx);
-    const d = el("dialog", null, "ui-dialog ui-split-dialog variants-dialog");
-    d.setAttribute("aria-labelledby", "variants-heading");
-
-    const head = el("header", null, "ui-split-head"), headMain = el("div", null, "ui-split-head-main");
-    const heading = el("h2", "Variant Management", "ui-dialog-title"); heading.id = "variants-heading";
-    const activeBadge = el("span", "Active: Base design", "ui-badge"); activeBadge.dataset.tone = "accent";
-    headMain.append(heading, activeBadge);
-    const closeX = btn("", () => d.close(), "ui-close"); closeX.setAttribute("aria-label", "Close Variant Management");
-    head.append(headMain, closeX);
-
+    const K = await WaffleLazy.need("WaffleUIKit"), c = contextFrom(ctx);
     const state = {
       tab: "assembly",
       selectedId: list(c.live())[0]?.id ?? null, // null = Base design
@@ -663,130 +649,91 @@ globalThis.WaffleVariants = (() => {
       compareB: list(c.live())[0]?.id ?? "",
       diffOnly: false,
       panel: null,
+      naming: false,
     };
+    let d = null, message = "";
 
-    const tabs = el("div", null, "ui-tabs");
-    tabs.dataset.strip = ""; tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Variant Management views");
-    const asmCount = el("span", "1", "ui-count");
-    const tabAsm = el("button", null, "ui-tab"); tabAsm.type = "button"; tabAsm.setAttribute("role", "tab");
-    tabAsm.append("Assembly ", asmCount);
-    const tabCmp = el("button", "Compare", "ui-tab"); tabCmp.type = "button"; tabCmp.setAttribute("role", "tab");
-    tabs.append(tabAsm, tabCmp);
-    function switchTab(next) {
-      if (next === state.tab) return;
-      state.tab = next; state.panel = null; panel.hidden = true; panel.replaceChildren();
-      paint_();
-    }
-    tabAsm.onclick = () => switchTab("assembly");
-    tabCmp.onclick = () => switchTab("compare");
-    tabs.onkeydown = e => {
-      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-      e.preventDefault();
-      const next = e.key === "Home" ? "assembly" : e.key === "End" ? "compare" : (state.tab === "assembly" ? "compare" : "assembly");
-      switchTab(next);
-      (next === "assembly" ? tabAsm : tabCmp).focus();
-    };
-
-    // Tab 1: Assembly Master-Detail (.ui-split-manager)
-    const split = el("div", null, "ui-split-manager");
+    // Assembly: the side list under its heading, and the selected variant's detail.
+    const sideList = K.list([], {label: "Variants"});
+    sideList.classList.add("ui-manager-side-list");
+    const plus = K.iconButton("plus", "New variant", {size: "sm", run: () => addVariant()});
     const side = el("div", null, "ui-manager-side");
-    const sideList = el("div", null, "ui-list ui-manager-side-list");
-    sideList.setAttribute("role", "listbox"); sideList.setAttribute("aria-label", "Assembly variants");
-    const sideFoot = el("div", null, "ui-manager-side-foot");
-    const newInput = el("input", null, "ui-field");
-    newInput.placeholder = "New variant name…"; newInput.setAttribute("aria-label", "New variant name");
-    const createNew = () => {
-      const name = newInput.value.trim();
-      run(p => {
-        const v = create(p, name ? {name} : {});
-        state.selectedId = v.id; state.selRows.clear(); state.tab = "assembly";
-        if (!state.compareB) state.compareB = v.id;
-        newInput.value = "";
-        return "Added " + v.name + ".";
-      });
-    };
-    newInput.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); createNew(); } };
-    const newBtn = btn("New", createNew);
-    sideFoot.append(newInput, newBtn);
-    side.append(sideList, sideFoot);
+    side.append(K.section("Variants", {quiet: true, actions: [plus]}, sideList));
 
-    const main = el("div", null, "ui-manager-main");
-    const mainBar = el("div", null, "ui-manager-bar");
-    const mainBarLeft = el("div", null, "vr-bar-left");
-    const mainBarRight = el("div", null, "vr-bar-right");
-    const detailTitle = el("span", "Base design", "vr-title");
-    const detailActive = el("span", "Active", "ui-badge"); detailActive.dataset.tone = "accent";
-    const detailMeta = el("span", "", "ui-split-meta");
-    mainBarLeft.append(detailTitle, detailActive, detailMeta);
-
-    const search = el("input", null, "ui-field");
-    search.type = "search"; search.placeholder = "Filter designators…"; search.setAttribute("aria-label", "Filter designators");
-    const searchWrap = globalThis.WaffleUI?.searchField ? WaffleUI.searchField(search, {cls: "vr-search"}) : search;
+    const detailTitle = el("h3", "Base design", "ui-section-title"), detailMeta = el("span", "", "ui-split-meta");
+    const barLeft = el("div", null, "vr-bar-left"); barLeft.append(detailTitle, detailMeta);
+    const searchWrap = K.search({placeholder: "Filter designators", label: "Filter designators"}), search = searchWrap.input;
     const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "parts", project: () => c.live(), onReady: () => paint_(), onAccept: () => { state.query = search.value; paint_(); }});
-    const modChip = el("button", "Modified 0", "ui-chip"); modChip.type = "button"; modChip.setAttribute("aria-pressed", "false");
-    modChip.onclick = () => { state.modOnly = !state.modOnly; state.selRows.clear(); paint_(); };
-    const makeActiveBtn = btn("Make active", () => { activate(c, state.selectedId); paint_(); });
-    const actionsBtn = btn("Actions", null);
-    actionsBtn.classList.add("action-menu-button");
-    globalThis.WaffleNavCommon?.actionMenu?.(actionsBtn, () => {
-      const p = c.live(), v = state.selectedId ? find(p, state.selectedId) : null;
-      if (!v) return [];
-      const isAct = p.activeVariant === v.id;
-      return [
-        {label: isAct ? "Active variant" : "Make active", enabled: !isAct, run: () => { activate(c, v.id); paint_(); }},
-        {label: "Duplicate", run: () => run(pr => { const copy = duplicate(pr, v.id); state.selectedId = copy.id; state.selRows.clear(); return "Duplicated as " + copy.name + "."; })},
-        {label: "Rename…", run: () => showPanel("rename")},
-        {label: "Delete", danger: true, run: () => showPanel("delete")},
-      ];
-    });
-    mainBarRight.append(searchWrap, modChip, makeActiveBtn, actionsBtn);
-    mainBar.append(mainBarLeft, mainBarRight);
-
+    const modChip = K.chip("Modified 0", {pressed: false, onToggle: () => { state.modOnly = !state.modOnly; state.selRows.clear(); paint_(); }});
+    const makeActiveBtn = K.button("Make active", {run: () => { activate(c, state.selectedId); paint_(); }});
+    const actionsBtn = K.menuButton("Actions", () => menuOf(state.selectedId));
+    const mainBar = el("div", null, "ui-manager-bar");
+    mainBar.append(barLeft, K.toolbar([searchWrap, modChip, makeActiveBtn, actionsBtn], {label: "Variant"}));
     const panel = el("div", null, "variants-panel"); panel.hidden = true;
     const tableWrap = el("div", null, "ui-manager-table-wrap");
+    const main = el("div", null, "ui-manager-main");
     main.append(mainBar, panel, tableWrap);
+    const split = el("div", null, "ui-split-manager");
     split.append(side, main);
 
-    // Tab 2: Compare pane
-    const cmpPane = el("div", null, "vr-compare-pane"); cmpPane.hidden = true;
-    const cmpBar = el("div", null, "ui-manager-bar");
-    const cmpControls = el("div", null, "vr-cmp-bar");
-    const cmpA = el("select", null, "ui-field"), cmpB = el("select", null, "ui-field");
-    cmpA.setAttribute("aria-label", "Compare variant"); cmpB.setAttribute("aria-label", "With variant");
-    const diffOnly = el("input", null, "ui-checkbox"); diffOnly.type = "checkbox";
-    const diffLbl = el("label", null, "ui-checkbox-row"); diffLbl.append(diffOnly, el("span", "Differences only"));
-    const cmpCountBadge = el("span", "0 differences", "ui-badge");
-    cmpControls.append(el("span", "Compare", "vr-lbl"), cmpA, el("span", "with", "vr-lbl"), cmpB, diffLbl);
-    cmpBar.append(cmpControls, cmpCountBadge);
-    const cmpTableWrap = el("div", null, "ui-manager-table-wrap");
-    cmpPane.append(cmpBar, cmpTableWrap);
+    // Compare: its controls are the toolbar band, shown on this tab only.
+    const cmpA = K.select([], {label: "Compare variant"}), cmpB = K.select([], {label: "With variant"});
+    const diffRow = K.checkbox("Differences only"), diffOnly = diffRow.querySelector("input");
 
-    // Footer
-    const selInfo = el("span", "Select rows to edit", "vr-lbl");
-    const aFit = btn("Fitted", () => bulk({fitted: true}, "fitted"));
-    const aNot = btn("Not fitted", () => bulk({fitted: false}, "not fitted"));
-    const aAlt = btn("Alternate…", () => showPanel("alternate"));
-    const aPar = btn("Parameters…", () => showPanel("params"));
-    const aReset = btn("Reset", () => bulk({reset: true}, "reset to base design"));
-    aFit.title = "Fitted (F)"; aNot.title = "Not fitted (N)"; aAlt.title = "Alternate part or comment (A)"; aPar.title = "Parameter overrides (P)"; aReset.title = "Reset to base design (Delete)";
-    const bulkBox = el("div", null, "vr-bulk"); bulkBox.append(selInfo, aFit, aNot, aAlt, aPar, aReset);
-    const status = el("span", "", "vr-status"); status.setAttribute("role", "status");
-    const foot = el("footer", null, "ui-split-foot");
-    const footStart = el("div", null, "ui-split-foot-start"); footStart.append(bulkBox, status);
-    const footEnd = el("div", null, "work-actions ui-split-foot-end");
-    footEnd.append(btn("Done", () => d.close(), "primary"));
-    foot.append(footStart, footEnd);
-
-    d.append(head, tabs, split, cmpPane, foot);
+    // A variant's commands, in its row's context menu and the detail's Actions menu. The base design can only be made
+    // active, so its row has a menu only while another variant is active.
+    function menuOf(id) {
+      const p = c.live(), v = find(p, id), isAct = (p.activeVariant || null) === id;
+      const makeActive = {label: "Make active", enabled: !isAct, run: () => { activate(c, id); paint_(); }};
+      return v ? [makeActive,
+        {label: "Duplicate", run: () => run(pr => { const copy = duplicate(pr, v.id); state.selectedId = copy.id; state.selRows.clear(); return "Duplicated as " + copy.name + "."; })},
+        {label: "Rename", run: () => renameVariant(v)},
+        "-",
+        {label: "Delete", run: () => { state.selectedId = v.id; state.selRows.clear(); paint_(); showPanel("delete"); }},
+      ] : isAct ? [] : [makeActive];
+    }
+    const refused = (except, name) => name.length > LIMIT.name ? "Variant names are at most " + LIMIT.name + " characters."
+      : list(c.live()).some(x => x.id !== except && sameName(x.name, name)) ? "There is already a variant called " + name + "." : "";
+    async function addVariant() {
+      const row = K.row({title: ""});
+      sideList.append(row);
+      state.naming = true;
+      const name = await K.nameRow(row, {value: uniqueName(c.live(), "Variant " + (list(c.live()).length + 1)), label: "New variant name", validate: n => refused(null, n)});
+      state.naming = false;
+      if (name == null) { row.remove(); plus.focus(); return; }
+      run(p => {
+        const v = create(p, {name});
+        state.selectedId = v.id; state.selRows.clear();
+        if (!state.compareB) state.compareB = v.id;
+        return "Added " + v.name + ".";
+      });
+      sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true});
+    }
+    async function renameVariant(v) {
+      const row = sideList.querySelector('[data-id="' + CSS.escape(v.id) + '"]');
+      if (!row) return;
+      state.naming = true;
+      const name = await K.nameRow(row, {label: "Variant name", validate: n => refused(v.id, n)});
+      state.naming = false;
+      if (name != null && name !== v.name) run(p => { rename(p, v.id, {name}); return "Renamed to " + clean(name) + "."; });
+    }
 
     let model = {rows: [], variants: [], resolvedBase: {}, resolvedById: new Map(), shown: []};
+    // The footer status: the last command's message, else what is selected.
+    function say(text) { message = text; paintStatus(); }
+    function paintStatus() {
+      if (!d) return;
+      if (state.tab === "compare") { d.update({status: cmpStatus}); return; }
+      const n = state.selRows.size;
+      d.update({status: message || (n ? n + " selected" : model.rows.length ? "Select rows to set their state" : "")});
+    }
     function run(fn, after) {
-      status.textContent = "";
-      if (globalThis.WaffleRevisions?.locked?.(c.live())) { status.textContent = WaffleRevisions.message(c.live()); return false; }
+      message = "";
+      if (globalThis.WaffleRevisions?.locked?.(c.live())) { say(WaffleRevisions.message(c.live())); return false; }
       let msg = "";
       const touched = [];
-      try { c.edit(() => { msg = fn(c.live(), touched) || ""; }, () => touched.length ? touched : [FIELDS]); } catch (e) { status.textContent = e.message || String(e); return false; }
-      status.textContent = msg; paint_(); host?.invalidate?.(); syncSwitcher(true);
+      try { c.edit(() => { msg = fn(c.live(), touched) || ""; }, () => touched.length ? touched : [FIELDS]); } catch (e) { say(e.message || String(e)); return false; }
+      message = msg; paint_(); host?.invalidate?.(); syncSwitcher(true);
       after?.();
       return true;
     }
@@ -795,9 +742,9 @@ globalThis.WaffleVariants = (() => {
     }
     function bulk(change, what) {
       const picked = selectedRowObjs();
-      if (!picked.length) { status.textContent = "Select component rows first."; return; }
+      if (!picked.length) { say("Select component rows first."); return; }
       if (!state.selectedId && typeof change.fitted !== "boolean" && !change.reset) {
-        status.textContent = "The base design only supports Fitted and Not fitted."; return;
+        say("The base design only supports Fitted and Not fitted."); return;
       }
       const keys = picked.flatMap(r => r.keys);
       run((p, touched) => { setParts(p, state.selectedId || null, keys, change, touched); return "Set " + picked.length + " part" + (picked.length === 1 ? "" : "s") + " " + what + "."; });
@@ -806,31 +753,23 @@ globalThis.WaffleVariants = (() => {
       state.panel = kind; panel.replaceChildren(); panel.hidden = false;
       const close = () => { state.panel = null; panel.hidden = true; panel.replaceChildren(); };
       panel.onkeydown = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
-      const cancel = btn("Cancel", close);
+      const cancel = K.button("Cancel", {run: close});
       const field = (label, control, hint) => { const l = el("label", null, "variants-field"); l.append(el("span", label), control); if (hint) l.append(el("small", hint)); return l; };
       const v = state.selectedId ? find(c.live(), state.selectedId) : null;
-      if (kind === "rename" || kind === "delete") {
+      if (kind === "delete") {
         if (!v) { close(); return; }
-        if (kind === "delete") {
-          const go = btn("Delete " + v.name, () => {
-            close();
-            run(p => { remove(p, v.id); state.selectedId = list(p)[0]?.id ?? null; state.selRows.clear(); return "Deleted " + v.name + "."; });
-          }, "danger");
-          const box = el("div", null, "variants-confirm");
-          box.append(el("span", "Delete variant “" + v.name + "” and its " + Object.keys(v.parts || {}).length + " part override(s)? Undo restores it."), cancel, go);
-          panel.append(box); go.focus(); return;
-        }
-        const name = el("input", null, "ui-field"); name.value = v.name; name.maxLength = LIMIT.name;
-        const desc = el("textarea", null, "ui-field"); desc.value = v.description || ""; desc.rows = 2; desc.maxLength = LIMIT.description;
-        const ok = btn("Save", () => { if (run(p => { rename(p, v.id, {name: name.value, description: desc.value}); return "Renamed to " + clean(name.value) + "."; })) close(); }, "primary");
-        name.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); ok.click(); } };
-        panel.append(el("strong", "Rename variant"), field("Name", name), field("Description", desc), el("div", null, "variants-panel-actions"));
-        panel.lastChild.append(cancel, ok); name.focus(); name.select(); return;
+        const go = K.button("Delete " + v.name, {variant: "danger", run: () => {
+          close();
+          run(p => { remove(p, v.id); state.selectedId = list(p)[0]?.id ?? null; state.selRows.clear(); return "Deleted " + v.name + "."; });
+        }});
+        const box = el("div", null, "variants-confirm");
+        box.append(el("span", "Delete variant “" + v.name + "” and its " + Object.keys(v.parts || {}).length + " part override(s)? Undo restores it."), cancel, go);
+        panel.append(box); go.focus(); return;
       }
       const picked = selectedRowObjs();
-      if (!v || !picked.length) { close(); status.textContent = !v ? "Select an assembly variant first." : "Select component rows first."; return; }
+      if (!v || !picked.length) { close(); say(!v ? "Select an assembly variant first." : "Select component rows first."); return; }
       const firstEntry = entryOf(v, picked[0].keys[0]) || {};
-      const apply_ = btn("Apply to " + picked.length + " part" + (picked.length === 1 ? "" : "s"), null, "primary");
+      const apply_ = K.button("Apply to " + picked.length + " part" + (picked.length === 1 ? "" : "s"), {variant: "primary"});
       if (kind === "alternate") {
         const lib = el("select", null, "ui-field"), value = el("input", null, "ui-field"), params = el("textarea", null, "ui-field");
         params.spellcheck = false;
@@ -846,9 +785,9 @@ globalThis.WaffleVariants = (() => {
         params.value = formatParams(firstEntry.alternate?.params); params.placeholder = "Manufacturer Part Number = RC0603FR-074K7L";
         apply_.onclick = () => {
           let p;
-          try { p = parseParams(params.value); } catch (e) { status.textContent = e.message; return; }
+          try { p = parseParams(params.value); } catch (e) { say(e.message); return; }
           const alt = {def: lib.value || undefined, value: value.value.trim() || undefined, params: p};
-          if (!alt.def && !alt.value && !Object.keys(p).length) { status.textContent = "Choose a library part, comment, or parameters."; return; }
+          if (!alt.def && !alt.value && !Object.keys(p).length) { say("Choose a library part, comment, or parameters."); return; }
           const keys = picked.flatMap(r => r.keys);
           if (run(pr => { setParts(pr, v.id, keys, {alternate: alt}); return "Set alternate on " + picked.length + " part" + (picked.length === 1 ? "" : "s") + "."; })) close();
         };
@@ -859,7 +798,7 @@ globalThis.WaffleVariants = (() => {
         params.placeholder = "Value = 4.7k\nTolerance = 1%\n-Supplier";
         apply_.onclick = () => {
           let p;
-          try { p = parseParams(params.value); } catch (e) { status.textContent = e.message; return; }
+          try { p = parseParams(params.value); } catch (e) { say(e.message); return; }
           const keys = picked.flatMap(r => r.keys);
           if (run(pr => { setParts(pr, v.id, keys, {params: p}); return "Updated parameter overrides on " + picked.length + " part" + (picked.length === 1 ? "" : "s") + "."; })) close();
         };
@@ -917,10 +856,9 @@ globalThis.WaffleVariants = (() => {
 
     function paintSelection() {
       const n = state.selRows.size, isBase = !state.selectedId;
-      selInfo.textContent = n ? n + " selected" : "Select rows";
-      for (const b of [aFit, aNot, aReset]) b.disabled = !n;
-      aAlt.hidden = aPar.hidden = isBase;
-      aAlt.disabled = aPar.disabled = !n || isBase;
+      for (const a of [aFit, aNot, aReset]) a.button.disabled = !n;
+      aAlt.button.hidden = aPar.button.hidden = isBase;
+      aAlt.button.disabled = aPar.button.disabled = !n || isBase;
       for (const tr of tableWrap.querySelectorAll("tbody tr[data-id]")) {
         const on = state.selRows.has(tr.dataset.id);
         tr.setAttribute("aria-selected", String(on));
@@ -932,82 +870,49 @@ globalThis.WaffleVariants = (() => {
         allCb.checked = model.shown.length > 0 && model.shown.every(r => state.selRows.has(r.id));
         allCb.indeterminate = n > 0 && !allCb.checked;
       }
+      paintStatus();
     }
+    const checkbox = (label, checked, onChange) => { const cb = el("input", null, "ui-checkbox"); cb.type = "checkbox"; cb.checked = checked; cb.setAttribute("aria-label", label); cb.onchange = onChange; return cb; };
+    const emptyState = (wrap, title, text) => wrap.replaceChildren(K.empty({title, text, centred: true}));
 
-    const emptyState = (wrap, title, text) => {
-      const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
-      emp.append(el("p", title, "ui-empty-title"), el("p", text));
-      wrap.append(emp);
-    };
+    function sideRow(v, active, fitted) {
+      const id = v?.id ?? null, selected = state.selectedId === id;
+      const isActive = (active?.id ?? null) === id;
+      const row = K.row({title: v ? v.name : "Base design", meta: isActive ? K.badge("Active") : fitted + " fitted", selected, menu: v || !isActive ? () => menuOf(id) : null});
+      if (v) row.dataset.id = v.id;
+      row.tabIndex = selected ? 0 : -1;
+      row.addEventListener("click", () => {
+        if (row.dataset.editing != null) return;
+        state.selectedId = id; state.selRows.clear(); if (!id) state.modOnly = false; message = ""; paint_();
+      });
+      return row;
+    }
     function paint_(skipRebuild = false) {
       if (!skipRebuild || !model.rows.length) rebuild();
       const p = c.live(), active = find(p, p.activeVariant);
-      activeBadge.textContent = "Active: " + (active ? active.name : "Base design");
-      asmCount.textContent = String(1 + model.variants.length);
-      tabAsm.setAttribute("aria-selected", String(state.tab === "assembly"));
-      tabAsm.tabIndex = state.tab === "assembly" ? 0 : -1;
-      tabCmp.setAttribute("aria-selected", String(state.tab === "compare"));
-      tabCmp.tabIndex = state.tab === "compare" ? 0 : -1;
-
-      split.hidden = state.tab !== "assembly";
-      cmpPane.hidden = state.tab !== "compare";
-      bulkBox.hidden = state.tab !== "assembly" || !model.rows.length;
-
+      const count = d?.querySelector(".ui-tabs .ui-count");
+      if (count) count.textContent = String(1 + model.variants.length);
       if (state.tab === "compare") { paintCompare(); return; }
+      for (const a of [aFit, aNot, aAlt, aPar, aReset]) a.button.hidden = !model.rows.length;
 
-      // Sidebar list: Base design + separator + assembly variants
-      const hadSideFocus = sideList.contains(document.activeElement);
-      sideList.replaceChildren();
-      const sideIds = [null, ...model.variants.map(v => v.id)];
-      const baseBtn = el("button", null, "ui-row vr-row"); baseBtn.type = "button";
-      baseBtn.setAttribute("role", "option"); baseBtn.setAttribute("aria-selected", String(state.selectedId === null));
-      baseBtn.tabIndex = state.selectedId === null ? 0 : -1;
-      baseBtn.onclick = () => { state.selectedId = null; state.modOnly = false; state.selRows.clear(); paint_(); };
-      baseBtn.append(el("span", "Base design", "vr-row-name"));
-      if (!active) { const ab = el("span", "Active", "ui-badge"); ab.dataset.tone = "accent"; baseBtn.append(ab); }
-      baseBtn.append(el("span", String(model.rows.length), "ui-row-meta"));
-      sideList.append(baseBtn);
-
-      if (model.variants.length) sideList.append(el("div", null, "ui-manager-side-sep"));
-      for (const v of model.variants) {
-        const st = variantStats(v);
-        const b = el("button", null, "ui-row vr-row"); b.type = "button";
-        b.setAttribute("role", "option"); b.setAttribute("aria-selected", String(state.selectedId === v.id));
-        b.tabIndex = state.selectedId === v.id ? 0 : -1;
-        b.onclick = () => { state.selectedId = v.id; state.selRows.clear(); paint_(); };
-        b.append(el("span", v.name, "vr-row-name"));
-        if (active?.id === v.id) { const ab = el("span", "Active", "ui-badge"); ab.dataset.tone = "accent"; b.append(ab); }
-        b.append(el("span", String(st.mods), "ui-row-meta"));
-        sideList.append(b);
+      // The side list: Base design and the assembly variants. A row being named keeps its place.
+      if (!state.naming) {
+        const hadSideFocus = sideList.contains(document.activeElement);
+        sideList.replaceChildren(sideRow(null, active, model.rows.length - variantStats(null).dnp),
+          ...model.variants.map(v => sideRow(v, active, model.rows.length - variantStats(v).dnp)));
+        if (hadSideFocus) sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true});
       }
-      sideList.onkeydown = e => {
-        const step = {ArrowDown: 1, ArrowUp: -1}[e.key];
-        const edge = e.key === "Home" ? 0 : e.key === "End" ? sideIds.length - 1 : -1;
-        if (!step && edge < 0) return;
-        e.preventDefault();
-        const idx = sideIds.indexOf(state.selectedId);
-        const next = edge >= 0 ? edge : Math.max(0, Math.min(sideIds.length - 1, idx + step));
-        state.selectedId = sideIds[next];
-        if (state.selectedId === null) state.modOnly = false;
-        state.selRows.clear();
-        paint_();
-        sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true});
-      };
-      if (hadSideFocus) sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true});
 
-      // Right detail bar
+      // The detail's bar
       const curVar = state.selectedId ? find(p, state.selectedId) : null;
       const isCurActive = curVar ? active?.id === curVar.id : !active;
       const st = variantStats(curVar);
       detailTitle.textContent = curVar ? curVar.name : "Base design";
-      detailActive.hidden = !isCurActive;
-      detailMeta.textContent = curVar
-        ? [st.dnp ? st.dnp + " DNP" : "", st.alt ? st.alt + " alt" : ""].filter(Boolean).join(" · ") || "Matches base"
-        : (model.rows.length - st.dnp) + " fitted" + (st.dnp ? " · " + st.dnp + " DNP" : "");
+      detailMeta.textContent = (model.rows.length - st.dnp) + " fitted" + (st.alt ? " · " + st.alt + " alternate" + (st.alt === 1 ? "" : "s") : "");
       modChip.hidden = !curVar;
       modChip.textContent = "Modified " + st.mods;
       modChip.setAttribute("aria-pressed", String(state.modOnly));
-      makeActiveBtn.hidden = !!curVar || isCurActive;
+      makeActiveBtn.hidden = isCurActive;
       actionsBtn.hidden = !curVar;
 
       // Table
@@ -1022,7 +927,6 @@ globalThis.WaffleVariants = (() => {
       });
       for (const id of [...state.selRows]) if (!model.shown.some(r => r.id === id)) state.selRows.delete(id);
 
-      tableWrap.replaceChildren();
       if (!model.rows.length) {
         emptyState(tableWrap, "No physical components yet", "Place parts with footprints to manage assembly variants.");
         paintSelection();
@@ -1034,15 +938,12 @@ globalThis.WaffleVariants = (() => {
         return;
       }
       const tbl = el("table", null, "ui-table vr-table"); tbl.dataset.flush = "";
-      const thead = el("thead"), htr = el("tr");
-      const thCb = el("th"); thCb.style.width = "36px";
-      const allCb = el("input", null, "ui-checkbox"); allCb.type = "checkbox"; allCb.setAttribute("aria-label", "Select all components");
-      allCb.onchange = () => {
-        if (allCb.checked) for (const r of model.shown) state.selRows.add(r.id);
+      const thead = el("thead"), htr = el("tr"), thCb = el("th");
+      thCb.append(checkbox("Select all components", false, e => {
+        if (e.target.checked) for (const r of model.shown) state.selRows.add(r.id);
         else state.selRows.clear();
         paintSelection();
-      };
-      thCb.append(allCb);
+      }));
       htr.append(thCb, el("th", "Designator"), el("th", "Base value"), el("th", "Footprint"), el("th", "Variant state"));
       thead.append(htr); tbl.append(thead);
 
@@ -1050,14 +951,12 @@ globalThis.WaffleVariants = (() => {
       model.shown.forEach((row, idx) => {
         const rState = res[row.keys[0]];
         const tr = el("tr"); tr.dataset.id = row.id;
-        const cbTd = el("td");
-        const cb = el("input", null, "ui-checkbox"); cb.type = "checkbox"; cb.setAttribute("aria-label", "Select " + row.ref);
-        cb.onclick = e => e.stopPropagation();
-        cb.onchange = () => {
+        const cbTd = el("td"), cb = checkbox("Select " + row.ref, false, () => {
           if (cb.checked) state.selRows.add(row.id); else state.selRows.delete(row.id);
           state.anchorRow = idx;
           paintSelection();
-        };
+        });
+        cb.onclick = e => e.stopPropagation();
         cbTd.append(cb);
         tr.onclick = e => {
           if (e.target.closest("input,button")) return;
@@ -1069,22 +968,22 @@ globalThis.WaffleVariants = (() => {
           } else {
             state.selRows.clear(); state.selRows.add(row.id);
           }
-          state.anchorRow = idx;
+          state.anchorRow = idx; message = "";
           paintSelection();
         };
         tr.ondblclick = () => {
           state.selRows.clear(); state.selRows.add(row.id);
           bulk({fitted: rState?.fitted === false}, rState?.fitted === false ? "fitted" : "not fitted");
         };
-        const refTd = el("td", null, "vr-mono"); refTd.append(el("strong", row.ref));
         const stTd = el("td"); stTd.append(stateNode(rState, curVar, row.keys[0]));
-        tr.append(cbTd, refTd, el("td", row.comment || "—"), el("td", row.footprint || "—", "vr-mono vr-muted"), stTd);
+        tr.append(cbTd, el("td", row.ref), el("td", row.comment || "—"), el("td", row.footprint || "—"), stTd);
         tbody.append(tr);
       });
-      tbl.append(tbody); tableWrap.append(tbl);
+      tbl.append(tbody); tableWrap.replaceChildren(tbl);
       paintSelection();
     }
 
+    let cmpStatus = "";
     function paintCompare() {
       const p = c.live();
       const fillSel = (sel, val) => {
@@ -1095,17 +994,15 @@ globalThis.WaffleVariants = (() => {
       fillSel(cmpB, state.compareB || model.variants[0]?.id || "@base");
       state.compareA = cmpA.value; state.compareB = cmpB.value;
       diffOnly.checked = state.diffOnly;
-      cmpTableWrap.replaceChildren();
+      // The comparison is the body itself, so its table fills the body edge to edge.
+      const show = (status, node) => { cmpStatus = status; d.update({body: [node], status}); };
       if (!model.variants.length) {
-        cmpCountBadge.textContent = "0 variants"; delete cmpCountBadge.dataset.tone;
-        emptyState(cmpTableWrap, "Create a variant to compare", "Add an assembly variant on the Assembly tab, then compare fitted parts, alternates, and parameter overrides side by side.");
+        show("0 variants", K.empty({title: "Create a variant to compare", text: "Add an assembly variant on the Assembly tab, then compare fitted parts, alternates, and parameter overrides side by side.", centred: true}));
         return;
       }
       const idOf = v => v === "@base" ? null : v;
       const diffs = state.compareA !== state.compareB ? compare(p, idOf(state.compareA), idOf(state.compareB)) : [];
-      const diffSet = new Set(diffs.map(x => x.key));
-      cmpCountBadge.textContent = diffs.length + " difference" + (diffs.length === 1 ? "" : "s");
-      if (diffs.length) cmpCountBadge.dataset.tone = "warning"; else delete cmpCountBadge.dataset.tone;
+      const diffSet = new Set(diffs.map(x => x.key)), counted = diffs.length + " difference" + (diffs.length === 1 ? "" : "s");
 
       const vA = idOf(state.compareA) ? find(p, state.compareA) : null;
       const vB = idOf(state.compareB) ? find(p, state.compareB) : null;
@@ -1113,10 +1010,10 @@ globalThis.WaffleVariants = (() => {
       const resB = vB ? model.resolvedById.get(vB.id) : model.resolvedBase;
       const rowsShown = model.rows.filter(r => !state.diffOnly || r.keys.some(k => diffSet.has(k)));
       if (!rowsShown.length) {
-        emptyState(cmpTableWrap, "No differences found", "Both selected configurations have identical part states.");
+        show(counted, K.empty({title: "No differences found", text: "Both selected configurations have identical part states.", centred: true}));
         return;
       }
-      const tbl = el("table", null, "ui-table vr-table"); tbl.dataset.flush = "";
+      const tbl = el("table", null, "ui-table vr-table");
       const thead = el("thead"), htr = el("tr");
       for (const h of ["Designator", "Base value", vA ? vA.name : "Base design", vB ? vB.name : "Base design"]) htr.append(el("th", h));
       thead.append(htr); tbl.append(thead);
@@ -1124,25 +1021,45 @@ globalThis.WaffleVariants = (() => {
       for (const row of rowsShown) {
         const tr = el("tr");
         if (row.keys.some(k => diffSet.has(k))) tr.dataset.diff = "true";
-        const refTd = el("td", null, "vr-mono"); refTd.append(el("strong", row.ref));
         const tdA = el("td"); tdA.append(stateNode(resA[row.keys[0]], vA, row.keys[0]));
         const tdB = el("td"); tdB.append(stateNode(resB[row.keys[0]], vB, row.keys[0]));
-        tr.append(refTd, el("td", row.comment || "—"), tdA, tdB);
+        tr.append(el("td", row.ref), el("td", row.comment || "—"), tdA, tdB);
         tbody.append(tr);
       }
-      tbl.append(tbody); cmpTableWrap.append(tbl);
+      tbl.append(tbody);
+      show(counted, tbl);
     }
 
     let searchTimer = 0;
-    search.oninput = () => {
+    search.addEventListener("input", () => {
       state.query = search.value;
       clearTimeout(searchTimer);
       if (globalThis.WaffleQueryFilter?.looksLikeQuery?.(state.query)) searchTimer = setTimeout(() => paint_(true), 90);
       else paint_(true);
-    };
+    });
     cmpA.onchange = () => { state.compareA = cmpA.value; paintCompare(); };
     cmpB.onchange = () => { state.compareB = cmpB.value; paintCompare(); };
     diffOnly.onchange = () => { state.diffOnly = diffOnly.checked; paintCompare(); };
+
+    const util = (label, title, run) => ({label, title, role: "utility", run: () => { run(); return false; }});
+    const aFit = util("Fitted", "Fitted (F)", () => bulk({fitted: true}, "fitted"));
+    const aNot = util("Not fitted", "Not fitted (N)", () => bulk({fitted: false}, "not fitted"));
+    const aAlt = util("Alternate…", "Alternate part or comment (A)", () => showPanel("alternate"));
+    const aPar = util("Parameters…", "Parameter overrides (P)", () => showPanel("params"));
+    const aReset = util("Reset", "Reset to base design (Delete)", () => bulk({reset: true}, "reset to base design"));
+    const switchTab = next => {
+      state.tab = next; state.panel = null; panel.hidden = true; panel.replaceChildren();
+      d.querySelector(":scope > .ui-sheet-toolbar").hidden = next !== "compare";
+      for (const a of [aFit, aNot, aAlt, aPar, aReset]) a.button.hidden = next !== "assembly";
+      if (next === "assembly") d.update({body: [split]});
+      paint_();
+    };
+    d = WaffleShell.dialog({title: "Variant management", size: "large", height: 470, className: "variants-dialog",
+      tabs: {items: [["assembly", "Assembly", 1 + list(c.live()).length], ["compare", "Compare"]], value: "assembly", onChange: switchTab},
+      toolbar: [K.toolbarField("Compare", cmpA), K.toolbarField("with", cmpB), diffRow], body: [split],
+      actions: [aFit, aNot, aAlt, aPar, aReset, {label: "Close", role: "primary"}],
+      onClose: () => { clearTimeout(searchTimer); disposeQF?.(); }});
+    d.querySelector(":scope > .ui-sheet-toolbar").hidden = true;
     d.addEventListener("keydown", e => {
       if (e.target.closest("input,textarea,select,button")) return;
       if (state.tab !== "assembly" || !state.selRows.size) return;
@@ -1153,11 +1070,23 @@ globalThis.WaffleVariants = (() => {
       else if (k === "p") { e.preventDefault(); showPanel("params"); }
       else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); bulk({reset: true}, "reset to base design"); }
     });
-    d.oncancel = e => { if (state.panel) { e.preventDefault(); panel.hidden = true; panel.replaceChildren(); state.panel = null; } };
-    d.onclose = () => { clearTimeout(searchTimer); disposeQF?.(); d.remove(); };
-    document.body.append(d);
-    globalThis.WaffleShell.adoptDialog(d, {title: heading, body: split, actions: footEnd, order: "provided", defaultAction: false});
-    d.showModal();
+    // The side list's keys: arrows, Home and End choose the variant.
+    sideList.addEventListener("keydown", e => {
+      if (state.naming) return;
+      const ids = [null, ...model.variants.map(v => v.id)];
+      const step = {ArrowDown: 1, ArrowUp: -1}[e.key];
+      const edge = e.key === "Home" ? 0 : e.key === "End" ? ids.length - 1 : -1;
+      if (!step && edge < 0) return;
+      e.preventDefault();
+      const idx = ids.indexOf(state.selectedId);
+      state.selectedId = ids[edge >= 0 ? edge : Math.max(0, Math.min(ids.length - 1, idx + step))];
+      if (state.selectedId === null) state.modOnly = false;
+      state.selRows.clear(); message = "";
+      paint_();
+      sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true});
+    });
+    // Escape with a form open in the detail closes that form, not the dialog.
+    d.addEventListener("cancel", e => { if (state.panel) { e.preventDefault(); panel.hidden = true; panel.replaceChildren(); state.panel = null; } });
     paint_();
     return d;
   }
@@ -1220,7 +1149,7 @@ globalThis.WaffleVariants = (() => {
   }
   function install(h) {
     host = h;
-    h.registerAction?.("variants", () => { try { open({}); } catch (e) { h.info?.(e.message); } });
+    h.registerAction?.("variants", () => open({}).catch(e => h.info?.(e.message)));
     globalThis.WaffleNavCommon?.menuItem?.("project", "variants", "Variants…", {after: "compare"});
     if (hasDOM()) installSwitcher();
     h.on?.("change", () => syncSwitcher(false));
