@@ -120,7 +120,6 @@ globalThis.WaffleDiffView = (() => {
     "diff.view.rename": "Net rename: {before} → {after}",
     "diff.view.netlist_source": "Netlist source: before {before}, after {after}.",
     "diff.view.show_net": "Show the changes on {net}",
-    "diff.view.after_lc": "after",
     "diff.view.drc_skipped": "Skipped on large boards ({boards}\u0029: the check runs on request.",
     "diff.view.swapped": "Sides swapped: {from} → {to}",
     "diff.view.copied": "Link copied: {link}",
@@ -1494,10 +1493,10 @@ globalThis.WaffleDiffView = (() => {
     const wrap = el("figure", null, "dv-topo-wrap"); wrap.append(svg); return wrap;
   }
   // Each chip opens its popover (K.popover: the title and ×, no footer), placed under the chip, one at a time.
-  function togglePop(kind) {
+  async function togglePop(kind) {
     if (!S.pop.hidden && S.pop.dataset.kind === kind) { hidePop(); return; }
-    const K = G.WaffleUIKit;
-    if (!K) { G.WaffleLazy.need("WaffleUIKit").then(() => { if (S) togglePop(kind); }, e => say(e.message)); return; }
+    const K = await G.WaffleLazy.need("WaffleUIKit"); // loaded with the comparison: this settles at once
+    if (!S) return;
     const anchor = kind === "matches" ? S.matchBtn : kind === "drc" ? S.drcBtn : kind === "warnings" ? S.warnBtn : S.routeBtn;
     const show = (title, body, table) => {
       const switching = !S.pop.hidden, r = anchor.getBoundingClientRect(), rr = S.root.getBoundingClientRect();

@@ -120,8 +120,8 @@ globalThis.WaffleVisualHistory = (() => {
     function branchDialog(){
       if(!chosen?.commit||!source)return;
       const selection=chosen,owner=source;
-      G.WaffleGitPicker.createBranch(selection.commit,{query:owner.query,active:()=>selection===chosen&&owner===source&&owner.current(),
-        done:()=>{gitDone=false;loadGit();}}).catch(e=>host.info(e.message));
+      G.WaffleLazy.need("WaffleGitPicker").then(P=>P.createBranch(selection.commit,{query:owner.query,active:()=>selection===chosen&&owner===source&&owner.current(),
+        done:()=>{gitDone=false;loadGit();}})).catch(e=>host.info(e.message));
     }
     function display(model){
       if(!chosen)return;
