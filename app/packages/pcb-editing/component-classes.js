@@ -432,7 +432,7 @@ globalThis.WaffleComponentClasses = (() => {
 
         let current = null, activeClass = null, selectedRef = null, filterQuery = "", pickerOpen = false;
         let mapCanvas = null;
-        const say = t => { statusText.textContent = t || ""; status.title = t || ""; };
+        const say = t => { statusText.textContent = t || ""; };
         const safe = fn => (...a) => { try { say(""); fn(...a); } catch (e) { say(e.message); } };
         const rowOf = c => [...sideList.children].find(r => r._class === c);
         // Why a user class cannot take a name: only another user class blocks it, as rename() itself decides (a class

@@ -2348,7 +2348,7 @@ globalThis.WaffleBusRoute = (() => {
         const move = next => () => { nets = next; manual = true; render(); };
         const menu = () => [{label: "Move up", enabled: !!up, run: move(up)}, {label: "Move down", enabled: !!down, run: move(down)}];
         const more = K.iconButton("more", "Move " + n, {size: "sm"});
-        more.onclick = () => WaffleLazy.need("WaffleContextMenu").then(m => m.dropdown(more, menu()));
+        WaffleNavCommon.actionMenu(more, menu);
         return K.row({title: n, icon: K.el("span", null, String(i + 1)), actions: [more], menu});
       }));
     };

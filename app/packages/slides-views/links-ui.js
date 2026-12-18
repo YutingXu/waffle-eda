@@ -47,7 +47,10 @@ globalThis.WaffleLinksUI = (() => {
     const h = host(), project = h.project(), selection = h.selection();
     const subject = selection.length === 1 ? selection[0] : null;
     const token = ++version;
-    const details = K.el("details", "inspector-disclosure intel-links"), summary = K.el("summary", null, "Links");
+    // The head is built as the inspector's other disclosures are: the library marker, then the title, which fills the
+    // row so a count ends it.
+    const details = K.el("details", "inspector-disclosure intel-links"), summary = K.el("summary", "ui-disclosure-marker");
+    summary.append(K.el("span", "ui-section-title", "Links"));
     const collapse = K.el("div", "ui-collapse"), content = K.el("div", "ui-collapse-content"), body = K.el("div", "inspector-disclosure-body");
     summary.dataset.t = "Links";
     content.append(body); collapse.append(content); details.append(summary, collapse);
@@ -84,7 +87,7 @@ globalThis.WaffleLinksUI = (() => {
           // Nothing selected: the project's links under the Links head itself, their count at its end.
           const {nodes, total} = await projectLinks();
           summary.querySelector(".ui-count")?.remove();
-          summary.append(" ", K.count(total));
+          summary.append(K.count(total));
           done(...nodes);
         }
       } catch (error) {
@@ -283,8 +286,10 @@ globalThis.WaffleLinksUI = (() => {
     if (await d.done === "Remove") refresh();
   }
   async function inspectBroken(record, status) {
-    const address = K.el("code", "ui-code intel-link-address ui-selectable", G.WaffleLinks.format(record.target));
-    const body = [K.propRow("Reason", REASONS[status.status] ?? status.status), K.propRow("Address", address),
+    // The address is a read-only code value on the values' inset; it wraps anywhere, being one long token.
+    const address = K.propRow("Address", G.WaffleLinks.format(record.target), {code:true});
+    address.lastChild.classList.add("intel-link-address");
+    const body = [K.propRow("Reason", REASONS[status.status] ?? status.status), address,
       K.propRow("Last label", record.label ?? "None")];
     if (status.candidates?.length) body.push(K.section("Candidates", {quiet:true, level:4}, K.list(status.candidates.map(c =>
       K.row({title:c.label ?? c.objectId, detail:kindName(c.kind)})), {role:"list"})));
@@ -302,10 +307,12 @@ globalThis.WaffleLinksUI = (() => {
 
   // ------------------------------------------------------------------ open a pasted link
   async function openPrompt() {
-    // One field: the title names it. (A whole example address is longer than the field, so the placeholder says what to paste.)
-    const field = K.field({label:"Waffle link", placeholder:"Paste a Waffle link"});
+    // One field: the title names it. A whole example address, as WaffleLinkRecord.format writes one, is its help line
+    // (it is wider than the field, so it may wrap there rather than be cut in the placeholder).
+    const field = K.field({label:"Waffle link", placeholder:"waffle://"}), box = K.el("div", "ui-field-row");
+    box.append(field, K.el("p", "ui-section-note", "e.g. waffle://0193a5c2-7d41-7a3e-9b2f-4c8d1e6f0a12/0193a5c2-8e10-7b4c-8d3a-5f2e9c7b1d34"));
     const message = K.el("div");
-    const d = G.WaffleShell.dialog({title:"Open link", size:"small", body:[field, message], actions:[{label:"Cancel", role:"dismiss"}, {label:"Open", role:"primary", run:async () => {
+    const d = G.WaffleShell.dialog({title:"Open link", size:"small", body:[box, message], actions:[{label:"Cancel", role:"dismiss"}, {label:"Open", role:"primary", run:async () => {
       const result = await U.probe({url:field.value.trim()}, {focus:true});
       if (result.status === "found") return;
       message.replaceChildren(K.notice({tone:result.status === "partial" ? "warning" : "danger",

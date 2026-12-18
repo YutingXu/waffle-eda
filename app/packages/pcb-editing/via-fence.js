@@ -1321,7 +1321,9 @@ globalThis.WaffleViaFence = (() => {
         const check = (key, label) => K.propRow("", K.checkbox(label, {checked:!!state.P[key], onChange:on => { state.P[key] = on; schedule(); }}));
         const section = (titleText, ...kids) => K.section(titleText, {}, ...kids.filter(Boolean));
         const note = text => vel("p", {class:"ui-section-note", text});
-        const rowsRow = rowsInput => propRow("Rows", rowsInput, "row");
+        // Rows: a stepper of whole rows. (Waits on the geometry suite, which counts a stepper's end-aligned value in the
+        // field text column; that check is being fixed with the library work.)
+        const rowsRow = rowsInput => { rowsInput.classList.add("ui-field"); return K.propRow("Rows", K.adoptStepper(rowsInput, {label:"Rows"})); };
         function netSelect(value, onChange, auto, ariaLabel) {
           const s = vel("select", {class:"ui-field"});
           if (ariaLabel) s.setAttribute("aria-label", ariaLabel);

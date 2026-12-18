@@ -6,6 +6,7 @@
 .bus-route-order li::before {counter-increment:bus-member;content:counter(bus-member);min-width:3ch;color:var(--muted);text-align:right}
 .bus-route-order li button {margin-left:auto;min-height:calc(var(--ctl-h-sm) - 4px);padding:0 6px;font:inherit}
 .bus-route-order li button + button {margin-left:0}
+.bus-route-msg {margin:0;color:var(--muted);font-size:var(--fs-12)}
 .bus-route-hint {display:inline-flex;align-items:center;gap:var(--s-6);flex:none;max-width:min(70vw,900px);padding:0 var(--s-4) 0 var(--s-8);height:var(--ctl-h-sm);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;animation:atrium-rise var(--motion) var(--ease)}
 .bus-route-hint .ui-button {flex:none;--ui-control-height:calc(var(--ctl-h-sm) - 4px);padding-block:0}

@@ -2164,11 +2164,10 @@ globalThis.WafflePCBDraw = (() => {
       return first;
     };
     const first = fillBody();
-    // Every edit applies as it is made, so the one way out is Resume (Enter and Escape). Leaving the field first
-    // commits a value typed but not yet changed.
-    const resume = () => { const field = /** @type {HTMLElement} */ (document.activeElement); if (body.contains(field)) field.blur(); };
+    // Every edit applies as it is made, so the one way out is Resume (and Escape). Enter in a field commits that
+    // field and leaves the dialog open, as on main.
     const dlg = dialog = WaffleShell.dialog({title: s.def.title, label: s.def.title + " properties", size: "small", labelWidth: 120, className: "pcbdraw-props",
-      body: [body], initialFocus: first, actions: [{label: "Resume", role: "primary dismiss", run: resume}],
+      body: [body], initialFocus: first, actions: [{label: "Resume", role: "primary dismiss", default: false}],
       onClose: () => { if (dialog === dlg) dialog = null; try { H.canvas().focus(); } catch {} H.redraw(); }});
     dlg._refresh = fillBody;
   }

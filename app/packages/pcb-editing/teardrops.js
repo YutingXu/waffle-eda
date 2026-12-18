@@ -373,8 +373,9 @@ globalThis.WaffleTeardrops = (() => {
     const rows = K.el("div");
     rows.append(K.propRow("Scope", scope), K.propRow("Style", style), K.propRow("Length", length), K.propRow("Width", width),
       K.propRow("Apply to", pads), K.propRow("", vias), K.propRow("", tj));
+    // Enter in a field does not add (as on main): adding changes the board, so it takes a press on Add.
     WaffleShell.dialog({title: "Teardrops", size: "small", labelWidth: 120, className: "teardrop-dialog", body: [rows, note], initialFocus: scope,
-      actions: [{label: "Remove", run: remove}, {label: "Cancel", role: "dismiss"}, {label: "Add", role: "primary", run: add}]});
+      actions: [{label: "Remove", run: remove}, {label: "Cancel", role: "dismiss"}, {label: "Add", role: "primary", default: false, run: add}]});
   }
   return Object.freeze({DEFAULTS, isTeardrop, shape, plan, rebuild, removePlan, apply, open});
 })();

@@ -877,7 +877,7 @@ globalThis.WaffleBoardShapeUI = (() => {
         def("import", "Import DXF", "Import", panel => {
           const {form, view} = split(panel);
           const st = {name: "", result: null, units: "auto", layers: new Set(), as: "shape", target: "Mechanical 1", x: 0, y: 0, toOrigin: true, tol: CHAIN_TOL, width: .1};
-          // The drawing: Open file… on the section's head row, and what is loaded under it.
+          // The drawing: Open file… and its help under the Drawing head, then what is loaded.
           const info = bel("p", "Choose an ASCII DXF exported from your MCAD tool (R12 to R2018).", "bsh-note");
           const openFile = bbtn("Open file…", async () => {
             if (!ctx.pickFile) { say("File picking is unavailable in this build.", "error"); return; }
@@ -1147,8 +1147,11 @@ globalThis.WaffleBoardShapeUI = (() => {
       }
       ctx.apply(outline);
     };
+    const box = el("div", null, "ui-field-row");
+    box.append(field);
     WaffleShell.dialog({title: "Board perimeter", label: "Board perimeter", initialFocus: field,
-      body: [el("p", "Enter one X, Y pair per line in " + words + ". Suffixes such as mm or mil override the unit."), field, error],
+      // The point list is the dialog's whole answer, so it takes the body's width (a field row stretches it).
+      body: [el("p", "Enter one X, Y pair per line in " + words + ". Suffixes such as mm or mil override the unit."), box, error],
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Apply", role: "primary", run: apply}]});
   }
   return {open, properties, preview, perimeter};
