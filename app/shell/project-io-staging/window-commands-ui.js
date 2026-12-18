@@ -175,11 +175,10 @@ globalThis.WaffleWindowsUI = (() => {
   async function reviewPending(state) {
     const {K, source} = state, r = source.status().recovery ?? {};
     const body = [K.propRow("Edit", r.label || "Edit in another window"), K.propRow("Reason", r.message || "The project changed after this edit was made.")];
-    const sheet = G.WaffleShell.dialog({title:"Pending edit", label:"Pending edit", body, actions:[
-      {label:"Discard edit", variant:"danger", run:async () => { await source.discardPending(); await refresh(state); }},
-      {label:"Keep pending", primary:true, default:true, focus:true}]});
-    sheet.showModal();
-    return sheet.done;
+    // Keeping it pending is the safe answer, so Enter and Escape both keep it.
+    return G.WaffleShell.dialog({title:"Keep the pending edit?", labelWidth:120, body, actions:[
+      {label:"Discard edit", run:async () => { await source.discardPending(); await refresh(state); }},
+      {label:"Keep pending", role:"primary dismiss"}]}).done;
   }
 
   // Arrow keys move through each list's rows; Left and Right fold a window (WAI-ARIA tree).
@@ -221,18 +220,9 @@ globalThis.WaffleWindowsUI = (() => {
     const K = await L.need("WaffleUIKit");
     const body = document.createElement("div");
     body.className = "win-body";
-    const dialog = G.WaffleShell.dialog({title:"Windows", label:"Windows", className:"win-dialog", body:[body],
-      actions:[{label:"Done", primary:true, default:true}], onClose:() => { off?.(); if (open?.dialog === dialog) open = null; }});
-    const status = document.createElement("span");
-    status.className = "ui-dialog-status";
-    status.setAttribute("role", "status");
-    dialog.querySelector(".work-actions")?.prepend(status);
-    const say = (text, {tone, busy} = {}) => {
-      status.replaceChildren();
-      if (busy) status.append(K.spinner({size:"sm", label:text}), " ");
-      status.append(text);
-      if (tone) status.dataset.tone = tone; else delete status.dataset.tone;
-    };
+    const dialog = G.WaffleShell.dialog({title:"Windows", className:"win-dialog", body:[body],
+      actions:[{label:"Close", role:"dismiss"}], onClose:() => { off?.(); if (open?.dialog === dialog) open = null; }});
+    const say = (text, {tone, busy} = {}) => dialog.update({status:text ? K.statusLine(text, {tone, busy}) : null});
     const state = open = {K, source, body, dialog, say, busy:false, expanded:new Set(), all:new Set(), draft:null, data:null};
     const off = source.on?.(() => { if (dialog.open && !state.busy) refresh(state); });
     await refresh(state);

@@ -98,7 +98,7 @@ run("windows", async ({browser, profile, shot}) => {
     await dialog.getByText("An edit is waiting for review.").waitFor();
     await shot(dialog, "recovery-conflict");
     await dialog.getByRole("button", {name:"Review…"}).click();
-    const pending = page.getByRole("dialog", {name:"Pending edit"});
+    const pending = page.getByRole("dialog", {name:"Keep the pending edit?"});
     await pending.getByText("Move R12").waitFor();
     await shot(pending, "recovery-review");
     await pending.getByRole("button", {name:"Keep pending"}).click();

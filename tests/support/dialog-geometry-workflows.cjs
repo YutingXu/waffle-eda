@@ -138,7 +138,7 @@ function cases(page) {
       const list = modal("Windows");
       await list.getByText("An edit is waiting for review.").waitFor();
       await button(list, "Review…").click();
-      const pending = modal("Pending edit");
+      const pending = modal("Keep the pending edit?");
       await pending.getByText("Move R12").waitFor();
       await button(pending, "Keep pending").waitFor();
     }, async finish() {
