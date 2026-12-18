@@ -262,17 +262,14 @@ globalThis.WafflePrefs = (() => {
   function button(text, fn, cls, title, variant) { const b = el("button", cls ? "ui-button " + cls : "ui-button", text); b.type = "button"; b.onclick = fn; if (title) b.title = title; if (variant) b.dataset.variant = variant; return b; }
   const act = a => { close(); setTimeout(() => host()?.act?.(a), 0); };
   const icon = name => WaffleNavCommon.icon(name);
-  // Rows and groups are the library's settings parts (docs/ui-library.md › Settings rows). The kit is loaded before
-  // the window opens (open()), so pages build with it synchronously.
+  // Rows and groups are the kit's settings parts; the kit loads with this module (index.html).
   const kit = () => globalThis.WaffleUIKit;
   let uid = 0;
-  // One settings row a page builds: caption, help and control, found by the search; o passes K.settingRow's options.
+  // A settings row (options: K.settingRow's and search), found by the search.
   /** @param {{help?:string, search?:string, id?:string, [option:string]:any}} [options] */
   function setting(container, caption, control, options = {}) {
-    const {help, search, id, ...o} = options;
-    const r = kit().settingRow(caption, control, {id, help, ...o});
-    // The .prf-* names mark Preferences rows for the search, the tests and the caption's cap-height rule (controls.css),
-    // as rows other modules still build by hand carry them.
+    const {help, search, id} = options, r = kit().settingRow(caption, control, options);
+    // .prf-* marks it as a hand-built row is (tests, controls.css's caption rule).
     r.classList.add("prf-row");
     for (const part of ["label", "help", "control"]) r.querySelector(".ui-settings-" + part)?.classList.add("prf-" + part);
     r.dataset.search = (search ?? caption + " " + (help || "")).toLowerCase();
@@ -281,17 +278,12 @@ globalThis.WafflePrefs = (() => {
     container.append(r);
     return r;
   }
-  // A row whose one control is a button. A button whose label does not name its object (Open, Import…) is named with
-  // the row's caption too ("Open Extensions"), as several sit on one page.
+  // A row whose one control is a button; named, a label that does not name its object (Open) takes the caption too.
   /** @param {{help?:string, search?:string, named?:boolean}} [options] */
   function actionRow(container, caption, label, run, options = {}) {
-    const {help, search, named} = options, b = kit().button(label, {run}), r = setting(container, caption, b, {help, search});
-    if (named) {
-      const name = r.querySelector(".ui-settings-label");
-      b.id = "prf-action-" + ++uid; name.id = b.id + "-caption";
-      b.setAttribute("aria-labelledby", b.id + " " + name.id);
-    }
-    return r;
+    const b = kit().button(label, {run});
+    if (options.named) b.setAttribute("aria-label", label + " " + caption);
+    return setting(container, caption, b, options);
   }
   // Preference rows: [key, label, help?, {options, unit, step, keywords}]; returns the input.
   function row(container, key, label, help, o = {}) {
@@ -305,7 +297,7 @@ globalThis.WafflePrefs = (() => {
       input = control = K.select(o.options, {value: get(key)});
       input.addEventListener("change", () => commit(key, typeof d === "number" ? +input.value : input.value, input));
     } else {
-      // A plain number field: the shown page adopts it as a stepper with its unit inside (prefs-controls.js).
+      // The shown page adopts it as a stepper, unit inside (prefs-controls.js).
       input = el("input", "ui-field"); input.type = "number"; input.step = String(o.step || "any"); const r = RANGES[key]; if (r) { input.min = String(r[0]); input.max = String(r[1]); }
       if (o.unit === "mm" || o.unit === "%") input.dataset.numericUnit = o.unit;
       input.dataset.increment = String(o.unit === "mm" ? .01 : 1); input.dataset.defaultValue = String(d);
@@ -327,19 +319,16 @@ globalThis.WafflePrefs = (() => {
   function commit(key, value, input) {
     try { set(key, value); status(""); delete input.dataset.editRejected; } catch (e) { status(e.message, true); input.dataset.editRejected = ""; }
   }
-  // A group: its heading names the section; actions are quiet small buttons on the heading row, note its intro.
-  // A group without a title is the only one under a heading that already names it (a tab).
+  // A group: quiet small actions on its heading row, note its intro.
   /** @param {{actions?:HTMLElement[], note?:string}} [options] */
   function group(container, title, options = {}) {
-    const {actions, note} = options, section = kit().settingGroup(title || "", {actions, note}), heading = section.querySelector(".ui-settings-group-title");
-    if (title) { heading.id = "prf-group-" + ++uid; section.setAttribute("aria-labelledby", heading.id); }
-    else heading.remove();
+    const {actions, note} = options, section = kit().settingGroup(title, {actions, note});
+    section.querySelector(".ui-settings-group-title").id = "prf-group-" + ++uid;
+    section.setAttribute("aria-labelledby", "prf-group-" + uid);
     container.append(section);
     return section;
   }
-  // A heading-row action: a quiet small button.
   const headAction = (label, run, title) => kit().button(label, {variant: "quiet", size: "sm", run, title});
-  // Destinations: one row each, its caption naming the window and an Open button.
   function links(container, items) {
     for (const [caption, action, help] of items) actionRow(container, caption, "Open", () => act(action), {help, named: true});
   }
@@ -365,7 +354,7 @@ globalThis.WafflePrefs = (() => {
     };
     const s = group(c, "Settings sync", {note: "Transfer preferences, shortcuts and layouts without secrets.",
       actions: [headAction("Export all settings…", exportAll), headAction("Import all settings…", () => file.click())]});
-    s.id = "prf-settings-sync"; s.dataset.search = "settings sync export import bundle all theme keymap layout backup transfer preferences shortcuts layouts without secrets";
+    s.id = "prf-settings-sync"; s.dataset.search = "settings sync export import bundle all theme keymap layout backup transfer";
     s.append(file);
     for (const x of extras.values()) x.render(s, api);
   }});
@@ -467,7 +456,7 @@ globalThis.WafflePrefs = (() => {
   registerPage({id: "library", title: "Library", order: 6, keywords: "library sources atrlib starter parts components", render(c) {
     const g = group(c, "Starter library");
     row(g, "library.starterInNewProjects", "Add the starter library to new projects", "Start with common electronic and mechanical parts.");
-    actionRow(g, "This project", "Add starter library", addStarter, {search: "add starter library current project this project"});
+    actionRow(g, "This project", "Add starter library", addStarter, {search: "add starter library current project"});
     links(group(c, "Libraries"), [["Library sources (.atrlib)", "library-sources", "Library files this computer knows, with their paths."], ["Library panel", "library-panel"]]);
   }});
   async function addStarter() {
@@ -638,12 +627,9 @@ globalThis.WafflePrefs = (() => {
     resetPage(p); render(); status(message);
     ui.main.querySelector(".prf-restore-link")?.focus({preventScroll:true});
   }
-  // Rows other modules still build by hand (.prf-row and its parts) take the library's settings classes, and their
-  // checkboxes the switch face, before the page shows.
-  const LEGACY = [[".prf-row", "ui-settings-row"], [".prf-label", "ui-settings-label"], [".prf-help", "ui-settings-help"],
-    [".prf-control", "ui-settings-control"], [".prf-reset", "ui-settings-reset"]];
+  // Rows other modules build by hand (.prf-row and its parts) take the settings classes, checkboxes the switch face.
   function prepareFields(container) {
-    for (const [selector, cls] of LEGACY) for (const node of container.querySelectorAll(selector)) node.classList.add(cls);
+    for (const part of ["row", "label", "help", "control"]) for (const n of container.querySelectorAll(".prf-" + part)) n.classList.add("ui-settings-" + part);
     for (const i of container.querySelectorAll('.prf-check>label>input[type=checkbox],.prf-appearance .thp-check>input[type=checkbox]')) {
       i.setAttribute("role", "switch");
       i.classList.replace("ui-checkbox", "ui-switch") || i.classList.add("ui-switch");
@@ -782,8 +768,6 @@ globalThis.WafflePrefs = (() => {
   }
   function open(page) {
     if (!doc?.body) return null;
-    // The kit is prefetched at startup; a window opened before it arrives opens when it does.
-    if (!kit()) { globalThis.WaffleLazy.need("WaffleUIKit").then(() => open(page), e => host()?.info?.(e.message)); return null; }
     if (!dialog) build();
     loadWindowControls();
     const request = ++opening; pendingPage = page;
