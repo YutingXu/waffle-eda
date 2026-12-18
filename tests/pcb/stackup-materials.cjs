@@ -491,5 +491,7 @@ async function stackupUI() {
   assert.equal(FS.roughness.huray(10, {hurayRadius:0, spheres:[{N:10}]}), 1);
 }
 
-stackupUI().then(() => console.log("PASS stackup material library, glass styles, copper roughness, frequency-dependent Dk/Df, solder mask and surface finish."),
-  error => { console.error(error); process.exitCode = 1; });
+require("../support/async-suite.cjs")(async () => {
+  await stackupUI();
+  console.log("PASS stackup material library, glass styles, copper roughness, frequency-dependent Dk/Df, solder mask and surface finish.");
+});
