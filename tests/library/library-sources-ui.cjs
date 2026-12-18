@@ -97,11 +97,11 @@ async function run() {
     const bytes = /kicad-symbols/.test(url) ? archives.symbols : archives.footprints;
     return {ok: true, status: 200, headers: {get: k => k === "content-length" ? String(bytes.length) : null}, body: null, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)};
   };
-  const esc = await UI.getKiCad(ctx);
+  const esc = UI.getKiCad(ctx);
   assert.ok(esc.open); assert.equal(calls.length, 0, "nothing is downloaded until Download");
   esc.dispatchEvent(new window.Event("cancel", {cancelable: true}));
   assert.ok(!esc.open, "Esc closes the dialog");
-  const d = await UI.getKiCad(ctx);
+  const d = UI.getKiCad(ctx);
   const go = [...d.querySelectorAll(".ui-split-foot-end button")].find(b => b.textContent === "Download");
   assert.match(d.textContent, /CC-BY-SA 4.0 with the KiCad libraries exception/);
   go.click();

@@ -12,7 +12,6 @@ globalThis.WaffleLibrarySourcesUI = (() => {
   const S = () => globalThis.WaffleLibrarySources, L = () => globalThis.WaffleLibrary;
   const ui = () => L().ui;
   const quiet = d => { d.dataset.noCutTooltip = ""; return d; };
-  const kit = () => globalThis.WaffleUIKit ? Promise.resolve(globalThis.WaffleUIKit) : WaffleLazy.need("WaffleUIKit");
   const failed = (K, text) => K.statusLine(text, {tone: "danger"});
   const n = (k, one, many = one + "s") => k.toLocaleString("en") + " " + (k === 1 ? one : many);
   // The official KiCad libraries (CC-BY-SA 4.0 with the KiCad libraries exception), as GitLab archives.
@@ -157,8 +156,8 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     host.append(box);
   }
 
-  async function saveToFolder(ctx, def, done) {
-    const K = await kit(), owner = ctx.currentProject ? ctx.currentProject() : ctx.project, revision = ctx.revision?.();
+  function saveToFolder(ctx, def, done) {
+    const K = WaffleUIKit, owner = ctx.currentProject ? ctx.currentProject() : ctx.project, revision = ctx.revision?.();
     const writable = S().folders().filter(f => f.writable || f.kind === "directory");
     const select = K.select([...writable.map(f => [f.id, f.name]), ["@new", "Choose a folder…"]], {label: "Library folder"});
     let d;
@@ -195,7 +194,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
 
   async function modelFolders() {
     const M = globalThis.WaffleKiCadModels || await globalThis.WaffleLazy.need("WaffleKiCadModels");
-    const K = await kit(), variable = K.field({label: "Path variable", placeholder: "Optional"}), folders = K.section("Folders", {quiet: true});
+    const K = WaffleUIKit, variable = K.field({label: "Path variable", placeholder: "Optional"}), folders = K.section("Folders", {quiet: true});
     variable.spellcheck = false;
     // A removed folder leaves the focus in the list: on the first row left, or on the variable when none is left.
     const render = focus => {
@@ -276,8 +275,8 @@ globalThis.WaffleLibrarySourcesUI = (() => {
   // The pairing report as a table; nothing joins the project until Add. The footprints no symbol found are a warning
   // (report.unmatched); the importers' other notes are plain lines, apart from their pairing summary, which the status
   // line and the intro already say.
-  async function review(ctx, {library, componentFamilies = [], report, translations = []}, o = {}) {
-    const K = await kit(), el = ui().el;
+  function review(ctx, {library, componentFamilies = [], report, translations = []}, o = {}) {
+    const K = WaffleUIKit, el = ui().el;
     const owner = ctx.currentProject ? ctx.currentProject() : ctx.project, revision = ctx.revision?.();
     const unmatched = report.unmatched || [];
     const missing = unmatched.length ? [K.notice({tone: "warning", title: n(unmatched.length, "footprint") + (unmatched.length === 1 ? " is" : " are") + " not in the selected files.",
@@ -356,8 +355,8 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     let at = 0; for (const p of parts) { out.set(p, at); at += p.length; }
     return out;
   }
-  async function getKiCad(ctx, o = {}) {
-    const K = await kit(), el = ui().el;
+  function getKiCad(ctx, o = {}) {
+    const K = WaffleUIKit, el = ui().el;
     const d = quiet(WaffleShell.dialog({title: "Get KiCad libraries",
       body: [el("p", "Waffle can download the official KiCad symbol and footprint libraries (kicad-symbols and kicad-footprints, about 60 MB) from gitlab.com and show them as a folder library in the Library panel."),
         kiCadCredit(), el("p", "You can use the libraries in your designs without licensing the design files under CC-BY-SA. The licence and attribution apply when you share the library parts themselves."),

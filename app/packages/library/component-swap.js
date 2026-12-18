@@ -383,7 +383,9 @@ globalThis.WaffleSwap = (() => {
   }
   // A picker: a filter over a list of choices, the current one shown but not chosen. A press selects a row; the verb, a
   // double-click or Enter on the row chooses it; Enter in the filter takes the first match.
-  async function pick(title,items,choose,{verb,icon}={}){
+  /** @param {string} title @param {{id:string,label:string,detail?:string,current?:boolean}[]} items @param {(id:string)=>any} choose
+   *  @param {{verb:string,icon?:string}} options */
+  async function pick(title,items,choose,{verb,icon}){
     const K=globalThis.WaffleUIKit||await WaffleLazy.need("WaffleUIKit");
     let chosen=items.find(it=>!it.current)||null;
     const use={label:verb,role:"primary",disabled:!chosen,run:()=>{choose(chosen.id);}};

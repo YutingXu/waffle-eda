@@ -1886,12 +1886,10 @@ globalThis.WaffleLibrary = (() => {
     else if (globalThis.WaffleLazy) WaffleLazy.need("WaffleLibrarySourcesUI").then(go, e => panel?.ctx?.info?.(e.message));
     else panel?.ctx?.info?.("Library folders are unavailable in this build.");
   }
-  // The builder's parts load with the kit (lazy); every Library dialog below awaits it.
-  const kit = () => globalThis.WaffleUIKit ? Promise.resolve(globalThis.WaffleUIKit) : WaffleLazy.need("WaffleUIKit");
   const count = (k, one, many = one + "s") => k + " " + (k === 1 ? one : many);
   // Older copies linked by provenance; none is retargeted unless ticked.
-  async function chooseCopies(def, older, done) {
-    const K = await kit(), picks = older.map(o => [o, K.checkbox(o.name + (o.value ? " · " + o.value : "") + (o.libraryRef ? " (from " + (o.libraryRef.name || "library") + ")" : o.sourceName ? " (" + o.sourceName + ")" : ""))]);
+  function chooseCopies(def, older, done) {
+    const K = WaffleUIKit, picks = older.map(o => [o, K.checkbox(o.name + (o.value ? " · " + o.value : "") + (o.libraryRef ? " (from " + (o.libraryRef.name || "library") + ")" : o.sourceName ? " (" + o.sourceName + ")" : ""))]);
     WaffleShell.dialog({title: "Update parts from " + def.name,
       body: [ui.el("p", "Placed parts of " + def.name + " are re-synced. Parts placed from these linked copies can also be moved to " + def.name + ":"), ...picks.map(([, box]) => box)],
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Update", role: "primary", run: () => { done(picks.filter(([, box]) => box.querySelector("input").checked).map(([o]) => o.id)); }}]});
@@ -1915,10 +1913,10 @@ globalThis.WaffleLibrary = (() => {
   // banded dialog: a folder library's unloaded entries load first under a progress row, which the result replaces.
   // o.current: whether the host that asked still shows `lib` (default: the dock); o.reveal(id): show a project def.
   const LEVEL = {error: ["Error", "danger"], warning: ["Warning", "warning"], info: ["Note", "info"]};
-  async function checkLibrary(ctx, lib, checked, o = {}) {
+  function checkLibrary(ctx, lib, checked, o = {}) {
     const S = globalThis.WaffleLibraryStore;
     if (!S) { ctx.info?.("Library checks are unavailable in this build."); return null; }
-    const K = await kit(), project = ctx.currentProject ? ctx.currentProject() : ctx.project;
+    const K = WaffleUIKit, project = ctx.currentProject ? ctx.currentProject() : ctx.project;
     const title = "Check " + (lib ? lib.name : "project library");
     if (lib?.kind === "folder" && !checked && lib.defs.some(d => d.stub)) {
       const rows = lib.defs, bar = K.progress({value: 0, max: rows.length, label: "Checking components", detail: "0 of " + rows.length});
@@ -2078,8 +2076,7 @@ globalThis.WaffleLibrary = (() => {
         portable = projection.toLegacy({documents:[],library:[def]},provenance).library[0];
       } catch (e) { ctx.info?.(e.message); return; }
     }
-    const list = sourceStore.list(), K = await kit();
-    if (ctx.currentProject && ctx.currentProject() !== owner || revision !== ctx.revision?.()) return;
+    const list = sourceStore.list(), K = WaffleUIKit;
     const sel = K.select([...list.map(l => [l.id, l.name + " (" + l.defs.length + ")"]), ["@new", "New library"]], {label: "Target library"});
     if (def.libraryRef && list.some(l => l.id === def.libraryRef.library)) sel.value = def.libraryRef.library;
     const name = K.field({value: "My parts", label: "New library name"}), rows = [K.propRow("Library", sel), K.propRow("Library name", name)];
@@ -2118,8 +2115,8 @@ globalThis.WaffleLibrary = (() => {
       }}]});
   }
   // Settings → Library sources: the library files this browser knows, with their paths.
-  async function manageLibraries(ctx, done) {
-    const K = await kit(), files = ui.el("div");
+  function manageLibraries(ctx, done) {
+    const K = WaffleUIKit, files = ui.el("div");
     // After a change the focus stays in the list: on the row at `at`, or on Open library file… when none is left.
     function render(at) {
       const list = sourceStore.list();
@@ -2180,7 +2177,7 @@ globalThis.WaffleLibrary = (() => {
     if (r.disconnected?.length) m += " · ⚠ now unconnected: " + r.disconnected.slice(0, 8).join(", ") + (r.disconnected.length > 8 ? "…" : "");
     return m;
   }
-  async function addAlternateFootprintDialog(ctx, def, done) {
+  function addAlternateFootprintDialog(ctx, def, done) {
     const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
     const S = globalThis.WaffleLibraryStore;
     if (!S || !def) return;
@@ -2201,7 +2198,7 @@ globalThis.WaffleLibrary = (() => {
     }
     choices.sort((a, b) => a.label.localeCompare(b.label, "en", {numeric: true, sensitivity: "base"}));
     if (!choices.length) { ctx.info?.("No other footprints are available in the project library to attach."); return; }
-    const K = await kit();
+    const K = WaffleUIKit;
     const sel = K.select(choices.map(c => [c.id, c.label]), {value: choices[0].id, label: "Footprint"});
     const makeActive = K.checkbox("Set as default footprint", {checked: false});
     const d = WaffleShell.dialog({title: "Add alternate footprint to " + def.name, labelWidth: 120,
