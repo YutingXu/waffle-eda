@@ -82,12 +82,15 @@ globalThis.WafflePower = (() => {
           const sel = api.el("select", "ui-field"); sel.id = "prf-energy-efficiency";
           for (const [v, t] of [["auto", "Automatic"], ["always", "Always"], ["off", "Off"]]) { const o = api.el("option", null, t); o.value = v; sel.append(o); }
           sel.value = mode();
-          const now = api.el("small", "prf-help"), show = () => { now.textContent = efficient() ? "In effect now." : "Not in effect now."; };
+          // Whether it is in effect now is a badge after the caption.
+          const now = G.WaffleUI.badge(""), show = () => { now.textContent = efficient() ? "In effect" : "Not in effect"; };
+          now.setAttribute("aria-hidden", "true"); // read as the select's description, not its name
+          label.append(" ", now);
           sel.onchange = () => { setMode(sel.value); show(); };
           const control = api.el("span", "prf-control"); control.append(sel);
           const help = api.el("small", "prf-help", AUTO_HELP[saver()] || AUTO_HELP[""]);
           help.id = "prf-energy-efficiency-help"; now.id = help.id + "-now"; sel.setAttribute("aria-describedby", help.id + " " + now.id);
-          row.append(label, control, help, now); g.append(row); show();
+          row.append(label, control, help); g.append(row); show();
         }});
       modeNow = null; update();
     };

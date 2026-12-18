@@ -27,7 +27,7 @@ Choose **File → Open…** to select a native 2.0 project folder or its `.waffl
 By default, Welcome opens when you start Waffle with an empty editor. On first run, **Coming from** lets you choose a keyboard and mouse preset alongside the starter templates. When you return, use the **Filter** on **Recent projects** to find a project, or start from a featured template. **All templates…** opens the full catalogue.
 
 - **New project…** opens the project naming dialog. **Open…** opens a saved project. Use **Import from Altium or KiCad…** to start with a source design.
-- **Try the Demo** opens the example sensor design. **Recover Unsaved Work…** opens the local recovery list when available.
+- **Try the demo** opens the example sensor design. **Recover unsaved work…** opens the local recovery list when available.
 - **Customise Waffle…** opens the setup walkthrough. **Continue to editor** closes Welcome. Reopen it from **Help → Start page**. To change when it opens, use **Preferences → General → Show the start page**.
 
 ## 2. Schematic
@@ -90,7 +90,7 @@ The same gestures work on every canvas, however dense the design:
 - Online DRC is on by default. Zoom out on a PCB and nearby violations share a marker for the most severe finding in view. Hover to inspect the group, or zoom in to separate nearby locations. You can also select an individual finding in **Messages → Problems**.
 - A badge with a double outline points to a problem on the schematic. Click it to open the finding at its source. Purple diamonds are Design insights. Both types of marker also group nearby findings as you zoom out on the board.
 - **Tools → Run design rule check** (`T` `D`) runs every rule and lists the results in Messages; the rules that passed collapse into one row (click it to list them). Choose **Report…** for an HTML report.
-- Missing Courtyard (placed footprints without a courtyard outline) is off by default: Altium Designer has no such check, and many imported footprints have none. Turn it on in **Preferences → Design Checks → Report footprints without a courtyard**.
+- Missing Courtyard (placed footprints without a courtyard outline) is off by default: Altium Designer has no such check, and many imported footprints have none. Turn it on in **Preferences → Design checks → Report footprints without a courtyard**.
 - **Shift+H** toggles the heads-up display (deltas, net and layer under the cursor).
 - On a PCB, choose **View → 3D layout mode** or press **3**. Use **0** for Top, **9** for Bottom and **F** to flip the view. The toolbar’s **Fit** button shows the active shortcut. Press **2** for 2D or **1** for Board Planning.
 - **Mouse or Mac trackpad:** click-drag to orbit. Shift-click-drag or secondary-button drag pans. Two-finger trackpad scrolling pans horizontally and vertically. Use a mouse wheel or a pinch to zoom toward the pointer or pinch midpoint. Click a component to select it, Shift-click to add it, or double-click to centre and zoom to it. The arrow keys orbit, and holding Shift while pressing an arrow key takes larger steps.

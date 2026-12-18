@@ -240,7 +240,7 @@ async function navigatorInputs(page, measure) {
   const menu = page.locator('.menubar [data-menu="window"]');
   await menu.locator(":scope > summary").click();
   await menu.locator("#sub-window-panels > .submenu-trigger").click();
-  const field = page.getByRole("searchbox", {name:"Search the Navigator"});
+  const field = page.getByRole("searchbox", {name:"Filter objects"});
   await measure("navigator-open", () => menu.locator('[data-action="navigator-panel"]').click(), () => field.waitFor());
   await field.click();
   const stop = await watchResult(page, {input:".navp-search input", output:".navp-search .ui-search-count", name:"match-count", requireChange:true});

@@ -177,7 +177,14 @@ module.exports = async function crashSafety(browser) {
     const input = page.locator("dialog.input-diagnostics-dialog[open]");
     await input.waitFor();
     await page.waitForFunction(() => window.__diagnosticProbe.input.includes("read"));
-    const localText = await input.getByRole("textbox", {name: "Input events"}).inputValue();
+    // F6 cycles the editor's parts (dock.js parts()); the input panel is not one of them, as before it moved to the
+    // library frame. Including it is an option for the owner.
+    await page.evaluate(() => WaffleNavHost.canvas().focus());
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press("F6");
+      assert.equal(await input.evaluate(d => d.contains(document.activeElement)), false, "F6 never moves into Input diagnostics");
+    }
+    const localText = await input.getByRole("log", {name: "Input events"}).textContent();
     assert.match(localText, /NSTouch began.*touch scheme/);
     assert.ok(!localText.includes(marker));
     assert.equal(await input.getByRole("button", {name: "Copy", exact: true}).count(), 0);

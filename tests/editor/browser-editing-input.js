@@ -555,8 +555,8 @@ async function propertiesChrome(page) {
   await toKind(page,"pcb");
   const inspector = page.locator("#inspector");
   assert.equal(await inspector.getByRole("button", {name:"Board shape…",exact:true}).count(),0);
-  const shape = inspector.locator('summary[data-t="Board Shape"]');
-  assert.equal(await shape.count(),1,"Board Shape occurs once in Properties");
+  const shape = inspector.locator('summary[data-t="Board shape"]');
+  assert.equal(await shape.count(),1,"Board shape occurs once in Properties");
   await shape.focus();
   await page.keyboard.press("Enter");
   await inspector.getByRole("textbox", {name:/^Width \(/}).waitFor();
@@ -770,7 +770,7 @@ async function fitDocument(page) {
   assert.deepEqual(await read(), expected);
   await reset();
   await page.evaluate(() => WaffleNavHost.act("command-palette"));
-  const palette = page.getByRole("dialog", {name: "Quick Search"});
+  const palette = page.getByRole("dialog", {name: "Quick search"});
   await palette.getByRole("combobox").fill("Fit document");
   await palette.getByRole("option").filter({hasText: "Fit document"}).click();
   await palette.waitFor({state: "hidden"});

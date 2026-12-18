@@ -108,13 +108,3 @@
 /* ---- Zen mode: the canvas gets the window (the menu bar stays) */
 .dock-zen #workbench {--sidebar:0px;--properties:0px}
 .dock-zen :is(#navigator,#properties,#dock-bottom,.dock-float,body > .statusbar) {display:none}
-
-/* ---- dialogs */
-.dock-dialog {--ui-dialog-width:min(440px,calc(100vw - 40px))}
-.dock-dialog .work-row {display:grid;grid-template-columns:minmax(72px,max-content) minmax(0,1fr);align-items:center;gap:var(--s-8);margin:var(--s-8) 0}
-.dock-dialog .ui-field {min-width:0;width:100%}
-.dock-error {color:var(--error);font-size:var(--fs-12);margin:var(--s-4) 0}
-.dock-manage {display:flex;flex-direction:column;gap:var(--s-4);max-height:50vh;overflow:auto;margin-bottom:var(--s-12)}
-.dock-manage-row {display:flex;align-items:center;gap:var(--s-8);min-height:var(--ctl-h)}
-.dock-manage-name {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dock-auto-row {display:flex;align-items:center;gap:var(--s-6);font-size:var(--fs-12)}

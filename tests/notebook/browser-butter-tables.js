@@ -95,7 +95,7 @@ async function optedOutCold(browser){
   page.on("request",r=>{if(/\/(?:table-[a-z-]+|butter-tables)\.(?:js|css)$/.test(r.url()))tableRequests.push(r.url());});
   try{
     await page.goto(pathToFileURL(appFile("index.html")).href);
-    await page.getByRole("button",{name:/^(Try the Demo|Load a demo)$/i}).click();
+    await page.getByRole("button",{name:/^(Try the demo|Load a demo)$/i}).click();
     await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();
     const loaded=()=>page.evaluate(()=>[!!globalThis.WaffleTableData,!!globalThis.WaffleTableVisual,!!globalThis.WaffleTableEditor]);
     assert.deepEqual(await loaded(),[false,false,false]);
@@ -124,7 +124,7 @@ module.exports=async function(browser){
   page.on("pageerror",e=>errors.push(e.message));page.setDefaultTimeout(10000);
   try{
     await page.goto(pathToFileURL(appFile("index.html")).href);
-    await page.getByRole("button",{name:/^(Try the Demo|Load a demo)$/i}).click();
+    await page.getByRole("button",{name:/^(Try the demo|Load a demo)$/i}).click();
     await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();
     assert.deepEqual(await page.evaluate(()=>[WafflePrefs.get("butter.tables")===true,!!globalThis.WaffleTableData,
       !!globalThis.WaffleTableVisual,!!globalThis.WaffleTableEditor]),[true,false,false,false]);
@@ -143,7 +143,7 @@ module.exports=async function(browser){
     const paletteInput=page.locator("#palette").getByRole("combobox");
     await paletteInput.fill(">table");
     // Wait for the filtered results: an ordinary command whose title also matches "table" is listed.
-    await page.locator("#palette").getByRole("option",{name:/^Compare: Change Table/}).waitFor();
+    await page.locator("#palette").getByRole("option",{name:/^Compare: Change table/}).waitFor();
     const paletteRows=await page.locator("#palette [role=option]").evaluateAll(rows=>rows.map(r=>r.textContent.trim()));
     assert.deepEqual(paletteRows.filter(t=>paletteCheck.titles.some(title=>t.toLowerCase().includes(title.toLowerCase()))),[],
       "argument-only table commands stay out of Quick Search: "+paletteRows.join(", "));

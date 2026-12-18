@@ -113,7 +113,7 @@ async function snapshot(page, action, maskedPanes) {
 
 async function choose(page, name, maskedPanes) {
   const panel = page.locator(".panel-navp:visible");
-  await panel.getByRole("searchbox", {name:"Search the Navigator"}).fill(name);
+  await panel.getByRole("searchbox", {name:"Filter objects"}).fill(name);
   const row = panel.locator('.navp-row[data-type="net"]:visible').filter({has:page.getByText(name, {exact:true})});
   const click = async () => {
     await row.click();
@@ -182,7 +182,7 @@ async function importedMembership(browser) {
 
     await page.evaluate(() => WaffleNavHost.act("navigator-panel"));
     const tree = page.getByRole("tree",{name:"Compiled design"});
-    await page.getByRole("searchbox",{name:"Search the Navigator"}).fill("SUPPLY");
+    await page.getByRole("searchbox",{name:"Filter objects"}).fill("SUPPLY");
     await tree.locator('.navp-row[data-type="net"]').filter({has:page.getByText("SUPPLY",{exact:true})}).locator('.navp-twisty').click();
     await tree.getByText("TP7-1",{exact:true}).waitFor();
     assert.deepEqual(await tree.locator('.navp-row[data-type="pin"] .navp-label').allTextContents(), ["TP1-1","TP5-1","TP7-1"]);

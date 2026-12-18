@@ -425,13 +425,13 @@ function cases(page) {
       },
     },
     {
-      name:"What’s New with live keyboard hints",
+      name:"What’s new with live keyboard hints",
       async open() {
         await page.evaluate(async () => {
           await WaffleLazy.need("WaffleWhatsNew");
           WaffleNavHost.act("whats-new");
         });
-        await dialog("What’s New").getByRole("button", {name:"Close", exact:true}).waitFor();
+        await dialog("What’s new").getByRole("button", {name:"Close", exact:true}).waitFor();
       },
     },
     {
@@ -538,10 +538,10 @@ function cases(page) {
       },
     },
     {
-      name:"Input Diagnostics from Help",
+      name:"Input diagnostics from Help",
       async open() {
-        const target = await openFor("pcb", null, "input-diagnostics", "Input Diagnostics");
-        await target.getByRole("textbox", {name:"Input events", exact:true}).waitFor();
+        const target = await openFor("pcb", null, "input-diagnostics", "Input diagnostics");
+        await target.getByRole("log", {name:"Input events", exact:true}).waitFor();
       },
     },
     {

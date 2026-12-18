@@ -82,7 +82,7 @@ async function releaseProbe(browser) {
   try {
     await page.clock.setFixedTime(new Date(date));
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
-    await page.getByRole("button",{name:"Try the Demo",exact:true}).click();
+    await page.getByRole("button",{name:"Try the demo",exact:true}).click();
     await page.waitForFunction(()=>WaffleNavHost.project().name==="Sensor interface" && !WaffleStartPage.isOpen());
     // ODB++ is on by default since #321; a stored false hides its preset until it is turned back on.
     await page.evaluate(()=>WafflePrefs.set("butter.odb",false));

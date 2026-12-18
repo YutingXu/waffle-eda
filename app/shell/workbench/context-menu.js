@@ -49,7 +49,6 @@ globalThis.WaffleContextMenu = (() => {
     "ctx.net_no_copper": "Net {net} has no unlocked tracks or vias.",
     "ctx.net_deleted_one": "Deleted 1 track and via object on net {net}. Undo restores them.",
     "ctx.net_deleted": "Deleted {count} track and via objects on net {net}. Undo restores them.",
-    "ctx.location": "Location {where}",
     "ctx.signal_show": "Show signal {name}",
     "ctx.signal_declare": "Declare signal from {net}",
     "ctx.pair_declare": "Declare differential pair {name} ({positive}, {negative})"
@@ -1002,16 +1001,23 @@ globalThis.WaffleContextMenu = (() => {
     if (!fn) {host.info("No automatic fix for this violation. Explain shows the rule and the measured value."); return;}
     return fn.call(F, host, v);
   }
-  function drcExplain(host) {
+  async function drcExplain(host) {
     const v = markerNow(host); if (!v) {host.info("Right-click a DRC marker to explain it."); return;}
     const M = globalThis.WaffleDRCMarkers, d = M?.describe ? M.describe(v, host.units()) : {title:v.ruleName || v.type, measured:v.detail || "", objects:[], where:""};
-    const el = NC().el, body = [el("p", d.measured || "No measurement recorded."), ...(d.detail ? [el("p", d.detail)] : [])];
-    if (d.objects?.length) {const ul = el("ul"); for (const o of d.objects) ul.append(el("li", o)); body.push(ul);}
-    if (d.where) body.push(el("p", t("ctx.location", {where:d.where.replace(/^at /, "")})));
-    body.push(el("p", "The rule comes from Design › Rules. Fix applies a suggested change when one exists. Ignore until next check hides this marker.", "side-note"));
     const S = globalThis.WaffleShell;
     if (!S?.dialog) {host.info(d.title + ": " + d.measured); return;}
-    S.dialog({title:d.title, body, actions:[{label:"Rules…", run:() => {host.act("rules");}}, {label:"Close", primary:true}]});
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit"), el = NC().el;
+    // The facts as rows: what was measured, then the objects and the place when the marker has them.
+    const facts = el("div");
+    // describe() starts the measurement with "Measured", which the caption already says.
+    facts.append(K.propRow("Measured", (d.measured || "").replace(/^Measured /, "") || "No measurement recorded."));
+    if (d.objects?.length) facts.append(K.propRow("Objects", d.objects.join(", ")));
+    if (d.where) facts.append(K.propRow("Where", d.where.replace(/^at /, "")));
+    // describe() titles a marker "<rule name> · <rule kind>"; the dialog names the violation, then the rule when it has its own name.
+    const [name, kind = name] = d.title.split(" · ");
+    S.dialog({title:kind + " violation" + (name === kind ? "" : " · " + name), labelWidth:120, body:[facts, ...(d.detail ? [el("p", d.detail)] : []),
+      el("p", "The rule comes from Design › Rules. Fix applies a suggested change when one exists. Ignore until next check hides this marker.")],
+    actions:[{label:"Rules…", role:"utility", run:() => {host.act("rules");}}, {label:"Close", role:"primary"}]});
   }
   function drcIgnore(host) {
     const v = markerNow(host), list = globalThis.WaffleDRCView?.violations?.(host.currentId());

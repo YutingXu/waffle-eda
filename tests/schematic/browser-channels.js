@@ -538,6 +538,8 @@ async function settleUndo(browser) {
 
     // Pasting into a linked channel unlinks it, and the message stays after the paste's own.
     await page.evaluate(() => { const H = WaffleNavHost; H.select([H.doc().items.find(i => i.ref === "J1_CH1").id]); H.act("copy"); H.act("paste"); });
+    // Paste reads the clipboard before it arms the tool: a click sent before that is not a paste click and is lost.
+    await page.waitForFunction(() => WaffleNavHost.tool() === "paste");
     const at = await page.evaluate(() => {
       const H = WaffleNavHost, d = H.doc(), f = d.items.find(i => i.id === d.channelGroups[0].channels[1].frameId), r = H.canvas().getBoundingClientRect(), q = H.view().worldToScreen([f.x + f.w - 12, f.y + 6]);
       return [r.left + q[0], r.top + q[1]];

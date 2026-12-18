@@ -1,5 +1,5 @@
 "use strict";
-// Help › Troubleshooting › Input Diagnostics: what this computer's mouse, trackpad, touch display or pen
+// Help › Troubleshooting › Input diagnostics: what this computer's mouse, trackpad, touch display or pen
 // sends. A small panel that stays open beside the
 // canvas (not modal), so the user can touch, click and scroll while it lists the latest 20 events:
 //   host   the macOS app's AppKit events: NSEvent type and subtype, the source it was classified as
@@ -56,30 +56,34 @@ globalThis.WaffleInputDiagnostics = (() => {
     if (!page.length) out.push("  none yet: touch, click or drag on a sheet or board");
     return out.join("\n");
   }
-  function show() {
-    if (open?.open) { open.querySelector("textarea")?.focus(); return open; }
-    const d = el("dialog", null, "input-diagnostics-dialog"), title = el("h2", "Input Diagnostics");
+  async function show() {
+    if (open?.open) { open.querySelector("[role=log]")?.focus(); return open; }
+    const K = await WaffleLazy.need("WaffleUIKit");
+    if (open?.open) return open;
+    // The builder's plain frame, adopted by hand because WaffleShell.dialog opens only modals and this one stays
+    // open beside the canvas.
+    const d = el("dialog", null, "input-diagnostics-dialog"), title = el("h2", "Input diagnostics");
     const detail = el("p", "Touch, click, drag and scroll on a sheet or board to see the latest 20 events and how they were handled.");
-    const log = el("textarea", null, "diagnostics-log ui-field"), foot = el("div", null, "work-actions");
-    log.readOnly = true; log.rows = 18; log.wrap = "off"; log.setAttribute("aria-label", "Input events");
-    log.style.cssText = "font:var(--fs-11)/1.35 var(--mono);inline-size:min(880px,calc(100vw - 48px));white-space:pre";
+    const log = K.codeBlock("");
+    log.classList.add("input-diagnostics-log");
+    log.setAttribute("role", "log"); log.setAttribute("aria-label", "Input events"); log.tabIndex = 0;
     const page = pageRecorder(), bridge = globalThis.WaffleHost?.inputDiagnostics;
     let host = null, timer = 0, fetching = false, frozen = false, stopped = false;
-    const button = (label, run, variant) => { const b = el("button", label); b.type = "button"; b.onclick = run; if (variant) b.dataset.variant = variant; return b; };
-    const pause = button("Pause", () => {
+    const pause = K.button("Pause", {run: () => {
       frozen = !frozen;
       pause.textContent = frozen ? "Resume" : "Pause";
       clearTimeout(timer);
       if (!frozen) poll();
-    });
-    const share = button("Preview shareable report…", () => {
+    }});
+    const share = K.button("Preview shareable report…", {run: () => {
       closePanel();
       globalThis.WaffleNavHost?.act?.("crash-diagnostics");
-    });
-    const close = button("Close", closePanel, "primary");
-    foot.append(pause, share, close);
+    }});
+    const close = K.button("Close", {variant: "primary", run: closePanel});
+    const foot = el("div", null, "work-actions"), start = el("div", null, "ui-split-foot-start"), end = el("div", null, "ui-split-foot-end");
+    start.append(pause, share); end.append(close); foot.append(start, end);
     d.append(title, detail, log, foot);
-    globalThis.WaffleShell?.adoptDialog?.(d, {title, body: [detail, log], actions: foot, initialFocus: close});
+    globalThis.WaffleShell?.adoptDialog?.(d, {title, body: [detail, log], actions: foot, modeless: true, initialFocus: close});
     // Bottom right, clear of the canvas centre; the editor stays usable underneath.
     d.style.cssText = "position:fixed;inset:auto 16px 16px auto;margin:0;z-index:50";
     /** @param {"start" | "read"} [operation] */
@@ -89,7 +93,7 @@ globalThis.WaffleInputDiagnostics = (() => {
       try { if (bridge) host = await bridge(operation); } catch { host = null; }
       finally { fetching = false; }
       if (stopped || frozen || !d.open) return;
-      log.value = text(host, page.rows);
+      log.textContent = text(host, page.rows);
       timer = setTimeout(poll, 250);
     };
     async function stop() {

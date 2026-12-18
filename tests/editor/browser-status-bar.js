@@ -172,15 +172,19 @@ async function statusBarCustomization(page) {
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".status-sep-coords")).display), "none");
   assert.deepEqual(await page.evaluate(() => WafflePrefs.get("workbench.statusBar")), {version:1, hidden:["coords"]});
 
-  // 2. Open Preferences › Toolbars directly on the Status Bar tab from the context menu.
+  // 2. Open Preferences › Toolbars directly at the Status bar group from the context menu.
   await bar.click({button:"right", position:{x:120, y:12}});
   await menu.waitFor();
   assert.equal(await menu.getByRole("menuitemcheckbox", {name:"Coordinates", exact:true}).getAttribute("aria-checked"), "false");
   assert.equal(await menu.getByRole("menuitem", {name:"Reset status bar", exact:true}).isDisabled(), false);
   await menu.getByRole("menuitem", {name:"Customise status bar…", exact:true}).click();
-  const statusTab = page.locator('.prf-page [role="tab"]', {hasText:"Status Bar"});
-  await statusTab.waitFor();
-  assert.equal(await statusTab.getAttribute("aria-selected"), "true");
+  const statusGroup = page.locator(".prf-page .ui-settings-group", {has:page.locator(".ui-settings-group-title", {hasText:"Status bar"})});
+  await statusGroup.waitFor();
+  await page.waitForFunction(() => {
+    const group = [...document.querySelectorAll(".prf-page .ui-settings-group")].find(g => g.querySelector(".ui-settings-group-title")?.textContent.startsWith("Status bar"));
+    const box = group?.getBoundingClientRect(), view = group?.closest(".prf-page")?.getBoundingClientRect();
+    return box && view && box.top >= view.top - 1 && box.top < view.bottom;
+  });
 
   // 3. Toggle Coordinates back on and reorder Grid and units to first via Alt+ArrowUp and row menu.
   const coordsSwitch = page.locator('.prf-page [role="switch"][aria-label="Show Coordinates"]');
@@ -211,10 +215,10 @@ async function statusBarCustomization(page) {
   await zoomSwitch.click();
   await page.waitForFunction(() => getComputedStyle(document.querySelector(".view-palette")).display === "none");
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".status-sep-view")).display), "none");
-  await page.locator(".prf-page button", {hasText:"Reset"}).first().click();
+  await statusGroup.getByRole("button", {name:"Reset", exact:true}).click();
   await page.waitForFunction(() => (WafflePrefs.get("workbench.statusBar") ?? null) === null);
   await page.waitForFunction(() => !!document.activeElement?.closest(".prf-page .ui-row"), null, {timeout:2000}); // Reset hands focus to the first row
-  assert.equal(await page.locator('.prf-page [role="tabpanel"]').count(), 1, "the tab strip controls a labelled tab panel");
+  assert.equal(await page.locator('.prf-page [role="tablist"]').count(), 0, "both bars are groups on one page, with no tab strip");
   assert.deepEqual(await page.evaluate(() => ({
     coords:getComputedStyle(document.getElementById("coords")).display !== "none",
     zoom:getComputedStyle(document.querySelector(".view-palette")).display !== "none",

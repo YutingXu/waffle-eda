@@ -236,7 +236,7 @@ module.exports = async function run(browser) {
       WaffleWorkbench.revealPanel("properties");
       WaffleNavHost.inspect();
     });
-    const bshSummary = page.locator("#inspector details.inspector-disclosure > summary", {hasText: "Board Shape"});
+    const bshSummary = page.locator("#inspector details.inspector-disclosure > summary", {hasText: "Board shape"});
     await bshSummary.waitFor({state: "visible"});
     await bshSummary.click();
     const inspCutouts = page.locator("#inspector .bsh-section .ui-section").filter({has: page.locator(".ui-section-title", {hasText: /^Cutouts$/})});

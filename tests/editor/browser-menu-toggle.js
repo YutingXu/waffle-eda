@@ -109,7 +109,7 @@ async function boot(browser, profile, beforeOpen) {
   if (profile.webkit) await page.addInitScript(webkitFocus);
   await beforeOpen?.(page);
   await page.goto(pathToFileURL(path.join(APP, "index.html")).href);
-  const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the Demo", exact:true});
+  const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the demo", exact:true});
   await demo.waitFor(); await demo.click();
   await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
   await page.locator("dialog.sp-dialog[open]").waitFor({state:"hidden"});
