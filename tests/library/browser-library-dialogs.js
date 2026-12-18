@@ -295,6 +295,48 @@ module.exports = async function libraryDialogs(browser) {
     assert.equal(await onFilters(), true, "Escape gives the focus back to Filters");
     console.log("PASS Parameter filters: a value filters, Clear clears, × and Escape close to Filters");
 
+    // The Component library (Place › Component catalogue…): the New menu holds the four creation commands; a press on a
+    // row selects it, Enter on it places it; Tab goes row → Place → the detail; Cancel and a press outside place nothing.
+    const catalogue = async () => {
+      await page.evaluate(async () => { const h = WaffleNavHost; await h.selectDocument(h.documentRefs().find(d => d.kind === "schematic").id); h.act("library-catalogue"); });
+      const d = dialog("Component library");
+      await d.locator(".library-row").first().waitFor();
+      return d;
+    };
+    const tool = () => page.evaluate(() => WaffleNavHost.tool());
+    target = await catalogue();
+    assert.deepEqual(await footer(target), ["Cancel", "Place*"]);
+    assert.equal(await focused(), "Search component library");
+    await button(target, "New").click();
+    await page.getByRole("menuitem").first().waitFor();
+    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["New component…", "Manage families…", "Symbol wizard…", "IPC wizard…"]);
+    await page.keyboard.press("Escape");
+    const capacitor = target.locator(".library-row").filter({hasText: "Capacitor"}).first();
+    await capacitor.click();
+    assert.equal(await tool(), "select", "a press only selects");
+    assert.equal(await target.locator(".cat-pv-title strong").textContent(), "Capacitor");
+    await page.keyboard.press("Tab");
+    assert.equal(await focused(), "Place");
+    await page.keyboard.press("Tab");
+    assert.match(await focused(), /^Pins/, "Tab goes on from Place into the detail");
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await focused(), "Place");
+    await button(target, "Cancel").click();
+    await closed(target);
+    assert.equal(await tool(), "select", "Cancel places nothing");
+    target = await catalogue();
+    await target.getByRole("searchbox").fill("capacitor");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await closed(target);
+    assert.equal(await tool(), "place", "Enter on a row places it");
+    await page.keyboard.press("Escape");
+    target = await catalogue();
+    await page.mouse.click(4, 450);
+    await closed(target);
+    assert.equal(await tool(), "select", "a press outside places nothing");
+    console.log("PASS Component library: New menu, a press selects, Enter places, Tab order, Cancel and outside place nothing");
+
     assert.deepEqual(errors, []);
   } finally {
     await page.close();
