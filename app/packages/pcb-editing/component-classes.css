@@ -5,7 +5,7 @@
 .cc-canvas {display:block;inline-size:100%;block-size:118px}
 .cc-search {flex:0 1 260px;min-inline-size:0}
 .cc-add {display:flex;gap:var(--s-4);flex:none}
-.cc-picker {flex:none;padding:var(--s-8) var(--s-16)}
+.cc-picker {flex:none}
 @container ui-tool (max-width:719px) {
   .cc-dialog .ui-manager-side {max-block-size:180px}
   .cc-map-band {padding:var(--s-8) var(--s-12) 0}

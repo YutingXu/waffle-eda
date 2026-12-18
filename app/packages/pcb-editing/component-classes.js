@@ -702,8 +702,9 @@ globalThis.WaffleComponentClasses = (() => {
               }
             };
             fillPicker();
-            picker = cel("div", null, "cc-picker");
-            picker.append(K.section("Add components from board", {actions: [cel("span", nonMembers.length + " available", "ui-split-meta")]}, plist));
+            // A section after the manager bar: the library puts it on the bar's 16 px edge, 12 px under the band above.
+            picker = K.section("Add components from board", {actions: [cel("span", nonMembers.length + " available", "ui-split-meta")]}, plist);
+            picker.classList.add("cc-picker");
             searchIn._fillPicker = fillPicker;
           }
 
