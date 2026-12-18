@@ -147,7 +147,10 @@ async function blocks(page) {
   const n = await library(page);
   await step(page, "place a layout block with its footprint", async () => {
     await act(page, "blocks");
-    await top(page).getByRole("button", {name: "Place", exact: true}).first().click();
+    // Place is a row action: it shows on hover, selection and focus (as a tab's × does, tests/support/window-panels.cjs).
+    const row = top(page).locator(".ui-row").first();
+    await row.hover();
+    await row.getByRole("button", {name: "Place", exact: true}).click();
     await top(page).getByRole("button", {name: "Choose position"}).click();
     await click(page, [2, 20]);
   });
