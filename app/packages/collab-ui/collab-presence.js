@@ -1603,11 +1603,13 @@ globalThis.WaffleCollabPresence = (() => {
       const waiting = S.mode === "join" && !S.r;
       strip.append(btn(waiting ? "Cancel Join" : "Leave", () => leave(), "collab-strip-leave"));
     }
+    // Copies, then says so on the button for two seconds.
+    async function copyFrom(b, label, text) {
+      try { await G.navigator.clipboard.writeText(text); b.textContent = "Copied"; setTimeout(() => { b.textContent = label; }, 2000); }
+      catch { say("Copy it from the field instead.", "warning"); }
+    }
     function copyButton(label, value) {
-      const b = button(label, async () => {
-        try { await G.navigator.clipboard.writeText(value()); b.textContent = "Copied"; setTimeout(() => { b.textContent = label; }, 2000); }
-        catch { say("Copy it from the field instead.", "warning"); }
-      });
+      const b = button(label, () => copyFrom(b, label, value()));
       return b;
     }
     function setAsideNotice(session) {
@@ -1905,11 +1907,7 @@ globalThis.WaffleCollabPresence = (() => {
       wait.setAttribute("role", "status");
       // The view changes to the pairing; its actions are Copy reply and Cancel, as before (Cancel stops the pairing,
       // secondary: Enter never does).
-      const copy = {label: "Copy reply", role: "alternative", async run() {
-        try { await G.navigator.clipboard.writeText(a.code); copy.button.textContent = "Copied"; setTimeout(() => { copy.button.textContent = "Copy reply"; }, 2000); }
-        catch { say("Copy it from the field instead.", "warning"); }
-        return false;
-      }};
+      const copy = {label: "Copy reply", role: "alternative", async run() { await copyFrom(copy.button, "Copy reply", a.code); return false; }};
       d.update({body: [K.section("Pairing with " + who, {},
         K.propRow("Your reply", reply, {help: "Send it back to " + who + ". It holds no key and works only with their code."}), wait)],
       actions: [copy, {label: "Cancel", role: "dismiss", variant: "secondary"}]});

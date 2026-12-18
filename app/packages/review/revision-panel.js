@@ -66,10 +66,11 @@ globalThis.WaffleRevisionPanel = (() => {
     // The sources: the empty state's own actions before a comparison (as the proposal draws it), the footer's
     // utilities once one has loaded, so another can be chosen. The Git ones need a Git working copy.
     const gitless=!globalThis.WaffleHost?.folderGitGrant;
-    const sources=[["Compare with HEAD",()=>load(readHead),true],["Git history…",()=>pickRevisions().catch(e=>say(e.message)),true],["Choose project ZIP…",()=>load(readZip),false]];
+    const sources=[{label:"Compare with HEAD",start:()=>load(readHead),git:true},{label:"Git history…",start:()=>pickRevisions().catch(e=>say(e.message)),git:true},{label:"Choose project ZIP…",start:()=>load(readZip),git:false}];
     let shown=[],loadedView=false;
-    const emptyActions=()=>sources.map(([label,start])=>WaffleUI.nativeButton(label,start,null,null,{variant:"secondary"}));
-    const footerActions=()=>sources.map(([label,start])=>({label,role:"utility",run:()=>Promise.resolve(start()).then(()=>false)}));
+    const emptyActions=()=>sources.map(({label,start})=>WaffleUI.nativeButton(label,start,null,null,{variant:"secondary"}));
+    /** @type {() => {label:string, role:string, run:() => Promise<boolean>, button?:HTMLButtonElement}[]} */
+    const footerActions=()=>sources.map(({label,start})=>({label,role:"utility",run:()=>Promise.resolve(start()).then(()=>false)}));
     const close={label:"Close",role:"primary",default:false};
     // Each state's body and footer. Once a comparison has loaded the sources stay in the footer, also while the
     // next one reads, so the button pressed keeps its place.
@@ -78,7 +79,7 @@ globalThis.WaffleRevisionPanel = (() => {
       const actions=loaded?footerActions():[];
       d.update({body,actions:[...actions,close]});loadedView=loaded;
       shown=loaded?actions.map(a=>a.button):[...body[0].querySelectorAll(".ui-empty-actions button")];
-      shown.forEach((b,i)=>{b.hidden=sources[i][2]&&gitless;b.disabled=busy;});
+      shown.forEach((b,i)=>{b.hidden=sources[i].git&&gitless;b.disabled=busy;});
     }
     // The engine's summary (WaffleDiff): severity counts, the leading changes in words (pins that
     // moved between nets first) and Markdown / HTML / JSON reports. Text only; no design markup.
@@ -248,7 +249,7 @@ globalThis.WaffleRevisionPanel = (() => {
     // The accessible name stays "Change table" for the scripts and tests that find the dialog by it.
     const first=empty();
     shown=[...first.querySelectorAll("button")];
-    shown.forEach((b,i)=>{b.hidden=sources[i][2]&&gitless;});
+    shown.forEach((b,i)=>{b.hidden=sources[i].git&&gitless;});
     d=globalThis.WaffleShell.dialog({title:"Change table",label:"Change table",size:"large",height:520,toolbar:[area,change,finder,"->",visual],body:[first],
       actions:[close],initialFocus:()=>shown.find(b=>!b.hidden),onClose:()=>{token++;clearReport();}});
   }
