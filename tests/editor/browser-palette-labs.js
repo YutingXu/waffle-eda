@@ -131,7 +131,7 @@ module.exports=async function paletteLabs(browser) {
           emit([{id:"late",label:"Stale notebook worker row"}]);
         };`}).then(e=>e.id);
     });
-    await page.locator("dialog.ext-prompt[open]").getByRole("button",{name:"Install",exact:true}).click();
+    await page.locator("dialog.ext-consent[open]").getByRole("button",{name:"Install",exact:true}).click();
     assert.equal(await installing,"test.labs-stream");
     scripts.clear(); await page.reload();
     await page.waitForFunction(()=>globalThis.WaffleExtensions?.attached && WaffleExtensions.list().some(e=>e.id==="test.labs-stream"));

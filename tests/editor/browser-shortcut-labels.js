@@ -345,15 +345,11 @@ module.exports = async function shortcutLabels(browser) {
       await assertTitle(override, "Net colour override", "net-colours");
 
       await page.evaluate(() => {
-        WaffleKeymap.setBindings("clipboard-picker", ["Mod+Alt+F6"]);
         WaffleKeymap.setBindings("copy", ["Mod+F6"]);
         WaffleNavHost.act("clipboard-picker");
       });
       const clipboard = page.getByRole("dialog", {name:"Clipboard history", exact:true});
-      const hint = clipboard.locator('.clip-picker-key.ui-shortcut[data-variant="inline"]');
-      const empty = clipboard.locator(".ui-dock-empty");
-      assert.equal(await hint.locator(".ui-shortcut-visual").textContent(), platform === "MacIntel" ? "⌥⌘F6" : "Ctrl+Alt+F6");
-      assert.equal(await hint.locator(".shortcut-spoken").textContent(), await hintFor("clipboard-picker", true));
+      const empty = clipboard.locator(".ui-empty > p:not(.ui-empty-title)");
       const copyHint = empty.locator('.ui-shortcut[data-variant="inline"]');
       assert.equal(await copyHint.locator(".ui-shortcut-visual").textContent(), platform === "MacIntel" ? "⌘F6" : "Ctrl+F6");
       assert.equal(await copyHint.locator(".shortcut-spoken").textContent(), await hintFor("copy", true));

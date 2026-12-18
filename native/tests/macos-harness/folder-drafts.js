@@ -48,7 +48,7 @@ if (phase === "preferences-reopen") {
   const [offer]=await session.listDrafts();
   await session.resolveDraft(offer,"keep");
   const bundle=await WaffleFolderDrafts.storage.read(offer.head), text=bundle.rows[0].owner.items[0].text;
-  button("Discard Draft")?.click();
+  button("Discard draft")?.click();
   const cleared=await wait(async()=>!(await session.listDrafts()).length);
   prefs.reset(["general.autosave","general.autosaveMinutes"]);
   return {ok:text==="PERIODIC" && cleared && H.doc().items[0].text==="SENSE" &&
@@ -106,7 +106,7 @@ if (phase === "saved") {
 if (!await wait(recover)) return {ok:false,diagnostic:JSON.stringify({presented:session.metrics().firstPresented,visibility:document.visibilityState,
   status:document.querySelector("#status")?.textContent,dialogs:[...document.querySelectorAll("dialog[open]")].map(d=>d.textContent.slice(0,120)),
   offers:(await session.listDrafts()).map(x=>x.state)})};
-const label = {save:"Restore Draft",keep:"Keep for Later",discard:"Discard Draft",separate:"Open as Separate Copy"}[phase];
+const label = {save:"Restore draft",keep:"Keep for later",discard:"Discard draft",separate:"Open as separate copy"}[phase];
 const action = button(label);
 if (!action) return {ok:false,reason:"Missing "+label,dialog:recover().textContent};
 action.click();

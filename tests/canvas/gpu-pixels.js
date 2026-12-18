@@ -407,7 +407,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
           if (discard) { discard.click(); return; }
         }
         // Keep the comparison in this editor when offered a choice of windows.
-        const button = [...document.querySelectorAll("dialog[open] button")].find(b => ["Open here", "Replace project", "Don’t Save"].includes(b.textContent.trim()));
+        const button = [...document.querySelectorAll("dialog[open] button")].find(b => ["Open here", "Replace project", "Don’t save"].includes(b.textContent.trim()));
         button?.click();
       }, 50);
       let opened;

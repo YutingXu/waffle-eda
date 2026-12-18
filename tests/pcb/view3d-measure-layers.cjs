@@ -548,7 +548,7 @@ function make4LayerProject() {
   }, {get: (t, k) => k in t ? t[k] : typeof k === "string" && /^[A-Z_0-9]+$/.test(k) ? consts[k] : () => {}});
 
   const elt = (tag = "div") => ({
-    tagName: tag, style: {}, dataset: {}, children: [], attributes: new Map(), className: "", textContent: "",
+    tagName: tag, style: {setProperty(k, v) { this[k] = String(v); }, removeProperty(k) { delete this[k]; }}, dataset: {}, children: [], attributes: new Map(), className: "", textContent: "",
     isConnected: true, clientWidth: 600, clientHeight: 400, hidden: false,
     classList: {toggle() {}, add() {}, remove() {}},
     get firstChild() { return this.children[0] || null; },
@@ -999,7 +999,7 @@ function make4LayerProject() {
 
   const elt = (tag = "div") => {
     const node = {
-      tagName: tag, style: {}, dataset: {}, children: [], attributes: new Map(), className: "", textContent: "",
+      tagName: tag, style: {setProperty(k, v) { this[k] = String(v); }, removeProperty(k) { delete this[k]; }}, dataset: {}, children: [], attributes: new Map(), className: "", textContent: "",
       isConnected: true, clientWidth: 600, clientHeight: 400, hidden: false,
       classList: {toggle() {}, add() {}, remove() {}},
       get firstChild() { return this.children[0] || null; },
@@ -1041,6 +1041,13 @@ function make4LayerProject() {
   install("clearTimeout", id => timers.delete(id));
   install("WafflePower", {visible: () => true, onChange: () => () => {}});
   install("ResizeObserver", class { observe() {} disconnect() {} });
+  // The options popover is built by the UI kit; it loads against this document, with the shell's button and close.
+  const button = text => Object.assign(elt("button"), {textContent: text ?? ""});
+  install("WaffleUI", {nativeButton: text => button(text), closeButton: () => button("×"), badge: text => button(text), statusLine: text => button(text)});
+  const kitPath = require("../support/app-source-paths.cjs").appFile("kit.js");
+  delete require.cache[require.resolve(kitPath)];
+  install("WaffleUIKit", undefined);
+  require(kitPath);
 
   try {
     const {proj, doc} = make4LayerProject();
@@ -1139,8 +1146,16 @@ function make4LayerProject() {
     const pop = v.root.children.find(c => String(c.className).includes("v3d-pop"));
     assert.ok(pop.querySelector('[data-v3d-control="inner-Inner 1"]'), "Inner 1 chip carries data-v3d-control");
     assert.ok(pop.querySelector('[data-v3d-control="inner-Inner 2"]'), "Inner 2 chip carries data-v3d-control");
-    const numOutMm = pop.querySelector(".v3d-num");
-    assert.match(numOutMm.textContent, /mm$/, "Section slider formats in mm");
+    // The section slider's value (K.slider's output).
+    const output = node => {
+      for (const ch of node.children || []) {
+        if (ch.children?.some(c => c.getAttribute?.("aria-label") === "Section position")) return ch.children.find(c => c.tagName === "output");
+        const sub = output(ch); if (sub) return sub;
+      }
+      return null;
+    };
+    const numOutMm = output(pop);
+    assert.match(numOutMm.value, /mm$/, "Section slider formats in mm");
 
     // Live Q unit toggle redraws BOTH HUD and measurement SVG overlay + Section slider without re-clicking
     v.setClip(null);
@@ -1162,7 +1177,7 @@ function make4LayerProject() {
     v.refresh();
     assert.match(hud.textContent, /mil/, "live unit toggle updates HUD to mil");
     assert.ok(svg.children.some(c => /mil/.test(c.textContent)), "live unit toggle redraws SVG measurement overlay in mil");
-    assert.match(pop.querySelector(".v3d-num").textContent, /mil$/, "live unit toggle updates open Section slider to mil");
+    assert.match(output(pop).value, /mil$/, "live unit toggle updates open Section slider to mil");
     v.setClip(null);
 
     // Stiffener turns translucent in X-ray mode

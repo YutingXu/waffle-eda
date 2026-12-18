@@ -1,11 +1,12 @@
-/* Parameter Manager dialog layout (uses ui-library and spreadsheet.css tokens). */
-.pm-dialog {width:round(down,min(1080px,94vw),1px);height:round(down,min(700px,86vh),1px);display:flex;flex-direction:column}
-.pm-head {display:flex;align-items:center;gap:var(--s-12);flex-wrap:wrap;width:100%}
-.pm-toolbar {flex-wrap:wrap}
-.pm-search {min-width:180px}
-.pm-grid-wrap,.pm-preview-wrap {height:100%}
+/* Parameter manager: the windowed grids fill the banded body, and a staged cell shows how it changes. */
+.pm-dialog .ui-sheet-body,.pm-grid-wrap,.pm-preview-wrap {block-size:100%}
 .pm-table {width:100%;min-width:640px}
 .pm-table th,.pm-table td {padding:var(--s-2) var(--s-6)}
+/* The band's fields at the widths the proposal draws, so every button keeps its place on one line. */
+.pm-dialog .ui-sheet-toolbar .ui-search {inline-size:112px;flex:none}
+.pm-dialog .ui-sheet-toolbar > input.ui-field {inline-size:92px}
+.pm-dialog .ui-sheet-toolbar > input.ui-field:first-of-type {inline-size:112px}
+.pm-dialog .ui-sheet-toolbar select {max-inline-size:136px}
 .pm-check-col {width:28px;text-align:center}
 .pm-inherited {color:var(--muted)}
 .pm-table td[data-staged="add"] {background:var(--tint-success)}

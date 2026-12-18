@@ -80,8 +80,8 @@ async function run() {
   async function open(name,bytes,ok){
     const opened=()=>ok(status());
     files.clear();files.set(name,bytes);action('open');
-    await until(()=>button(/^(Replace project|Don’t Save)$/)||opened(),'review '+name);
-    button(/^(Replace project|Don’t Save)$/)?.click();await until(opened,'open '+name);
+    await until(()=>button(/^(Replace project|Don’t save)$/)||opened(),'review '+name);
+    button(/^(Replace project|Don’t save)$/)?.click();await until(opened,'open '+name);
   }
   const results=[];
   let cancelSave=false;

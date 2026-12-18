@@ -1017,11 +1017,11 @@ globalThis.__uiProbes = (() => {
     const buttons = ask ? [...ask.querySelectorAll("button")].map(b => b.textContent) : [];
     if (ask) {await wait(300); await clickEl([...ask.querySelectorAll("button")].find(b => b.textContent === "Cancel"));}
     await wait(300);
-    log(opened && ask && ["Cancel", "Don’t Save", "Save"].every(b => buttons.includes(b)) && !h.isStarter() && h.isDirty(),
+    log(opened && ask && ["Cancel", "Don’t save", "Save"].every(b => buttons.includes(b)) && !h.isStarter() && h.isDirty(),
       "a mouse click on Close project with unsaved edits asks first; Cancel keeps the project", buttons);
     opened = await closeFromPanel();
     ask = await until(2000, () => [...document.querySelectorAll("dialog.close-project-dialog[open]")].at(-1));
-    if (ask) {await wait(300); await clickEl([...ask.querySelectorAll("button")].find(b => b.textContent === "Don’t Save"));}
+    if (ask) {await wait(300); await clickEl([...ask.querySelectorAll("button")].find(b => b.textContent === "Don’t save"));}
     const sp = await until(4000, () => document.querySelector("dialog.sp-dialog[open]"));
     log(opened && !!sp && h.isStarter() && !h.isDirty() && h.project().documents.every(d => !d.items.length) && document.title === "Waffle",
       "Don't Save closes the project and returns to Home with an empty workspace", {starter: h.isStarter(), title: document.title});

@@ -98,11 +98,23 @@ run("windows", async ({browser, profile, shot}) => {
     await dialog.getByText("An edit is waiting for review.").waitFor();
     await shot(dialog, "recovery-conflict");
     await dialog.getByRole("button", {name:"Review…"}).click();
-    const pending = page.getByRole("dialog", {name:"Pending edit"});
+    const pending = page.getByRole("dialog", {name:"Keep the pending edit?"});
     await pending.getByText("Move R12").waitFor();
     await shot(pending, "recovery-review");
-    await pending.getByRole("button", {name:"Keep pending"}).click();
+    // Each answer by its label and its effect: Keep pending (also Escape) discards nothing; Discard edit discards it.
+    const discards = () => page.evaluate(() => winFake.calls.filter(c => c[0] === "discard").length);
+    const before = await discards();
+    await pending.getByRole("button", {name:"Keep pending", exact:true}).click();
     await pending.waitFor({state:"detached"});
+    await dialog.getByRole("button", {name:"Review…"}).click();
+    await page.keyboard.press("Escape");
+    await pending.waitFor({state:"detached"});
+    assert.equal(await discards(), before, "Keep pending and Escape keep the pending edit");
+    await dialog.getByRole("button", {name:"Review…"}).click();
+    await pending.getByRole("button", {name:"Discard edit", exact:true}).click();
+    await pending.waitFor({state:"detached"});
+    assert.equal(await discards(), before + 1, "Discard edit discards the pending edit");
+    assert.equal(await page.evaluate(() => winFake.status.recovery), null, "the discarded edit is no longer pending");
     await page.evaluate(() => { winFake.status.recovery = {state:"replaying", label:"Move R12"}; winFake.emit(); });
     await dialog.getByText("Replaying the last edit…").waitFor();
     await page.evaluate(() => { winFake.status.recovery = {state:"reattached", label:"Move R12"}; winFake.emit(); });

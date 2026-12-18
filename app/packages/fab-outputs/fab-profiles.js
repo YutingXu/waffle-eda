@@ -446,124 +446,115 @@ globalThis.WaffleFabProfiles = (() => {
   }
 
   // ---------------------------------------------------------------- dialog
-  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  const button = (text, act, cls, title) => globalThis.WaffleUI.nativeButton(text, act, cls, title);
-  function open(ctx) {
-    const doc = ctx.doc;
+  // The manager of its twin, Apply fab profile (WaffleFabPresets.manager): profiles by vendor beside the comparison.
+  const STATUS = {ok:["OK", "success"], looser:["Board allows less", "danger"], missing:["No rule"], differs:["Differs", "warning"]};
+  async function open(ctx) {
+    const doc = ctx.doc, el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to choose a fab profile."); return null;}
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     const U = globalThis.Waffle?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
     const fmt = mm => mm == null ? "—" : U ? U.format(mm, unit, unit === "mil" ? 2 : 3) : round(mm) + "mm";
     let profiles = list(), current = doc.fabProfile?.id && profiles.some(p => p.id === doc.fabProfile.id) ? doc.fabProfile.id : profiles[0].id;
-    const d = el("dialog", null, "work-dialog ui-dialog fp-dialog", {"aria-label":"Fab profiles"});
-    const head = el("div", null, "vs-head");
-    const title = el("h2", "Fab Profiles");
-    head.append(title, el("span", (doc.name || "Board") + (doc.fabProfile ? " · current: " + doc.fabProfile.name : ""), "vs-sub"));
-    const warn = el("div", null, "ui-notice fp-warning", {role:"note", "data-tone":"warning"});
-    const warnText = el("span", null, "ui-notice-text");
-    warnText.append(el("strong", "Values are approximate."), el("span", " Built-in profiles summarise published capabilities and change without notice. Check your fab's current capabilities before ordering."));
-    warn.append(warnText);
-    const left = el("div", null, "fp-list"), items = el("div", null, "ui-list vs-items", {role:"listbox", "aria-label":"Fab profiles", "data-layout":"stacked"}), right = el("div", null, "fp-detail");
-    const status = el("p", null, "fp-status", {role:"status", "aria-live":"polite"});
-    const lt = el("div", null, "vs-row vs-tools");
-    lt.append(button("Save current rules…", () => {
-      const name = prompt?.("Profile name", (doc.name || "Board") + " rules"); if (!name) return;
-      try {const p = saveUser(fromBoard(doc, name, {project:ctx.project, defs:ctx.defs})); profiles = list(); current = p.id; paint(); status.textContent = "Saved profile " + p.name + " on this computer.";}
-      catch (e) {status.textContent = e.message;}
-    }, "", "Store the board's current rules as a user profile"),
-    button("Import…", async () => {
+    // The footer's start holds the board check of the selected profile and, after it, what a command just did.
+    const check = K.statusLine(""), say = text => d.update({status: text || null}), fail = e => say(e.message);
+    // The focus goes to a profile's row after it is named, picked or removed.
+    const focusRow = () => view.selected()?.focus({preventScroll: true});
+    // + names a new profile in place, with the board's current rules (Save current rules).
+    async function saveRules() {
+      const row = K.row({title: ""});
+      lists.append(row);
+      const name = await K.nameRow(row, {value: (doc.name || "Board") + " rules", label: "Profile name"});
+      row.remove();
+      if (!name) {save.focus(); return;}
+      try {const p = saveUser(fromBoard(doc, name, {project:ctx.project, defs:ctx.defs})); profiles = list(); pick(p.id); focusRow(); say("Saved profile " + p.name + " on this computer.");}
+      catch (e) {fail(e); save.focus();}
+    }
+    const save = K.iconButton("plus", "Save current rules…", {size:"sm", run:saveRules});
+    const load = K.iconButton("open", "Import…", {size:"sm", run:async () => {
       try {
         const f = ctx.pickFile ? await ctx.pickFile([".waffle-fab", ".json"]) : null; if (!f) return;
         const got = importText(f.text ? await f.text() : new TextDecoder().decode(await f.arrayBuffer()));
         for (const p of got) saveUser(p);
-        profiles = list(); current = got[0]?.id || current; paint(); status.textContent = got.length + " profile" + (got.length === 1 ? "" : "s") + " imported.";
-      } catch (e) {status.textContent = e.message;}
-    }), button("Export…", async () => {
+        profiles = list(); pick(got[0]?.id || current); say(got.length + " profile" + (got.length === 1 ? "" : "s") + " imported.");
+      } catch (e) {fail(e);}
+    }});
+    const write = K.iconButton("save", "Export…", {size:"sm", run:async () => {
       const p = get(current);
       try {await (ctx.exportFile || globalThis.WaffleViaStack?.ui.saveText.bind(null, ctx))?.((p.short || p.name).replace(/[\\/:*?"<>|]/g, "-") + ".waffle-fab", exportText([p]));}
-      catch (e) {status.textContent = e.message;}
-    }, "", "Export the selected profile as a .waffle-fab file"),
-    button("Delete", () => {const p = get(current); if (!p || p.builtin) {status.textContent = "Built-in profiles cannot be deleted."; return;} removeUser(p.id); profiles = list(); current = profiles[0].id; paint();}, "vs-danger"));
-    left.append(items, lt);
-    function paintList() {
-      items.replaceChildren();
-      let group = null;
-      for (const p of profiles) {
-        const g = p.builtin ? p.vendor : "User profiles";
-        if (g !== group) {group = g; items.append(el("div", g, "vs-group-title"));}
-        const it = el("div", null, "ui-row vs-item", {role:"option", tabindex:"0", "aria-selected":String(p.id === current)});
-        it.append(el("strong", p.name), el("small", fmt(p.track) + " / " + fmt(p.space) + " · via " + fmt(p.viaDiameter) + "/" + fmt(p.viaDrill), "ui-row-subtitle"));
-        if (doc.fabProfile?.id === p.id) it.append(el("span", "Applied", "ui-badge", {"data-outline": ""}));
-        const pick = () => {current = p.id; paint();};
-        it.onclick = pick; it.onkeydown = e => {if (e.key === "Enter" || e.key === " ") {pick(); e.preventDefault();}};
-        items.append(it);
-      }
-    }
+      catch (e) {fail(e);}
+    }});
+    // Delete selects the next profile, else the one before it; the focus follows to its row.
+    const remove = K.iconButton("delete", "Delete", {size:"sm", run:() => {
+      const at = profiles.findIndex(x => x.id === current);
+      removeUser(current); profiles = list();
+      const next = profiles[at] || profiles[at - 1];
+      if (next) {pick(next.id); focusRow();} else {pick(null); save.focus();}
+    }});
+    save.title = "Store the board's current rules as a user profile";
+    write.title = "Export the selected profile as a .waffle-fab file";
+    const view = globalThis.WaffleFabPresets.manager(K, {heading:{title:"Profiles", actions:[save, load, write, remove]}}), right = view.detail;
+    const lists = view.body.querySelector(".ui-manager-side-list");
+    const rows = () => profiles.map(p => ({id:p.id, group:p.builtin ? p.vendor : "User profiles", title:p.name,
+      detail:fmt(p.track) + " / " + fmt(p.space) + " · via " + fmt(p.viaDiameter) + "/" + fmt(p.viaDrill), meta:doc.fabProfile?.id === p.id ? K.badge("Applied") : null}));
+    let p = null, mode = null, templates = null;
     function paintDetail() {
-      const p = get(current);
+      p = get(current);
       right.replaceChildren();
+      remove.disabled = !p || p.builtin;
+      remove.title = remove.disabled ? "Built-in profiles cannot be deleted." : "Delete";
       if (!p) return;
-      const title = el("div", null, "fp-title");
-      title.append(el("h3", p.name), el("span", p.builtin ? "Built-in · approximate" : "User profile" + (p.approximate ? " · approximate" : ""), "ui-badge", {"data-outline": ""}));
-      right.append(title);
-      for (const n of p.notes || []) right.append(el("p", n, "fp-note"));
+      const badge = K.badge(p.builtin ? "Built-in · approximate" : "User profile" + (p.approximate ? " · approximate" : ""));
+      const [first, ...notes] = p.notes || [];
+      right.append(K.section(p.name, {quiet:true, note:first, actions:[badge]}, K.notice({tone:"warning", title:"Values are approximate.",
+        text:"Built-in profiles summarise published capabilities and change without notice. Check your fab's current capabilities before ordering."}),
+        ...notes.map(n => el("p", n, "ui-section-note"))));
       let cmp = null;
-      try {cmp = compare(doc, p, {defs:ctx.defs, project:ctx.project, limit:50});} catch (e) {right.append(el("p", e.message, "vs-msg vs-error"));}
-      // Constraint table.
-      const t = el("table", null, "ui-table vs-table fp-table"), thead = el("thead"), hr = el("tr");
-      for (const h of ["Constraint", "Profile", "Board rules", ""]) hr.append(el("th", h, null, {scope:"col"}));
-      thead.append(hr); const tb = el("tbody"); t.append(thead, tb);
-      const statusText = {ok:"OK", looser:"Board allows less", missing:"No rule", differs:"Differs"};
-      for (const r of cmp?.rows || []) {
-        const tr = el("tr");
-        tr.append(el("td", r.label), el("td", fmt(r.profile)), el("td", fmt(r.current)), el("td", statusText[r.status], "fp-" + r.status));
-        tb.append(tr);
-      }
+      try {cmp = compare(doc, p, {defs:ctx.defs, project:ctx.project, limit:50});} catch (e) {right.append(K.statusLine(e.message, {tone:"danger"}));}
+      // Every checked rule, then the profile's other limits in its column.
+      const t = el("table", null, "ui-table"), thead = el("thead"), hr = el("tr"), tb = el("tbody");
+      for (const [h, number] of [["Constraint"], ["Profile", true], ["Board rules", true], ["Status"]]) {const th = el("th", h, number ? "is-number" : null); th.scope = "col"; hr.append(th);}
+      thead.append(hr); t.append(thead, tb);
+      const line = (...cells) => {const tr = el("tr"); for (let i = 0; i < 4; i++) {const td = el("td", null, i === 1 || i === 2 ? "is-number" : null); td.append(cells[i] ?? ""); tr.append(td);} tb.append(tr);};
+      for (const r of cmp?.rows || []) line(r.label, fmt(r.profile), fmt(r.current), K.badge(...STATUS[r.status]));
       const facts = [["Max aspect ratio", p.maxAspect + ":1" + (p.microvia ? " · µvia " + p.microviaAspect + ":1" : "")], ["Copper layers", p.layers ? p.layers[0] + (p.layers[1] !== p.layers[0] ? "–" + p.layers[1] : "") : "—"],
         ["Board thickness", (p.thickness || []).join(", ") + " mm"], ["Copper weights", (p.copper || []).join(", ") + " oz" + (p.innerCopper ? " (inner " + p.innerCopper.join(", ") + " oz)" : "")],
         ["Solder mask web", fmt(p.maskWeb)], ["Silkscreen", fmt(p.silkWidth) + " line · " + fmt(p.silkHeight) + " text"], ["Edge clearance", fmt(p.edgeClearance)],
         ["Via technology", FLAGS.filter(([k]) => p[k]).map(([, l]) => l).join(", ") || "Through vias only"]];
-      for (const [k, v] of facts) {const tr = el("tr", null, "fp-fact"); tr.append(el("td", k), el("td", v, null, {colspan:"3"})); tb.append(tr);}
-      const wrap = el("div", null, "vs-table-wrap"); wrap.append(t); right.append(wrap);
-      // Board check.
+      for (const [k, v] of facts) line(k, v);
+      right.append(K.section("Compared with the board", {}, t));
+      // The board check: the headline and what fails, at the footer's start, in the status ink.
       if (cmp) {
-        const box = el("div", null, "fp-check");
-        box.append(el("h3", cmp.total ? cmp.total + " board object" + (cmp.total === 1 ? "" : "s") + " would violate this profile" : "The board meets this profile's checked rules"));
-        const ul = el("ul", null, "vs-msgs");
-        for (const [type, count] of Object.entries(cmp.byType)) if (count) ul.append(el("li", count + " × " + (R().types[type]?.title || type), "vs-msg vs-error"));
-        for (const c of cmp.capability) ul.append(el("li", c.text, "vs-msg vs-" + c.level));
-        if (cmp.viaStack.length) ul.append(el("li", cmp.viaStack.length + " via stack problem" + (cmp.viaStack.length === 1 ? "" : "s") + ": " + cmp.viaStack[0].text, "vs-msg vs-error"));
-        if (!ul.children.length) ul.append(el("li", "No violations found.", "vs-msg vs-ok"));
-        box.append(ul); right.append(box);
-      }
-      // Apply.
-      const ap = el("fieldset", null, "vs-group fp-apply"); ap.append(el("legend", "Apply to " + (doc.name || "board")));
-      const mode = el("select", null, "ui-field", {"aria-label":"How to apply"});
-      mode.add(new Option("Replace manufacturing rules", "replace")); mode.add(new Option("Merge: keep net, class and layer rules", "merge"));
-      const tpl = el("input", null, "ui-checkbox", {type:"checkbox"}); tpl.checked = true;
-      const tl = el("label", null, "vs-check"); tl.append(tpl, el("span", "Add matching via templates"));
-      const go = button("Apply profile", () => {
-        try {
-          const res = applyProfile(doc, p, {mode:mode.value, project:ctx.project, templates:tpl.checked});
-          // The rules (what a rule edit writes) and fields of the board: its via templates and the profile's limits.
-          ctx.edit(() => install(doc, res, ctx.project), undefined, [...(globalThis.WaffleProjectRules?.touched?.(ctx.project) || []), {doc, items: [], fields: true}]);
-          ctx.info?.(p.name + " applied · " + res.added.length + " rule types" + (res.templates.length ? " · " + res.templates.length + " via templates" : "") + " · values approximate");
-          head.lastChild.textContent = (doc.name || "Board") + " · current: " + p.name;
-          paint();
-          status.textContent = "Applied. " + (res.removed.length ? "Replaced: " + res.removed.slice(0, 6).join(", ") + (res.removed.length > 6 ? "…" : "") + ". " : "") + "Review the rules in Design › Rules.";
-        } catch (e) {status.textContent = e.message;}
-      }, "fp-go");
-      const row = el("div", null, "vs-row"); row.append(mode, tl, go);
-      ap.append(row, el("small", "Profile rules are added board-wide as \"" + prefix(p) + DASH + "Clearance\" and so on. Merge keeps your scoped rules ahead of them. Undo restores the previous rules."));
-      right.append(ap);
+        const found = [];
+        for (const [type, count] of Object.entries(cmp.byType)) if (count) found.push(count + " × " + (R().types[type]?.title || type));
+        for (const c of cmp.capability) found.push(c.text);
+        if (cmp.viaStack.length) found.push(cmp.viaStack.length + " via stack problem" + (cmp.viaStack.length === 1 ? "" : "s") + ": " + cmp.viaStack[0].text);
+        check.firstChild.textContent = [cmp.total ? cmp.total + " board object" + (cmp.total === 1 ? "" : "s") + " would violate this profile" : "The board meets this profile's checked rules",
+          ...(found.length ? found : ["No violations found."])].join(" · ");
+      } else check.firstChild.textContent = "";
+      // Apply: how, and the via templates; the primary applies.
+      mode = K.select([["replace", "Replace manufacturing rules"], ["merge", "Merge: keep net, class and layer rules"]], {label:"How to apply"});
+      templates = K.checkbox("Add matching via templates", {checked:true});
+      right.append(K.section("Apply to " + (doc.name || "board"), {}, K.propRow("Rules", mode),
+        K.propRow("", templates, {help:"Profile rules are added board-wide as \"" + prefix(p) + DASH + "Clearance\" and so on. Merge keeps your scoped rules ahead of them. Undo restores the previous rules."})));
+      say("");
     }
-    function paint() {paintList(); paintDetail();}
-    const body = el("div", null, "fp-body"); body.append(left, right);
-    const actions = el("div", null, "work-actions ui-dialog-actions"), close = button("Close", () => d.close());
-    close.dataset.variant = "primary"; close.dataset.uiDefault = "false";
-    actions.append(close);
-    d.append(head, warn, body, status, actions);
-    paint();
-    globalThis.WaffleShell.openDialog(d, {title, body, actions});
+    const pick = id => {current = id; view.paintList(rows(), current, pick); paintDetail();};
+    function applySelected() {
+      try {
+        const res = applyProfile(doc, p, {mode:mode.value, project:ctx.project, templates:templates.querySelector("input").checked});
+        // The rules (what a rule edit writes) and fields of the board: its via templates and the profile's limits.
+        ctx.edit(() => install(doc, res, ctx.project), undefined, [...(globalThis.WaffleProjectRules?.touched?.(ctx.project) || []), {doc, items: [], fields: true}]);
+        ctx.info?.(p.name + " applied · " + res.added.length + " rule types" + (res.templates.length ? " · " + res.templates.length + " via templates" : "") + " · values approximate");
+        pick(current);
+        say("Applied. " + (res.removed.length ? "Replaced: " + res.removed.slice(0, 6).join(", ") + (res.removed.length > 6 ? "…" : "") + ". " : "") + "Review the rules in Design › Rules.");
+      } catch (e) {fail(e);}
+      return false;
+    }
+    view.paintList(rows(), current, pick);
+    const d = globalThis.WaffleShell.dialog({title:"Fab profiles · " + (doc.name || "Board"), size:"large", height:640, className:"fab-profiles-dialog",
+      body:[view.body], initialFocus:view.selected, footStart:[check],
+      actions:[{label:"Cancel", role:"dismiss"}, {label:"Apply profile", role:"primary", default:false, run:applySelected}]});
+    paintDetail();
     return d;
   }
 

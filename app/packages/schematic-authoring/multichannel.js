@@ -833,87 +833,79 @@ globalThis.WaffleMultichannel = (() => {
     h.info(syncSummary(plan) + (plan.issues.length ? " " + plan.issues[0] : ""));
     return plan;
   }
-  function openManager() {
-    const h = HOST, p = h.project(), d = dialog("Multichannel");
+  // A plain dialog: Channel naming (its Template and Number width when they apply) with the scope note as its help,
+  // the naming preview, and the channels as a table under a quiet Channels head; messages in the footer status.
+  async function openManager() {
+    const h = HOST, p = h.project(), K = await WaffleLazy.need("WaffleUIKit");
     const cfg = settings(p), state = {...cfg};
-    const form = el("div", null, "work-form mc-form");
-    const naming = el("select"); naming.setAttribute("aria-label", "Channel naming");
-    for (const [k, t] of Object.entries(NAMING)) naming.add(new Option(t, k));
-    naming.value = cfg.naming;
-    const template = el("input"); template.value = cfg.template; template.spellcheck = false; template.setAttribute("aria-label", "Naming template");
-    const digits = el("select"); for (const n of [1, 2, 3, 4]) digits.add(new Option(n + " digit" + (n > 1 ? "s" : ""), n)); digits.value = String(cfg.digits);
-    const lab = (t, n) => {const l = el("label"); l.append(el("span", t), n); form.append(l); return l;};
-    lab("Channel naming", naming); const tRow = lab("Template", template), dRow = lab("Number width", digits);
-    const tokensNote = el("p", "Template tokens: {ref}, {prefix}, {num}, {num0}, {gate}, {ch}, {path}, {n}, {alpha}.", "work-note");
-    const scopeNote = el("p", "Net labels inside a channel are local to it; ports and power ports are shared.", "work-note");
-    const preview = el("p", null, "work-note mc-preview");
-    d.append(form, tokensNote, scopeNote, preview);
-    const table = el("div", null, "mc-table"); d.append(table);
-    const status = el("p", null, "work-note"); status.setAttribute("role", "status"); d.append(status);
+    const naming = K.select(Object.entries(NAMING), {value:cfg.naming, label:"Channel naming"});
+    const template = K.field({value:cfg.template, label:"Naming template"}); template.spellcheck = false;
+    const digits = K.select([1, 2, 3, 4].map(n => [n, n + " digit" + (n > 1 ? "s" : "")]), {value:cfg.digits});
+    const namingRow = K.propRow("Channel naming", naming, {help:"Net labels inside a channel are local to it; ports and power ports are shared."});
+    const tRow = K.propRow("Template", template, {help:"Template tokens: {ref}, {prefix}, {num}, {num0}, {gate}, {ch}, {path}, {n}, {alpha}."});
+    const dRow = K.propRow("Number width", digits);
+    const form = el("div"), preview = el("p"), roomsNote = el("p", "Design › Update PCB document creates a room for each channel.");
+    form.append(namingRow, tRow, dRow);
+    const channelsBody = el("div");
+    let d = null, message = "";
     function current() {return {...h.project(), multichannel:{naming:state.naming, template:state.template, digits:state.digits}};}
     function paint() {
       let list = [], insts = [];
       const cp = current();
-      try {insts = decorate(cp, H().instances(cp).instances); list = channels(cp, insts);} catch (e) {status.textContent = e.message;}
+      try {insts = decorate(cp, H().instances(cp).instances); list = channels(cp, insts);} catch (e) {message = e.message;}
       const inlineList = inlineChannels(cp);
       const inlineOnly = !list.length && inlineList.length > 0;
       form.hidden = inlineOnly;
       tRow.hidden = inlineOnly || state.naming !== "custom";
       dRow.hidden = inlineOnly || state.naming !== "index";
-      tokensNote.hidden = inlineOnly || state.naming !== "custom";
       // Channels repeated on a sheet get their rooms from the ECO, not from this dialog.
-      let roomsNote = d.querySelector(".mc-rooms-note");
-      if (!roomsNote && inlineOnly) preview.after(roomsNote = el("p", "Design › Update PCB Document creates a room for each channel.", "work-note mc-rooms-note"));
-      if (roomsNote) roomsNote.hidden = !inlineOnly;
+      roomsNote.hidden = !inlineOnly;
       const first = insts.find(i => i.suffix && i.doc.items.some(isPart));
       const sample = first ? first.doc.items.find(isPart) : null;
       preview.textContent = sample
         ? sample.ref + " → " + insts.filter(i => i.doc === first.doc).slice(0, 4).map(i => i.designator(sample)).join(", ") + (insts.filter(i => i.doc === first.doc).length > 4 ? ", …" : "")
-        : inlineOnly
-          ? plural(inlineList.length, "channel") + " active (" + inlineList.slice(0, 4).map(x => x.channel.label).join(", ") + (inlineList.length > 4 ? ", …" : "") + ")."
-          : "No channels yet.";
-      table.replaceChildren();
+        : inlineOnly ? plural(inlineList.length, "channel") + " active (" + inlineList.slice(0, 4).map(x => x.channel.label).join(", ") + (inlineList.length > 4 ? ", …" : "") + ")." : "";
+      preview.hidden = !preview.textContent;
+      applyNaming.button.hidden = syncBoard.button.hidden = inlineOnly;
+      d?.update({status:message});
       const board = boardOf();
-      if (applyNamingBtn) applyNamingBtn.hidden = inlineOnly;
-      if (syncBoardBtn) syncBoardBtn.hidden = inlineOnly;
-      if (copyRoomsBtn) copyRoomsBtn.hidden = !(board && R().list(board).length);
-      if (!list.length && !inlineList.length) {table.append(el("p", "This project has no channels. Give a sheet symbol a Repeat(CH,1,4) designator, point several sheet symbols at one sheet, or use Edit › Repeat as channels.", "work-note")); return;}
-      const head = el("div", null, "mc-row mc-head"); for (const t of ["Channel", "Sheet", "Parts", "On board", "Room"]) head.append(el("span", t)); table.append(head);
-      for (const c of list) {
-        const row = el("div", null, "mc-row"), parts = insts.filter(i => i.channelScope === c.id).reduce((n, i) => n + i.doc.items.filter(isPart).length, 0);
-        const placed = board ? board.items.filter(i => isPart(i) && i.channel === c.id).length : 0, room = board ? R().list(board).find(r => r.channel === c.id) : null;
-        row.append(el("span", c.label), el("span", c.sheetName), el("span", String(parts)), el("span", board ? placed + " / " + parts : "—"), el("span", room ? room.name : "—"));
-        table.append(row);
-      }
+      if (!list.length && !inlineList.length) {channelsBody.replaceChildren(K.empty({text:"This project has no channels. Give a sheet symbol a Repeat(CH,1,4) designator, point several sheet symbols at one sheet, or use Edit › Repeat as channels."})); return;}
+      const table = el("table", null, "ui-table"), head = el("tr"), body = el("tbody"), thead = el("thead");
+      for (const [t, cls] of [["Channel"], ["Sheet"], ["Parts", "is-number"], ["On board", "is-number"], ["Room"]]) head.append(el("th", t, cls));
+      thead.append(head); table.append(thead, body);
+      const row = (label, sheet, parts, id) => {
+        const placed = board ? board.items.filter(i => isPart(i) && i.channel === id).length : 0, room = board ? R().list(board).find(r => r.channel === id) : null;
+        const tr = el("tr");
+        tr.append(el("td", label), el("td", sheet), el("td", String(parts), "is-number"), el("td", board ? placed + " / " + parts : "—", "is-number"), el("td", room ? room.name : "—"));
+        body.append(tr);
+      };
+      for (const c of list) row(c.label, c.sheetName, insts.filter(i => i.channelScope === c.id).reduce((n, i) => n + i.doc.items.filter(isPart).length, 0), c.id);
       for (const {channel: ch, doc: sdoc} of inlineList) {
-        const row = el("div", null, "mc-row");
         const memberIds = new Set(Object.values(ch.members || {}));
-        const parts = sdoc.items.filter(i => isPart(i) && memberIds.has(i.id)).length;
-        const placed = board ? board.items.filter(i => isPart(i) && i.channel === ch.id).length : 0;
-        const room = board ? R().list(board).find(r => r.channel === ch.id) : null;
-        const tag = ch.role === "master" ? ch.label + " (Master)" : ch.role === "unlinked" ? ch.label + " (Unlinked)" : ch.label;
-        row.append(el("span", tag), el("span", sdoc.name), el("span", String(parts)), el("span", board ? placed + " / " + parts : "—"), el("span", room ? room.name : "—"));
-        table.append(row);
+        row(ch.role === "master" ? ch.label + " (Master)" : ch.role === "unlinked" ? ch.label + " (Unlinked)" : ch.label, sdoc.name,
+          sdoc.items.filter(i => isPart(i) && memberIds.has(i.id)).length, ch.id);
       }
+      channelsBody.replaceChildren(table);
     }
     naming.onchange = () => {state.naming = naming.value; paint();};
     template.oninput = () => {if (/\{(ref|num|num0)\}/.test(template.value)) {state.template = template.value; paint();}};
     digits.onchange = () => {state.digits = +digits.value; paint();};
-    const actions = el("div", null, "work-actions");
-    button(actions, "Close", () => d.close());
-    const applyNamingBtn = button(actions, "Apply naming", () => {
+    const applyNaming = {label:"Apply naming", run:() => {
       const touched = [{fields:["multichannel"]}];
       h.edit(() => {store(h.project(), state); renameChannels(h.project(), "*", touched);}, undefined, () => touched);
-      status.textContent = "Channel naming saved; board designators follow it."; paint();
-    });
-    const syncBoardBtn = button(actions, "Update Board from Channels", () => {
+      message = "Channel naming saved; board designators follow it."; paint();
+      return false;
+    }};
+    const syncBoard = {label:"Update board from channels", role:"primary", run:() => {
       if (JSON.stringify(settings(h.project())) !== JSON.stringify({...settings(h.project()), ...state})) h.edit(() => store(h.project(), state), undefined, [{fields:["multichannel"]}]);
-      const plan = runSync(); if (plan) {status.textContent = syncSummary(plan) + (plan.issues.length ? " " + plan.issues.slice(0, 3).join(" ") : ""); paint();}
-    }, true);
-    const copyRoomsBtn = button(actions, "Copy room formats…", () => {d.close(); h.act("room-replicate");});
-    d.append(actions);
-    globalThis.WaffleShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[form,tokensNote,scopeNote,preview,table,status], actions});
-    paint(); d.showModal();
+      const plan = runSync(); if (plan) {message = syncSummary(plan) + (plan.issues.length ? " " + plan.issues.slice(0, 3).join(" ") : ""); paint();}
+      return false;
+    }};
+    const board = boardOf(), actions = [applyNaming, {label:"Close", role:"dismiss"}, syncBoard];
+    if (board && R().list(board).length) actions.unshift({label:"Copy room formats…", role:"utility", run:() => { queueMicrotask(() => h.act("room-replicate")); }});
+    d = WaffleShell.dialog({title:"Multichannel", labelWidth:120, body:[form, preview, roomsNote, K.section("Channels", {quiet:true}, channelsBody)], actions});
+    paint();
+    return d;
   }
   function openReplicate() {
     const h = HOST, board = boardOf();

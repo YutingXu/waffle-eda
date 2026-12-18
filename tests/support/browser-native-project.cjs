@@ -26,8 +26,8 @@ async function openProjectZIP(page, file) {
 async function saveFirstProjectZIP(page) {
   await page.getByRole("button",{name:"Save",exact:true}).click();
   await page.getByRole("dialog",{name:/^Save “.*” as a Waffle project\?$/})
-    .getByRole("button",{name:"Save as Waffle Project…",exact:true}).click();
-  const portable = page.getByRole("button",{name:"Download Format 2 ZIP",exact:true});
+    .getByRole("button",{name:"Save as Waffle project…",exact:true}).click();
+  const portable = page.getByRole("button",{name:"Download ZIP",exact:true});
   await portable.waitFor();
   const [download] = await Promise.all([page.waitForEvent("download"),portable.click()]);
   const name = download.suggestedFilename();

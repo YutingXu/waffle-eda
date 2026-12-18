@@ -343,8 +343,8 @@ async function projectMenuTargets(browser) {
 
     await addSecond.click();
     await second.getByRole("menuitem", {name:"Close project", exact:true}).click();
-    const confirm = second.getByRole("dialog", {name:"Close " + secondName + "?", exact:true});
-    await confirm.getByRole("button", {name:"Discard", exact:true}).click();
+    const confirm = second.getByRole("dialog", {name:"Save changes to “" + secondName + "” before closing?", exact:true});
+    await confirm.getByRole("button", {name:"Don’t save", exact:true}).click();
     await second.locator("dialog.sp-dialog[open]").waitFor();
     assert.deepEqual(await state(page), initial);
 

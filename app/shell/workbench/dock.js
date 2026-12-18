@@ -51,7 +51,7 @@ globalThis.WaffleDock = (() => {
     {id: "nets", title: "Nets", match: ".panel-nets", area: "right", action: "nets-panel"},
     {id: "calculators", title: "Calculators", match: ".panel-calc", area: "right", action: "calculators"},
     {id: "clipboard", title: "Clipboard", match: '.ui-dock-panel[data-dock="clipboard"]', area: "right"},
-    {id: "scripting", title: "Scripting Console", match: ".script-console", area: "right", action: "scripting-console"}
+    {id: "scripting", title: "Scripting console", match: ".script-console", area: "right", action: "scripting-console"}
   ];
   const known = id => KNOWN.find(k => k.id === id);
   const STARTUP = KNOWN.filter(k => k.startup).map(k => k.id);

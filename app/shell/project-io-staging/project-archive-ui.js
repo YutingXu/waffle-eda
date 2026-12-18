@@ -159,25 +159,20 @@ globalThis.WaffleProjectArchiveUI = (() => {
       }};
     }catch(e){await release();throw e;}
   }
-  function choose(title,description,rows,choices) {
-    return new Promise(resolve=>{
-      const d=document.createElement("dialog");d.setAttribute("aria-label",title);
-      const heading=document.createElement("h2");heading.textContent=title;d.append(heading);
-      const desc=document.createElement("p");desc.textContent=description;d.append(desc);
-      const select=document.createElement("select");select.className="ui-field";select.setAttribute("aria-label",title);
-      if(rows?.length){rows.forEach((r,i)=>select.add(new Option(r,String(i))));d.append(select);}
-      const actions=document.createElement("div");
-      function finish(result){d.remove();resolve(result);}
-      for(const [id,name] of choices){
-        const b=document.createElement("button");b.type="button";b.textContent=name;
-        b.dataset.variant=id==="all"?"primary":id==="discard"?"danger":"secondary";
-        b.onclick=()=>{d.close();finish({id,index:Number(select.value)||0});};actions.append(b);
-      }
-      d.append(actions);
-      WaffleShell.adoptDialog(d,{title:heading,body:[desc,...(rows?.length?[select]:[])],actions,
-        initialFocus:rows?.length?select:actions.firstElementChild});
-      d.addEventListener("close",()=>finish(null),{once:true});document.body.append(d);d.showModal();
-    });
+  // A question with a list to pick from (rows; under caption when it has one) and its answers ([id, label]): Cancel is
+  // the dismiss, Discard a destructive primary, the answer that goes ahead (all, open) the primary and any other an
+  // alternative. Resolves {id, index}, or null when something else closed it.
+  function choose(title,description,rows,choices,{caption,size}={}) {
+    const desc=document.createElement("p");desc.textContent=description;
+    const select=document.createElement("select");select.className="ui-field";select.setAttribute("aria-label",caption||title);
+    rows?.forEach((r,i)=>select.add(new Option(r,String(i))));
+    let list=select;
+    if(caption){list=document.createElement("label");list.className="ui-prop-row";list.append(document.createElement("span"),select);list.firstChild.textContent=caption;}
+    // Without a list, focus starts on Cancel, so Enter changes nothing; with one, on the list.
+    const actions=choices.map(([id,label])=>({label,value:id,variant:id==="discard"?"danger":undefined,focus:id==="cancel"&&!rows?.length,
+      role:id==="cancel"?"dismiss":["all","open","discard"].includes(id)?"primary":"alternative"}));
+    const d=WaffleShell.dialog({title,label:title,size,labelWidth:caption?120:undefined,body:[desc,...(rows?.length?[list]:[])],actions});
+    return d.done.then(id=>id&&{id,index:Number(select.value)||0});
   }
   // The saved project to export after asking to save a new or changed project, or null when cancelled.
   async function chooseSaved({project,signal,host=G.WaffleNavHost,purpose="export"}) {
@@ -206,7 +201,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
     if(host.isDirty()){
       const detail=zip?"Choose the version to include in the ZIP.":"Choose the version to export.";
       const pick=await choose("Use saved project","This project has unsaved changes. "+detail,null,
-        [["cancel","Cancel"],["saved",zip?"Zip Last Saved":"Use Last Saved"],["all",zip?"Save All and Zip":"Save All"]]);
+        [["cancel","Cancel"],["saved",zip?"Zip last saved":"Use last saved"],["all",zip?"Save all and zip":"Save all"]]);
       stop(signal);
       if(!pick || pick.id==="cancel")return null;
       check(host.folderProject()===folder && host.project()===project,"The selected project changed before export.");
@@ -242,7 +237,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
     await host.folderProject?.()?.ensureImportReports?.();
     const rows=R.retained(),session=host.fileSession();
     if(!rows.length){host.info("This project has no retained import data.");return false;}
-    const pick=await choose("Discard Import Data","Choose one import. Discarding it removes its source comparison, exact re-import, precision residuals and source-assisted export. Your native design and original source files remain available.",
+    const pick=await choose("Discard import data","Choose one import. Discarding it removes its source comparison, exact re-import, precision residuals and source-assisted export. Your native design and original source files remain available.",
       rows.map(e=>e.names.join(", ")),[["cancel","Cancel"],["discard","Discard selected import"]]);
     if(!pick||pick.id!=="discard")return false;
     check(host.fileSession()===session,"The project changed. Review its import data again.");
@@ -274,9 +269,10 @@ globalThis.WaffleProjectArchiveUI = (() => {
     const zip=Z.zipDirectory(new Uint8Array(await file.arrayBuffer())),projects=await zip.projects({signal});
     check(projects.length,"This ZIP contains no Waffle format 2 project.");
     if(reference && projects.length===1)return Z.extract(zip,projects[0],Z.verifyClosure,{signal});
-    const pick=await choose("Open project ZIP",install ?
-      "Extract the selected project into a new folder." : "Open the selected project from the ZIP.",projects.map(p=>p.prefix+p.manifest),
-      [["cancel","Cancel"],["open",install ? "Extract and open…" : "Open project"]]);
+    const count=projects.length===1?"This ZIP holds one project.":"This ZIP holds "+projects.length+" projects. "+
+      (install?"Choose the one to extract into a new folder.":"Choose the one to open.");
+    const pick=await choose("Open project ZIP",count,projects.map(p=>p.prefix+p.manifest),
+      [["cancel","Cancel"],["open",install ? "Extract and open…" : "Open project"]],{caption:"Project",size:"small"});
     if(pick?.id==="open")return Z.extract(zip,projects[pick.index],Z.verifyClosure,{signal});
   }
 
@@ -309,21 +305,17 @@ globalThis.WaffleProjectArchiveUI = (() => {
     return await adopt(result.folderProject||result);
   }
 
+  // A browser picks a folder through its file input: the selected files, or undefined when cancelled.
   function chooseBrowserFolder(name) {
-    return new Promise(resolve=>{
-      const d=document.createElement("dialog"), input=document.createElement("input"), actions=document.createElement("div");
-      const title=document.createElement("h2");title.textContent="Open project folder";d.setAttribute("aria-label",title.textContent);
-      const detail=document.createElement("p");detail.textContent="Choose the folder containing "+name+".";
-      input.type="file";input.multiple=true;input.webkitdirectory=true;input.hidden=true;
-      const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Cancel";cancel.onclick=()=>d.close();
-      const pick=document.createElement("button");pick.type="button";pick.textContent="Choose folder…";pick.onclick=()=>input.click();
-      pick.dataset.variant="primary";
-      let files;
-      input.onchange=()=>{files=[...input.files];d.close();};input.oncancel=()=>d.close();
-      actions.append(cancel,pick);d.append(title,detail,input,actions);
-      WaffleShell.adoptDialog(d,{title,body:detail,actions,initialFocus:cancel});
-      d.onclose=()=>{d.remove();resolve(files);};document.body.append(d);d.showModal();
-    });
+    const input=document.createElement("input"), detail=document.createElement("p");
+    detail.textContent="Choose the folder containing "+name+".";
+    input.type="file";input.multiple=true;input.webkitdirectory=true;input.hidden=true;
+    let files;
+    const cancel={label:"Cancel",role:"dismiss",focus:true};
+    const d=WaffleShell.dialog({title:"Open project folder",label:"Open project folder",body:[detail,input],
+      actions:[cancel,{label:"Choose folder…",role:"primary",run(){input.click();return false;}}]});
+    input.onchange=()=>{files=[...input.files];d.close();};input.oncancel=()=>d.close();
+    return d.done.then(()=>files);
   }
 
   async function openManifest(manifest,files,{openFolder,signal}) {

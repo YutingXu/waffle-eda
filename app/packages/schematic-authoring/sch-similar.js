@@ -1,5 +1,5 @@
 "use strict";
-// Find Similar Objects on schematics (matching engine + FindSimilarDialog adapter).
+// Find similar objects on schematics (matching engine + FindSimilarDialog adapter).
 globalThis.WaffleSchSimilar = (() => {
   const A = () => globalThis.Waffle;
   const LABELS = {part: "Components", pin: "Pins", wire: "Wires", bus: "Buses", netlabel: "Net labels", power: "Power ports", port: "Ports", offsheet: "Off-sheet connectors",
@@ -98,14 +98,12 @@ globalThis.WaffleSchSimilar = (() => {
     globalThis.WaffleFindSimilarDialog.open(ctx, {
       shape: "sheet", kind: () => d.kind, item: () => item,
       preface: () => "Reference: " + (pin ? "pin " + pin + " of " + (item.ref || "part") : item.kind === "part" ? "part " + (item.ref || "") : singular()) + " on " + (d.name || "this sheet") + ".",
-      lead(api) {
+      lead(api, K) {
         const pins = item.kind === "part" ? pinsOf(item, defs) : [];
         if (!pins.length) return [];
-        const K = globalThis.WaffleUIKit, row = K.el("label", "work-row");
-        row.append(K.el("span", null, "Match "), K.select(
+        return [K.propRow("Match", K.select(
           [["", "This part"], ...pins.slice(0, 500).map(q => [String(q.number), "Pin " + q.number + (q.name && q.name !== String(q.number) ? " · " + q.name : "")])],
-          {value: pin || "", label: "Match the part or one of its pins", onChange(v) { pin = v || null; api.rebuild(); }}));
-        return [row];
+          {value: pin || "", label: "Match the part or one of its pins", onChange(v) { pin = v || null; api.rebuild(); }}))];
       },
       fields: () => props(project, d, defs, item, {pin, instanceId}).filter(p => p.key !== "kind").map(p => ({key: p.key, label: p.label, text: p.value === "" ? "—" : String(p.value)})),
       initial: p => p.key === "sheet" || (pin ? p.key === "pinName" : p.key === "libRef" || p.key === "footprint") ? "same" : "any",

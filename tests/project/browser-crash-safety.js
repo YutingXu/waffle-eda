@@ -2,7 +2,7 @@
 
 // Crash safety in a real browser: a command that throws halfway leaves no half-applied change and no
 // undo step; an uncaught error in Waffle's own code is logged without project data and told once in
-// the status bar (no dialog); Help › Crash Diagnostics shows a report that can be copied or saved;
+// the status bar (no dialog); Help › Crash diagnostics shows a report that can be copied or saved;
 // a hung pool worker is stopped and the editor stays responsive.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
@@ -112,12 +112,12 @@ module.exports = async function crashSafety(browser) {
       });
       assert.deepEqual(traffic, {marks: 0, commands: 0}, action + " leaves Undo bookkeeping untouched");
     };
-    // 3. Help › Troubleshooting › Crash Diagnostics: one exact preview, then explicit Copy and Save.
+    // 3. Help › Troubleshooting › Crash diagnostics: one exact preview, then explicit Copy and Save.
     await openHelp("crash-diagnostics");
     const dialog = page.locator("dialog.diagnostics-dialog[open]");
     await dialog.waitFor();
-    await page.waitForFunction(() => /waffle-diagnostics/.test(document.querySelector("dialog.diagnostics-dialog[open] textarea")?.value || ""));
-    const text = await dialog.locator("textarea").inputValue();
+    await page.waitForFunction(() => /waffle-diagnostics/.test(document.querySelector("dialog.diagnostics-dialog[open] .ui-code-block")?.textContent || ""));
+    const text = await dialog.locator(".ui-code-block").textContent();
     const report = JSON.parse(text);
     const version = await fs.readFile(path.join(__dirname, "../../app/VERSION"), "utf8");
     assert.deepEqual(report.applicationVersion, version.trim().split(".").map(Number));
@@ -145,11 +145,12 @@ module.exports = async function crashSafety(browser) {
       navigator.clipboard.writeText = async () => { throw new Error(secret); };
       document.execCommand = command => {
         if (command !== "copy") return false;
-        const preview = document.activeElement;
-        window.__diagnosticProbe.copies.push(preview.value.slice(preview.selectionStart, preview.selectionEnd));
+        const data = new DataTransfer();
+        document.dispatchEvent(new ClipboardEvent("copy", {clipboardData: data}));
+        window.__diagnosticProbe.copies.push(data.getData("text/plain"));
         return true;
       };
-      document.querySelector("dialog.diagnostics-dialog[open] textarea").value = secret;
+      document.querySelector("dialog.diagnostics-dialog[open] .ui-code-block").textContent = secret;
     }, marker);
     await dialog.getByRole("button", {name: "Copy report"}).click();
     await page.waitForFunction(() => window.__diagnosticProbe.copies.length === 2);
@@ -160,7 +161,7 @@ module.exports = async function crashSafety(browser) {
     assert.deepEqual(await page.evaluate(() => window.__diagnosticProbe.exports),
       [{name: "waffle-diagnostics.json", text, diagnostics: true}]);
     await dialog.getByRole("button", {name: "Clear error counts"}).click();
-    const clearedText = await dialog.locator("textarea").inputValue();
+    const clearedText = await dialog.locator(".ui-code-block").textContent();
     const cleared = Object.fromEntries(Object.keys(report.recordedEditorFailures).map(key => [key, "none"]));
     assert.deepEqual(JSON.parse(clearedText), {...report, recordedEditorFailures: cleared});
     assert.equal(await page.evaluate(() => window.__diagnosticProbe.native), 1, "clearing reuses the existing host snapshot");
@@ -195,7 +196,7 @@ module.exports = async function crashSafety(browser) {
     await input.waitFor({state: "detached"});
     await dialog.waitFor();
     await page.waitForFunction(() => window.__diagnosticProbe.native === 2);
-    const coveredText = await dialog.locator("textarea").inputValue(), covered = JSON.parse(coveredText);
+    const coveredText = await dialog.locator(".ui-code-block").textContent(), covered = JSON.parse(coveredText);
     assert.equal(covered.viewport.windowVisible, true);
     assert.equal(covered.viewport.presentation, "covered");
     assert.equal(covered.boardRenderer.renderState, "covered");

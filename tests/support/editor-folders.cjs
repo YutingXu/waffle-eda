@@ -82,10 +82,10 @@ module.exports = function editorFolders(native) {
     const previous=native.importSaveChoice;
     native.importSaveChoice=async ({file,id,sourceKey,labels,signal})=>{
       assert.ok(!signal?.aborted && (file && file===source.sourceFile || id===source.id && sourceKey===source.sourceKey));
-      assert.equal(labels.save,"Save as Waffle Project…");chosen=true;return "waffle";
+      assert.equal(labels.save,"Save as Waffle project…");chosen=true;return "waffle";
     };
     const browserChoice=setInterval(()=>{
-      const choice = [...document.querySelectorAll("dialog[open] button")].find(b=>b.textContent==="Save as Waffle Project…");
+      const choice = [...document.querySelectorAll("dialog[open] button")].find(b=>b.textContent==="Save as Waffle project…");
       if (choice) {chosen=true;choice.click();}
     },5);
     try {

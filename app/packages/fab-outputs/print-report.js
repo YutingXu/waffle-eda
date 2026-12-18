@@ -220,24 +220,21 @@ globalThis.WafflePrintReport = (() => {
   }
 
   // ------------------------------------------------------------ dialog
-  // The same dialog as File › Print… (print.js classes): page settings and a preview on the left and
-  // right, Close / Export PDF… / Print… below. Mod+P in it prints.
+  // The same dialog as File › Print… (WafflePrint.dialogControls): page settings on the rail, the pages on the stage,
+  // the other output, Cancel and the opening command below. Mod+P in it prints.
   const STORE = "atrium.print.report.v1";
   function remembered() { try { return JSON.parse(localStorage.getItem(STORE) || "null") || {}; } catch { return {}; } }
-  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function open(ctx = {}, how = {}) {
+  async function open(ctx = {}, how = {}) {
+    const K = await G.WaffleLazy.need("WaffleUIKit"), P = G.WafflePrint;
     const keep = remembered(), o = {...DEFAULTS, paper: PAPER()[keep.paper] ? keep.paper : DEFAULTS.paper, margin: +keep.margin || DEFAULTS.margin,
       orientation: how.orientation || "auto"};
-    const pdf = how.mode === "pdf", heading = pdf ? "Export PDF" : "Print";
-    const d = el("dialog", null, "work-dialog ui-dialog print-dialog print-report-dialog"); d.setAttribute("aria-label", heading);
-    d.dataset.printTarget = "";
-    let timer = 0, ticket = 0, busy = false, report = null, result = null;
-    const {body, form, status, choice, paintPages, clearPages, releasePages, printBtn, pdfBtn, close} = G.WafflePrint.dialogControls(d, changed);
-    const page = el("fieldset"); page.append(el("legend", "Page"),
+    const heading = how.mode === "pdf" ? "Export PDF" : "Print";
+    let timer = 0, ticket = 0, report = null, result = null, d = null;
+    const {body, choice, section, paintPages, clearPages, releasePages} = P.dialogControls(K, changed);
+    section("Page", {},
       choice("Paper", Object.keys(PAPER()).map(k => [k, k + " · " + PAPER()[k].map(v => +v.toFixed(1)).join(" × ") + " mm"]), o.paper, v => { o.paper = v; }),
       choice("Orientation", [["auto", "Automatic (fits the table)"], ["landscape", "Landscape"], ["portrait", "Portrait"]], o.orientation, v => { o.orientation = v; }),
       choice("Margins", [[8, "8 mm"], [12, "12 mm"], [15, "15 mm"], [20, "20 mm"]], o.margin, v => { o.margin = +v; }));
-    form.append(page);
     function changed() {
       clearTimeout(timer); timer = setTimeout(refresh, 120);
       try { localStorage.setItem(STORE, JSON.stringify({paper: o.paper, margin: o.margin})); } catch {}
@@ -248,43 +245,31 @@ globalThis.WafflePrintReport = (() => {
       try {
         report ??= await resolve(how.report);
         if (mine !== ticket || !d.open) return;
-        const t = Date.now(), r = build(), P = PDF();
-        paintPages(r.pages, p => P.svg(p.w, p.h, p.list), (_p, n) => "Page " + n);
-        status.textContent = r.pages.length + " page" + (r.pages.length === 1 ? "" : "s") + " · " + r.orientation + " · laid out in " + (Date.now() - t) + " ms";
+        const r = build(), PD = PDF();
+        paintPages(r.pages, p => PD.svg(p.w, p.h, p.list), (_p, n) => "Page " + n);
+        d.update({status: r.pages.length + " page" + (r.pages.length === 1 ? "" : "s") + " · " + r.orientation});
       } catch (e) {
-        if (mine === ticket && d.open) { clearPages(); status.textContent = e.message || String(e); }
+        if (mine === ticket && d.open) { clearPages(); d.update({status: e.message || String(e)}); }
       }
     }
-    const run = fn => async () => {
-      if (busy) return; busy = true; status.textContent = "Working…";
-      try {
-        report ??= await resolve(how.report);
-        if (!d.open) return;
-        await fn(result && result.options.paper === o.paper && result.options.margin === o.margin && result.options.orientation === o.orientation ? result : build());
+    const actions = P.outputActions(how.mode, async which => {
+      report ??= await resolve(how.report);
+      if (!d.open) return "";
+      const r = result && result.options.paper === o.paper && result.options.margin === o.margin && result.options.orientation === o.orientation ? result : build();
+      if (which === "print") {
+        const done = await P.output(r, r.name);
+        return done === false ? "Printing cancelled." : "Sent to the printer.";
       }
-      catch (e) { status.textContent = e.message || String(e); }
-      finally { busy = false; }
-    };
-    const primary = pdf ? pdfBtn : printBtn, secondary = pdf ? printBtn : pdfBtn;
-    primary.classList.add("is-primary"); primary.dataset.variant = "primary"; primary.dataset.uiDefault = "false";
-    printBtn.onclick = run(async r => {
-      if (!G.WafflePrint?.output) throw Error("Printing is unavailable in this build.");
-      const done = await G.WafflePrint.output(r, r.name);
-      status.textContent = done === false ? "Printing cancelled." : "Sent to the printer.";
-    });
-    pdfBtn.onclick = run(async r => {
       const save = ctx.exportFile || G.WaffleIO?.exportFile;
       if (!save) throw Error("Saving files is unavailable here.");
       const bytes = r.bytes();
-      if (await save(r.name, bytes)) { status.textContent = "Exported " + r.name + " · " + Math.max(1, Math.round(bytes.length / 1024)) + " KB"; ctx.info?.("Exported " + r.name); }
+      if (!await save(r.name, bytes)) return "";
+      ctx.info?.("Exported " + r.name);
+      return "Exported " + r.name + " · " + Math.max(1, Math.round(bytes.length / 1024)) + " KB";
     });
-    close.onclick = () => d.close();
-    const actions = el("div", null, "work-actions ui-dialog-actions");
-    actions.append(status, close, secondary, primary);
-    const title = el("h2", how.title ? heading + " · " + how.title : heading);
-    d.append(title, body, actions);
-    G.WaffleShell.openDialog(d, {title, body, actions, initialFocus: () => primary,
-      onClose() { clearTimeout(timer); releasePages(); }});
+    d = G.WaffleShell.dialog({title: how.title ? heading + " · " + how.title : heading, size: "large", height: 760, labelWidth: 120, className: "print-dialog print-report-dialog",
+      body: [body], actions, initialFocus: () => actions.at(-1).button, onClose() { clearTimeout(timer); releasePages(); }});
+    P.printTarget(d, actions);
     refresh();
     return d;
   }

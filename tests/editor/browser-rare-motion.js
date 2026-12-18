@@ -70,7 +70,7 @@ async function firstProjectAndExport(page) {
   await fileMenu(page);
   await file.getByRole("menuitem", {name:"Export", exact:true}).press("ArrowRight");
   await file.getByRole("menuitem", {name:"Export design…", exact:true}).press("Enter");
-  const dialog = page.getByRole("dialog", {name:"Export Design", exact:true});
+  const dialog = page.getByRole("dialog", {name:"Export design", exact:true});
   await dialog.waitFor();
   await noMotion(dialog);
   const exportButton = dialog.getByRole("button", {name:"Export", exact:true});

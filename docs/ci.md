@@ -152,7 +152,7 @@ same folder shows. They run in the `browser` step.
   outside Waffle (file and manifest row) stays in the live window, marked missing, which still draws its
   parts. The status bar says it was removed, with no prompt and no conflict. A fresh window draws nothing
   for those parts and reports them once, by part and member. Any other difference still fails. With the
-  member's row kept and its file gone, the one prompt's Restore Saved Copy makes a fresh open equal the live
+  member's row kept and its file gone, the one prompt's Restore saved copy makes a fresh open equal the live
   window. With the row removed, opening the folder again makes the window equal a fresh open.
 - **`browser-project-name-agrees.cjs`** requires the name a user chooses to be the stored name and the
   shown name. It covers New project, the first Save, Save As, and Rename Document.
@@ -282,7 +282,7 @@ The notebook probes check four on-screen formula results after paste and fill. T
 
 Open **Help › Troubleshooting › Frame monitor** and reproduce the operation. The monitor shows the five operations with the longest p95 times. **Crash diagnostics…** previews the shareable report. The latest capture stays in memory after the monitor closes and is replaced when the next capture starts. A browser test can acquire its own recording lease. Closing the monitor or completing a test releases only that caller’s lease.
 
-Crash Diagnostics keeps six editor failure counts per UTC day for today and the previous six UTC days. The report contains only the combined count ranges. **Clear error counts** resets those counters for windows sharing the same local storage and updates the preview and subsequent copies and saves. On upgrade, the editor counts eligible entries from the previous detailed log once and removes that log. Older totals without dates are discarded because their retention window cannot be determined.
+Crash diagnostics keeps six editor failure counts per UTC day for today and the previous six UTC days. The report contains only the combined count ranges. **Clear error counts** resets those counters for windows sharing the same local storage and updates the preview and subsequent copies and saves. On upgrade, the editor counts eligible entries from the previous detailed log once and removes that log. Older totals without dates are discarded because their retention window cannot be determined.
 
 The Demo integration test exercises the production recorder across schematic and PCB edits, routing, library search, design checks, drawing and two browser saves. To keep its exact local JSON for comparison, run the following command with the normal Chromium test dependencies installed.
 

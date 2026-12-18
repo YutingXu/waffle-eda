@@ -205,7 +205,7 @@ async function reopenedSourceCopy(browser,page,source){
       h.edit(()=>{polygon.points[0][0]+=.2;},"Change the original copper contour");
     });
     // A changed contour is refused by name; only a polygon's lock is written back (#147).
-    await assert.rejects(reopened.evaluate(()=>globalThis.exactSourceCopy()),/Copper polygon on Bottom \(GND\) — Only the lock of a source polygon can be written to this Altium source format\. Undo this edit, or export as KiCad \/ Save as Waffle Project\./);
+    await assert.rejects(reopened.evaluate(()=>globalThis.exactSourceCopy()),/Copper polygon on Bottom \(GND\) — Only the lock of a source polygon can be written to this Altium source format\. Undo this edit, or export as KiCad \/ Save as Waffle project\./);
   }finally{await reopened.close();}
 }
 

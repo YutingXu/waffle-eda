@@ -101,12 +101,12 @@ async function search(page, cdp) {
   sameProjection(linted, "query-lint");
 
   await page.evaluate(() => WaffleNavHost.act("find-replace"));
-  const dialog = page.locator("dialog.fr-dialog[open]"), find = dialog.locator(".fr-find");
+  const dialog = page.locator('[data-tool-surface="find-replace"]'), find = dialog.locator(".fr-find");
   await dialog.getByLabel("Scope", {exact:true}).selectOption("project");
   for (const [i, ref] of [refs[0], refs[2], refs[3], refs[2]].entries()) {
     const proof = await observed(page, "find-" + i, {operations:["find-search"], input:"input"}, async () => {
       await find.fill(ref);
-      await dialog.locator(".fr-hit mark").filter({hasText:new RegExp("^" + ref + "$")}).first().waitFor();
+      await dialog.locator(".ui-list .ui-row mark").filter({hasText:new RegExp("^" + ref + "$")}).first().waitFor();
     });
     sameProjection(proof, "find-search");
     assert.equal(await page.evaluate(() => WaffleNavHost.revision()), revision);
@@ -140,13 +140,13 @@ async function verifyIntent(page, {intentProject, intentDoc, jobsBeforeOpen}) {
   await messages.locator(".msg-col-text").filter({hasText:prior}).waitFor();
 
   await page.evaluate(() => WaffleNavHost.act("find-replace"));
-  const dialog = page.locator("dialog.fr-dialog[open]");
+  const dialog = page.locator('[data-tool-surface="find-replace"]');
   await dialog.getByLabel("Scope", {exact:true}).selectOption("project");
   await dialog.locator(".fr-find").fill("INTENT_HEATER");
   await dialog.locator(".fr-replace").fill("1V8");
-  await dialog.locator(".fr-hit").nth(1).waitFor();
+  await dialog.locator(".ui-list .ui-row").nth(1).waitFor();
   await observed(page, "net-intent-rename", {operations:["find-replace", "schematic-insights"], input:"click"}, async () => {
-    await dialog.getByRole("button", {name:"Replace All", exact:true}).click();
+    await dialog.getByRole("button", {name:"Replace all", exact:true}).click();
     await hint("worker-intent-regulator-part", fresh);
     await dialog.locator(".fr-find").press("Escape");
     await messages.locator(".msg-col-text").filter({hasText:fresh}).waitFor();
@@ -263,16 +263,16 @@ async function schematic(page, cdp) {
   await page.evaluate(() => WafflePower.setMode("off"));
 
   await page.evaluate(() => WaffleNavHost.act("find-replace"));
-  const dialog = page.locator("dialog.fr-dialog[open]");
+  const dialog = page.locator('[data-tool-surface="find-replace"]');
   await dialog.getByLabel("Scope", {exact:true}).selectOption("project");
   await filter.fill("FANOUT");
   async function rename(name, before, after, operations, displayed) {
     await dialog.locator(".fr-find").fill(before);
     await dialog.locator(".fr-replace").fill(after);
-    await dialog.locator(".fr-hit").nth(1).waitFor();
+    await dialog.locator(".ui-list .ui-row").nth(1).waitFor();
     const revision = await page.evaluate(() => WaffleNavHost.revision());
     await observed(page, name, {operations:["find-replace", "schematic-live", ...operations], input:"click"}, async () => {
-      await dialog.getByRole("button", {name:"Replace All", exact:true}).click();
+      await dialog.getByRole("button", {name:"Replace all", exact:true}).click();
       await displayed();
       await page.waitForFunction(({before,after}) => {
         const names = WaffleChecks.live().result?.hierarchy.nets || [];
@@ -300,7 +300,7 @@ async function schematic(page, cdp) {
   });
   await page.evaluate(async () => {
     const h = WaffleNavHost, project = Waffle.project("Windowed Navigator", h.project().library);
-    document.querySelector("dialog.fr-dialog[open]").close();
+    WaffleToolSurface.get("find-replace").close();
     const local = project.documents[0], remote = Waffle.sheet("schematic", "Windowed remote");
     project.documents = [local,remote];
     for (let i=0;i<900;i++) local.items.push({kind:"part",id:"window-"+i,ref:"WINDOW"+(i+1),

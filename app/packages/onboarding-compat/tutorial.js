@@ -109,7 +109,7 @@ globalThis.WaffleTutorial = (() => {
     "step.erc.altium": "Altium calls this Compile PCB Project. Project › Project options – Error reporting sets the severities.",
     "step.erc.kicad": "KiCad's Electrical Rules Checker. Results appear in the docked Messages panel instead of a dialog.",
     "step.eco.title": "Update the PCB",
-    "step.eco.body": "Update PCB Document sends the parts and nets to the board. Review the list of changes and choose Execute Changes; Waffle then shows the board.",
+    "step.eco.body": "Update PCB Document sends the parts and nets to the board. Review the list of changes and choose Execute changes; Waffle then shows the board.",
     "step.eco.wait": "Waiting for every schematic part to be on the board.",
     "step.eco.altium": "The same Engineering Change Order (ECO) dialog as Altium's Design › Update PCB Document.",
     "step.eco.kicad": "KiCad's Update PCB from Schematic (F8). The list of changes is called an Engineering Change Order (ECO).",

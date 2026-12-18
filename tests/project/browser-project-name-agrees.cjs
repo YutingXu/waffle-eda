@@ -87,7 +87,7 @@ require("../support/async-suite.cjs")(async () => {
       const s = await host.session();
       try {
         await s.page.evaluate(() => WaffleNavHost.act("new"));
-        await prompt(s.page, "New project", "Motor driver", "Apply");
+        await prompt(s.page, "New project", "Motor driver", "Create");
         await s.page.waitForFunction(() => WaffleNavHost.project().name === "Motor driver");
         host.create(q => made = chooser("Motor driver")(q));
         const named = await save(s.page);

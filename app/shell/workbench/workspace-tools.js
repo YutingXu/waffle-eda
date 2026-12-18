@@ -128,25 +128,40 @@ globalThis.WaffleIntelUI = (() => {
     return rows.map(row => {
       const op = row.op, d = op.target === "item" && describe({documentId:op.document, id:op.op === "add" ? op.value?.id : op.id});
       const object = d && !d.missing ? (d.label.startsWith(d.kind) ? d.label : d.kind + " " + d.label) : String(row.label).split(" · ")[0];
-      const field = op.path?.join(".") || op.target;
+      // The detail is the field's caption, the way a dialog captions it ("Width"); the path stays as stored.
+      const path = op.path?.join(".") || op.target, field = path.charAt(0).toUpperCase() + path.slice(1);
       const change = op.op === "add" ? K.badge("Added", "success") : op.op === "remove" ? K.badge("Removed", "danger") :
         K.diff(short(op.before), short(op.after));
       return K.row({title:object, detail:field, meta:change, role:"listitem"});
     });
   }
-  /** @param {{title?:string, source:string, rows:()=>any[], total?:number, steps?:HTMLElement, note?:string,
-   *   applyLabel?:string, apply:()=>Promise<number>}} options */
+  // A step of a replay as a quiet section: the command's title, its result (a count, or why it stopped) muted at the
+  // head's end, and the change rows it made.
+  function stepSection({title, state, result}, rows) {
+    const head = result ? [K.statusLine(result, {tone:state === "failed" ? "danger" : undefined})] : [];
+    const section = K.section(title, {quiet:true, actions:head}, ...(rows.length ? [K.list(changeRows(rows), {role:"list", label:title})] : []));
+    section.dataset.state = state;
+    return section;
+  }
+  /** @param {{title?:string, source:string, rows:()=>any[], total?:number, steps?:{title:string, state:string, result?:string,
+   *   changes?:number}[], note?:string, applyLabel?:string, apply:()=>Promise<number>}} options */
   async function review({title = "Review changes", source, rows, steps, note, applyLabel, apply}) {
     await kit();
     let checked = [], problem = null;
     try { checked = rows(); } catch (error) { problem = error; }
-    const status = K.statusLine(source);
-    status.classList.add("intel-review-source");
-    const list = K.list(changeRows(checked.slice(0, 200)), {role:"list", label:"Changes"});
-    list.classList.add("intel-review-list");
-    const parts = [status];
-    if (steps) parts.push(steps);
-    if (checked.length) parts.push(list);
+    const shown = checked.slice(0, 200), parts = [];
+    // Each step holds the rows it made, in order (a step made `changes` operations); without steps, one list.
+    if (steps) {
+      let at = 0;
+      const groups = steps.map(step => { const mine = shown.slice(at, at + Math.max(0, step.changes ?? 0)); at += mine.length; return mine; });
+      // Rows beyond the counted ones (a count that fell short) stay with the last step that made changes.
+      if (at < shown.length) (groups.findLast(g => g.length) ?? groups.at(-1))?.push(...shown.slice(at));
+      parts.push(...steps.map((step, i) => stepSection(step, groups[i])));
+    } else if (checked.length) {
+      const list = K.list(changeRows(shown), {role:"list", label:"Changes"});
+      list.classList.add("intel-review-list");
+      parts.push(list);
+    }
     if (checked.length > 200) parts.push(K.el("p", "ui-section-note", "Showing 200 of " + checked.length + " changes. All of them apply."));
     if (!checked.length && !problem) parts.push(K.empty({text:"This preview changes nothing in the design."}));
     if (note) parts.push(K.el("p", "ui-section-note", note));
@@ -159,7 +174,8 @@ globalThis.WaffleIntelUI = (() => {
     const label = applyLabel ?? (checked.length === 1 ? "Apply change" : "Apply " + checked.length + " changes");
     const body = K.el("div", "intel-review");
     body.append(...parts);
-    const dialog = G.WaffleShell.dialog({title, body:[body], className:"intel-review-dialog", actions:[
+    // The source (macro or provider, document, revision) is the footer's status, not a subtitle.
+    const dialog = G.WaffleShell.dialog({title, size:"small", status:source, body:[body], className:"intel-review-dialog", actions:[
       {label:"Cancel", focus:!!problem},
       {label, primary:true, default:!problem, run: async () => {
         if (problem || !checked.length) return false;

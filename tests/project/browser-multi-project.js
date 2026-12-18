@@ -40,7 +40,7 @@ module.exports = async function multiProject(browser) {
     await page.evaluate(() => WaffleNavHost.act("new"));
     const newDlg = page.getByRole("dialog", {name: "New project", exact: true});
     await newDlg.getByRole("textbox").fill("Power supply");
-    await newDlg.getByRole("button", {name: "Apply", exact: true}).click();
+    await newDlg.getByRole("button", {name: "Create", exact: true}).click();
     await page.waitForFunction(() => WaffleNavHost.project().name === "Power supply");
     assert.equal(await page.locator("dialog[open]").count(), 0, "New Project opens alongside without a close/save prompt");
 
@@ -365,7 +365,7 @@ module.exports = async function multiProject(browser) {
     await menu.waitFor();
     await menu.getByRole("menuitem", {name: "Close project", exact: true}).click();
     await closeAsk.waitFor();
-    await closeAsk.getByRole("button", {name: "Don’t Save", exact: true}).click();
+    await closeAsk.getByRole("button", {name: "Don’t save", exact: true}).click();
     await page.waitForFunction(id => !WaffleNavHost.projects().some(p => p.id === id), dirtyInactive);
     assert.equal(await page.evaluate(() => WaffleNavHost.activeProjectId()), activeBeforeDirtyClose,
       "Don't Save on dirty inactive project closes it without switching active project");
@@ -415,7 +415,7 @@ module.exports = async function multiProject(browser) {
     await menu.getByRole("menuitem", {name: "Close project", exact: true}).click();
     if (p1Dirty) {
       await closeAsk.waitFor();
-      await closeAsk.getByRole("button", {name: "Don’t Save", exact: true}).click();
+      await closeAsk.getByRole("button", {name: "Don’t save", exact: true}).click();
     }
     await page.waitForFunction(id => !WaffleNavHost.projects().some(p => p.id === id), firstId);
     const cdp = await page.context().newCDPSession(page);
@@ -437,7 +437,7 @@ module.exports = async function multiProject(browser) {
       if (dirty) {
         const ask = page.locator("dialog.close-project-dialog[open]");
         await ask.waitFor();
-        await ask.getByRole("button", {name: "Don’t Save", exact: true}).click();
+        await ask.getByRole("button", {name: "Don’t save", exact: true}).click();
       }
       if (left > 1) {
         await page.waitForFunction(n => WaffleNavHost.projects().length === n, left - 1);

@@ -26,34 +26,39 @@ function cases(page) {
     await page.locator(".ext-manager").waitFor({state:"detached"});
     await action("extensions");
     const target = dialog("Extensions");
-    await button(target, "Install from package…").waitFor();
+    await button(target, "Install").waitFor();
     const pause = target.getByRole("checkbox", {name:"Pause all"});
     if (await pause.isChecked()) await pause.uncheck();
     return target;
+  }
+  // The Install menu button holds Install from package…, Install folder… and (developer mode) Load unpacked….
+  async function installItem(target, name) {
+    await button(target, "Install").click();
+    return page.getByRole("menuitem", {name, exact:true});
   }
   async function clickFile(trigger, file) {
     await trigger.waitFor();
     const [chooser] = await Promise.all([page.waitForEvent("filechooser"), trigger.click()]);
     await chooser.setFiles(file);
   }
-  function loadPackage(target) {
-    return clickFile(button(target, "Install from package…"), {
+  async function loadPackage(target) {
+    return clickFile(await installItem(target, "Install from package…"), {
       name:"silk-labels.waffle-extension", mimeType:"application/json", buffer:samplePackage
     });
   }
   const install = () => dialog("Install Silkscreen Label Generator?");
 
   return [
-    {name:"New Extension scaffold with invalid extension ID", async open() {
-      await button(await manager(), "New Extension…").click();
-      const target = dialog("New Extension");
-      await target.getByRole("textbox", {name:"Extension id (publisher.name)"}).fill("not an id");
+    {name:"New extension scaffold with invalid extension ID", async open() {
+      await button(await manager(), "New extension…").click();
+      const target = dialog("New extension");
+      await target.getByRole("textbox", {name:"Extension id"}).fill("not an id");
       await button(target, "Save scaffold…").click();
       await target.getByText(/Use an id like yourname.my-extension/).waitFor();
     }},
     {name:"Offline extension gallery with local index metadata", async open() {
       await button(await manager(), "Browse…").click();
-      const target = dialog("Browse Extensions");
+      const target = dialog("Browse extensions");
       const index = {format:"atrium-extension-index", version:1, name:"Waffle samples", extensions:[{
         ...sampleManifest, size:samplePackage.length, license:"MIT",
         sha256:createHash("sha256").update(samplePackage).digest("hex"),
@@ -62,7 +67,7 @@ function cases(page) {
       await clickFile(button(target, "Open index file…"), {
         name:"waffle-samples.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(index))
       });
-      await target.getByText("Silkscreen Label Generator", {exact:true}).waitFor();
+      await target.locator(".ui-manager-bar").getByText("Silkscreen Label Generator", {exact:true}).waitFor();
       await button(target, "Install from file…").waitFor();
       assert.equal(await target.getByRole("textbox", {name:"Registry URL"}).inputValue(), "");
     }},
@@ -71,13 +76,23 @@ function cases(page) {
       await install().getByRole("checkbox", {name:/read:project/}).waitFor();
       assert.equal(await page.evaluate(id => WaffleExtensions.list().some(extension => extension.id === id), sampleManifest.id), false);
     }},
+    {name:"Uninstall confirmation for an installed package", async open() {
+      const target = await manager();
+      await loadPackage(target);
+      await button(install(), "Install").click();
+      await target.getByText(sampleManifest.name + " " + sampleManifest.version + " installed.").waitFor();
+      await button(target.locator(".ui-manager-bar"), "Uninstall").click();
+      await button(dialog("Uninstall " + sampleManifest.name), "Uninstall").waitFor();
+    }, async finish() {
+      await page.evaluate(id => WaffleExtensions.list().some(e => e.id === id) && WaffleExtensions.uninstall(id), sampleManifest.id);
+    }},
     {name:"Modeless extension development console after loading an unpacked sample", async open() {
       await page.evaluate(async () => {
         await WaffleLazy.need("WaffleExtensionDev");
         await WaffleExtensionDev.setMode(true);
       });
       const target = await manager();
-      await clickFile(button(target, "Load unpacked…"), sample);
+      await clickFile(await installItem(target, "Load unpacked…"), sample);
       await install().getByText(/Developer mode: loaded unpacked/).waitFor();
       await button(install(), "Install").click();
       await button(target, "Console").click();
@@ -88,16 +103,18 @@ function cases(page) {
     }},
     {name:"Extension manager settings for the unpacked generator", async open() {
       const target = await manager();
-      // With developer mode's Load unpacked… the head is short of room: its title and every button label keep one
-      // line, and the head's toolbar wraps whole buttons instead ("Extensio/ns", "Stop/all").
-      const lines = await target.locator(".ext-manager-head").evaluate(head => [head.querySelector("h2"), ...head.querySelectorAll("button")]
+      // The title has the head to itself, and every toolbar label keeps one line ("Extensio/ns", "Stop/all" before).
+      const lines = await target.evaluate(d => [d.querySelector(".ui-dialog-title"), ...d.querySelectorAll(".ui-sheet-toolbar button")]
         .map(node => {
-          const range = document.createRange(); range.selectNodeContents(node);
+          // A menu button's label is its span (its chevron is an icon beside it).
+          const range = document.createRange(); range.selectNodeContents(node.querySelector(":scope > span") || node);
           return [node.textContent.trim(), new Set([...range.getClientRects()].filter(box => box.width).map(box => Math.round(box.top))).size];
         }));
-      assert.ok(lines.some(([name]) => name === "Load unpacked…"), "Developer mode adds Load unpacked… to the head.");
       for (const [name, count] of lines) assert.equal(count, 1, `${name} keeps one line in the Extensions head.`);
-      await button(target, /Silkscreen Label Generator/).click();
+      // Developer mode adds Load unpacked… to the Install menu.
+      await (await installItem(target, "Load unpacked…")).waitFor();
+      await page.keyboard.press("Escape");
+      await target.getByRole("option", {name:/Silkscreen Label Generator/}).click();
       await target.getByRole("textbox", {name:/Label text/}).waitFor();
       assert.equal(await target.getByRole("spinbutton").count(), 2);
     }},
@@ -110,7 +127,7 @@ function cases(page) {
         manifest.contributes.panels[0].location = "dialog";
         return {manifest, files:{"main.js":files["main.js"]}};
       });
-      await clickFile(button(target, "Install from package…"), {
+      await clickFile(await installItem(target, "Install from package…"), {
         name:"inspect-parts.waffle-extension", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(packageFiles))
       });
       const consent = dialog("Install Inspect Parts?");
@@ -119,7 +136,8 @@ function cases(page) {
       await button(target, "Close").click();
       await target.waitFor({state:"hidden"});
       await page.evaluate(() => WaffleExtensions.execute("inspectParts.show"));
-      await dialog("Inspect Parts").getByRole("table").waitFor();
+      // A floating extension panel is a tool: its dock tab names it and closes it.
+      await page.locator('[data-tool-surface^="ext:geometry.inspect-parts:"]').getByRole("table").waitFor();
     }},
     {name:"Save a script in the current project without executing it", async open() {
       await action("scripting-console");
