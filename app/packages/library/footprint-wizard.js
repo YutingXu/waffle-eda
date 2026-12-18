@@ -818,7 +818,7 @@ globalThis.WaffleFootprintWizard = (() => {
       return unit ? measure(input, unit) : input;
     };
     // Min, nom and max share the value column in three equal fields under one head.
-    const tolHead = () => { const h = el("div", null, "fw-tol fw-tol-head"); h.setAttribute("aria-hidden", "true"); h.append(el("span"), el("span", "Min"), el("span", "Nom"), el("span", "Max")); return h; };
+    const tolHead = () => { const h = el("div", null, "fw-tol fw-tol-head"); h.setAttribute("aria-hidden", "true"); h.append(el("span", "Min"), el("span", "Nom"), el("span", "Max")); return h; };
     function buildFields() {
       dimensions.replaceChildren(dimensions.firstChild);
       let head = false;

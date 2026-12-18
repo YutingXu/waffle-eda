@@ -69,6 +69,12 @@ async function fields(page, session, scope) {
       if (node.closest(".prf-control")) return "preference controls";
       const named = node.closest("[data-ui-field-column]");
       if (named) return `declared ${named.dataset.uiFieldColumn}`;
+      // A section's heading-row control (K.section actions) and a stacked property row's value (its caption above it,
+      // the value on the content edge) are not on the section's value column.
+      const heading = node.closest(".ui-section-head");
+      if (heading) return `section heading ${group(heading)}`;
+      const stacked = node.closest(".ui-prop-row[data-stacked]");
+      if (stacked) return `stacked row ${group(stacked)}`;
       if (node.matches("input[type=search]") && !node.closest("label") &&
           node.parentElement.querySelector(":scope > .work-form")) return `standalone form search ${group(node.parentElement)}`;
       const landmark = node.closest("aside[aria-label],[role=toolbar][aria-label],[role=region][aria-label],.work-toolbar");
@@ -251,7 +257,6 @@ const CLIPPED_FIELDS = [
   ["Edit Connector J3", "Numbering"],
   ["Fabrication outputs", "Origin"],
   ["HDI Via Setup", "Build-up"],
-  ["IPC-7351B footprint wizard", "Package family"],
   ["Layer Stack Manager", "Copper roughness model"],
   ["PDN Analyzer", "Upstream rail"],
   ["Panelize", "Check against"],

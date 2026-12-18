@@ -726,7 +726,7 @@ globalThis.WaffleSymbolWizard = (() => {
     const libPick = K.select([], {label: "Symbol in the library file"}); libPick.hidden = true;
     for (const s of [sample, libPick]) s.classList.add("sw-pick");
     const detected = el("small"); detected.setAttribute("role", "status");
-    const mapping = el("div", null, "sw-roles"); mapping.setAttribute("role", "group"); mapping.setAttribute("aria-label", "Column roles");
+    const mapping = el("div"); mapping.setAttribute("role", "group"); mapping.setAttribute("aria-label", "Column roles");
     const flag = (text, key, title) => { const row = K.checkbox(text, {checked: st[key], onChange: on => { st[key] = on; refreshPins(); }}); row.title = title; return K.propRow("", row); };
     const pinTable = K.section("Pin table", {actions: [importBtn, sample, libPick]}, ta, detected, K.propRow("Columns", modeSel), K.propRow("", headRow),
       flag("Smart typing", "smart", "GND, VSS, VDD and VCC are power and NC is no-connect, whatever the type column says"),
@@ -923,7 +923,7 @@ globalThis.WaffleSymbolWizard = (() => {
         const s = K.select(ROLES.map(r => [r, ROLE_LABEL[r]]), {value: roles[i] || "ignore", label: "Role of " + head, onChange: value => {
           const next = roles.slice(); if (UNIQUE.has(value)) next.forEach((r, k) => { if (r === value && k !== i) next[k] = "ignore"; }); next[i] = value; st.roles = next; st.edits = {}; renderMapping(); refreshPins(true);
         }});
-        const row = K.propRow(head, s, {stacked: true}); row.title = head + (first ? " · e.g. " + first : "");
+        const row = K.propRow(head, s); row.title = head + (first ? " · e.g. " + first : "");
         mapping.append(row);
       }
     }
