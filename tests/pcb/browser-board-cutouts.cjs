@@ -175,7 +175,7 @@ module.exports = async function run(browser) {
       }}).contour;
       H.edit(() => S.apply(H.doc(), E.replaceCutout(cur, 0, mixed), cur.source));
     });
-    await cutPanel.locator(".bsh-sec-hd", {hasText: "Mixed-corner rect"}).waitFor({state: "visible"});
+    await cutPanel.locator(".ui-workspace-sec-hd", {hasText: "Mixed-corner rect"}).waitFor({state: "visible"});
     assert.equal(await cutPanel.getByLabel("Corner radius (mm)").count(), 0, "mixed cutout omits Corner radius");
     assert.equal(await cutPanel.getByLabel("Chamfer size (mm)").count(), 0, "mixed cutout omits Chamfer size");
     await setField(cutPanel.getByLabel("Width (mm)"), "12");
@@ -186,7 +186,7 @@ module.exports = async function run(browser) {
     assert.deepEqual(mixedAfter, {width: 12, bl: "chamfer", br: "radius", tr: "sharp", tl: "sharp"}, "mixed-corner cutout preserves all corners on width edit");
 
     // Add a Circular cutout via + button.
-    await cutPanel.getByRole("button", {name: "Add cutout"}).click();
+    await cutPanel.getByRole("button", {name: "New cutout"}).click();
     await cutPanel.getByLabel("Shape", {exact: true}).selectOption("circle");
     await setField(cutPanel.getByLabel("Diameter (mm)"), "6");
     await setField(cutPanel.getByLabel("Centre X (mm)"), "40");
@@ -220,7 +220,7 @@ module.exports = async function run(browser) {
       });
       H.select(["g-cut"], "g-cut");
     });
-    await cutPanel.getByRole("button", {name: "Add cutout"}).click();
+    await cutPanel.getByRole("button", {name: "New cutout"}).click();
     await cutPanel.getByLabel("Shape", {exact: true}).selectOption("selection");
     await page.waitForFunction(() => !document.querySelector('[data-tool-surface="board-shape"] .bsh-primary')?.disabled);
     await primaryBtn.click();

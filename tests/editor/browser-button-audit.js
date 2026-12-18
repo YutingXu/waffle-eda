@@ -5,7 +5,8 @@
 // the surface behind it) or a link style (underlined, or coloured unlike the surrounding text).
 // Secondary buttons use the shared soft fill (9% ink, no outline; shell/ui/controls.css), which reads as
 // a box at a lower luminance contrast than an outline, so a fill passes from 1.15:1 (the soft fill measures about 1.2:1 on every surface).
-// Menu rows, tabs, list rows and icon-only buttons are exempt: their containers frame them.
+// Menu rows, tabs, list rows and icon-only buttons are exempt: their containers frame them; so is a quiet button on a
+// section's heading row, the library's face for an action on the whole section.
 // Returns [{text, where, why}] for the failures. Used by browser-inspector-layout.js.
 function audit(scope = "dialog[open], #properties, .dock-panel, .panel") {
   const parse = value => {
@@ -40,7 +41,9 @@ function audit(scope = "dialog[open], #properties, .dock-panel, .panel") {
     b.hasAttribute("aria-expanded") || b.hasAttribute("aria-pressed") && b.parentElement.querySelectorAll(":scope > button").length > 1 ||
     /^(menuitem|tab|option|treeitem|row|gridcell|switch|radio)$/.test(b.getAttribute("role") || "") ||
     b.matches(".icon-button, .ui-icon-button, [class*=close], [class*=-row], [class*=row-], .lib-row, .library-row, .cat-row, .fe-tool, .lib-chip, .chip, [class*=swatch], [class*=-tab], [class*=card], .ui-shortcut-edit") || !b.textContent.trim() ||
-    b.querySelector("svg, canvas, img") && b.textContent.trim().length <= 2;
+    b.querySelector("svg, canvas, img") && b.textContent.trim().length <= 2 ||
+    // A quiet button on a section's heading row is the library's face for an action on the whole section.
+    b.matches("[data-variant=quiet]") && !!b.closest(".ui-section-head, .inspect-section-heading");
   const out = [];
   for (const root of document.querySelectorAll(scope)) for (const b of root.querySelectorAll("button")) {
     if (exempt(b) || !b.getClientRects().length || b.closest("[hidden], dialog:not([open])")) continue;

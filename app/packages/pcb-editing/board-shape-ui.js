@@ -571,7 +571,7 @@ globalThis.WaffleBoardShapeUI = (() => {
             const hdLeft = bel("span", "Board cutouts");
             const hdRight = bel("div", null, "bsh-sec-acts");
             hdRight.append(bel("span", String(cuts.length), "ui-badge"));
-            const addIcon = WaffleUIKit.iconButton("plus", "Add cutout", {size: "sm", pressed: st.mode === "add", doc: tDoc(), run: e => {
+            const addIcon = WaffleUIKit.iconButton("plus", "New cutout", {size: "sm", pressed: st.mode === "add", doc: tDoc(), run: e => {
               e.stopPropagation();
               seedDefaults(shape);
               st.mode = "add";

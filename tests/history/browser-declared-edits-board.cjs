@@ -167,7 +167,8 @@ const sections = {
     await step(page, "place a via fence", () => place.click());
     await select(page, []);
     await act(page, "via-fence");
-    await step(page, "regenerate a fence from the list", () => panel.getByRole("button", {name: "Regenerate"}).first().click());
+    // A fence's commands show on its row's hover, as every row's do.
+    await step(page, "regenerate a fence from the list", async () => { await panel.locator(".vf-table tbody tr").first().hover(); await panel.getByRole("button", {name: "Regenerate"}).first().click(); });
     await step(page, "remove a fence from the list", () => panel.getByRole("button", {name: "Remove", exact: true}).first().click());
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await step(page, "regenerate every fence", () => act(page, "fence-regenerate"));
