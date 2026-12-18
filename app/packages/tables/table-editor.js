@@ -3,26 +3,29 @@ globalThis.WaffleTableEditor=(()=>{
   const G=globalThis,T=G.WaffleTableData,X=G.WaffleTableExchange,V=G.WaffleTableVisual,R=G.WaffleTableFormulas;
   let active;
   const el=(tag,text)=>WaffleNavCommon.el(tag, text);
-  function open(host,docId,itemId,initialCell){
+  // Edit table (docs/ui-library.md › Dialogs): the cell toolbar in the band, the formula entry over the grid on the stage,
+  // the table's options in the inspector at the end, and a lone Close (edits apply as they are made).
+  let opening=0;
+  async function open(host,docId,itemId,initialCell){
     if(G.WafflePrefs?.get("butter.tables")!==true)return false;
+    // A second open while the kit loads wins; this one stops, so two editors never stack.
+    const ticket=++opening,K=await G.WaffleLazy.need("WaffleUIKit");
+    if(ticket!==opening)return false;
     active?.close();
     // project and doc follow a replace of the same project (offProj below), else the table belongs to the project it was opened on.
-    let project=host.project(),doc=host.doc(),follow=false;
+    let project=host.project(),doc=host.doc(),follow=false,dialog=null;
     const get=()=>host.project()===project && host.doc()?.id===docId && host.doc()?.items.find(i=>i.id===itemId);
     if(!T.isItem(get()))return false;
-    const dialog=el("dialog"),header=el("header"),toolbar=el("div"),tools=el("details"),options=el("div"),extra=el("div"),viewport=el("div"),grid=el("div"),formula=el("textarea"),address=el("output"),status=el("p");
-    dialog.className="work-dialog table-editor";dialog.setAttribute("aria-label","Edit table");header.append(el("h2","Table"));toolbar.className="table-tools";options.className="table-tools";
+    const stage=el("div"),viewport=el("div"),grid=el("div"),formula=el("textarea"),address=el("output"),status=K.statusLine("");
+    stage.className="table-stage";
     viewport.className="table-viewport";viewport.tabIndex=0;viewport.setAttribute("role","grid");viewport.setAttribute("aria-label","Table cells");viewport.dataset.editorHistory="";
     grid.className="table-grid";viewport.append(grid);formula.setAttribute("aria-label","Cell contents or formula");formula.autocomplete="off";formula.rows=1;
-    status.setAttribute("role","status");status.className="table-status ui-status-line";tools.append(el("summary","Table options"),options,extra);
-    formula.className="ui-field";address.className="table-address";address.setAttribute("aria-label","Cell address");tools.className="table-options";
-    // Group headings for the options: one hairline heading per group, no boxes (docs/ui-library.md).
-    const group=(parent,title)=>{const h=el("h3",title);h.className="table-group-title ui-section-title";parent.append(h);};
-    const entry=el("div");entry.className="table-entry";entry.append(address,formula);dialog.append(header,toolbar,entry,viewport,status,tools);document.body.append(dialog);
+    formula.className="ui-field";address.className="table-address";address.setAttribute("aria-label","Cell address");
+    const entry=el("div");entry.className="table-entry";entry.append(address,formula);stage.append(entry,viewport);
     let disposeFields=null;
     G.WaffleLazy?.need?.("WaffleMentions").then(M=>{if(!disposed&&formula.isConnected)disposeFields=M.attachInput(formula,{mentions:false,fields:true,project:()=>project,doc:()=>doc,label:"Part fields"});},()=>{});
     let syncControls=()=>{},state,display,selected=initialCell,anchor=initialCell,visibleRows=[],windowLayout=null,frame=0,disposed=false,revision=-1,editing=null,queryEpoch=0;
-    const gesture=new AbortController(),readable=()=>!disposed&&dialog.open&&G.WafflePrefs?.get("butter.tables")===true&&!!get();
+    const gesture=new AbortController(),readable=()=>!disposed&&dialog?.open&&G.WafflePrefs?.get("butter.tables")===true&&!!get();
     const identity=()=>G.Waffle.id(),live=()=>readable()&&host.folderProject?.()?.canEdit?.(docId)!==false;
     let authoredItem,authoredState,projection,paintQueued=false,entryQueued=false,reveal=false,paintedViewport;
     const text=(r,c)=>String(display?.(r,c)??"");
@@ -31,19 +34,20 @@ globalThis.WaffleTableEditor=(()=>{
       const layout=rowNumbers.has(anchor.rowId)&&rowNumbers.has(selected.rowId)?windowLayout:state;
       return T.range(layout,anchor,selected);
     };
-    function feedback(message){status.textContent=message||"";}
-    function button(parent,label,fn){
-      const b=el("button",label);b.type="button";b.className="ui-button";b.dataset.size="sm";
-      b.dataset.variant=parent===header?"primary":parent===toolbar?"quiet":"secondary";b.addEventListener("click",async()=>{
-        if(disposed)return;
-        try{await fn();}catch(error){if(!disposed)feedback(error.message);}
-      });parent.append(b);return b;
-    }
-    const select=(parent,label,values,fn)=>{
-      const l=el("label"),field=el("select");l.append(el("span",label));field.setAttribute("aria-label",label);field.className="ui-field";l.className="table-field";
-      for(const [val,name] of values)field.add(new Option(name,val));field.onchange=()=>{try{fn(field.value);}catch(e){feedback(e.message);}};l.append(field);parent.append(l);return field;
+    // Results and errors take the footer status.
+    function feedback(message){status.querySelector(".ui-status-text").textContent=message||"";}
+    const guarded=fn=>async()=>{
+      if(disposed)return;
+      try{await fn();}catch(error){if(!disposed)feedback(error.message);}
     };
-    const input=(parent,label,value,type,fn)=>{const l=el("label"),f=el("input");l.append(el("span",label));f.type=type;l.className="table-field";if(type!=="color")f.className="ui-field";f.value=value;f.setAttribute("aria-label",label);f.onchange=()=>{try{fn(f.value);}catch(e){feedback(e.message);}};l.append(f);parent.append(l);return f;};
+    // Quiet buttons: small on a section's heading row, toolbar size in the band.
+    const button=(label,fn,size)=>K.button(label,{variant:"quiet",size,run:guarded(fn)});
+    const select=(label,values,fn)=>K.select(values,{label,onChange:value=>{try{fn(value);}catch(e){feedback(e.message);}}});
+    // A field applies on change; a number carries its unit inside, a colour is a colour well.
+    const input=(label,value,type,fn,unit)=>{
+      const box=type==="color"?K.colorWell({value,label}):K.field({type,value,unit,label}),f=unit?box.querySelector("input"):box;
+      f.onchange=()=>{try{fn(f.value);}catch(e){feedback(e.message);}};f.row=K.propRow(label,box);return f;
+    };
     function apply(label,next,{materialize=false}={}) {
       if(!live())throw Error("This table is unavailable for editing.");
       const item=get(),previous=item.widget.state;
@@ -87,7 +91,7 @@ globalThis.WaffleTableEditor=(()=>{
       viewport.setAttribute("aria-activedescendant","table-active-cell");syncControls();
     }
     function refresh(force=false){
-      if(disposed||!dialog.open)return;
+      if(disposed||!dialog?.open)return;
       const item=get();if(!item||!T.isItem(item)){dialog.close();return;}
       const authored=item.widget.state,nextRevision=host.revision?.()??0;
       const shown=projection?.authored===authored && auto.value==="on" ? projection.state : authored;
@@ -119,7 +123,7 @@ globalThis.WaffleTableEditor=(()=>{
       queueMicrotask(()=>{
         paintQueued=false;
         const entry=entryQueued;entryQueued=false;
-        if(disposed||!dialog.open)return;
+        if(disposed||!dialog?.open)return;
         if(frame){cancelAnimationFrame(frame);frame=0;}
         if(entry)updateEntry();
         paint();
@@ -152,7 +156,7 @@ globalThis.WaffleTableEditor=(()=>{
       const headings=el("div");headings.setAttribute("role","row");headings.style.display="contents";cells.append(headings);
       const rowElements=new Map();
       for(let c=l.c0;c<l.c1;c++){
-        const col=state.columns[c],h=el("div",col.title||T.letters(c));h.className="table-col";h.setAttribute("role","columnheader");
+        const col=state.columns[c],h=el("div",col.title||T.letters(c));h.className="table-col"+(c===0?" first":"");h.setAttribute("role","columnheader");
         h.style.cssText="left:"+l.x[c]*px+"px;top:"+headerTop+"px;width:"+(l.x[c+1]-l.x[c])*px+"px;height:"+head+"px";
         const grip=el("span");grip.className="table-resize";grip.title="Resize "+col.title;grip.onpointerdown=e=>{
           e.preventDefault();const start=e.clientX,initial=l.x[c+1]-l.x[c];
@@ -166,7 +170,7 @@ globalThis.WaffleTableEditor=(()=>{
         if(!span)continue;
         const rid=span.rid,cid=span.cid,cell=T.get(state,rid,cid),st=cell?.style||{};
         const x=span.x,y=span.y,nx=span.nx,ny=span.ny;
-        const node=el("div",(visibleRows[y].removed&&x===0?"Removed · ":"")+text(rid,cid));node.className="table-cell";node.setAttribute("role","gridcell");
+        const node=el("div",(visibleRows[y].removed&&x===0?"Removed · ":"")+text(rid,cid));node.className="table-cell"+(x===0?" first":"");node.setAttribute("role","gridcell");
         node.dataset.row=rid;node.dataset.column=cid;node.setAttribute("aria-rowindex",String(y+1));node.setAttribute("aria-colindex",String(x+1));
         if(span.merge){node.setAttribute("aria-rowspan",String(ny-y));node.setAttribute("aria-colspan",String(nx-x));}
         node.style.cssText="left:"+l.x[x]*px+"px;top:"+(l.y[y]*px+head)+"px;width:"+(l.x[nx]-l.x[x])*px+"px;height:"+(l.y[ny]-l.y[y])*px+"px";
@@ -291,31 +295,33 @@ globalThis.WaffleTableEditor=(()=>{
       if(e.key!=="Enter"&&e.key!=="Tab")return;
       try{e.preventDefault();commitValue();viewport.focus();move(e.key==="Enter"?(e.shiftKey?-1:1):0,e.key==="Tab"?(e.shiftKey?-1:1):0);}catch(error){feedback(error.message);}
     };
-    button(header,"Done",()=>dialog.close());const kind=select(toolbar,"Cell type",["Value","Formula","Rich text","Design field","Math","Link"].map(x=>[x,x]),()=>{formula.focus();});
-    toolbar.className="table-tools ui-toolbar";toolbar.dataset.wrap="";toolbar.setAttribute("role","toolbar");toolbar.setAttribute("aria-label","Table cell");
-    const sep=()=>{const s=el("span");s.className="ui-toolbar-sep";toolbar.append(s);};
-    sep();button(toolbar,"Edit cell",()=>editValue());button(toolbar,"Apply",commitValue);sep();button(toolbar,"Bold",()=>style({bold:!T.get(state,selected.rowId,selected.columnId)?.style?.bold}));
-    select(toolbar,"Align",[["left","Left"],["center","Centre"],["right","Right"]],align=>style({align}));button(toolbar,"Merge",()=>{
+    const kind=select("Cell type",["Value","Formula","Rich text","Design field","Math","Link"].map(x=>[x,x]),()=>{formula.focus();});
+    const align=select("Align",[["left","Left"],["center","Centre"],["right","Right"]],align=>style({align}));
+    const merge=()=>{
       const chosen=currentSelection(),stored=T.range(state,anchor,selected);
       if(chosen.rows.length!==stored.rows.length||chosen.rows.some(r=>!stored.rows.includes(r)))throw Error("Choose contiguous rows in sheet order to merge.");
       for(const r of chosen.rows)for(const c of chosen.columns)T.assertEditable(state,r,c);
       apply("Merge selected cells",T.join(state,anchor,selected,identity));
-    });
-    button(toolbar,"Unmerge",()=>apply("Unmerge cells",T.split(state,selected.rowId,selected.columnId)));
-    group(options,"Rows and columns");
-    for(const [label,fn] of [["Add row",()=>add("rows")],["Remove row",()=>remove("rows")],["Add column",()=>add("columns")],["Remove column",()=>remove("columns")],
+    };
+    // The ten row and column commands are one menu, so the inspector keeps its height (OWNER-DECISIONS 3c).
+    const rowsAndColumns=[["Add row",()=>add("rows")],["Remove row",()=>remove("rows")],["Add column",()=>add("columns")],["Remove column",()=>remove("columns")],
       ["Header rows",()=>apply("Set table header rows",{...state,headerRows:state.headerRows?0:T.index(state).rows.get(selected.rowId)+1})],
       ["Header columns",()=>apply("Set table header columns",{...state,headerColumns:state.headerColumns?0:T.index(state).columns.get(selected.columnId)+1})],
       ["Banded rows",()=>apply("Toggle banded table rows",{...state,banded:!state.banded})],["Fill down",fill],
-      ["Borders",()=>style({borders:{top:"line",right:"line",bottom:"line",left:"line"}})],
-      ["Export CSV",()=>{const csv=X.render(state,null,text,{csvOnly:true});return G.WaffleIO.exportFile("Table.csv",csv);} ]])button(options,label,fn);
-    group(options,"Cell");input(options,"Cell fill","#ffffff","color",fill=>style({fill}));input(options,"Text colour","#202020","color",color=>style({color}));
-    button(options,"Italic",()=>style({italic:!T.get(state,selected.rowId,selected.columnId)?.style?.italic}));
-    button(options,"Wrap text",()=>style({wrap:!T.get(state,selected.rowId,selected.columnId)?.style?.wrap}));
+      ["All borders",()=>style({borders:{top:"line",right:"line",bottom:"line",left:"line"}})],
+      ["Export CSV…",()=>{const csv=X.render(state,null,text,{csvOnly:true});return G.WaffleIO.exportFile("Table.csv",csv);}]].map(([label,fn])=>({label,run:guarded(fn)}));
+    const toolbar=[K.toolbarField("Cell type",kind),"|",button("Edit cell",()=>editValue()),button("Apply",commitValue),"|",
+      button("Bold",()=>style({bold:!T.get(state,selected.rowId,selected.columnId)?.style?.bold})),
+      button("Italic",()=>style({italic:!T.get(state,selected.rowId,selected.columnId)?.style?.italic})),
+      K.toolbarField("Align",align),button("Merge",merge),button("Unmerge",()=>apply("Unmerge cells",T.split(state,selected.rowId,selected.columnId))),
+      "->",K.menuButton("Rows and columns",rowsAndColumns)];
+    const cellFill=input("Cell fill","#ffffff","color",fill=>style({fill})),textColour=input("Text colour","#202020","color",color=>style({color}));
+    const themeFill=select("Theme fill",[["paper","Paper"],["header","Header"],["band","Band"],["accent","Accent"],["transparent","Transparent"]],fill=>style({fill}));
+    const vertical=select("Vertical align",[["top","Top"],["middle","Middle"],["bottom","Bottom"]],vertical=>style({vertical}));
     const edges=["top","right","bottom","left"];
-    group(options,"Borders");const borderEdge=select(options,"Border edge",[["all","All edges"],...edges.map(e=>[e,e])],()=>{});
-    const borderTone=select(options,"Border colour",[["line","Theme line"],["accent","Theme accent"],["text","Theme text"],["muted","Theme muted"],["custom","Custom"]],()=>{});
-    const borderCustom=input(options,"Custom border colour","#202020","color",()=>{borderTone.value="custom";});
+    const borderEdge=select("Edge",[["all","All edges"],...edges.map(e=>[e,e[0].toUpperCase()+e.slice(1)])],()=>{});
+    const borderTone=select("Colour",[["line","Theme line"],["accent","Theme accent"],["text","Theme text"],["muted","Theme muted"],["custom","Custom"]],()=>{});
+    const borderCustom=input("Custom colour","#202020","color",()=>{borderTone.value="custom";});
     function edgeStroke(stroke){
       style(prior=>{
         const next={...prior},borders={...prior.borders};
@@ -326,18 +332,14 @@ globalThis.WaffleTableEditor=(()=>{
         return next;
       });
     }
-    button(options,"Apply border",()=>edgeStroke(borderTone.value==="custom"?borderCustom.value:borderTone.value));
-    button(options,"Clear border",()=>edgeStroke(null));
-    select(options,"Theme fill",["paper","header","band","accent","transparent"].map(v=>[v,v]),fill=>style({fill}));
-    select(options,"Vertical align",[["top","Top"],["middle","Middle"],["bottom","Bottom"]],vertical=>style({vertical}));
-    group(options,"Column and row");const columnWidth=input(options,"Column width (mm)","","number",v=>apply("Resize table column",{...state,columns:state.columns.map(c=>c.id===selected.columnId?{...c,widthNm:Math.round(Number(v)*1e6)}:c)}));
-    const rowHeight=input(options,"Row height (mm)","","number",v=>apply("Resize table row",{...state,rows:state.rows.map(r=>r.id===selected.rowId?{...r,heightNm:Math.round(Number(v)*1e6)}:r)}));
-    const columnTitle=input(options,"Column title","","text",title=>apply("Rename table column",{...state,columns:state.columns.map(c=>c.id===selected.columnId?{...c,title}:c)}));
-    const columnUnit=input(options,"Column unit","","text",unit=>{if(unit&&!G.WaffleCalculationCore.units(unit))throw Error("Choose a known quantity unit.");apply("Set table column unit",{...state,columns:state.columns.map(c=>c.id===selected.columnId?{...c,unit}:c)});});
-    const columnFilter=input(options,"Column filter","","search",filter=>apply("Filter table column",{...state,columns:state.columns.map(c=>{
+    const columnWidth=input("Column width","","number",v=>apply("Resize table column",{...state,columns:state.columns.map(c=>c.id===selected.columnId?{...c,widthNm:Math.round(Number(v)*1e6)}:c)}),"mm");
+    const rowHeight=input("Row height","","number",v=>apply("Resize table row",{...state,rows:state.rows.map(r=>r.id===selected.rowId?{...r,heightNm:Math.round(Number(v)*1e6)}:r)}),"mm");
+    const columnTitle=input("Column title","","text",title=>apply("Rename table column",{...state,columns:state.columns.map(c=>c.id===selected.columnId?{...c,title}:c)}));
+    const columnUnit=input("Column unit","","text",unit=>{if(unit&&!G.WaffleCalculationCore.units(unit))throw Error("Choose a known quantity unit.");apply("Set table column unit",{...state,columns:state.columns.map(c=>c.id===selected.columnId?{...c,unit}:c)});});
+    const columnFilter=input("Column filter","","search",filter=>apply("Filter table column",{...state,columns:state.columns.map(c=>{
       if(c.id!==selected.columnId)return c;const next={...c};if(filter)next.filter=filter;else delete next.filter;return next;
     })}));
-    const sortField=select(options,"Sort column",[["","Sheet order"],["1","Ascending"],["-1","Descending"]],v=>apply("Sort table column",{...state,columns:state.columns.map(c=>{
+    const sortField=select("Sort column",[["","Sheet order"],["1","Ascending"],["-1","Descending"]],v=>apply("Sort table column",{...state,columns:state.columns.map(c=>{
       if(c.id!==selected.columnId)return c;const next={...c};if(v)next.sortDirection=v==="1"?"asc":"desc";else delete next.sortDirection;return next;
     })}));
     syncControls=()=>{
@@ -351,7 +353,7 @@ globalThis.WaffleTableEditor=(()=>{
         [sortField,column.sortDirection==="asc"?"1":column.sortDirection==="desc"?"-1":""],[columnWidth,(column.widthNm??14e6)/1e6],[rowHeight,(row.heightNm??4.5e6)/1e6]])
         if(document.activeElement!==field)field.value=String(value);
     };
-    group(options,"Insert");button(options,"Insert image",async()=>{
+    const insertImage=button("Insert image",async()=>{
       if(!live())return;const at={...selected};
       T.assertEditable(state,at.rowId,at.columnId);
       const api=await G.WaffleLazy.need("WaffleNotebookImageUI");if(!live())return;
@@ -361,14 +363,14 @@ globalThis.WaffleTableEditor=(()=>{
         const next=T.change(state,at.rowId,at.columnId,{content:{kind:"image",assetRef:staged.assetRef,alt:staged.name||"Image"}});
         session.stageAttachment(staged);apply("Insert table cell image",next);
       });
-    });
+    },"sm");
     const targets=[["","Choose an object"]];
     for(const d of project.documents)for(const item of d.items||[])if(item.id!==itemId&&targets.length<2048)
       targets.push([JSON.stringify([d.id,item.id]),d.name+" · "+(item.ref||item.name||item.text||item.kind)]);
-    select(options,"Link design object",targets,v=>{if(!v)return;const [documentId,itemId]=JSON.parse(v);
+    const linkObject=select("Link design object",targets,v=>{if(!v)return;const [documentId,itemId]=JSON.parse(v);
       T.assertEditable(state,selected.rowId,selected.columnId);
       const label=targets.find(row=>row[0]===v)[1];apply("Link table cell",T.change(state,selected.rowId,selected.columnId,{content:{kind:"link",label,target:{documentId,itemId}}}));});
-    button(options,"Open cell link",async()=>{
+    const openLink=button("Open cell link",async()=>{
       const content=T.get(state,selected.rowId,selected.columnId)?.content;
       if(content?.kind!=="link")throw Error("Select a linked cell.");
       if(content.url)return G.WaffleSheetWidgets.openURL(content.url);
@@ -379,12 +381,12 @@ globalThis.WaffleTableEditor=(()=>{
       if(!owner)throw Error("The linked object is unavailable.");
       dialog.close();host.select?.([owner.id],owner.id);
       const cell=T.resolveTarget(project,target);if(cell)queueMicrotask(()=>open(host,d.id,owner.id,{rowId:cell.rowId,columnId:cell.columnId}));
-    });
-    extra.className="table-tools";group(extra,"Live data");const queryDoc=select(extra,"Query document",project.documents.map(d=>[d.id,d.name]),()=>{});
+    },"sm");
+    const queryDoc=select("Query document",project.documents.map(d=>[d.id,d.name]),()=>{});
     const initialQuery=get().widget.state.query?.scope;
-    const querySource=input(extra,"Query",initialQuery?.source ||
+    const querySource=input("Query",initialQuery?.source ||
       project.savedQueries?.find(q=>q.id===initialQuery?.savedQueryId)?.query.source || "","text",()=>{});
-    const queryFields=input(extra,"Query fields",get().widget.state.query?.fields.map(f=>f.field).join(", ")||"designator, value","text",()=>{});
+    const queryFields=input("Query fields",get().widget.state.query?.fields.map(f=>f.field).join(", ")||"designator, value","text",()=>{});
     if(get().widget.state.query)queryDoc.value=get().widget.state.query.documentId;
     let running=false,latestQuery,queryJob;
     const queryKey={itemId,docId};
@@ -440,8 +442,21 @@ globalThis.WaffleTableEditor=(()=>{
         queryJob={current:()=>true,cancel:()=>clearTimeout(timer)};
       }
     }
-    button(extra,"Bind query",()=>runQuery(true));button(extra,"Refresh query",()=>runQuery(false));button(extra,"Clear removed rows",async()=>apply("Clear removed query rows",(await G.WaffleLazy.need("WaffleTableQuery")).clearRemoved(state)));
-    const auto=select(extra,"Live query",[["on","On"],["off","Off"]],()=>{refresh();queueQuery();});
+    const auto=select("Live query",[["on","On"],["off","Off"]],()=>{refresh();queueQuery();});
+    // The inspector: one block in the rail, so its sections keep the library's spacing between them.
+    const sections=el("div"),rail=el("div"),split=el("div");
+    sections.append(
+      K.section("Cell",{actions:[button("Wrap text",()=>style({wrap:!T.get(state,selected.rowId,selected.columnId)?.style?.wrap}),"sm")]},
+        cellFill.row,textColour.row,K.propRow("Theme fill",themeFill),K.propRow("Vertical align",vertical)),
+      K.section("Borders",{actions:[button("Apply border",()=>edgeStroke(borderTone.value==="custom"?borderCustom.value:borderTone.value),"sm"),button("Clear border",()=>edgeStroke(null),"sm")]},
+        K.propRow("Edge",borderEdge),K.propRow("Colour",borderTone),borderCustom.row),
+      K.section("Column and row",{},columnWidth.row,rowHeight.row,columnTitle.row,columnUnit.row,columnFilter.row,K.propRow("Sort column",sortField)),
+      K.section("Insert",{actions:[insertImage,openLink]},K.propRow("Link design object",linkObject)),
+      K.section("Live data",{actions:[button("Bind query",()=>runQuery(true),"sm"),button("Refresh query",()=>runQuery(false),"sm"),
+        button("Clear removed rows",async()=>apply("Clear removed query rows",(await G.WaffleLazy.need("WaffleTableQuery")).clearRemoved(state)),"sm")]},
+        K.propRow("Query document",queryDoc),querySource.row,queryFields.row,K.propRow("Live query",auto)));
+    rail.className="ui-workspace-controls";rail.append(sections);
+    split.className="ui-split-workspace";split.append(stage,rail);
     viewport.onscroll=()=>{
       if(frame||paintQueued||sameViewport(paintedViewport,viewportBox()))return;
       frame=requestAnimationFrame(()=>{frame=0;if(!sameViewport(paintedViewport,viewportBox()))schedulePaint();});
@@ -453,7 +468,10 @@ globalThis.WaffleTableEditor=(()=>{
     const offFlag=G.WafflePrefs.on("butter.tables",()=>{if(G.WafflePrefs.get("butter.tables")!==true)dialog.close();});
     const offPower=G.WafflePower?.onChange(s=>{if(s.visible)queueQuery();});
     const offQueries=G.WafflePrefs.on("butter.query",()=>{latestQuery=undefined;queueQuery();});
-    dialog.addEventListener("close",()=>{disposed=true;disposeFields?.();queryEpoch++;gesture.abort();queryJob?.cancel();cancelAnimationFrame(frame);offChange?.();offDoc?.();offProj?.();offFlag();offPower?.();offQueries();if(active===dialog)active=null;dialog.remove();},{once:true});
+    // Enter in a field applies that field and never closes the table: Close is not the Enter default.
+    dialog=G.WaffleShell.dialog({title:"Edit table",size:"large",height:720,labelWidth:96,className:"table-editor",toolbar,body:[split],status,
+      actions:[{label:"Close",role:"primary",default:false}],initialFocus:viewport,
+      onClose:()=>{disposed=true;disposeFields?.();queryEpoch++;gesture.abort();queryJob?.cancel();cancelAnimationFrame(frame);offChange?.();offDoc?.();offProj?.();offFlag();offPower?.();offQueries();if(active===dialog)active=null;}});
     // A typed entry not yet applied to its cell (the project switch asks about it: leave-project.js).
     dialog.unapplied=()=>{
       if(disposed||!dialog.open||!editing||!visibleRows.length)return null;
@@ -461,8 +479,7 @@ globalThis.WaffleTableEditor=(()=>{
         return kind.value!==cellType(prior)||formula.value!==entryText(prior)?editing.rowId+"\u0000"+editing.columnId+"\u0000"+kind.value+"\u0000"+formula.value:null;}
       catch{return null;}
     };
-    G.WaffleUI.adoptDialog(dialog,{title:header.querySelector("h2"),defaultAction:false});
-    active=dialog;dialog.showModal();refresh();viewport.focus();return true;
+    active=dialog;refresh();return true;
   }
   const LP=G.WaffleLeaveProject;
   LP?.draft("table-editor",LP.order.notebook,{state:()=>active?.unapplied?.()??null,message:"Discard the table entry you have not applied?",discard:()=>active?.close()});

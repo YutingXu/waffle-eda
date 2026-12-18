@@ -166,7 +166,7 @@ require("../support/async-suite.cjs")(async () => {
   cancel.click();
   assert.ok(!dialogFor() && Live.active() && !jumps.length, "Cancel stays in the session");
   globalThis.WaffleHistoryPanel.openPrivately("tip-1", "Branch A");
-  const confirm = [...dialogFor().querySelectorAll("button")].find(b => b.textContent === "Leave and Open");
+  const confirm = [...dialogFor().querySelectorAll("button")].find(b => b.textContent === "Leave and open");
   confirm.click();
   assert.ok(!Live.active(), "confirming leaves the session first");
   assert.deepEqual(jumps, [[0, "tip-1"]], "then opens the branch privately");

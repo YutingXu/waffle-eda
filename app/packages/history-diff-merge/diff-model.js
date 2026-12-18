@@ -443,5 +443,5 @@ globalThis.WaffleDiffModel = (() => {
     for (const c of list) { s[c.severity] = (s[c.severity] || 0) + 1; s[c.status] = (s[c.status] || 0) + 1; }
     return s;
   }
-  return Object.freeze({create, fromEngine, show, same, shapeOf, pinShape, countOf, SEVERITIES, SEVERITY_LABEL, STATUSES, STATUS_LABEL, KIND_LABEL, kindLabel});
+  return Object.freeze({create, fromEngine, show, same, shapeOf, pinShape, countOf, fieldLabel: label, SEVERITIES, SEVERITY_LABEL, STATUSES, STATUS_LABEL, KIND_LABEL, kindLabel});
 })();

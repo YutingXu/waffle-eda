@@ -8,9 +8,9 @@ const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 
 const TOOLS = [
-  ["board-shape", "board-shape", "Board Shape"],
-  ["via-fence", "via-fence", "Via Fencing"],
-  ["component-classes", "component-classes", "Component Classes"],
+  ["board-shape", "board-shape", "Board shape"],
+  ["via-fence", "via-fence", "Via fencing"],
+  ["component-classes", "component-classes", "Component classes"],
   ["panelize", "panelize", "Panelize"],
   ["eco", "eco", "Update PCB from Schematics"],
   ["si-analysis", "si", "Signal integrity"],
@@ -210,12 +210,12 @@ async function testToolLiveDesign(browser) {
     await page.evaluate(id => WaffleNavHost.selectDocument(id), boardId);
     await openTool("board-dimensions", "board-shape");
     const tab = () => surface("board-shape").locator(".bsh-tab[aria-selected=true]").textContent();
-    assert.equal(await tab(), "Dimensions & Corners");
+    assert.equal(await tab(), "Dimensions and corners");
     await page.evaluate(() => WaffleNavHost.act("board-wizard"));
-    await page.waitForFunction(() => document.querySelector('[data-tool-surface="board-shape"] .bsh-tab[aria-selected=true]')?.textContent === "Board Wizard");
+    await page.waitForFunction(() => document.querySelector('[data-tool-surface="board-shape"] .bsh-tab[aria-selected=true]')?.textContent === "Board wizard");
     // The Dimensions tab repaints from the live outline: a width typed after a canvas edit resizes that outline.
     await page.evaluate(() => WaffleNavHost.act("board-dimensions"));
-    await page.waitForFunction(() => document.querySelector('[data-tool-surface="board-shape"] .bsh-tab[aria-selected=true]')?.textContent === "Dimensions & Corners");
+    await page.waitForFunction(() => document.querySelector('[data-tool-surface="board-shape"] .bsh-tab[aria-selected=true]')?.textContent === "Dimensions and corners");
     const shown = async () => surface("board-shape").locator(".bsh-summary-line").textContent();
     const summary0 = await shown();
     await page.evaluate(() => { const H = WaffleNavHost; H.edit(() => { const d = H.doc(); d.outline = d.outline.map(p => [p[0] * 2, p[1]]); delete d.boardShape; }); });

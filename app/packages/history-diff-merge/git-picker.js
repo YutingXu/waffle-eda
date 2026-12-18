@@ -230,13 +230,12 @@ globalThis.WaffleGit = (() => {
         } catch (error) {
           if (!current()) break;
           if (!G.WaffleShell?.dialog) throw error;
-          const message = G.WaffleNavCommon.elWithAttributes("p", error.message, null, {role: "alert"});
           request.notice = G.WaffleShell.dialog({
-            title: "Could not open comparison",
-            body: [message, G.WaffleNavCommon.el("p", "Retry to open the same comparison.")],
-            actions: [{label: "Cancel", focus: true}, {label: "Retry", primary: true, default: false}]
+            title: "Comparison could not open",
+            body: [G.WaffleNavCommon.elWithAttributes("p", error.message, null, {role: "alert"})],
+            actions: [{label: "Close", role: "dismiss"}, {label: "Try again", role: "primary"}]
           });
-          if (await request.notice.done !== "Retry") return null;
+          if (await request.notice.done !== "Try again") return null;
           request.notice = null;
         }
       }
@@ -269,25 +268,13 @@ globalThis.WaffleGit = (() => {
 
 globalThis.WaffleGitPicker = (() => {
   const G = globalThis, GIT = G.WaffleGit;
-  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   // A ref label is a library badge: branches in the accent tone, tags in info, HEAD in warning, remotes neutral.
   const REF_TONES = {branch: "accent", tag: "info", head: "warning"};
-  const refBadge = (text, kind, current) => {
-    const b = el("span", text, "ui-badge gp-chip" + (current ? " is-current" : ""));
-    if (REF_TONES[kind]) b.dataset.tone = REF_TONES[kind];
-    return b;
-  };
-  const btn = (text, fn, cls, label) => {
-    const b = el("button", text, cls); b.type = "button";
-    b.classList.add("ui-button");
-    if (cls === "is-primary") b.dataset.variant = "primary";
-    if (fn) b.onclick = fn;
-    if (label) { b.setAttribute("aria-label", label); b.title = label; } return b;
-  };
   const SVG = "http://www.w3.org/2000/svg";
-  const ROW = 30, MAX_LANES = 8;
+  const MAX_LANES = 8;
   const PAGE = 150;
   const SEARCH_SETTLE = 8, SEARCH_QUIET = 40;
+  const count = (n, one, many) => n + " " + (n === 1 ? one : many);
   let host = null;
 
   // ------------------------------------------------------------------ graph cell
@@ -299,9 +286,11 @@ globalThis.WaffleGitPicker = (() => {
       p.setAttribute("class", "gp-edge gp-lane-" + lane); parent.append(p);
     }
   }
+  // The row's leading column: the commit's lanes and node, or (searching, filtering by file) the node alone. It is as
+  // tall as the row (owner.height), so the lanes of one row meet the next.
   function graphCell(cell, owner, touches) {
     const s = document.createElementNS(SVG, "svg");
-    s.setAttribute("class", "gp-graph"); s.setAttribute("width", String(owner.width)); s.setAttribute("height", String(ROW));
+    s.setAttribute("class", "gp-graph ui-row-icons"); s.setAttribute("width", String(owner.width)); s.setAttribute("height", String(owner.height));
     s.setAttribute("aria-hidden", "true");
     if (cell.key) {
       if (!owner.defs) {
@@ -325,65 +314,82 @@ globalThis.WaffleGitPicker = (() => {
       s.append(use);
     } else appendEdges(s, cell.edges);
     const dot = document.createElementNS(SVG, "circle");
-    dot.setAttribute("cx", String(cell.x)); dot.setAttribute("cy", String(ROW / 2)); dot.setAttribute("r", cell.merge ? "4.5" : "3.5");
+    dot.setAttribute("cx", String(cell.x)); dot.setAttribute("cy", String(owner.height / 2)); dot.setAttribute("r", cell.merge ? "4.5" : "3.5");
     dot.setAttribute("class", "gp-node gp-lane-" + cell.lane + (cell.merge ? " is-merge" : "") + (touches ? " touches" : ""));
     s.append(dot);
     return s;
   }
+  const NODE = {x: 6, lane: 0, edges: []};
 
   // ------------------------------------------------------------------ the picker
-  // o: {title, mode:"single"|"pair", before, after, allowWorking, allowFiles, intro, base:true (offer merge-base)}
+  // o: {title, mode:"single"|"pair", before, after, allowWorking, allowFiles, base:true (offer merge-base)}
   // Resolves to a spec (single), {before, after, mergeBase} (pair) or null.
   function open(o = {}) {
+    const K = G.WaffleUIKit;
+    return K ? build(K, o) : G.WaffleLazy.need("WaffleUIKit").then(kit => build(kit, o));
+  }
+  function build(K, o) {
     const pair = o.mode === "pair", git = GIT.available();
     const active = GIT.readBound(G.WaffleNavHost || {});
     const parallelReads = G.WaffleHost?.parallelGitReads;
     const parallel = parallelReads === true;
     return new Promise(resolve => {
-      const d = el("dialog", null, "work-dialog ui-dialog gp-dialog"); d.setAttribute("aria-label", o.title || "Choose a revision");
-      const head = el("header", null, "gp-head");
-      const title = el("h2", o.title || (pair ? "Compare revisions" : "Choose a revision"));
-      head.append(title);
-      if (o.intro) head.append(el("p", o.intro, "gp-intro"));
-      const slots = {before: o.before || (pair ? null : null), after: o.after || (pair ? {type: "working"} : null)};
+      // Toolbar: the slots the list fills (pair: Before, Swap, After and the merge-base option; single: one slot).
+      const slots = {before: o.before || null, after: o.after || (pair ? {type: "working"} : null)};
       let slot = pair ? (slots.before ? "after" : "before") : "before";
-      const chips = el("div", null, "gp-slots");
-      const chip = {};
-      if (pair) {
-        for (const [key, label] of [["before", "Before"], ["after", "After"]]) {
-          const c = btn("", () => { slot = key; paintSlots(); search.focus(); }, "gp-slot");
-          c.dataset.slot = key; chip[key] = c; c.append(el("small", label), el("span", "", "gp-slot-value"));
-          chips.append(c);
-          if (key === "before") chips.append(btn("⇄", () => { [slots.before, slots.after] = [slots.after, slots.before]; paintSlots(); }, "gp-swap", "Swap before and after"));
-        }
-      }
-      const baseRow = el("label", null, "gp-base");
-      const baseBox = el("input", null, "ui-checkbox"); baseBox.type = "checkbox"; baseBox.checked = !!o.base;
-      baseRow.append(baseBox, el("span", "Only the changes made on After since it branched from Before (merge base, like git diff A…B)"));
-      baseRow.hidden = !pair;
-      const search = el("input", null, "gp-search ui-field"); search.type = "search";
-      search.placeholder = git ? "Search messages, authors or a commit hash" : "Search";
-      search.setAttribute("aria-label", "Search revisions");
-      const onlyFile = el("label", null, "gp-only");
-      const onlyBox = el("input", null, "ui-checkbox"); onlyBox.type = "checkbox"; onlyBox.checked = !!o.onlyFile;
-      onlyFile.append(onlyBox, el("span", "Only commits that changed this file"));
-      const tools = el("div", null, "gp-tools"); tools.append(WaffleUI.searchField(search), onlyFile);
-      onlyFile.hidden = !git;
-      const side = el("nav", null, "gp-side"); side.setAttribute("aria-label", "Revision groups");
-      const list = el("div", null, "ui-list gp-list"); list.dataset.layout = "flush"; list.setAttribute("role", "listbox"); list.setAttribute("aria-label", "Revisions"); list.tabIndex = 0;
-      const status = el("p", null, "gp-status"); status.setAttribute("role", "status");
-      const more = btn("Load more commits", () => loadCommits(true), "gp-more"); more.hidden = true;
-      const main = el("div", null, "gp-main"); main.append(list, more);
-      const body = el("div", null, "gp-body"); body.append(side, main);
-      const ok = btn(pair ? "Compare" : "Choose", finish, "is-primary"), cancel = btn("Cancel", () => d.close());
-      const foot = el("div", null, "work-actions ui-dialog-actions gp-foot"); foot.append(status, cancel, ok);
-      d.append(head, chips, baseRow, tools, body, foot);
+      const slotButton = {};
+      const slotField = (key, caption) => {
+        const b = K.button("", {run: () => { slot = key; paintSlots(); search.focus(); }});
+        b.classList.add("gp-slot");
+        b.dataset.slot = key;
+        slotButton[key] = b;
+        return K.toolbarField(caption, b);
+      };
+      const swap = K.button("Swap", {variant: "quiet", title: "Swap before and after",
+        run: () => { [slots.before, slots.after] = [slots.after, slots.before]; paintSlots(); }});
+      const baseRow = K.checkbox("Since the merge base", {checked: !!o.base,
+        detail: "With the merge base on, you see only what After changed since it branched off."});
+      baseRow.classList.add("gp-base");
+      baseRow.title = "With the merge base on, you see only what After changed since it branched off.";
+      const baseBox = baseRow.querySelector("input");
+      const baseSep = K.el("span", "ui-toolbar-sep");
+      const toolbar = pair ? [slotField("before", "Before"), swap, slotField("after", "After"), baseSep, baseRow] : [slotField("before", "Revision")];
+      // Main: the filter, the file option and the commit list.
+      const placeholder = git ? "Filter commits" : "Filter revisions";
+      const search = K.field({type: "search", placeholder, label: placeholder}), searchBox = G.WaffleUI.searchField(search);
+      search.classList.add("gp-search");
+      const onlyFile = K.checkbox("Only commits that changed this file", {checked: !!o.onlyFile}), onlyBox = onlyFile.querySelector("input");
+      const bar = K.el("div", "ui-manager-bar");
+      bar.append(searchBox);
+      if (git) bar.append(onlyFile);
+      const list = K.list([], {label: "Revisions"});
+      list.classList.add("gp-list"); list.tabIndex = 0;
+      const more = K.row({title: "Load more commits", press: true, run: () => loadCommits(true)});
+      const main = K.el("div", "ui-manager-main");
+      main.append(bar, list);
+      const side = K.el("nav", "ui-manager-side gp-side"); side.setAttribute("aria-label", "Revision groups");
+      const split = K.el("div", "ui-split-manager");
+      split.append(side, main);
+      const statusLine = K.statusLine(""), statusText = statusLine.querySelector(".ui-status-text");
+      const setStatus = text => { statusText.textContent = text; };
+      const ok = {label: pair ? "Compare" : "Choose", role: "primary", run: () => { if (!collect()) return false; }};
       let refs = null, refsError, query, requested, page, frame = 0, retry = 0, composing = false;
       let quietUntil = 0, quietDelay = 0;
       let waitingForRefs = git && parallelReads === false;
       let cursor = -1, result = null, refFilter = null;
-      const files = [], tips = new Map(), pending = new Set();
+      const files = [], tips = new Map(), pending = new Set(), filters = new Map();
       const entries = []; // what the list shows: {spec, node}
+      const d = G.WaffleShell.dialog({title: o.title || (pair ? "Compare revisions" : "Choose a revision"), size: "large", frame: "banded",
+        height: 640, className: "gp-dialog", toolbar, body: [split], status: statusLine,
+        actions: [{label: "Cancel", role: "dismiss"}, ok], initialFocus: () => git ? search : list});
+      // Resolves once the dialog has left the document.
+      d.addEventListener("close", () => {
+        page?.graphAbort?.abort();
+        cancelAnimationFrame(frame);
+        clearTimeout(retry);
+        G.removeEventListener("atrium-git-binding", current);
+        resolve(active() ? result : null);
+      }, {once: true});
       function current() {
         if (!d.open) return false;
         if (active()) return true;
@@ -392,58 +398,59 @@ globalThis.WaffleGitPicker = (() => {
       }
 
       function paintSlots() {
-        if (!pair) return;
-        for (const key of ["before", "after"]) {
-          chip[key].classList.toggle("is-active", key === slot);
-          chip[key].setAttribute("aria-pressed", String(key === slot));
-          chip[key].querySelector(".gp-slot-value").textContent = slots[key] ? GIT.specLabel(slots[key]) : "Choose…";
+        for (const [key, b] of Object.entries(slotButton)) {
+          b.textContent = slots[key] ? GIT.specLabel(slots[key]) : "Choose in the list";
+          if (pair) b.setAttribute("aria-pressed", String(key === slot));
         }
-        const both = slots.before && slots.after;
         const commitish = s => s && (s.type === "commit" || s.type === "ref");
-        baseRow.hidden = !(commitish(slots.before) && commitish(slots.after));
-        ok.disabled = !both;
+        baseRow.hidden = baseSep.hidden = !(pair && commitish(slots.before) && commitish(slots.after));
+        ok.button.disabled = pair && !(slots.before && slots.after);
       }
       function assign(spec) {
-        if (!pair) { slots.before = spec; ok.disabled = false; return; }
+        if (!pair) { slots.before = spec; paintSlots(); return; }
         slots[slot] = spec;
         if (slot === "before" && !o.keepSlot) slot = "after"; else if (slot === "after" && !slots.before) slot = "before";
         paintSlots();
       }
+      const choose = spec => { assign(spec); if (!pair) finish(); };
       // Left: pseudo-revisions, branches and tags (a click filters the graph to that ref's history).
-      function sideItem(label, meta, spec, cls, onSelect) {
-        const b = btn("", () => { if (onSelect) onSelect(); else { assign(spec); if (!pair) finish(); } }, "gp-side-item " + (cls || ""));
-        b.append(el("span", label, "gp-side-label")); if (meta) b.append(el("small", meta, "gp-side-meta"));
-        b.title = label + (meta ? " · " + meta : "");
-        return b;
-      }
       function paintSide() {
-        side.replaceChildren();
-        const group = (title, nodes) => { if (!nodes.length) return; const g = el("div", null, "gp-group"); g.append(el("h3", title), ...nodes); side.append(g); };
+        filters.clear();
+        const groups = [];
+        const group = (title, rows) => { if (rows.length) groups.push(K.section(title, {quiet: true}, sideList(title, rows))); };
+        const sideList = (title, rows) => { const l = K.list(rows, {label: title, role: "group"}); l.classList.add("ui-manager-side-list"); return l; };
         const pseudo = [];
-        if (o.allowWorking !== false) pseudo.push(sideItem("Working design", "unsaved edits included", {type: "working"}, "is-pseudo"));
+        if (o.allowWorking !== false) pseudo.push(K.row({title: "Working design", detail: "unsaved edits included", icon: "schematic", run: () => choose({type: "working"})}));
         if (git) {
-          pseudo.push(sideItem("Saved file", "working tree on disk", {type: "worktree"}, "is-pseudo"));
-          pseudo.push(sideItem("Staged", "the index", {type: "index"}, "is-pseudo"));
+          pseudo.push(K.row({title: "Saved file", detail: "working tree on disk", icon: "save", run: () => choose({type: "worktree"})}));
+          pseudo.push(K.row({title: "Staged", detail: "the index", icon: "layers", run: () => choose({type: "index"})}));
         }
-        if (o.allowFiles !== false) pseudo.push(sideItem("Saved project ZIP…", git ? "any project ZIP on disk" : "compare two files", {type: "file"}, "is-file", async () => {
-          const spec = await chooseFile(); if (spec) { assign(spec); if (!pair) finish(); }
-        }));
-        for (const f of files) pseudo.push(sideItem(f.name, "chosen file", f, "is-file"));
+        if (o.allowFiles !== false) pseudo.push(K.row({title: "Saved project ZIP…", detail: git ? "any project ZIP on disk" : "compare two files", icon: "open",
+          run: async () => { const spec = await chooseFile(); if (spec) choose(spec); }}));
+        for (const f of files) pseudo.push(K.row({title: f.name, detail: "chosen file", icon: "open", run: () => choose(f)}));
         group("This design", pseudo);
-        if (!refs) return;
-        const pick = (r) => ({type: "ref", kind: r.kind, name: r.name, short: r.short, rev: r.revision});
-        const refNode = r => {
-          const b = sideItem(r.short, r.name === refs.ref ? "current branch" : GIT.ago(r.date), pick(r), "is-" + r.kind);
-          b.ondblclick = () => { assign(pick(r)); if (!pair) finish(); };
-          b.onclick = () => { assign(pick(r)); if (!pair) { finish(); return; } refFilter = r.name; queueSearch(); };
-          if (r.name === refs.ref) b.classList.add("is-current");
-          return b;
-        };
-        const all = sideItem("All branches", "commit graph", null, "is-all" + (refFilter ? "" : " is-current"), () => { refFilter = null; queueSearch(); });
-        group("History", [all]);
-        group("Branches", refs.refs.filter(r => r.kind === "branch").sort((a, b) => (b.name === refs.ref) - (a.name === refs.ref) || String(b.date).localeCompare(String(a.date))).map(refNode));
-        group("Remote branches", refs.refs.filter(r => r.kind === "remote").slice(0, 60).map(refNode));
-        group("Tags", refs.refs.filter(r => r.kind === "tag").sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 80).map(refNode));
+        if (refs) {
+          const pick = r => ({type: "ref", kind: r.kind, name: r.name, short: r.short, rev: r.revision});
+          const filter = (key, row) => { filters.set(key, row); return row; };
+          const refRow = r => {
+            const row = filter(r.name, K.row({title: r.short, detail: r.name === refs.ref ? "current branch" : GIT.ago(r.date), icon: "branch",
+              meta: r.kind === "tag" ? K.badge("Tag", "info") : null, selected: refFilter === r.name,
+              run: () => { assign(pick(r)); if (!pair) { finish(); return; } setFilter(r.name); }}));
+            row.ondblclick = () => { assign(pick(r)); if (!pair) finish(); };
+            return row;
+          };
+          group("History", [filter(null, K.row({title: "All branches", detail: "commit graph", icon: "history", selected: !refFilter, run: () => setFilter(null)}))]);
+          group("Branches", refs.refs.filter(r => r.kind === "branch").sort((a, b) => (b.name === refs.ref) - (a.name === refs.ref) || String(b.date).localeCompare(String(a.date))).map(refRow));
+          group("Remote branches", refs.refs.filter(r => r.kind === "remote").slice(0, 60).map(refRow));
+          group("Tags", refs.refs.filter(r => r.kind === "tag").sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 80).map(refRow));
+        }
+        side.replaceChildren(...groups);
+      }
+      // The ref the graph shows takes the row selection.
+      function setFilter(name) {
+        refFilter = name;
+        for (const [key, row] of filters) row.setAttribute("aria-pressed", String(key === refFilter));
+        queueSearch();
       }
       async function chooseFile() {
         try {
@@ -451,13 +458,19 @@ globalThis.WaffleGitPicker = (() => {
           if (!spec || !current()) return null;
           files.push(spec); paintSide();
           return spec;
-        } catch (e) { status.textContent = e.message; return null; }
+        } catch (e) { setStatus(e.message); return null; }
       }
-      function addBadges(line, revision) {
+      function addBadges(title, revision) {
         const labels = tips.get(revision) || [];
-        const badges = labels.map(r => refBadge(r.short, r.kind, r.name === refs.ref));
-        if (revision === refs.head && !labels.some(r => r.name === refs.ref)) badges.push(refBadge("HEAD", "head"));
-        line.prepend(...badges);
+        // The current branch's badge takes the outline face.
+        const badges = labels.map(r => {
+          const b = K.badge(r.short, REF_TONES[r.kind]);
+          b.classList.add("gp-chip");
+          if (r.name === refs.ref) b.dataset.outline = "";
+          return b;
+        });
+        if (revision === refs.head && !labels.some(r => r.name === refs.ref)) badges.push(K.badge("HEAD", REF_TONES.head));
+        title.prepend(...badges.flatMap(b => [b, " "]));
       }
       // A page needs graph work only for revisions not yet laid out. The worker tail
       // carries the open lanes across native pages, including merge edges at the boundary.
@@ -467,7 +480,7 @@ globalThis.WaffleGitPicker = (() => {
         owner.graphAbort ??= new AbortController();
         owner.graphJob ??= GIT.graph({
           commits: owner.commits.slice(start).map(({revision, parents}) => ({revision, parents})),
-          tail: owner.tail, max: MAX_LANES, height: ROW
+          tail: owner.tail, max: MAX_LANES, height: owner.height
         }, owner.graphAbort.signal).then(({cells, width, tail}) => {
           for (const cell of cells) owner.cells.push(cell);
           owner.tail = tail;
@@ -481,18 +494,16 @@ globalThis.WaffleGitPicker = (() => {
       function rowFor(commit, i, graph) {
         let row = page.rows.get(commit);
         if (!row) {
-          const c = commit, spec = {type: "commit", rev: c.revision, label: c.subject};
-          const node = el("div", null, "ui-row gp-row" + (c.touches ? " touches" : ""));
-          node.setAttribute("role", "option"); node.setAttribute("aria-selected", "false");
-          const text = el("span", null, "gp-text"), line = el("span", null, "gp-line");
-          if (refs) addBadges(line, c.revision);
-          line.append(el("span", c.subject || "(no message)", "gp-subject"));
-          const age = GIT.ago(c.date);
-          text.append(line, el("span", [c.author, age, GIT.short(c.revision)].filter(Boolean).join(" · "), "ui-row-detail gp-meta"));
-          node.append(text);
+          const c = commit, spec = {type: "commit", rev: c.revision, label: c.subject}, age = GIT.ago(c.date);
+          const node = K.row({title: "", detail: [c.author, age, GIT.short(c.revision)].filter(Boolean).join(" · ")});
+          node.classList.add("gp-row");
+          if (c.touches) node.classList.add("touches");
+          const title = node.querySelector(".ui-row-title");
+          title.append(K.el("span", "gp-subject", c.subject || "(no message)"));
+          if (refs) addBadges(title, c.revision);
           node.setAttribute("aria-label", (c.subject || "Commit") + ", " + c.author + ", " + age + (c.touches ? ", changed this file" : ""));
           node.title = c.revision + "\n" + (c.date || "");
-          row = {spec, node, line, text};
+          row = {spec, node, title, text: node.querySelector(".ui-row-text")};
           node.onclick = () => { focusRow(row.index); assign(spec); };
           node.ondblclick = () => { assign(spec); finish(); };
           page.rows.set(c, row);
@@ -503,20 +514,15 @@ globalThis.WaffleGitPicker = (() => {
         }
         if (row.graph !== graph) {
           row.graph = graph;
-          if (graph) {
-            if (!row.svg) {
-              row.svg = graphCell(page.cells[i], page, commit.touches);
-              page.cells[i] = null;
-            }
-            row.node.replaceChildren(row.svg, row.text);
-          } else {
-            row.off ??= el("span", null, "gp-graph-off");
-            if (!row.mark) {
-              row.mark = el("span", commit.touches ? "●" : "○", "gp-touch");
-              row.mark.title = commit.touches ? "Changed this file" : "Did not change this file";
-            }
-            row.node.replaceChildren(row.off, row.mark, row.text);
+          if (graph && !row.svg) {
+            row.svg = graphCell(page.cells[i], page, commit.touches);
+            page.cells[i] = null;
           }
+          if (!graph && !row.dot) {
+            row.dot = graphCell(NODE, {width: 12, height: rowHeight}, commit.touches);
+            row.dot.dataset.tooltip = commit.touches ? "Changed this file" : "Did not change this file";
+          }
+          row.node.replaceChildren(graph ? row.svg : row.dot, row.text);
         }
         return row;
       }
@@ -538,9 +544,10 @@ globalThis.WaffleGitPicker = (() => {
           const row = rowFor(shown[i], i, graph);
           entries.push(row); nodes.append(row.node);
         }
+        if (owner?.more) nodes.append(more); else more.remove();
         if (start) { list.append(nodes); return; }
-        if (!shown.length) nodes.append(el("p", git ? (searching ? "No commits match." : fileOnly ? "No commits changed this file." : "No commits yet.")
-          : "Git history appears here for a project saved in a Git repository (desktop app). You can still compare the working design with saved project ZIPs.", "ui-empty gp-empty"));
+        if (!shown.length) nodes.append(git ? K.empty({text: searching ? "No commits match." : fileOnly ? "No commits changed this file." : "No commits yet."})
+          : K.empty({title: "No Git history", text: "Git history appears here for a project saved in a Git repository (desktop app)."}));
         list.replaceChildren(nodes);
         focusRow(entries.indexOf(keep), true);
       }
@@ -567,13 +574,13 @@ globalThis.WaffleGitPicker = (() => {
       search.oninput = e => { composing = e.isComposing; queueSearch("input"); };
       search.oncompositionstart = () => { composing = true; };
       search.oncompositionend = () => { composing = false; queueSearch("input"); };
-      onlyBox.onchange = () => paintList().catch(e => { if (e.name !== "AbortError" && current()) status.textContent = e.message; });
+      onlyBox.onchange = () => paintList().catch(e => { if (e.name !== "AbortError" && current()) setStatus(e.message); });
       const sameQuery = (a, b) => a && a.text === b.text && a.ref === b.ref;
       const matches = request => sameQuery(query, request) && (!request.previous || page === request.previous);
       function showLoading(message) {
         more.disabled = true;
         if (!list.hasAttribute("aria-busy")) list.setAttribute("aria-busy", "true");
-        if (status.textContent !== message) status.textContent = message;
+        if (statusText.textContent !== message) setStatus(message);
       }
       function queueSearch(trigger) {
         if (!git || !current()) return;
@@ -588,7 +595,6 @@ globalThis.WaffleGitPicker = (() => {
             entries.length = 0;
             focusRow(-1, true);
             list.replaceChildren();
-            more.hidden = true;
           }
         }
         if (page) return;
@@ -629,20 +635,19 @@ globalThis.WaffleGitPicker = (() => {
             limit: PAGE, search: request.text});
           if (!current() || !matches(request)) return;
           quietUntil = quietDelay = 0;
-          const loaded = page = previous || {text: request.text, commits: [], touching: [], cells: [], width: 0, rows: new Map()};
+          const loaded = page = previous || {text: request.text, commits: [], touching: [], cells: [], width: 0, height: rowHeight, rows: new Map()};
           loaded.commits.push(...r.commits);
           for (const c of r.commits) if (c.touches) loaded.touching.push(c);
           loaded.more = !!r.more;
-          more.hidden = !loaded.more;
           await paintList(append);
           if (!current() || page !== loaded) return;
-          status.textContent = refsError?.message || (loaded.commits.length ?
-            loaded.commits.length + (loaded.more ? "+" : "") + " commits · " + loaded.touching.length + " changed this file" : "");
+          setStatus(refsError?.message || (loaded.commits.length ? (loaded.more ? loaded.commits.length + "+ commits" :
+            count(loaded.commits.length, "commit", "commits")) + " · " + loaded.touching.length + " changed this file" : ""));
         } catch (e) {
           if (current() && matches(request)) {
             requested = query;
             quietUntil = quietDelay = 0;
-            status.textContent = e.message;
+            setStatus(e.message);
           }
         } finally {
           pending.delete(request);
@@ -654,30 +659,28 @@ globalThis.WaffleGitPicker = (() => {
           if (queued) loadCommits();
         }
       }
-      function finish() {
-        if (!current()) return;
-        if (pair) { if (!slots.before || !slots.after) return; result = {before: slots.before, after: slots.after, mergeBase: !baseRow.hidden && baseBox.checked}; }
+      // The result of the primary: false while a slot is empty.
+      function collect() {
+        if (!current()) return false;
+        if (pair) { if (!slots.before || !slots.after) return false; result = {before: slots.before, after: slots.after, mergeBase: !baseRow.hidden && baseBox.checked}; }
         else {
           if (!slots.before && entries[cursor]) slots.before = entries[cursor].spec;
-          if (!slots.before) return;
+          if (!slots.before) return false;
           result = slots.before;
         }
-        d.close();
+        return true;
       }
+      function finish() { if (collect()) d.close(); }
       d.addEventListener("keydown", e => {
         if (e.key === "Escape") return;
         if (e.target === d && e.key.length === 1 && !e.metaKey && !e.ctrlKey) search.focus();
       });
-      G.WaffleShell.openDialog(d, {title, body, actions: foot, initialFocus: git ? search : list,
-        beforeRemove() {
-          page?.graphAbort?.abort();
-          cancelAnimationFrame(frame);
-          clearTimeout(retry);
-          G.removeEventListener("atrium-git-binding", current);
-        },
-        onClose() { resolve(active() ? result : null); }});
+      // Rows are as tall as a title and detail; the graph cells take that height.
+      const probe = K.row({title: "A", detail: "A"});
+      list.append(probe);
+      const rowHeight = Math.round(probe.getBoundingClientRect().height) || 30;
+      probe.remove();
       paintSlots(); paintSide(); paintList();
-      ok.disabled = pair ? !(slots.before && slots.after) : false;
       if (git) {
         G.addEventListener("atrium-git-binding", current);
         GIT.refs().then(r => {
@@ -688,11 +691,11 @@ globalThis.WaffleGitPicker = (() => {
             tips.get(ref.revision).push(ref);
           }
           paintSide();
-          for (const {line, spec} of page?.rows.values() || []) addBadges(line, spec.rev);
+          for (const {title, spec} of page?.rows.values() || []) addBadges(title, spec.rev);
         }, error => {
           if (!current()) return;
           refsError = error;
-          if (page && !list.hasAttribute("aria-busy")) status.textContent = error.message;
+          if (page && !list.hasAttribute("aria-busy")) setStatus(error.message);
         }).finally(() => {
           // A serial host queues log behind refs. Keep the latest query here
           // until that native read can actually start.
@@ -703,7 +706,7 @@ globalThis.WaffleGitPicker = (() => {
         // Start the default log once the picker can take input. A committed
         // search entered during its first frame can take the native read slot.
         G.WaffleIdle.afterFrame(() => { if (!query) queueSearch("immediate"); });
-      } else status.textContent = "Without Git, compare the working design with saved project ZIPs.";
+      } else setStatus("Without Git, compare the working design with saved project ZIPs.");
     });
   }
   const pick = o => open({...o, mode: "single"});
@@ -725,18 +728,16 @@ globalThis.WaffleGitPicker = (() => {
     return GIT.compare(before, after, {...o, active});
   }
   async function comparePick(o = {}) {
-    const r = await pickPair({title: o.title || "Compare revisions", before: o.before, after: o.after, base: o.base,
-      intro: o.intro || "Pick Before and After: a commit in the graph, a branch or tag, the saved or staged file, the working design or a saved project ZIP."});
+    const r = await pickPair({title: o.title || "Compare revisions", before: o.before, after: o.after, base: o.base});
     if (r) await compareSpecs(r.before, r.after, {mergeBase: r.mergeBase});
   }
   async function compareBranches() {
-    if (!GIT.available()) { await comparePick({title: "Compare two files", intro: "Git branches are available in the desktop app for a project saved in a Git repository. Compare two saved project ZIPs, or one with the working design."}); return; }
+    if (!GIT.available()) { await comparePick({title: "Compare two files"}); return; }
     const r = await GIT.refs();
     const current = r.refs.find(x => x.name === r.ref);
     const spec = x => x && {type: "ref", kind: x.kind, name: x.name, short: x.short, rev: x.revision};
     const other = r.refs.find(x => x.kind === "branch" && x.name !== r.ref) || r.refs.find(x => x.kind === "remote");
-    await comparePick({title: "Compare branches", before: spec(current), after: spec(other), base: true,
-      intro: "Before is the branch you compare against, After the branch with the changes. With the merge base on, you see only what After changed since it branched off (git diff A…B)."});
+    await comparePick({title: "Compare branches", before: spec(current), after: spec(other), base: true});
   }
   // "What changed since I last opened": the commit HEAD was at when this project was last opened here.
   const SEEN_KEY = "atrium.git.seen.v2";
@@ -797,87 +798,108 @@ globalThis.WaffleGitPicker = (() => {
     await compareSpecs(before, {type: "working"}, {active});
   }
   async function setupMergeDriver() {
-    const can = GIT.available(), body = el("div");
-    body.append(
-      el("p", "Git then uses record IDs to combine independent Waffle edits. Review competing changes in Project › Git › Resolve Merge Conflicts."));
-    const ul = el("ul");
-    // The exact files (mergeDriverPlan, read-only); Set Up sends the plan back, so it writes only these.
+    const K = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit");
+    const intro = K.el("p", null, "Once it is set up, Git uses record IDs to combine independent Waffle edits. Review competing changes in Project › Git › Resolve merge conflicts.");
+    const close = [{label: "Close", role: "dismiss"}];
+    if (!GIT.available()) {
+      const how = document.createDocumentFragment();
+      how.append("Open a project saved in a Git repository in the desktop app, or run this in a terminal:",
+        K.codeBlock("python3 native/git_head.py --install-merge-driver <repository folder>"));
+      G.WaffleShell.dialog({title: "Set up the Waffle merge driver", labelWidth: 120,
+        body: [intro, K.notice({title: "Needs the desktop app.", text: how})], actions: close});
+      return;
+    }
+    // The exact files (mergeDriverPlan, read-only); Set up sends the plan back, so it writes only these.
     let plan = null;
-    const status = el("p", null, "gp-status"); status.setAttribute("role", "status");
-    // Set Up keeps the dialog open: it shows Done and turns Cancel into Close, or shows the error.
-    const setUp = async () => {
-      status.textContent = "Writing the repository settings…";
+    // Set up keeps the dialog open: it shows Done and leaves Close, or shows the error.
+    const setUp = {label: "Set up", role: "primary", default: false, disabled: true, async run(d) {
+      d.update({status: "Writing the repository settings…"});
       try {
         const r = await GIT.q("installMergeDriver", {confirm: true, plan: plan.plan});
-        status.textContent = "Done. " + (r.attributeAdded ? ".gitattributes now has the merge entries. " : "") + (r.note || "");
-        ok.hidden = true; cancel.textContent = "Close";
-      } catch (e) { status.textContent = e.message; }
+        d.update({actions: close, status: K.statusLine("Done. " + (r.attributeAdded ? ".gitattributes now has the merge entries. " : "") + (r.note || ""), {tone: "success"})});
+      } catch (e) { d.update({status: K.statusLine(e.message, {tone: "danger"})}); }
       return false;
-    };
-    body.append(ul);
-    const actions = [{label: "Cancel", focus: true}, {label: "Set Up", primary: true, default: false, disabled: true, run: setUp}];
-    G.WaffleShell.dialog({title: "Set up the Waffle merge driver", label: "Set up the Waffle merge driver", className: "gp-dialog gp-confirm",
-      body: [body], status, actions});
-    const [{button: cancel}, {button: ok}] = actions;
-    if (can) GIT.q("mergeDriverPlan").then(p => {
-      plan = p; ok.disabled = false;
-      const attributes = el("li", "Add these entries to " + p.attributes + " (commit this file to share them).");
-      attributes.append(el("pre", p.attributeLines.join("\n")));
-      ul.replaceChildren(el("li", "Set merge.waffle.name and merge.waffle.driver in " + p.config + " (this clone only)."), attributes);
-    }, e => { status.textContent = e.message; ok.hidden = true; cancel.textContent = "Close"; });
-    else {
-      ok.hidden = true; cancel.textContent = "Close";
-      status.textContent = "Open a project saved in a Git repository in the desktop app, or run in a terminal: python3 native/git_head.py --install-merge-driver <repository folder>";
-    }
+    }};
+    const d = G.WaffleShell.dialog({title: "Set up the Waffle merge driver", labelWidth: 120, body: [intro],
+      actions: [{label: "Cancel", role: "dismiss", focus: true}, setUp]});
+    GIT.q("mergeDriverPlan").then(p => {
+      if (!d.open) return;
+      plan = p;
+      const entries = K.el("div", "ui-prop-value");
+      entries.append("Adds these entries (commit this file to share them):", K.codeBlock(p.attributeLines));
+      d.update({body: [intro, K.section("Changes", {quiet: true},
+        K.propRow(p.config, "Sets merge.waffle.name and merge.waffle.driver (this clone only)."), K.propRow(p.attributes, entries))]});
+      setUp.button.disabled = false;
+    }, e => { if (d.open) d.update({actions: close, status: K.statusLine(e.message, {tone: "danger"})}); });
   }
   async function commitProject() {
     const active = GIT.bound();
-    const preview = await GIT.q("commitPlan");
+    const [K, preview] = await Promise.all([G.WaffleUIKit || G.WaffleLazy.need("WaffleUIKit"), GIT.q("commitPlan")]);
     if (!active()) return;
     if (!preview.paths.length) {
       say("Stage the project files you want to commit in Git, then open Commit again.");
       return;
     }
-    const list = el("div"), branch = el("p", "Branch " + preview.branch.replace(/^refs\/heads\//, ""));
-    const description = el("p", "Choose the staged project files to include.");
-    const message = el("input", null, "ui-field"), label = el("label", "Commit message", "ui-field-row");
-    message.maxLength = 256;
-    label.append(message);
+    const files = K.el("div", "ui-checkbox-list");
     const selections = preview.paths.map(({path, change}) => {
-      const row = el("label", null, "ui-checkbox-row"), input = el("input", null, "ui-checkbox");
-      input.type = "checkbox";
-      row.append(input, el("span", path + " (" + change + ")"));
-      list.append(row);
-      return {path, input};
+      const row = K.checkbox(path + " (" + change + ")");
+      files.append(row);
+      return {path, input: row.querySelector("input")};
     });
-    const status = el("p");
-    status.setAttribute("role", "status");
+    const message = K.field({label: "Commit message"});
+    message.maxLength = 256;
     const choose = () => selections.filter(({input}) => input.checked).map(({path}) => path);
-    const commit = {label: "Commit", primary: true, default: false, async run() {
-      if (!active()) { status.textContent = "The active project changed. Open Commit again."; return false; }
+    const why = "Choose at least one file and enter a commit message.";
+    // A failure stays in the status until the next attempt.
+    let failed = false;
+    const fail = (d, text) => { failed = true; d.update({status: K.statusLine(text, {tone: "danger"})}); return false; };
+    const commit = {label: "Commit", role: "primary", default: false, async run(d) {
+      failed = false;
+      if (!active()) return fail(d, "The active project changed. Open Commit again.");
       const paths = choose(), subject = message.value.trim();
       if (!paths.length || paths.length > 256 || !subject) return false;
       try {
         const result = await GIT.q("commitStaged", {confirm: true, message: subject, paths, plan: preview.plan});
         GIT.reset();
-        const count = result.paths.length;
-        say("Committed " + count + " staged project " + (count === 1 ? "file" : "files") + " as " + GIT.short(result.commit) + ".");
+        say("Committed " + count(result.paths.length, "staged project file", "staged project files") + " as " + GIT.short(result.commit) + ".");
         return true;
-      } catch (error) {
-        status.textContent = error.message;
-        return false;
-      }
+      } catch (error) { return fail(d, error.message); }
     }};
-    const dialog = G.WaffleShell.dialog({title: "Commit staged project files", body: [branch, description, list, label, status],
-      actions: [{label: "Cancel", focus: true}, commit]});
-    const button = /** @type {HTMLButtonElement} */ (dialog.querySelector('button[data-variant="primary"]'));
+    const dialog = G.WaffleShell.dialog({title: "Commit staged project files", labelWidth: 120, status: why,
+      body: [K.propRow("Branch", preview.branch.replace(/^refs\/heads\//, ""), {clip: true}),
+        K.propRow("Files", files, {help: "Choose the staged project files to include.", top: true}), K.propRow("Commit message", message)],
+      actions: [{label: "Cancel", role: "dismiss", focus: true}, commit]});
+    // While Commit is disabled the status says why.
     const update = () => {
-      const count = choose().length;
-      button.disabled = !count || count > 256 || !message.value.trim();
+      const n = choose().length, ready = n && n <= 256 && message.value.trim();
+      commit.button.disabled = !ready;
+      if (!failed) dialog.update({status: ready ? null : why});
     };
-    list.addEventListener("change", update);
+    files.addEventListener("change", update);
     message.addEventListener("input", update);
     update();
+  }
+  // Create Git branch, from the History panel and the History view: its name and the commit it starts at.
+  // query runs the Git operation (the caller's bound source); active says the chosen commit is still current.
+  async function createBranch(commit, {query = GIT.q, active = () => true, done} = {}) {
+    const K = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit");
+    const field = K.field({label: "Branch name"}), at = GIT.short(commit.revision), name = K.propRow("Name", field);
+    field.autocomplete = "off";
+    // An empty name is said under the field, in place, so the field keeps the focus and what was typed.
+    const error = K.el("span", "ui-prop-error", "Enter a branch name.");
+    field.addEventListener("input", () => { error.remove(); field.removeAttribute("aria-invalid"); });
+    const create = {label: "Create branch", role: "primary", async run(dialog) {
+      const value = field.value.trim();
+      if (!value) { name.append(error); field.setAttribute("aria-invalid", "true"); field.focus(); return false; }
+      if (!active()) return false;
+      try {
+        const r = await query("createBranch", {name: value, revision: commit.revision, confirm: true});
+        say("Created branch " + (r?.branch || value) + " at " + at + ".");
+        done?.();
+      } catch (error) { dialog.update({status: K.statusLine(error.message, {tone: "danger"})}); return false; }
+    }};
+    return G.WaffleShell.dialog({title: "Create Git branch", labelWidth: 120, initialFocus: field, actions: [{label: "Cancel", role: "dismiss"}, create],
+      body: [name, K.propRow("At", at + (commit.subject ? " · " + commit.subject : ""), {clip: true}), K.el("p", null, "The branch is local; your current checkout stays open.")]});
   }
   const run = (fn) => () => Promise.resolve().then(fn).catch(e => say(e.message));
   function attach(h) {
@@ -892,6 +914,6 @@ globalThis.WaffleGitPicker = (() => {
     h.registerAction?.("git-commit", run(commitProject));
   }
   if (typeof document !== "undefined") G.WaffleNavCommon?.ready?.(attach);
-  return Object.freeze({open, pick, pickPair, graphCell, comparePick, compareSpecs, compareBranches, changesSinceOpened, setupMergeDriver, onProjectOpened, attach,
+  return Object.freeze({open, pick, pickPair, graphCell, comparePick, compareSpecs, compareBranches, changesSinceOpened, setupMergeDriver, createBranch, onProjectOpened, attach,
     lastSeen: () => observed?.active() ? lastSeen : null, conflicts: () => observed?.active() ? conflictNote : null});
 })();
