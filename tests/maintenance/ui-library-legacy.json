@@ -31,7 +31,6 @@
   "dialog | app/packages/fab-outputs/print.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/group-library/group-library-ui.js |  | Library ui.dialog": 4,
   "dialog | app/packages/history-diff-merge/merge-ui.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/history-diff-merge/revisions-ui.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/import-export-altium/altium-project-export.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/library/component-swap.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/library/footprint-wizard.js |  | Library ui.dialog": 2,

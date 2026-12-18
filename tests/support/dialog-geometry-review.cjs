@@ -158,7 +158,7 @@ function cases(page, profile = "light") {
     {name:"Open Board Revisions and start the first draft",async open() {
       await sheet("pcb");
       await action("revisions");
-      const target = dialog("Board Revisions");
+      const target = dialog("Board revisions");
       await target.getByRole("textbox",{name:"First revision"}).waitFor();
       await button(target,"Start Rev A").waitFor();
     }},

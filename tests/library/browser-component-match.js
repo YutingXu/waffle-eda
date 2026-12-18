@@ -52,10 +52,11 @@ module.exports=async function componentMatch(browser){
       await WaffleDiffView.start({project:before,label:"Before"},{project:after,label:"After"});
     });
     await page.getByRole("button",{name:"Component matches",exact:true}).click();
-    await page.locator('.dv-pop[aria-label="Component matches"] table').waitFor();
-    assert.ok(await page.locator('.dv-pop[aria-label="Component matches"] table').getByText("Same object ID").count()>=2);
+    const matches=page.getByRole("dialog",{name:"Component matches",exact:true});
+    await matches.locator("table").waitFor();
+    assert.ok(await matches.locator("table").getByText("Same object ID").count()>=2);
     await page.keyboard.press("Escape");
-    await page.locator('.dv-pop[aria-label="Component matches"]').waitFor({state:"hidden"});
+    await matches.waitFor({state:"hidden"});
     await page.evaluate(()=>WaffleDiffView.close());
     await page.evaluate(async()=>{
       const after=Waffle.clone(matchFixture.p), before=Waffle.clone(after);

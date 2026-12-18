@@ -112,7 +112,7 @@ async function comparison(page) {
     await WaffleDiffView.start({project: before, label: "Before"}, {project: after, label: "After"});
   });
   await page.locator("button.dv-export").click();
-  await page.locator('.dv-pop[aria-label="Export review report"]').locator("button.dv-pop-item", {hasText: /^Print…$/}).click();
+  await page.getByRole("menuitem", {name: "Print…", exact: true}).click();
   await onePrintJob(page, / compare .*\.pdf$/, "comparison Print…", 20000);
   await page.evaluate(() => WaffleDiffView.close());
   console.log("PASS comparison Export › Print… prints through printPDF");

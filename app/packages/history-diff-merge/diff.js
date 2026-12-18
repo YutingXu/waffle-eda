@@ -73,6 +73,8 @@ globalThis.WaffleDiff = (() => {
     sheetsymbol: "Sheet symbol", noerc: "No-ERC marker", label: "Text", graphic: "Graphic", textframe: "Text frame", image: "Image"};
   // Net tags are named as the schematic names them (WaffleSchObjects.LABELS).
   const typeName = t => TYPE_NAMES[t] || globalThis.WaffleSchObjects?.kindLabel?.(t);
+  // Where a schematic netlist came from, in words ("compiled+pinNets" is "compiled with pin nets").
+  const sourceLabel = s => s ? s.replace("+pinNets", " with pin nets").replace("pinNets", "pin nets") : "none";
 
   // ------------------------------------------------------------------ small helpers
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
@@ -2057,8 +2059,8 @@ globalThis.WaffleDiff = (() => {
       components: M.componentStats, componentWork:M.componentWork || {scored:0,largestPool:0},
       prepared:{before:{signatures:IA.prepared.signatures-previously.signatures,footprints:IA.prepared.footprints-previously.footprints},after:IB.prepared},
       confidence: matchConfidence(M), suppressed, options: publicOptions(o),
-      netlistSource: {before: netLists.a.schematic.source || "none", after: netLists.b.schematic.source || "none"}, warnings: []};
-    if (stats.netlistSource.before !== stats.netlistSource.after) stats.warnings.push("The schematic netlists come from different sources (before: " + stats.netlistSource.before + ", after: " + stats.netlistSource.after + "); connectivity changes may reflect that.");
+      netlistSource: {before: sourceLabel(netLists.a.schematic.source), after: sourceLabel(netLists.b.schematic.source)}, warnings: []};
+    if (stats.netlistSource.before !== stats.netlistSource.after) stats.warnings.push("The schematic netlists come from different sources (before: " + stats.netlistSource.before + ", after: " + stats.netlistSource.after + "), so connectivity changes may reflect that.");
     const routing = changes.filter(c => c.kind === "routing.changed").map(c => ({net: c.target.net, doc: c.target.doc, docName: c.target.docName,
       lengthBefore: c.before.length, lengthAfter: c.after.length, viasBefore: c.before.vias, viasAfter: c.after.vias, areaBefore: c.before.area, areaAfter: c.after.area, change: c.id}));
     const result = {summary, changes, byObject, byNet, stats, routing, components: M.components};
