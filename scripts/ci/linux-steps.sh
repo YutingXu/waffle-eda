@@ -240,6 +240,7 @@ case $step in
     run "Windows list states in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/native-bridge/browser-butter-windows-ui.js
     run "Datasheet reader in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-butter-datasheets-ui.js
     run "Table editor in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-butter-tables-ui.js
+    run "Drawing, image, page and equation dialogs in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-documents-dialogs.js
     run "Mentions in notes and reviews in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-mentions.js
     run "Rich notes input, Markdown and inline TeX in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-rich-notes.js
     run "Sheet Overview navigation in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-sheet-overview.js

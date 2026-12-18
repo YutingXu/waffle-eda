@@ -20,17 +20,16 @@ globalThis.__uiProbes={run:async(_,input)=>{
         const beforeMarkup=Waffle.clone(h.project());
         const ui=await WaffleLazy.need("WaffleNotebookImageUI");
         const editing=ui.edit(items[0]), panel=await until(()=>document.querySelector(".notebook-image-dialog[open]"),"Missing image edit dialog.");
-        const fields=new Map([...panel.querySelectorAll("label")].map(label=>[label.querySelector("span").textContent,label.querySelector("input,select")]));
-        function change(key,value,event="input"){const control=fields.get(key);control.value=String(value);control.dispatchEvent(new Event(event));}
-        for(const [key,value] of [["Caption","Board photo"],["Alt text","Two colour pads"],["Rotation °",90],["Left %",10],["Right %",95]])change(key,value);
+        function change(key,value,event="input"){const control=panel.querySelector(`[aria-label="${key}"]`);control.value=String(value);control.dispatchEvent(new Event(event));}
+        for(const [key,value] of [["Caption","Board photo"],["Alt text","Two colour pads"],["Rotation",90],["Left",10],["Right",95]])change(key,value);
         const add=[...panel.querySelectorAll("button")].find(b=>b.textContent==="Add mark");
         for(const shape of ["arrow","ellipse","box","highlight","text"]){
           change("Tool",shape,"change");
-          for(const [key,value] of [["Left %",80],["Top %",20],["Right %",25],["Bottom %",shape==="arrow"?20:75]])change(key,value);
+          for(const [key,value] of [["Left",80],["Top",20],["Right",25],["Bottom",shape==="arrow"?20:75]])change(key,value);
           if(shape==="text")change("Markup text","Test pin");
           add.click();
         }
-        panel.querySelector("button[type=submit]").click();
+        panel.querySelector("button.is-primary").click();
         ensure(await editing,"The edit was cancelled.");
         const marks=child.items.filter(i=>i.imageId===items[0].id);
         ensure(marks.length===5 && marks[0].at[1]===marks[0].to[1],"The horizontal arrow or another mark was lost.");

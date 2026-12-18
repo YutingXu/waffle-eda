@@ -414,7 +414,7 @@ function cases(page) {
         await page.waitForFunction(() => globalThis.geometryWorkshopOpen !== null, null, {timeout:5000});
         assert.deepEqual(await page.evaluate(() => globalThis.geometryWorkshopOpen), {result:true},
           "The Workshop native folder opens through the ordinary project intake.");
-        const target = await openFor("drawing", null, "drawing-view", "Add Drawing View");
+        const target = await openFor("drawing", null, "drawing-view", "Add drawing view");
         await target.getByRole("combobox", {name:"View", exact:true}).selectOption("assembly");
         await target.getByRole("combobox", {name:"Side", exact:true}).waitFor();
       },
@@ -435,12 +435,12 @@ function cases(page) {
       },
     },
     {
-      name:"Title Block Editor for a drawing",
+      name:"Title block editor for a drawing",
       async open() {
         await demo();
         await select("drawing");
         await runLoaded("drawing-title-block");
-        await dialog("Title Block Editor").getByRole("combobox", {name:"Title block style", exact:true}).waitFor();
+        await dialog("Title block editor").getByRole("combobox", {name:"Title block style", exact:true}).waitFor();
       },
     },
     {

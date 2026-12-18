@@ -25,9 +25,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/editor-tools/command-bar.js | modeless | 1 | Coordinate entry |
 | app/packages/library/component-swap.js | modal | 1 | Swap component, library replacement and variant picker |
 | app/packages/drc/constraints.js | modeless | 1 | Constraint Manager |
-| app/packages/datasheets/datasheet-reader.js | popover | 1 | Datasheet snip preview |
 | app/packages/review/design-review.js | modal | 1 | Export Design |
-| app/packages/drawings/drawing.js | modal | 1 | New drawing, drawing view or table, and place or edit drawing text |
 | app/packages/drc/drc-fixes.js | popover | 1 | Suggested fixes |
 | app/packages/schematic-authoring/dynamic-symbol.js | modal | 1 | Dynamic Connector Pins |
 | app/packages/eco-netlist/eco.js | modal | 1 | Sync Settings |
@@ -56,10 +54,8 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/library/library-panel.js | factory | 2 | Editors, wizards, library sources and component management listed below, and the Symbol and Footprint Editor tabs (a non-modal dialog in a document view) |
 | app/packages/library/library-ui.js | popover | 1 | Library parameter filters (the Library panel and the Library tab) |
 | app/packages/editor-tools/logo-creator.js | modal | 1 | Logo Creator |
-| app/packages/notebook-authoring/math-editor.js | modal | 1 | Insert or edit an equation |
 | app/packages/mcad-dxf/mcad-panel.js | modal | 1 | Mechanical collaboration prompts |
 | app/packages/schematic-authoring/multichannel.js | modal | 1 | Multichannel Manager and Copy Room Formats |
-| app/packages/notebook-authoring/notebook-image-ui.js | modal | 1 | Image or PDF region selection and Edit image |
 | app/packages/editor-tools/paste-special.js | modal | 1 | Paste Special and Paste Array |
 | app/packages/pcb-pours/polygon-pour.js | modal | 1 | Polygon Pour |
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
@@ -78,14 +74,12 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/schematic-authoring/sch-place.js | popover | 1 | Placement properties when a dock is unavailable |
 | app/shell/commands-keymap/scripting.js | modal | 1 | Save script |
 | app/packages/editor-tools/selection-memory.js | popover | 1 | Selection Memory |
-| app/packages/widgets/sheet-widget-editor.js | modal | 1 | Edit sheet widget |
 | app/packages/pcb-stackup/stackup.js | modal | 1 | Layer Stack Manager |
 | app/shell/workbench/start-page.js | modal | 1 | New project and project templates |
 | app/packages/mcad-dxf/step-export.js | modal | 1 | Export 3D model |
 | app/packages/stress/stress.js | shell | 1 | Component stress |
 | app/packages/pcb-placement/support-placement.js | popover | 1 | Support component placement |
 | app/packages/library/symbols.js | modal | 1 | Symbol styles and skipped mappings report |
-| app/packages/tables/table-editor.js | modal | 1 | Edit full table |
 | app/shell/prefs-theme-i18n/theme-editor.js | modal | 1 | Theme editor and customization |
 | app/shell/prefs-theme-i18n/theme-picker.js | modal | 1 | Quick theme picker |
 | app/shell/ui/dialog.js | factory | 1 | Shared dialog builder for the shell workflows listed below |
@@ -98,7 +92,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/onboarding-compat/vscode-keys.js | modal | 1 | Import VS Code keybindings |
 | app/packages/onboarding-compat/vscode-theme.js | shell | 2 | Import VS Code colour theme and Import VS Code keybindings |
 | app/packages/annotate/pcb-annotate.js | modal | 1 | Positional re-annotate PCB and Board-level channel designators |
-| app/packages/drawings/drawing-titleblock-ui.js | modal | 2 | Title Block Editor and Drawing Templates |
 | app/packages/drc/testpoint-manager.js | modal | 1 | Testpoint Manager |
 | app/packages/schematic-authoring/parameter-manager.js | modal | 1 | Parameter Manager |
 | app/packages/schematic-authoring/sheet-sync.js | modal | 1 | Synchronize Sheet Entries and Ports |
@@ -143,6 +136,12 @@ Nine CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a di
 | app/packages/pcb-editing/teardrops.js | shell | 1 | Teardrops |
 | app/packages/pcb-routing/xsignals.js | shell | 1 | xSignals |
 | app/packages/datasheets/datasheet-reader.js | shell | 2 | Download a datasheet and Embed a datasheet |
+| app/packages/drawings/drawing.js | shell | 1 | Add drawing, Add drawing view or table, and Place or Edit text |
+| app/packages/drawings/drawing-titleblock-ui.js | shell | 2 | Title block editor and Drawing templates |
+| app/packages/notebook-authoring/math-editor.js | shell | 1 | Insert or edit an equation |
+| app/packages/notebook-authoring/notebook-image-ui.js | shell | 1 | Image or PDF region selection and Edit image |
+| app/packages/tables/table-editor.js | shell | 1 | Edit full table |
+| app/packages/widgets/sheet-widget-editor.js | shell | 1 | Edit sheet widget |
 | app/shell/navigation/doc-tabs.js | shell | 1 | Save before closing one or more document tabs |
 | app/shell/workbench/dock.js | shell | 3 | Save current layout, Workspace layouts and Move panel |
 | app/packages/drc/drc-inspector.js | shell | 1 | Waive Problem |
