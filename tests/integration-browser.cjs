@@ -458,7 +458,7 @@ async function firstUseDialogs(browser){
         // (Properties follows the undo in its frame; flushChrome() brings it at once.)
         await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});assert.equal(await net.inputValue(),via.net);
         await page.evaluate(()=>WaffleNavHost.act("find-similar"));
-        await page.getByRole("dialog",{name:"Find Similar Objects"}).getByRole("button",{name:"Cancel",exact:true}).click();
+        await page.getByRole("dialog",{name:"Find similar objects"}).getByRole("button",{name:"Cancel",exact:true}).click();
       }
       const sheet=page.locator("#documents button").filter({hasText:"Analog front end"});
       await sheet.click();
@@ -487,7 +487,7 @@ async function firstUseDialogs(browser){
         await waitFor(symbol.getByLabel("Child sheet"));await symbol.getByRole("button",{name:"Cancel"}).click();
         await page.evaluate(()=>WaffleNavHost.act("sch-text"));
         const form=page.getByRole("dialog",{name:"Place text"});await form.getByLabel("Text",{exact:true}).fill("Cold form text");
-        await form.getByRole("button",{name:"OK"}).click();
+        await form.getByRole("button",{name:"Place"}).click();
         await page.locator("#canvas").click({position:{x:180,y:120}});
         assert.ok(await page.evaluate(()=>WaffleNavHost.doc().items.some(i=>i.text==="Cold form text")));
       }
@@ -792,7 +792,7 @@ async function main(){
     await action("undo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await value.inputValue(),orig);assert.equal(await readComment(),orig);
     await action("redo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await value.inputValue(),updatedComment);assert.equal(await readComment(),updatedComment);
     await action("eco");
-    await page.getByRole("button",{name:/^Execute \d+ Changes?$/}).click();
+    await page.getByRole("button",{name:/^Execute \d+ changes?$/}).click();
     const confirm=page.getByRole("button",{name:"Execute anyway",exact:true});
     if(await confirm.isVisible())await confirm.click();
     await waitForFunction(page,()=>globalThis.WaffleNavHost.doc().kind==="pcb");
@@ -913,6 +913,7 @@ async function main(){
     await require("./pcb/browser-pour-cutout.cjs")(browser);
     await require("./pcb/browser-keepout-restrictions.cjs")(browser);
     await require("./pcb/browser-stackup-field-solver.cjs")(browser);
+    await require("./pcb/browser-pcb-tool-dialogs.cjs")(browser);
     await require("./checks/browser-rule-check-selection.js")(browser);
     await require("./analysis/browser-spice-plot.js")(browser);
     await require("./checks/browser-rules-query-ui.cjs")(browser);

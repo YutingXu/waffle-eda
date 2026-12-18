@@ -3,7 +3,7 @@
 // Covers lazy loading, switching Closed-form <-> 2D Field Solver, Quality selection,
 // auto-width synthesis & Apply solved widths, differential Zodd/Zeven/Zcommon/Kb/Kf,
 // missing reference plane error handling, cache invalidation on dielectric thickness edit,
-// Closed-form Compare 2D, and OK commit + Undo/Redo persistence.
+// Closed-form Compare 2D, and Save stackup commit + Undo/Redo persistence.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
@@ -61,8 +61,8 @@ async function stackupFieldSolver(browser) {
     assert.ok(Number(cfWidthPlaceholder) > 0, "closed-form auto width placeholder is numeric: " + cfWidthPlaceholder);
 
     // 1. Switch to 2D Field Solver via the segmented control.
-    const solverGroup = dialog.locator('[role="group"][aria-label="Impedance solver"]');
-    await solverGroup.getByRole("button", {name: "2D Field Solver"}).click();
+    const solverGroup = dialog.locator('[role="radiogroup"][aria-label="Impedance solver"]');
+    await solverGroup.getByRole("radio", {name: "2D Field Solver"}).click();
 
     // Wait for worker solve to complete and update Top Layer row to 2D FD · normal.
     await page.waitForFunction(() => {
@@ -90,8 +90,8 @@ async function stackupFieldSolver(browser) {
     assert.ok(!detailText.includes("Zcommon"), "single-ended detail omits Zcommon cleanly");
 
     // 2. Switch Quality to Fast and verify re-solve updates Model column.
-    const qualGroup = dialog.locator('[role="group"][aria-label="Field solver quality"]');
-    await qualGroup.getByRole("button", {name: "Fast"}).click();
+    const qualGroup = dialog.locator('[role="radiogroup"][aria-label="Field solver quality"]');
+    await qualGroup.getByRole("radio", {name: "Fast"}).click();
     await page.waitForFunction(() => {
       const d = document.querySelector("dialog.stk-dialog[open]");
       const rows = [...d.querySelectorAll('table[aria-label="Profile values per layer"] tbody tr')];
@@ -111,8 +111,8 @@ async function stackupFieldSolver(browser) {
 
     // 4. Switch to Diff 90 Ω profile, enable 2D Field Solver (Fast), verify Zodd/Zeven, Zcommon, Kb/Kf.
     await dialog.locator(".stk-imp-list").getByRole("option", {name: /Diff 90 Ω/}).click();
-    await dialog.locator('[role="group"][aria-label="Impedance solver"]').getByRole("button", {name: "2D Field Solver"}).click();
-    await dialog.locator('[role="group"][aria-label="Field solver quality"]').getByRole("button", {name: "Fast"}).click();
+    await dialog.locator('[role="radiogroup"][aria-label="Impedance solver"]').getByRole("radio", {name: "2D Field Solver"}).click();
+    await dialog.locator('[role="radiogroup"][aria-label="Field solver quality"]').getByRole("radio", {name: "Fast"}).click();
     await page.waitForFunction(() => {
       const d = document.querySelector("dialog.stk-dialog[open]");
       const rows = [...d.querySelectorAll('table[aria-label="Profile values per layer"] tbody tr')];
@@ -149,8 +149,8 @@ async function stackupFieldSolver(browser) {
     await dialog.getByRole("tab", {name: "Stackup"}).click();
     const dielRow = dialog.locator('table[aria-label="Layer stack, top to bottom"] tbody tr').filter({hasText: "Dielectric 1"});
     await dielRow.locator("td").first().click();
-    await dialog.locator('.stk-props-sec .ui-badge').filter({hasText: "Dielectric"}).waitFor();
-    const thickInput = dialog.locator('.stk-props-body input[aria-label^="Selected thickness"]');
+    await dialog.locator(".stk-side .ui-section", {hasText: "Layer properties"}).locator(".ui-badge").filter({hasText: "Dielectric"}).waitFor();
+    const thickInput = dialog.locator('.stk-side input[aria-label^="Selected thickness"]');
     await thickInput.fill("0.35");
     await thickInput.press("Tab");
     await dialog.getByRole("tab", {name: "Impedance"}).click();
@@ -165,7 +165,7 @@ async function stackupFieldSolver(browser) {
 
     // 7. Test Closed-form "Compare 2D" on SE 50 Ω: first verify cancelling via tab switch clears spinner/stale state.
     await dialog.locator(".stk-imp-list").getByRole("option", {name: /SE 50 Ω/}).click();
-    await dialog.locator('[role="group"][aria-label="Impedance solver"]').getByRole("button", {name: "Closed-form"}).click();
+    await dialog.locator('[role="radiogroup"][aria-label="Impedance solver"]').getByRole("radio", {name: "Closed-form"}).click();
     await dialog.getByRole("button", {name: "Compare 2D"}).click();
     await dialog.getByRole("tab", {name: "Stackup"}).click();
     await dialog.getByRole("tab", {name: "Impedance"}).click();
@@ -183,8 +183,8 @@ async function stackupFieldSolver(browser) {
     }, null, {timeout: 25000});
     assert.match(await dialog.locator(".stk-imp-values").textContent(), /2D Field Solver/, "Compare 2D populates detail panel");
 
-    // Switch SE 50 Ω back to 2D Field Solver (Fast) and wait for fresh solve before committing with OK.
-    await dialog.locator('[role="group"][aria-label="Impedance solver"]').getByRole("button", {name: "2D Field Solver"}).click();
+    // Switch SE 50 Ω back to 2D Field Solver (Fast) and wait for fresh solve before committing with Save stackup.
+    await dialog.locator('[role="radiogroup"][aria-label="Impedance solver"]').getByRole("radio", {name: "2D Field Solver"}).click();
     await page.waitForFunction(() => {
       const d = document.querySelector("dialog.stk-dialog[open]");
       const rows = [...d.querySelectorAll('table[aria-label="Profile values per layer"] tbody tr')];
@@ -192,8 +192,8 @@ async function stackupFieldSolver(browser) {
       return top && top.textContent.includes("2D FD · fast") && !top.querySelector('td[data-state="stale"]');
     }, null, {timeout: 25000});
 
-    // 8. Commit with OK and verify persisted profile, profileValues(), and Undo/Redo.
-    await dialog.getByRole("button", {name: "OK"}).click();
+    // 8. Commit with Save stackup and verify persisted profile, profileValues(), and Undo/Redo.
+    await dialog.getByRole("button", {name: "Save stackup"}).click();
     await dialog.waitFor({state: "detached"});
 
     const committed = await page.evaluate(() => {
@@ -239,7 +239,7 @@ async function stackupFieldSolver(browser) {
     assert.equal(undoRedo.redoPvStale, false, "Redo restores fresh 2D field cache");
 
     assert.deepEqual(errors, [], "zero page errors during 2D field solver workflow");
-    console.log("PASS Layer Stack Manager 2D field solver: lazy load, worker solve, quality switch, Apply solved widths, diff pair details, missing ref plane, thickness edit invalidation, Compare 2D, OK + Undo/Redo");
+    console.log("PASS Layer Stack Manager 2D field solver: lazy load, worker solve, quality switch, Apply solved widths, diff pair details, missing ref plane, thickness edit invalidation, Compare 2D, Save stackup + Undo/Redo");
   } finally { await page.close(); }
 }
 

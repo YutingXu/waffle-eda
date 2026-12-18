@@ -33,7 +33,7 @@ function open(fields, extra = []) {
   const row = [...dlg.querySelectorAll("label.ui-checkbox-row")].find(l => l.textContent.includes("Internal plane"));
   const set = (label, v) => { const n = byLabel(label); n.value = v; n.dispatchEvent(new w.Event(n.tagName === "SELECT" ? "change" : "input")); };
   const tick = on => { const box = row.querySelector("input"); box.checked = on; box.dispatchEvent(new w.Event("change")); };
-  const ok = () => { [...dlg.querySelectorAll("button")].find(b => b.textContent === "OK").onclick(); return doc.items.find(i => i.id === "pp"); };
+  const ok = () => { [...dlg.querySelectorAll("button")].find(b => b.textContent === "Pour").onclick(); return doc.items.find(i => i.id === "pp"); };
   return {doc, row, set, tick, ok, byLabel};
 }
 
@@ -62,7 +62,7 @@ function open(fields, extra = []) {
   assert.deepEqual(p.powerPlane, {sourceLayer: "PLANE1", pad: relief(.1, .3, .3, 4), via: relief(.05, .3, .2, 2)});
   assert.equal(p.reliefAirGap, .5, "the pour's own relief is kept");
   const same = open({layer: "Inner 1", powerPlane: plane()}).ok();
-  assert.equal(JSON.stringify(same.powerPlane), JSON.stringify(plane()), "OK without edits keeps both groups as they were");
+  assert.equal(JSON.stringify(same.powerPlane), JSON.stringify(plane()), "Pour without edits keeps both groups as they were");
 }
 // A plane moved to an outer layer with the box still ticked becomes a positive pour there.
 {

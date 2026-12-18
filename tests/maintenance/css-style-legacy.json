@@ -2,12 +2,6 @@
   "app/shell/canvas-host/artwork.css": [
     [".logo-swatch", "box-shadow", "inset 0 0 0 1px var(--shadow-md)"]
   ],
-  "app/packages/pcb-placement/autoplace.js": [
-    ["JS stylesheet / .autoplace-swatch", "border-radius", "2px"],
-    ["JS stylesheet / .autoplace-view svg", "background", "var(--canvas-bg,rgba(0,0,0,.04))"],
-    ["JS stylesheet / .autoplace-view svg", "border", "1px solid var(--border,rgba(128,128,128,.3))"],
-    ["JS stylesheet / .autoplace-view svg", "border-radius", "6px"]
-  ],
   "app/packages/bom/bom-optimiser.css": [
     [".bomopt-flash", "box-shadow", "0 0 0 2px var(--focus)"]
   ],

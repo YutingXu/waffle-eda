@@ -1117,10 +1117,12 @@ void main(){
     }
     function togglePop(force, restoreFocus = false) {
       const open = force ?? pop.hidden, surface = globalThis.WaffleSurfaceMotion;
+      // The popover is built from the UI kit (lazy); it opens once the kit is there.
+      if (open && !globalThis.WaffleUIKit) { globalThis.WaffleLazy?.need?.("WaffleUIKit").then(() => togglePop(force, restoreFocus)); return; }
       if (surface) surface.popover(pop, open);
       else pop.hidden = !open;
       optBtn.setAttribute("aria-expanded", String(open));
-      if (!pop.hidden) { renderPop(); pop.querySelector("input,select,button")?.focus({preventScroll: true}); }
+      if (!pop.hidden) { renderPop(); pop.querySelector(".ui-section :is(input,select,button)")?.focus({preventScroll: true}); }
       else if (restoreFocus) optBtn.focus({preventScroll: true});
     }
     function back2D() {
@@ -1134,105 +1136,76 @@ void main(){
       if (hidden.has(key)) hidden.delete(key); else hidden.add(key);
       setOpt("hiddenInnerLayers", [...hidden]);
     }
-    function checkbox(label, checked, change) {
-      const l = el("label", "v3d-row"), i = el("input", "ui-checkbox"); i.type = "checkbox"; i.checked = checked;
-      i.addEventListener("change", () => change(i.checked)); l.append(i, el("span", null, label)); return l;
-    }
-    const check = (key, label) => checkbox(label, !!opt[key], value => setOpt(key, value));
+    // The options popover: its head (title and ×), then sections of check rows and captioned rows on one value column.
     function renderPop() {
+      const K = globalThis.WaffleUIKit;
+      if (!K) return;
       const focusKey = pop.contains(document.activeElement) && document.activeElement.dataset.v3dControl;
-      pop.replaceChildren();
-      const sec = t => el("div", "v3d-sec", t);
-      if (hasTouch()) pop.append(sec("Touch"), checkbox("Orbit with one finger", touchOrbit, value => { touchOrbit = value; }));
-      pop.append(sec("Show"), check("board", "Board"), check("components", "Components"), check("copper", "Copper"), check("innerLayers", "Inner layers"), check("barrels", "Plated barrels"), check("silk", "Silkscreen"));
-      const sides = el("div", "v3d-seg ui-segmented"); sides.setAttribute("role", "radiogroup"); sides.setAttribute("aria-label", "Component sides");
-      for (const [k, t] of [["all", "Both"], ["Top", "Top"], ["Bottom", "Bottom"]]) {
-        const label = el("label", "ui-segment", t), input = el("input");
-        label.dataset.size = "sm"; input.type = "radio"; input.name = pop.id + "-sides"; input.checked = opt.sides === k;
-        input.addEventListener("change", () => setOpt("sides", k));
-        label.append(input); sides.append(label);
-      }
-      pop.append(sides, sec("Board"));
-      const op = el("input", "ui-slider"); op.type = "range"; op.min = "0.15"; op.max = "1"; op.step = "0.05"; op.value = String(opt.boardOpacity); op.setAttribute("aria-label", "Board opacity");
-      op.addEventListener("input", () => setOpt("boardOpacity", +op.value));
-      const opv = el("span", "v3d-value"); opv.append(op);
-      const opl = el("label", "ui-prop-row"); opl.append(el("span", null, "Opacity"), opv); pop.append(opl, check("xray", "X-ray (translucent)"));
+      const check = (key, label) => K.checkbox(label, {checked: !!opt[key], onChange: value => setOpt(key, value)});
+      const section = (title, ...content) => K.section(title, {quiet: true}, ...content);
+      const segments = (label, items, value, change) => {
+        const g = K.segmented(items.map(([k, t]) => [k ?? "off", t]), {value: value ?? "off", label, size: "sm", onChange: change});
+        return g;
+      };
+      const buttons = (...list) => { const row = el("div", "v3d-pop-actions"); row.append(...list); return row; };
+      const small = (text, title, run, key) => {
+        const b = K.button(text, {size: "sm", title, run: e => { e.stopPropagation(); run(); }});
+        if (title) b.setAttribute("aria-label", title);
+        if (key) b.dataset.v3dControl = key;
+        return b;
+      };
+      const body = [];
+      if (hasTouch()) body.push(section("Touch", K.checkbox("Orbit with one finger", {checked: touchOrbit, onChange: value => { touchOrbit = value; }})));
+      body.push(section("Show", check("board", "Board"), check("components", "Components"), check("copper", "Copper"), check("innerLayers", "Inner layers"), check("barrels", "Plated barrels"), check("silk", "Silkscreen"),
+        K.propRow("Sides", segments("Component sides", [["all", "Both"], ["Top", "Top"], ["Bottom", "Bottom"]], opt.sides, k => setOpt("sides", k)))));
+      const opacity = K.slider({value: opt.boardOpacity, min: 0.15, max: 1, step: 0.05, label: "Board opacity", output: v => Math.round(v * 100) + " %", onInput: v => setOpt("boardOpacity", v)});
+      const mask = K.select([...MASKS, ...(MASKS.some(m => m[1] === opt.mask) ? [] : [["Custom", opt.mask]])].map(([n, c]) => [c, n]), {value: opt.mask, label: "Solder mask colour"});
+      const pick = K.colorWell({value: opt.mask, label: "Custom solder mask colour", onInput: value => setOpt("mask", value)});
+      mask.addEventListener("change", () => { pick.value = mask.value; setOpt("mask", mask.value); });
+      body.push(section("Board", K.propRow("Opacity", opacity), check("xray", "X-ray (translucent)"), K.propRow("Solder mask", K.fieldWith(mask, pick)), check("edge", "Edge shading")));
       const innerElev = cachedElevations();
       if (innerElev?.innerKeys?.length) {
-        const chips = el("div", "ui-chips v3d-layer-chips"); chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Inner copper layers");
         const hiddenSet = new Set(opt.hiddenInnerLayers || []);
-        const K = globalThis.WaffleUIKit;
-        for (const key of innerElev.innerKeys) {
-          const info = innerElev.copper.get(key), on = !hiddenSet.has(key);
-          const lbl = info?.name && info.name !== key ? key + " · " + info.name : key;
-          const chip = K?.chip
-            ? K.chip(lbl, {pressed: on, onToggle: () => { toggleInnerLayer(key); renderPop(); }})
-            : (() => {
-                const c = button(lbl, "Toggle " + lbl, () => { toggleInnerLayer(key); renderPop(); }, "ui-chip");
-                c.setAttribute("aria-pressed", String(on));
-                return c;
-              })();
+        const chips = K.chips(innerElev.innerKeys.map(key => {
+          const info = innerElev.copper.get(key), lbl = info?.name && info.name !== key ? key + " · " + info.name : key;
+          const chip = K.chip(lbl, {pressed: !hiddenSet.has(key), onToggle: () => { toggleInnerLayer(key); renderPop(); }});
           chip.dataset.v3dControl = "inner-" + key;
-          chips.append(chip);
-        }
-        pop.append(sec("Inner layers"), chips);
+          return chip;
+        }), "Inner copper layers");
+        body.push(section("Inner layers", chips));
       }
-      const mask = el("select", "ui-field"); mask.dataset.size = "sm"; mask.setAttribute("aria-label", "Solder mask colour");
-      for (const [n, c] of MASKS) mask.add(new Option(n, c));
-      if (!MASKS.some(m => m[1] === opt.mask)) mask.add(new Option("Custom", opt.mask));
-      mask.value = opt.mask;
-      const pick = el("input", "ui-color-well"); pick.type = "color"; pick.value = opt.mask; pick.setAttribute("aria-label", "Custom solder mask colour");
-      mask.addEventListener("change", () => { pick.value = mask.value; setOpt("mask", mask.value); });
-      pick.addEventListener("input", () => setOpt("mask", pick.value));
-      // Captioned rows are property rows: every control of the popover starts on one value column.
-      const mv = el("span", "v3d-value"); mv.append(mask, pick);
-      const ml = el("div", "ui-prop-row"); ml.append(el("span", null, "Solder mask"), mv); pop.append(ml, check("edge", "Edge shading"));
-      pop.append(sec("Section"));
-      const seg = el("div", "v3d-seg ui-segmented"); seg.setAttribute("role", "group"); seg.setAttribute("aria-label", "Section");
-      for (const [k, t] of [[null, "Off"], ["x", "X"], ["y", "Y"]]) {
-        const on = (clip?.axis || null) === k, b = button(t, "Section " + (k ? "along " + t : "off"), () => { setClip(k); renderPop(); }, "ui-segment");
-        b.dataset.size = "sm"; b.dataset.v3dControl = "section-" + t;
-        b.setAttribute("aria-pressed", String(on)); seg.append(b);
-      }
-      pop.append(seg);
+      const cut = segments("Section", [[null, "Off"], ["x", "X"], ["y", "Y"]], clip?.axis, k => { setClip(k === "off" ? null : k); renderPop(); });
+      for (const b of cut.children) { b.dataset.v3dControl = "section-" + b.textContent; b.title = "Section " + (b.value === "off" ? "off" : "along " + b.textContent); }
+      const sectionRows = [K.propRow("Cut along", cut)];
       if (clip && scene) {
-        const k = clip.axis === "x" ? 0 : 1, s = el("input", "ui-slider"); s.type = "range"; s.min = String(scene.box[k]); s.max = String(scene.box[k + 3]); s.step = "any"; s.value = String(clip.pos);
-        s.setAttribute("aria-label", "Section position");
+        const k = clip.axis === "x" ? 0 : 1;
         const fmtClip = mm => {
           const u = displayUnit(), ML = globalThis.WaffleView3DMeasureLayers;
           if (ML?.formatDistance) return ML.formatDistance(mm, u, u === "mil" ? 1 : 2);
           return u === "mil" ? (mm / 0.0254).toFixed(1) + " mil" : mm.toFixed(2) + " mm";
         };
-        const out = el("output", "v3d-num", fmtClip(clip.pos));
-        s.addEventListener("input", () => { clip.pos = +s.value; out.textContent = fmtClip(clip.pos); invalidate(); });
-        const flip = button("⇄", "Keep the other side", () => { clip.flip = !clip.flip; invalidate(); }, "ui-button"); flip.dataset.size = "sm";
-        const l = el("label", "v3d-row"); l.append(s, out, flip); pop.append(l);
+        const s = K.slider({value: clip.pos, min: scene.box[k], max: scene.box[k + 3], step: "any", label: "Section position", output: fmtClip, onInput: v => { clip.pos = v; invalidate(); }});
+        const flip = small("Flip", "Keep the other side", () => { clip.flip = !clip.flip; invalidate(); });
+        sectionRows.push(K.fieldWith(s, flip));
       }
+      body.push(section("Section", ...sectionRows));
       if (!foldBtn.hidden) {
-        const fs = el("input", "ui-slider"); fs.type = "range"; fs.min = "0"; fs.max = "1"; fs.step = "0.01"; fs.value = String(fold.t); fs.setAttribute("aria-label", "Fold sequence");
-        const fo = el("output", "v3d-num", Math.round(fold.t * 100) + " %");
-        fs.addEventListener("input", () => { setFold(+fs.value, false); fo.textContent = Math.round(fold.t * 100) + " %"; });
-        const fv = el("span", "v3d-value"); fv.append(fs, fo);
-        const fl = el("label", "ui-prop-row"); fl.append(el("span", null, "Fold"), fv); pop.append(sec("Rigid-flex"), fl);
-        const pv = el("div", "v3d-pop-actions");
-        const previewButton = button(preview ? "Back to the live model" : "Preview folded STEP", "Write the STEP export at this fold (fully folded when flat) and show it read back", () => { command("view3d-step-preview"); renderPop(); }, "ui-button");
-        previewButton.dataset.size = "sm"; previewButton.dataset.v3dControl = "preview"; previewButton.setAttribute("aria-pressed", String(!!preview));
-        pv.append(previewButton);
-        pop.append(pv);
+        const fs = K.slider({value: fold.t, min: 0, max: 1, step: 0.01, label: "Fold sequence", output: v => Math.round(v * 100) + " %", onInput: v => setFold(v, false)});
+        const previewButton = small(preview ? "Back to the live model" : "Preview folded STEP", "Write the STEP export at this fold (fully folded when flat) and show it read back", () => { command("view3d-step-preview"); renderPop(); }, "preview");
+        previewButton.setAttribute("aria-pressed", String(!!preview));
+        body.push(section("Rigid-flex", K.propRow("Fold", fs), buttons(previewButton)));
       }
-      pop.append(sec("Tools"));
-      const tools = el("div", "v3d-pop-actions");
       const shortcut = globalThis.WaffleKeymap?.hintKey?.("measure", "pcb"), measureLabel = "Measure the distance between two points";
-      const measureButton = button(measure ? "Stop measuring" : "Measure", measureLabel, () => { toggleMeasure(); renderPop(); }, "ui-button");
+      const measureButton = small(measure ? "Stop measuring" : "Measure", null, () => { toggleMeasure(); renderPop(); }, "measure");
       globalThis.WaffleNavCommon?.shortcutTitle(measureButton, measureLabel, shortcut);
-      measureButton.dataset.size = "sm"; measureButton.dataset.v3dControl = "measure"; measureButton.setAttribute("aria-pressed", String(!!measure));
-      const shot = button("Screenshot…", "Save the view as PNG", () => screenshot(), "ui-button"); shot.dataset.size = "sm";
-      tools.append(measureButton, shot);
-      pop.append(tools, check("measureSnap", "Snap to 3D features"));
-      if (editCtrl) editCtrl.renderPop(pop);
-      else if (globalThis.WaffleView3DEdit) { attachEdit(globalThis.WaffleView3DEdit)?.renderPop(pop); }
+      measureButton.setAttribute("aria-pressed", String(!!measure));
+      body.push(section("Tools", buttons(measureButton, small("Screenshot…", "Save the view as PNG", () => screenshot())), check("measureSnap", "Snap to 3D features")));
+      const edit = editCtrl || (globalThis.WaffleView3DEdit ? attachEdit(globalThis.WaffleView3DEdit) : null);
+      if (edit) body.push(...edit.renderPop(K));
       else ensureEdit().then(ctrl => { if (ctrl && !pop.hidden && !v.closed) renderPop(); });
-      pop.append(el("div", "v3d-stats", statsText()));
+      body.push(el("div", "v3d-stats", statsText()));
+      const shell = K.popover({title: "3D view options", body, onClose: () => togglePop(false, true)});
+      pop.replaceChildren(...[...shell.children]);
       if (focusKey) pop.querySelector('[data-v3d-control="' + focusKey + '"]')?.focus({preventScroll: true});
     }
     function statsText() {

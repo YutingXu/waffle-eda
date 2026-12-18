@@ -212,35 +212,37 @@ globalThis.WaffleAltiumTools = (() => {
     info(ids.length ? plural(ids.length, "copper object") + " selected in the " + (physical ? "physical connection" : "connection") + "." : "No routed copper there.");
   }
 
-  // Align… : one dialog for both axes, applied as one undo step.
+  // Align… : one dialog for both axes, applied as one undo step. Each axis is a section of radio rows; Space equally by
+  // carries its spacing field, in the document unit, and typing in it chooses that row.
   let alignPrefs = {h:"none", v:"none", hGap:null, vGap:null, grid:false};
   async function alignDialog() {
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleGuides && L) await L.need("WaffleGuides");
     const d = host.doc(), ids = host.selection();
     if (ids.length < 2) {info("Select two or more objects to align."); return;}
-    const C = globalThis.WaffleNavCommon, el = C.el, U = A().units, unit = host.units();
-    const group = (title, name, rows, gapKey) => {
-      const f = el("fieldset", null, "align-group"), g = el("input"); f.append(el("legend", title));
-      for (const [v, label] of rows) {
-        const l = el("label", null, "ui-radio-row align-option"), r = el("input", null, "ui-radio"); r.type = "radio"; r.name = name; r.value = v; r.checked = alignPrefs[name] === v;
-        l.append(r, el("span", label)); f.append(l);
-        if (v === "gap") {g.type = "text"; g.inputMode = "decimal"; g.className = "align-gap";g.dataset.unit=unit; g.setAttribute("aria-label", title + " spacing (" + unit + ")");
-          g.value = U.format(alignPrefs[gapKey] ?? d.grid, unit); g.oninput = () => {r.checked = true;}; l.append(g);}
-      }
-      f.gap = g; return f;
+    const K = await L.need("WaffleUIKit"), U = A().units, unit = host.units();
+    const distribute = {value:"distribute", label:"Distribute equally", detail:"Keeps the first and last in place."};
+    const group = (title, name, options, gapKey) => {
+      const radios = K.radioGroup([["none", "No change"], ...options, distribute, ["gap", "Space equally by"]], {value:alignPrefs[name], label:title});
+      const gap = K.field({value:U.value(alignPrefs[gapKey] ?? d.grid, unit), unit, label:title + " spacing"}), input = gap.querySelector("input");
+      input.inputMode = "decimal";
+      input.oninput = () => {radios.querySelector('input[value="gap"]').checked = true;};
+      radios.lastElementChild.append(gap);
+      const section = K.section(title, {}, radios);
+      return Object.assign(section, {gap:input, pick:() => radios.querySelector("input:checked")?.value || "none"});
     };
-    const hf = group("Horizontal", "h", [["none", "No Change"], ["left", "Left"], ["hcenter", "Centre"], ["right", "Right"], ["distribute", "Distribute Equally"], ["gap", "Space Equally By"]], "hGap");
-    const vf = group("Vertical", "v", [["none", "No Change"], ["top", "Top"], ["vcenter", "Centre"], ["bottom", "Bottom"], ["distribute", "Distribute Equally"], ["gap", "Space Equally By"]], "vGap");
-    const grid = el("label", null, "align-option align-grid"), gb = el("input"); gb.type = "checkbox"; gb.checked = alignPrefs.grid; grid.append(gb, el("span", "Move to Grid"));
-    const cols = el("div", null, "align-cols"); cols.append(hf, vf);
-    const note = el("p", plural(ids.length, "object") + " selected. Distribute keeps the first and last in place.", "align-note");
-    const pick = f => f.querySelector("input[type=radio]:checked")?.value || "none";
-    const dlg = globalThis.WaffleShell.dialog({title:"Align Objects", body:[cols, grid, note], className:"align-dialog", actions:[{label:"Cancel"}, {label:"OK", primary:true, run:() => {
-      const o = {h:pick(hf), v:pick(vf), hGap:U.parse(hf.gap.value, unit), vGap:U.parse(vf.gap.value, unit), grid:gb.checked};
-      if ((o.h === "gap" && !Number.isFinite(o.hGap)) || (o.v === "gap" && !Number.isFinite(o.vGap))) {note.textContent = "Enter a spacing such as 1mm or 50mil."; return false;}
-      alignPrefs = {...o, hGap:Number.isFinite(o.hGap) ? o.hGap : alignPrefs.hGap, vGap:Number.isFinite(o.vGap) ? o.vGap : alignPrefs.vGap};
-      applyAlign(o); return true;
-    }}]});
+    const hf = group("Horizontal", "h", [["left", "Left"], ["hcenter", "Centre"], ["right", "Right"]], "hGap");
+    const vf = group("Vertical", "v", [["top", "Top"], ["vcenter", "Centre"], ["bottom", "Bottom"]], "vGap");
+    const grid = K.checkbox("Move to grid", {checked:alignPrefs.grid});
+    // Each axis in its own cell, so the two sections start on one line.
+    const el = globalThis.WaffleNavCommon.el, axes = el("div", null, "align-cols"), cell = section => { const c = el("div"); c.append(section); return c; };
+    axes.append(cell(hf), cell(vf));
+    const dlg = globalThis.WaffleShell.dialog({title:"Align objects", labelWidth:120, body:[axes, grid, el("p", plural(ids.length, "object") + " selected.")],
+      actions:[{label:"Cancel", role:"dismiss"}, {label:"Align", role:"primary", run:() => {
+        const o = {h:hf.pick(), v:vf.pick(), hGap:U.parse(hf.gap.value, unit), vGap:U.parse(vf.gap.value, unit), grid:grid.firstElementChild.checked};
+        if ((o.h === "gap" && !Number.isFinite(o.hGap)) || (o.v === "gap" && !Number.isFinite(o.vGap))) {dlg.update({status:K.statusLine("Enter a spacing such as 1mm or 50mil.", {tone:"danger"})}); return false;}
+        alignPrefs = {...o, hGap:Number.isFinite(o.hGap) ? o.hGap : alignPrefs.hGap, vGap:Number.isFinite(o.vGap) ? o.vGap : alignPrefs.vGap};
+        applyAlign(o); return true;
+      }}]});
     return dlg;
   }
   function applyPlan(plan, label, grid) {

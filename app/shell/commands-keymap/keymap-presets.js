@@ -13,7 +13,7 @@ globalThis.WaffleKeymapPresets = (() => {
   for(const [id,title,category,short] of NEW_COMMANDS)if(!K.command(id))K.registerCommand({id,title,category,...(short?{short}:{})});
   {
     const L=globalThis.WaffleLazy;
-    L?.register?.("WaffleCommandBar",{scripts:["packages/editor-tools/command-bar.js"],css:["packages/editor-tools/command-bar.css"]},["command-bar","escape-done","escape-cancel"]);
+    L?.register?.("WaffleCommandBar",{scripts:["packages/editor-tools/command-bar.js"]},["command-bar","escape-done","escape-cancel"]);
     L?.register?.("WaffleVSKeys",{scripts:["packages/onboarding-compat/vscode-keys.js"],css:["packages/onboarding-compat/vscode-keys.css"],deps:["WaffleUIKit"]},[1,2,3,4,5,6,7,8,9].map(n=>"doc-tab-"+n));
     if(globalThis.document&&!globalThis.WaffleCommandBar)globalThis.WaffleNavCommon?.menuItem?.("edit","command-bar","Coordinate entry…",{after:"goto-location"});
   }

@@ -11764,7 +11764,7 @@ globalThis.WafflePolygonPour=(()=>{
       b.onclick=()=>{fillMode=m;syncFillMode();refresh();};fillSeg.append(b);return [m,b];
     });
     const head=el("header",{class:"pp-head"},
-      el("h2",{class:"ui-dialog-title",text:"Polygon Pour"}),layerBadge,netBadge,el("span",{class:"pp-spacer"}),orderSub);
+      el("h2",{class:"ui-dialog-title",text:"Polygon pour"}),layerBadge,netBadge,el("span",{class:"pp-spacer"}),orderSub);
     const layerRow=choice("layer","Layer",copperLayers(doc,defs).map(l=>[l,appearance()?.name?.(l)||l]));
     const netRow=choice("net","Connect to net",[["","No Net"],...nets.map(n=>[n,n])]);
     const orderRow=number("pourIndex","Pour order","");
@@ -11792,7 +11792,7 @@ globalThis.WafflePolygonPour=(()=>{
     fields.get("net").input.addEventListener("change",()=>{const v=fields.get("net").input.value;netBadge.textContent=v||"No Net";if(v)netBadge.dataset.tone="accent";else delete netBadge.dataset.tone;refresh();});
     fields.get("pourIndex").input.addEventListener("input",()=>{orderSub.textContent="Order #"+(fields.get("pourIndex").input.value.trim()||"0");});
     for(const k of ["pourOverSameNet","removeDeadCopper","connectStyle","viaConnectStyle"])fields.get(k).input.addEventListener("change",refresh);
-    const dlg=el("dialog",{class:"ui-dialog work-dialog polygon-pour-dialog","aria-label":"Polygon Pour"},
+    const dlg=el("dialog",{class:"ui-dialog work-dialog polygon-pour-dialog","aria-label":"Polygon pour"},
       head,
       el("div",{class:"pp-body ui-dialog-body"},
         el("div",{class:"pp-left"},
@@ -11899,7 +11899,7 @@ globalThis.WafflePolygonPour=(()=>{
       button("Preview",()=>run(read())),
       el("div",{class:"ui-dialog-actions pp-foot-actions"},
         button("Cancel",()=>dlg.close()),
-        button("OK",()=>{
+        button("Pour",()=>{
           const values=read();
           if(outlineOf(base).length<3)throw Error("The polygon outline needs at least three vertices.");
           let result,item,only;
@@ -11908,7 +11908,7 @@ globalThis.WafflePolygonPour=(()=>{
             if(!item){item=base;doc.items.push(item);}
             for(const [k,v] of Object.entries(values)){if(v===undefined||(k==="name"&&!v))delete item[k];else item[k]=v;}
             validate(item);
-            // Pour on OK in the same undo step: this polygon and every pour it
+            // Pour on commit in the same undo step: this polygon and every pour it
             // affects (a new pour fills at once; Altium pours on OK).
             only=affected(doc,[item.id],defs);
             result=apply(doc,defs,{...(ctx.options||{}),only});
