@@ -107,6 +107,7 @@ globalThis.WaffleRecover = (() => {
       {label: "Close", role: "dismiss"}]});
     const fail = text => d.update({status: K.statusLine(text, {tone: "danger"})});
     // The selected row shows its actions (hover and focus do too): the row the user moves to becomes the selected one.
+    // To remove when the library's list keyboard navigation lands (it selects the row in focus; rows then need no tabindex).
     d.addEventListener("focusin", e => {
       const row = e.target.closest?.(".ui-row");
       if (row) for (const r of d.querySelectorAll(".ui-row")) r.setAttribute("aria-selected", String(r === row));

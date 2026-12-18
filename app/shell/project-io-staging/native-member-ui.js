@@ -150,11 +150,12 @@ globalThis.WaffleNativeMemberUI = (() => {
       if (shape) {
         const canvas = K.el("canvas");
         canvas.setAttribute("role","img"); canvas.setAttribute("aria-label",label + " of " + definition.name);
-        if (kind === "pcb" && shape.name) canvas.title = shape.name;
         well.append(canvas); drawings.push([canvas,kind]);
-      } else well.append(K.empty({text:"No " + label.toLowerCase(),centred:true}));
+      // The well centres its empty state (K.empty's own centred face is taller than a preview well).
+      } else well.append(K.empty({text:"No " + label.toLowerCase()}));
       const editor = editors[kind] = canEdit && shape && K.button("Edit " + label.toLowerCase() + "…",{variant:"quiet",size:"sm",run:() => edit(kind === "pcb" ? "footprint" : "symbol")});
-      const gates = kind === "schematic" && shape?.parts > 1 ? " · " + shape.parts + " gates" : "";
+      // What the drawing shows, after its head: the symbol's gate count, the footprint's name.
+      const gates = kind === "schematic" && shape?.parts > 1 ? " · " + shape.parts + " gates" : kind === "pcb" && shape?.name ? " · " + shape.name : "";
       const column = K.el("div");
       column.append(K.section(label + gates,{actions:editor ? [editor] : []},well));
       return column;

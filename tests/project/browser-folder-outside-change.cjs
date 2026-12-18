@@ -6,7 +6,8 @@
 // (the schematic sheets and their definitions), so a broken board cannot fail it, and it equals the PDF made
 // with everything loaded; a whole-project PDF refuses, naming the broken file. Open sheets deleted outside
 // (file and manifest row) leave the project with one notice and no prompt; open sheets whose files alone went
-// missing get one prompt between them, whose Restore saved copies writes each back.
+// missing get one prompt between them, whose Restore saved copies writes each back. The conflict's Keep my changes keeps the
+// edit made here (tests/project/browser-project-prompts.cjs presses Use disk version).
 // Real app controls and workers, with native folder grants backed by an in-memory fixture.
 // Run with installed Chrome and Playwright Core.
 const assert=require("node:assert/strict"),path=require("node:path"),{pathToFileURL}=require("node:url");
@@ -244,6 +245,14 @@ for(const [key,file] of before) file.path=key;
   assert.deepEqual(await page.evaluate(()=>WaffleNavHost.doc().items.filter(i=>i.kind==="part").map(i=>i.ref+"="+i.value)),["R1=22k","TP1=TP"],
     "the edit made during the read stays; the disk version waits for review");
   console.log("PASS an edit made while an outside change's definition is read is kept, and the change becomes a conflict");
+  // Its prompt, by the label a person reads: Keep my changes keeps the edit made here (R1 stays 22k; the disk version would
+  // put back 10k). The part the outside change added comes with it.
+  await page.getByRole("dialog",{name:"Document changed on disk"}).getByRole("button",{name:"Keep my changes",exact:true}).click();
+  await page.waitForFunction(()=>!WaffleNavHost.folderProject().conflicts.size,null,{timeout:10000})
+    .catch(()=>assert.fail("Keep my changes resolves the conflict"));
+  assert.deepEqual(await page.evaluate(()=>WaffleNavHost.doc().items.filter(i=>i.kind==="part").map(i=>i.ref+"="+i.value)),["R1=22k","TP1=TP","C1=100n"],
+    "Keep my changes keeps the edit made here");
+  console.log("PASS Keep my changes keeps the edit made here");
   assert.deepEqual(errors,[]);
   await removedOutside(browser);
  } catch(error) {

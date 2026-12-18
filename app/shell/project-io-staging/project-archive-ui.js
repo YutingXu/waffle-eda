@@ -201,7 +201,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
     if(host.isDirty()){
       const detail=zip?"Choose the version to include in the ZIP.":"Choose the version to export.";
       const pick=await choose("Use saved project","This project has unsaved changes. "+detail,null,
-        [["cancel","Cancel"],["saved",zip?"Zip Last Saved":"Use Last Saved"],["all",zip?"Save All and Zip":"Save All"]]);
+        [["cancel","Cancel"],["saved",zip?"Zip last saved":"Use last saved"],["all",zip?"Save all and zip":"Save all"]]);
       stop(signal);
       if(!pick || pick.id==="cancel")return null;
       check(host.folderProject()===folder && host.project()===project,"The selected project changed before export.");
@@ -237,7 +237,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
     await host.folderProject?.()?.ensureImportReports?.();
     const rows=R.retained(),session=host.fileSession();
     if(!rows.length){host.info("This project has no retained import data.");return false;}
-    const pick=await choose("Discard Import Data","Choose one import. Discarding it removes its source comparison, exact re-import, precision residuals and source-assisted export. Your native design and original source files remain available.",
+    const pick=await choose("Discard import data","Choose one import. Discarding it removes its source comparison, exact re-import, precision residuals and source-assisted export. Your native design and original source files remain available.",
       rows.map(e=>e.names.join(", ")),[["cancel","Cancel"],["discard","Discard selected import"]]);
     if(!pick||pick.id!=="discard")return false;
     check(host.fileSession()===session,"The project changed. Review its import data again.");

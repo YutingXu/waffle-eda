@@ -236,7 +236,8 @@ globalThis.WaffleReleaseUI = (() => {
       inspEntry = null;
       const s = current.set;
       ensureSelected();
-      const split = el("div", null, "ui-split rel-split");
+      // Not a library split layout: its panes take the dialog's edge rules (flush lists, actions ending on the edge).
+      const split = el("div", null, "rel-split");
       const listPane = el("div", null, "rel-list-pane", {"aria-label": "Outputs"});
       const splitter = el("div", null, "ui-splitter", {role: "separator", "aria-orientation": "vertical", "aria-label": "Resize output inspector", tabindex: "0"});
       inspHost = el("div", null, "rel-insp-pane");
@@ -652,9 +653,8 @@ globalThis.WaffleReleaseUI = (() => {
         if (c.fix && c.status !== "pass" && c.status !== "skip") acts.push(button(c.fix.label || "Fix", () => fix(c, null), null, c.fix.label + " for " + c.label, {size: "sm"}));
         if (c.status === "fail") acts.push(ov ? button("Undo override", () => { memory.overrides = memory.overrides.filter(o => o.check !== c.id); paint(); }, null, null, {size: "sm"})
           : button("Override…", () => overrideBox(row, c), null, null, {size: "sm"}));
-        const mark = el("span", null, "rel-mark");
-        mark.append(K.dot(overridden ? "info" : TONE[c.status], {label: overridden ? "Overridden" : c.status}));
-        const row = K.row({icon: mark, title: c.label,
+        // The tone dot leads the row; it waits on K.row's leading slot to keep its own size on the text edge.
+        const row = K.row({icon: K.dot(overridden ? "info" : TONE[c.status], {label: overridden ? "Overridden" : c.status}), title: c.label,
           detail: overridden ? c.summary + " · Overridden: " + ov.reason : c.summary, actions: acts, reveal: false, role: "listitem"});
         row.classList.add("rel-check", "is-" + (overridden ? "override" : c.status));
         checks.append(K.list([row], {label: c.label, role: "list"}));
@@ -878,7 +878,7 @@ globalThis.WaffleReleaseUI = (() => {
       headActions: [jobs, tagBadge, jobName, duplicate, del, saveJob], toolbar,
       tabs: {items: [["outputs", "Outputs"], ["preflight", "Pre-flight"], ["releases", "Releases"]], value: tab,
         onChange: id => { tab = id; paint(); if (id === "preflight" && !pre) check(); }},
-      body: [], actions: [close], onClose: teardown});
+      body: [], actions: [close], onClose: teardown, initialFocus: jobs});
     d.waffleTeardown = teardown;
     paint();
     if (tab === "preflight") check(); else refresh();

@@ -386,8 +386,8 @@ async function run(){
   action("import-report");await until(()=>document.querySelector(".doc-view.import-report:not([hidden])"),"retained rules report");
   assert.match(document.querySelector(".doc-view.import-report:not([hidden])").textContent,/bench\.RUL/);
   await host.selectDocument(sampleBoard.id);
-  const discard=archive.discard();await until(()=>document.querySelector('dialog[aria-label="Discard Import Data"]'),"discard rules");
-  button('dialog[aria-label="Discard Import Data"] button',"Discard selected import");assert.equal(await discard,true);
+  const discard=archive.discard();await until(()=>document.querySelector('dialog[aria-label="Discard import data"]'),"discard rules");
+  button('dialog[aria-label="Discard import data"] button',"Discard selected import");assert.equal(await discard,true);
   await save();assert.deepEqual(host.folderProject().importIndexes(),[]);
   assert.deepEqual(host.project().rules,updated.rules,"discarding source data leaves translated rules intact");
   host.act("undo");await save();assert.equal(host.folderProject().importIndexes().length,1);
@@ -445,10 +445,10 @@ async function run(){
     await save();await folders.reopen();await host.selectDocument(pcb.id);await host.folderProject().ensureImportReports();
     assert.equal(WaffleImportReports.recent(pcb.id).scopeId,designScope,"a standalone rule file preserves the PCB's design report");
     assert.deepEqual(WaffleImportReports.sourceDocument(host.doc()).sourceRules,[rul]);
-    const importedRules=archive.discard();await until(()=>document.querySelector('dialog[aria-label="Discard Import Data"] select'),"select only rule data");
-    const list=node('dialog[aria-label="Discard Import Data"] select');
+    const importedRules=archive.discard();await until(()=>document.querySelector('dialog[aria-label="Discard import data"] select'),"select only rule data");
+    const list=node('dialog[aria-label="Discard import data"] select');
     const selected=[...list.options].find(o=>o.textContent==="bench.RUL");assert.ok(selected);list.value=selected.value;
-    button('dialog[aria-label="Discard Import Data"] button',"Discard selected import");
+    button('dialog[aria-label="Discard import data"] button',"Discard selected import");
     assert.equal(await importedRules,true);await save();await folders.reopen();await host.selectDocument(pcb.id);await host.folderProject().ensureImportReports();
     const design=WaffleImportReports.recent(pcb.id);assert.equal(design.scopeId,designScope);
     const boardSource=(await archive.originalFiles(design.index)).find(file=>file.name==="Panel.PcbDoc");

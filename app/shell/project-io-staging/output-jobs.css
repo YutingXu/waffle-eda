@@ -10,7 +10,9 @@
 .rel-pkgname {min-inline-size:0;font:var(--fs-11)/var(--lh) var(--mono);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* Outputs: the list and the inspector, each scrolling in its own pane; the inspector keeps the user's width. */
-.rel-split.ui-split {grid-template-columns:minmax(0,1fr) auto var(--rel-insp-w,440px)}
+.rel-dialog > .ui-dialog-body:has(> .rel-split) {display:flex;flex-direction:column;overflow:hidden;padding:0}
+.rel-split {flex:1 1 auto;min-block-size:0;display:grid;grid-template-columns:minmax(0,1fr) auto var(--rel-insp-w,440px)}
+.rel-split > .ui-splitter {block-size:auto}
 .rel-list-pane,.rel-insp-pane {min-inline-size:0;min-block-size:0;overflow:auto;padding:var(--s-16)}
 .rel-output.is-off {opacity:.58}
 .rel-meta {display:inline-flex;align-items:center;gap:var(--s-6)}
@@ -28,7 +30,6 @@
 
 /* Pre-flight: an override's reason field under its check. */
 .rel-pre {display:flex;flex-direction:column;gap:var(--s-12)}
-.rel-mark {display:grid;place-items:center}
 .rel-override {display:flex;align-items:center;gap:var(--s-8);padding-block:var(--s-4)}
 .rel-override > .ui-field-with {flex:1 1 auto}
 
@@ -69,7 +70,7 @@
 .rel-compare-stats .rp-stat {border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s-6)}
 
 @media (max-width:860px) {
-  .rel-split.ui-split {display:flex;flex-direction:column;overflow:auto}
+  .rel-split {display:flex;flex-direction:column;overflow:auto}
   .rel-split > .ui-splitter {display:none}
   .rel-list-pane,.rel-insp-pane {flex:none;overflow:visible}
   .rel-file {display:none}
