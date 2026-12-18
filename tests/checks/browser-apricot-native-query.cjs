@@ -504,7 +504,7 @@ async function queryConsumers(page,requested) {
     assert.match(text,/\bR1\b/);
     assert.doesNotMatch(text,/\b(?:R2|C1|R9)\b/);
   } finally { await document.destroy(); }
-  await print.getByRole("button",{name:"Close",exact:true}).click();
+  await print.getByRole("button",{name:"Cancel",exact:true}).click();
   await input.fill("R2");
   await page.waitForFunction(() => {
     const tbody = document.querySelector(".bom-dialog .ui-sheet-grid tbody");

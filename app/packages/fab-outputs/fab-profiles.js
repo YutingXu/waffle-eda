@@ -498,7 +498,6 @@ globalThis.WaffleFabProfiles = (() => {
       remove.title = remove.disabled ? "Built-in profiles cannot be deleted." : "Delete";
       if (!p) return;
       const badge = K.badge(p.builtin ? "Built-in · approximate" : "User profile" + (p.approximate ? " · approximate" : ""));
-      badge.dataset.outline = "";
       const [first, ...notes] = p.notes || [];
       right.append(K.section(p.name, {quiet:true, note:first, actions:[badge]}, K.notice({tone:"warning", title:"Values are approximate.",
         text:"Built-in profiles summarise published capabilities and change without notice. Check your fab's current capabilities before ordering."}),

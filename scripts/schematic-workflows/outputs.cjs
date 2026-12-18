@@ -44,14 +44,14 @@ async function print(page) {
     };
   });
   await menu(page, "file", "print");
-  const dialog = page.getByRole("dialog", {name: "Print", exact: true});
+  const dialog = page.getByRole("dialog", {name: /^Print · /});
   await dialog.getByRole("button", {name: "Current document", exact: true}).click();
   const layout = dialog.getByRole("combobox", {name: "Layout", exact: true});
   assert.deepEqual(await layout.locator("option").evaluateAll(options => options.map(o => o.value)), ["fit", "frames", "tile"]);
   await layout.selectOption("frames");
   await dialog.getByRole("button", {name: "Print…", exact: true}).click();
   await page.waitForFunction(() => window.__printedPageCount === 1);
-  await dialog.getByRole("button", {name: "Close", exact: true}).click();
+  await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
   return {fit: fit.pages, frames: frames.pages, tile: tile.pages, overlap: true, pdfAndOutput: true, printCommand: true};
 }
 
