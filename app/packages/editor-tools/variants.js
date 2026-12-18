@@ -710,8 +710,10 @@ globalThis.WaffleVariants = (() => {
         if (!state.compareB) state.compareB = v.id;
         return "Added " + v.name + ".";
       });
-      sideList.querySelector('[aria-checked="true"]')?.focus({preventScroll: true});
+      focusChosen();
     }
+    // New rows take their tab stop from the list on the next microtask (K.list): focus the chosen one after it.
+    const focusChosen = () => queueMicrotask(() => sideList.querySelector('[aria-checked="true"]')?.focus({preventScroll: true}));
     async function renameVariant(v) {
       const row = sideList.querySelector('[data-id="' + CSS.escape(v.id) + '"]');
       if (!row) return;
@@ -917,7 +919,7 @@ globalThis.WaffleVariants = (() => {
         const hadSideFocus = sideList.contains(document.activeElement);
         sideList.replaceChildren(sideRow(null, active, model.rows.length - variantStats(null).dnp),
           ...model.variants.map(v => sideRow(v, active, model.rows.length - variantStats(v).dnp)));
-        if (hadSideFocus) sideList.querySelector('[aria-checked="true"]')?.focus({preventScroll: true});
+        if (hadSideFocus) focusChosen();
       }
 
       // The detail's bar
