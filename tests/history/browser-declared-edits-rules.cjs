@@ -87,12 +87,13 @@ async function fixes(browser) {
     const fix = (label, type, id, fixId) => step(page, label, async () => {
       await violations(page);
       await page.waitForFunction(({type, id}) => WaffleDRCView.violations(WaffleNavHost.doc().id).some(v => v.type === type && v.id === id), {type, id});
-      await page.evaluate(({type, id, fixId}) => {
+      await page.evaluate(async ({type, id, fixId}) => {
+        await WaffleLazy.need("WaffleUIKit");
         const h = WaffleNavHost, d = h.doc(), v = WaffleDRCView.violations(d.id).find(v => v.type === type && v.id === id);
         const rules = WaffleRules.stored(d, h.project()) || WaffleRules.defaults();
         const f = WaffleDRCFixes.fixesFor(d, h.defs(), rules, v).find(f => f.id.startsWith(fixId)) || (() => { throw Error("No fix " + fixId); })();
         if (!WaffleDRCFixes.offer(h, v, {x: 400, y: 300})) throw Error("No fix offered for " + type);
-        const b = [...document.querySelectorAll(".drc-fix-pop .drc-fix-button")].find(b => b.children[1].textContent === f.label) || (() => { throw Error("No button for " + f.label); })();
+        const b = [...document.querySelectorAll(".drc-fix-pop .ui-row")].find(b => b.querySelector(".ui-row-title").textContent === f.label) || (() => { throw Error("No button for " + f.label); })();
         b.click();
       }, {type, id, fixId});
     });
