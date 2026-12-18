@@ -47,6 +47,10 @@ const host = {
 };
 require("../../app/shell/workbench/nav-common.js");
 Object.assign(globalThis.WaffleNavCommon, {ready: fn => fn(host), toast() {}});
+// Dialogs are the shared builder's (app/shell/ui/dialog.js), built from the UI kit.
+require("../../app/shell/ui/dialog.js");
+require("../../app/shell/ui/kit.js");
+globalThis.WaffleShell = {dialog: globalThis.WaffleUI.dialog};
 const prefs = new Map([["collab.realtime", true]]), stored = new Map();
 globalThis.localStorage = {getItem: k => stored.has(k) ? stored.get(k) : null, setItem: (k, v) => stored.set(k, String(v)), removeItem: k => stored.delete(k)};
 globalThis.WafflePref = {get: (k, d) => prefs.has(k) ? prefs.get(k) : d, set: (k, v) => prefs.set(k, v)};
@@ -157,9 +161,6 @@ require("../support/async-suite.cjs")(async () => {
   const jumps = [];
   host.historyGo = (n, tip) => jumps.push([n, tip]);
   require("../../app/packages/history-diff-merge/history-panel.js");
-  // The confirmation is a shared dialog (app/shell/ui/dialog.js), present only for these steps.
-  require("../../app/shell/ui/dialog.js");
-  globalThis.WaffleShell = {dialog: globalThis.WaffleUI.dialog};
   const dialogFor = () => [...document.querySelectorAll("dialog[open]")].find(d => d.textContent.includes("Leave the live session?"));
   globalThis.WaffleHistoryPanel.openPrivately("tip-1", "Branch A");
   const cancel = [...dialogFor().querySelectorAll("button")].find(b => b.textContent === "Cancel");
@@ -170,7 +171,6 @@ require("../support/async-suite.cjs")(async () => {
   confirm.click();
   assert.ok(!Live.active(), "confirming leaves the session first");
   assert.deepEqual(jumps, [[0, "tip-1"]], "then opens the branch privately");
-  delete globalThis.WaffleShell;
 
   // Energy: one 20 s heartbeat, on the transport's keepalive beat (no interval of the session's
   // own); nothing faster while nobody drags.
@@ -285,8 +285,8 @@ require("../support/async-suite.cjs")(async () => {
   say("ops", clone(odd), NEW);
   assert.equal(Live.session().r.hiddenCount(), 1);
   assert.ok(!item("odd"), "not shown here");
-  Live.dialog();
-  const discard = [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Discard Them");
+  await Live.dialog();
+  const discard = [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Discard them");
   assert.ok(discard && !discard.hidden && /1 object from a newer Waffle/.test(discard.parentElement.textContent));
   sent.length = 0;
   discard.onclick(); assert.ok(!sent.length, "the first press asks again");
@@ -298,8 +298,8 @@ require("../support/async-suite.cjs")(async () => {
   Live.leave(true);
   // A private relay's host invitation, pasted into Share › Join: it sets up hosting, starts nothing.
   Live.leave(true);
-  globalThis.WaffleCollabLive.dialog({invite: "https://collab.example.org/host#atrium-host=1&r=x&t=y"});
-  const joinButton = [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Join Session");
+  await globalThis.WaffleCollabLive.dialog({invite: "https://collab.example.org/host#atrium-host=1&r=x&t=y"});
+  const joinButton = [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Join session");
   await joinButton.onclick({stopPropagation() {}});
   assert.equal(prefs.get("collab.relay"), "wss://collab.example.org");
   assert.equal(JSON.parse(stored.get("atrium.collab.hostToken")).name, "Alice");
@@ -315,12 +315,13 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(R("atrium-reply.z.AAAA").kind, "reply");
   for (const a of ["192.168.1.20:48765", "ws://10.0.0.5:8765", "alice-mac.local", "[fe80::1]:48765"]) assert.equal(R(a).kind, "address", a);
   assert.equal(R("hello there").kind, null);
-  globalThis.WaffleCollabLive.dialog();
+  await globalThis.WaffleCollabLive.dialog();
   const joinField = [...document.querySelectorAll("dialog[open] textarea")][0];
   joinField.value = "atrium-reply.z.AAAA"; joinField.dispatchEvent(new window.Event("input"));
-  assert.match(document.querySelector("dialog[open] .collab-detected").textContent, /pairing reply/);
-  await [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Join Session").onclick({stopPropagation() {}});
-  assert.ok(!Live.active() && /pairing reply/.test(document.querySelector("dialog[open] .collab-field-error").textContent), "a reply pasted into Join is explained, nothing connects");
+  assert.match(document.querySelector("dialog[open] .ui-prop-help[aria-live]").textContent, /pairing reply/);
+  await [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Join session").onclick({stopPropagation() {}});
+  const refused = document.querySelector("dialog[open] .ui-prop-error");
+  assert.ok(!Live.active() && /pairing reply/.test(refused.textContent) && refused.parentElement === joinField.closest(".ui-prop-row"), "a reply pasted into Join is explained under the field, nothing connects");
   for (const d of document.querySelectorAll("dialog[open]")) d.close();
   // Shared on this network: the invitation names the host's best address, not whichever came first
   // (172.17.0.1 is Docker's bridge on Linux): the primary (default-route) address when the host gives

@@ -3,36 +3,32 @@
 globalThis.WaffleRevisionPanel = (() => {
   const limit=40;
   function el(tag,text,cls){ return WaffleNavCommon.el(tag, text, cls); }
-  function button(label,fn,cls){
-    const node=el("button",label,cls);
-    node.type="button";node.onclick=fn;node.classList.add("ui-button");node.dataset.size="lg";
-    return node;
-  }
+  const button=(label,fn,variant="secondary")=>WaffleUI.nativeButton(label,fn,null,null,{variant,size:"sm"});
   function named(node,label){node.setAttribute("aria-label",label);return node;}
   function select(label){return named(el("select", null, "ui-field"),label);}
+  // The Change table keeps its working size in every state: the toolbar band (scopes, find, Visual diff) is disabled
+  // until a comparison loads, the body is the empty state or the list beside its detail, and the sources are the
+  // footer's utilities, with the readout as its status. Escape and Close leave.
   function open(ctx){
-    const review=WaffleRevisionReview;
-    const dialog=named(el("dialog",null,"work-dialog ui-dialog revision-dialog"),"Change table");
-    const title=el("h2","Change table"),status=el("p",null,"rev-status");
-    status.setAttribute("role","status");
-    const header=el("header",null,"rev-header"),heading=el("div"),done=button("Done",()=>dialog.close(),"rev-done");
-    /* diff-ui */let lastPair=null;const visual=button("Visual diff",()=>{if(!lastPair)return;const p=lastPair;dialog.close();globalThis.WaffleLazy?.need("WaffleDiffView").then(V=>V.start({project:p.before,label:p.from},{project:p.after,label:p.to,working:p.working}),e=>ctx.info?.(e.message));},"rev-visual");visual.hidden=true;visual.title="Show these changes on the canvas: side by side, overlay, swipe or blink";
-    heading.append(title,status);header.append(heading,visual,done);
-    const sources=el("div",null,"rev-sources");
-    const controls=el("div",null,"rev-controls"),area=select("Revision area"),change=select("Change type");
+    const review=WaffleRevisionReview, K=globalThis.WaffleUIKit;
+    let d=null;
+    const say=text=>d?.update({status:text||null});
+    /* diff-ui */let lastPair=null;const visual=button("Visual diff",()=>{if(!lastPair)return;const p=lastPair;d.close();globalThis.WaffleLazy?.need("WaffleDiffView").then(V=>V.start({project:p.before,label:p.from},{project:p.after,label:p.to,working:p.working}),e=>ctx.info?.(e.message));},"quiet");visual.disabled=true;visual.title="Show these changes on the canvas: side by side, overlay, swipe or blink";
+    const area=select("Revision area"),change=select("Change type");
     const search=named(el("input", null, "ui-field"),"Find revision changes");
     search.type="search";search.placeholder="Find a designator, net or value";
     // The library search field (shell/ui/components.css): magnifier, match count, and the kit's clear button on focus.
-    const finder=el("div",null,"ui-search rev-search"),found=el("span",null,"ui-search-count");
+    const finder=el("div",null,"ui-search"),found=el("span",null,"ui-search-count");
     finder.append(WaffleNavCommon.icon("search"),search,found);
-    controls.append(finder,area,change);
-    const body=el("div",null,"rev-split"),left=el("div",null,"rev-nav");
+    const controls=[area,change,search];
+    area.add(new Option("All areas",""));change.add(new Option("All changes",""));
     const list=named(el("div",null,"ui-list rev-list"),"Changed objects");
     list.dataset.layout="flush";list.setAttribute("role","listbox");list.tabIndex=0;
-    const paging=el("div",null,"rev-paging"),prev=button("Previous",()=>page(-1)),next=button("Next",()=>page(1));
+    const paging=el("div",null,"rev-paging"),prev=button("Previous",()=>page(-1),"quiet"),next=button("Next",()=>page(1),"quiet");
     const range=el("span");paging.append(prev,range,next);
     const detail=named(el("section",null,"rev-detail"),"Change details");
-    left.append(list,paging);body.append(left,detail);
+    const side=el("div",null,"ui-manager-side"),main=el("div",null,"ui-manager-main rev-pane"),split=el("div",null,"ui-split-manager");
+    side.append(list,paging);split.append(side,main);
     let result=null,matches=[],start=0,selected=-1,visible=[],chosenButton=null;
     let fromName="",toName="Working design",workingTarget=true,token=0,filterToken=0,timer;
     let busy=false;
@@ -41,20 +37,22 @@ globalThis.WaffleRevisionPanel = (() => {
       if(!globalThis.WaffleGit)await WaffleLazy.need("WaffleGitPicker");
       return WaffleGit.readSpec(spec,H);
     }
-    const git=button("Compare with HEAD",()=>load(async(active,begin)=>{
+    // A source starts a comparison; the dialog stays open on its result.
+    const source=(label,read)=>({label,role:"utility",run(){return load(read).then(()=>false);}});
+    const git=source("Compare with HEAD",async(active,begin)=>{
       begin("Reading Git HEAD…");
       const before=await readRevision({type:"head"});
       if(!active())return null;
       const after=await readRevision({type:"working"});
       return {before:before.project,from:before.label,after:after.project,to:after.label,working:true};
-    }));
-    const pick=button("Choose project ZIP…",()=>load(async(active,begin)=>{
+    });
+    const pick=source("Choose project ZIP…",async(active,begin)=>{
       const before=await readRevision({type:"file"});
       if(!before||!active())return null;
       begin("Reading "+before.label+"…");
       const after=await readRevision({type:"working"});
       return {before:before.project,from:before.label,after:after.project,to:after.label,working:true};
-    }));
+    });
     async function pickRevisions(){
       await WaffleLazy.need("WaffleGitPicker");
       const r=await WaffleGitPicker.pickPair({title:"Compare revisions",after:{type:"working"}});if(!r)return;
@@ -67,62 +65,63 @@ globalThis.WaffleRevisionPanel = (() => {
         return {before:b.project,from:b.label,after:a.project,to:a.label,working:!!a.working};
       });
     }
-    const commits=button("Git history…",()=>pickRevisions().catch(e=>{status.textContent=e.message;}));
-    git.hidden=commits.hidden=!globalThis.WaffleHost?.folderGitGrant;
-    sources.append(git,commits,pick);
+    const commits={label:"Git history…",role:"utility",run(){pickRevisions().catch(e=>say(e.message));return false;}};
+    const gitless=!globalThis.WaffleHost?.folderGitGrant;
     // The engine's summary (WaffleDiff): severity counts, the leading changes in words (pins that
     // moved between nets first) and Markdown / HTML / JSON reports. Text only; no design markup.
-    const overview=named(el("section",null,"rev-overview"),"Change summary");overview.hidden=true;
+    const overview=named(el("div",null,"rev-overview"),"Change summary");overview.hidden=true;
     let semantic=null;
     function paintOverview(){
       overview.replaceChildren();
       if(!semantic){overview.hidden=true;return;}
       const s=semantic.summary,chips=el("div",null,"rev-severity");
       for(const k of ["electrical","mechanical","cosmetic"]){const c=el("span",s.bySeverity[k]+" "+(k==="mechanical"?"layout":k),"ui-badge");if(k!=="cosmetic")c.dataset.tone=k==="electrical"?"danger":"warning";chips.append(c);}
-      overview.append(chips);
-      if(s.headline.length){const ul=el("ul",null,"rev-headline");for(const t of s.headline.slice(0,6))ul.append(el("li",t));overview.append(ul);}
+      const body=[chips];
+      if(s.headline.length){const ul=el("ul",null,"rev-headline");for(const t of s.headline.slice(0,6))ul.append(el("li",t));body.push(ul);}
+      const exports=[];
       if(typeof ctx.exportFile==="function"&&!s.identical){
-        const bar=el("div",null,"rev-export"),o={title:"Design changes",from:fromName,to:toName};
-        const save=(label,name,make)=>button(label,()=>Promise.resolve().then(()=>ctx.exportFile(name,make())).catch(e=>{status.textContent=e.message;}));
-        bar.append(save("Export Markdown","design-changes.md",()=>WaffleDiff.toMarkdown(semantic,o)),save("Export HTML","design-changes.html",()=>WaffleDiff.toHTML(semantic,o)),
+        const o={title:"Design changes",from:fromName,to:toName};
+        const save=(label,name,make)=>K.button(label,{variant:"quiet",size:"sm",run:()=>Promise.resolve().then(()=>ctx.exportFile(name,make())).catch(e=>say(e.message))});
+        exports.push(save("Export Markdown","design-changes.md",()=>WaffleDiff.toMarkdown(semantic,o)),save("Export HTML","design-changes.html",()=>WaffleDiff.toHTML(semantic,o)),
           save("Export JSON","design-changes.json",()=>JSON.stringify(WaffleDiff.toJSON(semantic,o),null,2)+"\n"));
-        overview.append(bar);
       }
+      overview.append(K.section("Summary",{actions:exports},...body));
       overview.hidden=false;
     }
-    dialog.append(header,sources,overview,controls,body);
-    controls.hidden=body.hidden=true;
-    status.textContent=git.hidden?"Choose a saved project ZIP to compare with the working design.":"Compare the working design with HEAD or choose an earlier revision.";
+    const empty=()=>K.empty({centred:true,title:"No saved project to compare",text:gitless?"Choose a saved project ZIP to compare with the working design.":"Compare the working design with HEAD or choose an earlier revision."});
+    main.append(overview,detail);
     function short(id){return String(id).slice(0,12);}
     function enabled(){
-      git.disabled=pick.disabled=commits.disabled=busy;
+      for(const a of [git,pick,commits])a.button.disabled=busy;
     }
+    const scoped=on=>{for(const c of controls)c.disabled=!on;};
     function clearReport(){
       ++filterToken;clearTimeout(timer);
       result=null;matches=[];visible=[];chosenButton=null;selected=-1;
-      list.replaceChildren();detail.replaceChildren();controls.hidden=body.hidden=true;
-      semantic=null;overview.hidden=true;lastPair=null;visual.hidden=true;
+      list.replaceChildren();detail.replaceChildren();scoped(false);
+      semantic=null;overview.hidden=true;lastPair=null;visual.disabled=true;
+      if(d?.open)d.update({body:[empty()]});
     }
     async function load(read){
       if(busy)return;
       const id=++token,active=()=>id===token;
       busy=true;enabled();
       try{
-        let input=await read(active,message=>{clearReport();status.textContent=message;});
+        let input=await read(active,message=>{clearReport();say(message);});
         if(!input||!active())return;
-        status.textContent="Comparing "+input.from+"…";
+        say("Comparing "+input.from+"…");
         await new Promise(resolve=>setTimeout(resolve,0));if(!active())return;
         if(input.working && globalThis.WaffleImportReports)input.before=await WaffleImportReports.comparison(input.before);
         if(!active())return;
         const engine=globalThis.WaffleDiff;
         const diff=engine?await engine.compareAsync(input.before,input.after,{},active):null;if(!active())return;
         const report=await review.compareAsync(input.before,input.after,active,{match:!!engine,matching:diff?.matching});if(!report||!active())return;
-        fromName=input.from;toName=input.to;workingTarget=input.working;lastPair=input;visual.hidden=false;
+        fromName=input.from;toName=input.to;workingTarget=input.working;lastPair=input;visual.disabled=false;
         result=report;semantic=diff;paintOverview();
         await populateScopes(report,active);if(!active())return;
-        search.value="";found.textContent="";controls.hidden=!report.rows.length;
+        search.value="";found.textContent="";scoped(report.rows.length>0);
         await filter();
-      }catch(error){if(active()){clearReport();status.textContent=error.message;}}
+      }catch(error){if(active()){clearReport();say(error.message);}}
       finally{if(active()){busy=false;enabled();}}
     }
     async function populateScopes(report,active){
@@ -153,7 +152,7 @@ globalThis.WaffleRevisionPanel = (() => {
       const head=el("header",null,"rev-detail-head"),description=el("div");
       description.append(el("small",[row.status,view.context||row.documentName||row.area].filter(Boolean).join(" · ")),el("h3",view.title));
       head.append(description);
-      if(workingTarget && row.locate)head.append(button("Locate",()=>{dialog.close();ctx.select(row.locate);}));
+      if(workingTarget && row.locate)head.append(button("Locate",()=>{d.close();ctx.select(row.locate);}));
       detail.append(head);
       const graphic=globalThis.WaffleRevisionGeometry?.preview(result,row);
       if(graphic)detail.append(graphic);
@@ -189,10 +188,10 @@ globalThis.WaffleRevisionPanel = (() => {
       list.removeAttribute("aria-activedescendant");detail.replaceChildren();
       const end=Math.min(start+limit,matches.length),count=matches.length;
       const readout=count?(start+1)+"–"+end+" of "+count+(count===1?" change":" changes"):result.rows.length?"No matching changes":"No differences";
-      status.textContent=fromName+" → "+toName+" · "+readout;
+      say(fromName+" → "+toName+" · "+readout);
       range.textContent=count?(start+1)+"–"+end+" / "+count:"";
       prev.disabled=start===0;next.disabled=end>=count;paging.hidden=count<=limit;
-      body.hidden=!count;if(!count)return;
+      d.update({body:[count?split:K.empty({centred:true,title:readout})]});if(!count)return;
       const groups=new Map();
       for(let i=start;i<end;i++){
         const row=matches[i],key=row.document??row.area;
@@ -231,9 +230,11 @@ globalThis.WaffleRevisionPanel = (() => {
     }
     area.onchange=change.onchange=filter;
     search.oninput=()=>{++filterToken;clearTimeout(timer);timer=setTimeout(filter,90);};
-    dialog.onclose=()=>{token++;clearReport();dialog.remove();};
-    globalThis.WaffleShell.adoptDialog(dialog,{title,body,initialFocus:()=>git.hidden?pick:git});
-    document.body.append(dialog);dialog.showModal();
+    scoped(false);
+    // The accessible name stays "Change table" for the scripts and tests that find the dialog by it.
+    d=globalThis.WaffleShell.dialog({title:"Change table",label:"Change table",size:"large",height:520,toolbar:[area,change,finder,"->",visual],body:[empty()],
+      actions:[git,commits,pick,{label:"Close",role:"primary",default:false}],initialFocus:()=>gitless?pick.button:git.button,onClose:()=>{token++;clearReport();}});
+    git.button.hidden=commits.button.hidden=gitless;
   }
   return {open};
 })();

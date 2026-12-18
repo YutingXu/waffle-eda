@@ -7,27 +7,31 @@ globalThis.WaffleDesignReview = (() => {
     return b;
   }
   const count=(n,one,many=one+"s")=>globalThis.WaffleI18n?.plural?.(n,one,many)??n+" "+(n===1?one:many);
+  // Board connectivity: the filter in the toolbar band, the connections (or the empty state) and the geometry notes as
+  // the body, the unrouted filter first in the footer and the counts as its status. Each row's First and Second locate
+  // its ends; a row takes the focus, and Enter or a double-click on it runs First.
   function connectivity(ctx){
-    const body=el("div"), result=ctx.connections();let d=null;
-    body.append(el("p",ctx.doc.name+" · "+count(result.nets.length,"net")+" · "+count(result.shorts.length,"short")+" · "+count(result.airwires.length,"unrouted connection")));
-    const search=el("input", null, "ui-field");search.type="search";search.placeholder="Find a net or terminal";search.setAttribute("aria-label","Find a net or terminal");
-    const list=el("div",null,"work-list"), coverage=el("details");
-    const coverageNotes=el("ul");for(const note of result.sourceNotes)coverageNotes.append(el("li",note));
-    coverage.append(el("summary","Geometry checked"),el("p",count(result.excluded,"unsupported copper object")+" excluded. "+count(result.unassigned,"unassigned copper object")+" checked for physical contact."),coverageNotes);
-    // The unrouted toggle stays open and relabels itself.
-    const showLabel=()=>ctx.showUnrouted()?"Hide unrouted connections":"Show unrouted connections";
-    const toggle={label:showLabel(),run:()=>{ctx.toggleUnrouted();showText();return false;}};
-    function showText(){toggle.button.textContent=showLabel();toggle.button.setAttribute("aria-pressed",String(ctx.showUnrouted()));}
+    const K=globalThis.WaffleUIKit, result=ctx.connections();let d=null;
+    const search=el("input", null, "ui-field");search.type="search";search.placeholder="Filter nets or terminals";search.setAttribute("aria-label","Filter nets or terminals");
+    const list=el("div");
+    const coverage=K.section("Geometry checked",{collapsible:true,open:false},
+      el("p",count(result.excluded,"unsupported copper object")+" excluded. "+count(result.unassigned,"unassigned copper object")+" checked for physical contact."),
+      ...result.sourceNotes.map(note=>el("p",note)));
+    const unrouted=K.checkbox("Show unrouted connections",{checked:ctx.showUnrouted(),onChange:(on,box)=>{ctx.toggleUnrouted();box.checked=ctx.showUnrouted();}});
     function locate(id,at){d.close();ctx.locate(id,at);}
     function pair(issue,label){
       // (a short through copper of no net names that copper alone)
-      const line=el("div",null,"review-line"),names=el("div");names.append(el("strong",label),el("small",issue.bridge?issue.fromLabel+" (no net)":issue.fromLabel+" ↔ "+issue.toLabel));
-      const buttons=el("div",null,"pair-actions");buttons.append(button("First",()=>locate(issue.fromId,issue.from)),button("Second",()=>locate(issue.toId,issue.to)));
-      buttons.firstChild.setAttribute("aria-label","Locate "+issue.fromLabel);buttons.lastChild.setAttribute("aria-label","Locate "+issue.toLabel);
-      line.append(names,buttons);list.append(line);
+      const small=(text,id,at,name)=>{const b=button(text,()=>locate(id,at));b.dataset.size="sm";b.setAttribute("aria-label","Locate "+name);return b;};
+      const first=small("First",issue.fromId,issue.from,issue.fromLabel);
+      const row=K.row({title:label,detail:issue.bridge?issue.fromLabel+" (no net)":issue.fromLabel+" ↔ "+issue.toLabel,
+        actions:[first,small("Second",issue.toId,issue.to,issue.toLabel)]});
+      row.tabIndex=0;
+      row.addEventListener("keydown",e=>{if(e.target===row&&e.key==="Enter"){e.preventDefault();first.click();}});
+      row.addEventListener("dblclick",e=>{if(!e.target.closest("button"))first.click();});
+      return row;
     }
     function paint(){
-      list.replaceChildren();const rawQ=search.value.trim(),q=rawQ.toLowerCase();let found=0;
+      const rawQ=search.value.trim(),q=rawQ.toLowerCase(),rows=[];let found=0;
       const qf=rawQ?globalThis.WaffleQueryFilter?.compile?.(rawQ,ctx.project||globalThis.WaffleNavHost?.project?.(),ctx.doc,{domain:"nets"}):null;
       const useQuery=!!(qf&&(qf.mode==="query"||qf.mode==="error"));
       function match(values,nets){
@@ -35,30 +39,26 @@ globalThis.WaffleDesignReview = (() => {
         if(useQuery)return nets.some(n=>qf.matchesNet(n));
         return values.join(" ").toLowerCase().includes(q);
       }
-      for(const s of result.shorts){if(match([...s.nets,s.fromLabel,s.toLabel],s.nets)&&++found<=100)pair(s,"Short · "+s.nets.join(" / "));}
-      for(const a of result.airwires){if(match([a.net,a.fromLabel,a.toLabel],[a.net])&&++found<=100)pair(a,a.net+" · "+Number(a.distance.toFixed(2))+" mm");}
-      if(!found)list.append(el("p",q?"No matching connections.":"All named copper is connected within the checked geometry."));
-      if(found>100)list.append(el("p","Showing 100 of "+found+" connections. Search to narrow the list."));
+      for(const s of result.shorts){if(match([...s.nets,s.fromLabel,s.toLabel],s.nets)&&++found<=100)rows.push(pair(s,"Short · "+s.nets.join(" / ")));}
+      for(const a of result.airwires){if(match([a.net,a.fromLabel,a.toLabel],[a.net])&&++found<=100)rows.push(pair(a,a.net+" · "+Number(a.distance.toFixed(2))+" mm"));}
+      if(!found)list.replaceChildren(q?K.empty({text:"No matching connections."}):K.empty({title:"No shorts or unrouted connections",text:"All named copper is connected within the checked geometry."}));
+      else list.replaceChildren(K.list(rows,{label:"Shorts and unrouted connections"}),...found>100?[el("p","Showing 100 of "+found+" connections. Search to narrow the list.")]:[]);
     }
-    body.append(WaffleUI.searchField(search),list,coverage);
     const disposeQF=globalThis.WaffleLazy?.queryFilter?.(search,{domain:"nets",project:()=>ctx.project||globalThis.WaffleNavHost?.project?.(),doc:()=>ctx.doc,onReady:paint,onAccept:paint});
     search.oninput=paint;paint();
-    d=globalThis.WaffleShell.dialog({title:"Board connectivity",body:[body],initialFocus:search,onClose:()=>disposeQF?.(),
-      actions:[toggle,{label:"Done",primary:true}]});
-    showText();
+    // Enter in the filter commits nothing; Escape closes, as before.
+    d=globalThis.WaffleShell.dialog({title:"Board connectivity · "+ctx.doc.name,frame:"banded",toolbar:[WaffleUI.searchField(search)],body:[list,coverage],
+      footStart:[unrouted],status:count(result.nets.length,"net")+" · "+count(result.shorts.length,"short")+" · "+count(result.airwires.length,"unrouted connection"),
+      initialFocus:search,onClose:()=>disposeQF?.(),actions:[{label:"Close",role:"primary",default:false}]});
   }
+  // Export design: the choices (documents, format) beside the export notes, the counts or the work under way as the
+  // footer's status. Enter in the format select exports, as before.
   function exportDesign(ctx){
-    const d=el("dialog",null,"ui-dialog ui-split-dialog exp-dialog");
-    d.setAttribute("aria-label","Export Design");
-    const heading=el("h2","Export Design","ui-dialog-title");
-    const closeX=el("button","×","ui-close");
-    closeX.type="button";closeX.setAttribute("aria-label","Close Export Design");closeX.onclick=()=>d.close();
-    const head=el("header",null,"ui-split-head");
-    head.append(heading,closeX);
-
+    const K=globalThis.WaffleUIKit;
     const host=globalThis.WaffleNavHost, session=host?.project()===ctx.project ? host.folderProject?.() : null;
     const documents=(session?.documents() || ctx.project.documents).filter(doc=>doc.kind==="pcb"||doc.kind==="schematic");
-    if(!documents.length){d.remove();ctx.info("Open a schematic or PCB document to export.");return;}
+    if(!documents.length){ctx.info("Open a schematic or PCB document to export.");return;}
+    let d=null;
 
     // Hidden synced select keeps legacy test/scripted callers ([aria-label="Document"]) working alongside the visible checklist.
     const select=el("select",null,"ui-field");
@@ -68,7 +68,7 @@ globalThis.WaffleDesignReview = (() => {
     const checkedIds=new Set([select.value]);
 
     const format=el("select",null,"ui-field");format.setAttribute("aria-label","Format");
-    const docCount=el("span","1 / "+documents.length,"ui-count");
+    const docCount=el("span","1 of "+documents.length,"ui-split-meta");
     const toggleAllBtn=button("Select all",()=>{
       if(checkedIds.size===documents.length){
         checkedIds.clear();checkedIds.add(select.value);
@@ -80,12 +80,13 @@ globalThis.WaffleDesignReview = (() => {
     toggleAllBtn.dataset.size="sm";
     if(documents.length<=1)toggleAllBtn.hidden=true;
 
-    const checklist=el("div",null,"exp-docs");
+    // The checkbox is each document's state: option rows with the kind as their badge, no selection fill.
+    const checklist=el("div");
     checklist.setAttribute("role","group");checklist.setAttribute("aria-label","Documents to export");
     const checkRows=[];
     for(const doc of documents){
-      const row=el("label",null,"ui-checkbox-row exp-doc-row");
-      const cb=el("input",null,"ui-checkbox");cb.type="checkbox";cb.value=doc.id;cb.checked=checkedIds.has(doc.id);
+      const row=K.checkbox(doc.name,{checked:checkedIds.has(doc.id),meta:K.badge(doc.kind==="pcb"?"PCB":"Schematic")}),cb=row.querySelector("input");
+      cb.value=doc.id;
       cb.onchange=()=>{
         if(cb.checked)checkedIds.add(doc.id);
         else if(checkedIds.size>1)checkedIds.delete(doc.id);
@@ -93,14 +94,12 @@ globalThis.WaffleDesignReview = (() => {
         if(!checkedIds.has(select.value))select.value=[...checkedIds][0];
         syncChecks();frameExport=undefined;formats();
       };
-      const kindBadge=el("span",doc.kind==="pcb"?"PCB":"Schematic","ui-badge");
-      row.append(cb,el("span",doc.name,"exp-doc-name"),kindBadge);
       checklist.append(row);
       checkRows.push({doc,cb});
     }
     function syncChecks(){
       for(const {doc,cb} of checkRows)cb.checked=checkedIds.has(doc.id);
-      docCount.textContent=checkedIds.size+" / "+documents.length;
+      docCount.textContent=checkedIds.size+" of "+documents.length;
       toggleAllBtn.textContent=checkedIds.size===documents.length?"Only current":"Select all";
     }
     syncChecks();
@@ -136,20 +135,10 @@ globalThis.WaffleDesignReview = (() => {
     const isolateBtn=button("Export accepted edits only",()=>prepare(true));
     isolateBtn.hidden=true;
     let nextChange=0;
-    function setStatus(text,busy=false){
-      status.replaceChildren();
-      if(!text){status.className="exp-status";return;}
-      if(busy){
-        const s=el("span",null,"ui-spinner");
-        s.dataset.size="sm";
-        s.setAttribute("aria-hidden","true");
-        status.className="exp-status ui-status-line";
-        status.append(s,el("span",text,"ui-status-text"));
-      }else{
-        status.className="exp-status";
-        status.textContent=text;
-      }
-    }
+    // One status line in the footer: the work under way, or what stopped it, else the export's summary.
+    let message="",busy=false,summary="";
+    const footer=()=>d?.update({status:message?K.statusLine(message,busy?{busy}:{tone:"danger"}):summary||null});
+    function setStatus(text,working=false){message=text||"";busy=working;footer();}
     async function waitCopper(doc){
       if(!doc || doc.kind!=="pcb")return;
       const pending=globalThis.WafflePolygonPour?.live?.pendingSave?.(doc);
@@ -179,47 +168,37 @@ globalThis.WaffleDesignReview = (() => {
     });
     link.hidden=true;
 
-    const write=button("Export",async()=>{
-      if(!output || saving)return;
+    const write={label:"Export",role:"primary",disabled:true,async run(){
+      if(!output || saving)return false;
       const binary=format.value==="altium";
-      if(reviewedVersion!==version()){if(binary)await prepare();else await preview();return;}
-      saving=true;write.disabled=true;format.disabled=true;select.disabled=true;choose.disabled=true;
+      if(reviewedVersion!==version()){if(binary)await prepare();else await preview();return false;}
+      saving=true;format.disabled=true;select.disabled=true;choose.disabled=true;
       for(const {cb} of checkRows)cb.disabled=true;
       try{
         const saved=binary?await ctx.exportBinaryCopy(output.name,output.bytes,source.file):await ctx.exportFile(output.name,output.content);
-        if(saved){
-          if(binary && !output.isolated)ctx.onBinaryCopySaved?.({revision:reviewedVersion,documentId:select.value,durable:!!globalThis.WaffleHost});
-          ctx.info("Exported "+output.name);
-          d.close();
-        }
-      }catch(error){setStatus(error.message);}
+        if(!saved)return false;
+        if(binary && !output.isolated)ctx.onBinaryCopySaved?.({revision:reviewedVersion,documentId:select.value,durable:!!globalThis.WaffleHost});
+        ctx.info("Exported "+output.name);
+      }catch(error){setStatus(error.message);return false;}
       finally{
-        saving=false;write.disabled=!output;format.disabled=false;select.disabled=false;choose.disabled=false;
+        saving=false;format.disabled=false;select.disabled=false;choose.disabled=false;
         for(const {cb} of checkRows)cb.disabled=false;
       }
-    },"primary");
-    write.disabled=true;
+    }};
+    const ready=on=>{if(write.button)write.button.disabled=!on;};
 
-    const countsBox=el("div",null,"exp-counts");
-    const summaryText=el("p",null,"exp-summary-text");summaryText.hidden=true;
-    const notesCount=el("span","0","ui-count");
+    const notesCount=K.count(0);
     const notes=el("ul",null,"exp-list");
-    const emptyNotes=el("div",null,"ui-empty");emptyNotes.dataset.centred="";
-    emptyNotes.append(el("p","No export warnings","ui-empty-title"),el("p","All checked items translate cleanly to this format."));
+    const emptyNotes=K.empty({title:"No export warnings",text:"All checked items translate cleanly to this format."});
     emptyNotes.hidden=true;
-    const status=el("p",null,"exp-status");status.setAttribute("role","status");
 
     function active(ticket){return ticket===request && d.isConnected && format.value==="altium";}
     function clear(){
-      output=null;binding=null;reviewedVersion=null;link.hidden=true;isolateBtn.hidden=true;write.disabled=true;
+      output=null;binding=null;reviewedVersion=null;link.hidden=true;isolateBtn.hidden=true;ready(false);
       notes.replaceChildren();notesCount.textContent="0";nextChange=0;more.hidden=true;emptyNotes.hidden=true;
-      countsBox.replaceChildren();setSummaryText("");setStatus("");
+      summary="";setStatus("");
     }
-    function setSummaryText(text){
-      countsBox.replaceChildren();
-      summaryText.textContent=text||"";
-      summaryText.hidden=!text;
-    }
+    function setSummaryText(text){summary=text||"";footer();}
     function note(text){notes.append(el("li",text));}
     function renderGroupedNotes(messages){
       const unsupportedRe=/^1 design rule not transferred: rule types KiCad has no constraint for \((.+)\)\.?$/;
@@ -232,17 +211,11 @@ globalThis.WaffleDesignReview = (() => {
       if(unsupported.length===1){
         note("1 design rule not transferred: rule types KiCad has no constraint for ("+unsupported[0]+").");
       }else if(unsupported.length>1){
-        const li=el("li",null,"exp-grouped ui-notice");li.dataset.tone="warning";
-        const bodyWrap=el("div",null,"ui-notice-text exp-group-body");
-        const hd=el("div",null,"exp-group-hd");
-        hd.append(el("strong",unsupported.length+" design rules not transferred"),el("span","(no KiCad equivalent)","ui-split-meta"));
+        // The one warning: the rule loss, with every rule under it in a collapsible.
+        const li=el("li"),ul=el("ul");for(const r of unsupported)ul.append(el("li",r));
         const shown=unsupported.slice(0,5).join(", ")+(unsupported.length>5?", +"+(unsupported.length-5)+" more…":"");
-        const det=el("details",null,"exp-group-more");
-        det.append(el("summary","Show all "+unsupported.length+" rules","ui-disclosure-marker"));
-        const ul=el("ul");for(const r of unsupported)ul.append(el("li",r));
-        det.append(ul);
-        bodyWrap.append(hd,el("div",shown,"exp-group-preview"),det);
-        li.append(el("span",null,"ui-dot"),bodyWrap);
+        li.append(K.notice({tone:"warning",title:unsupported.length+" design rules not transferred",text:"(no KiCad equivalent) "+shown}),
+          K.section("Show all "+unsupported.length+" rules",{collapsible:true,open:false},ul));
         notes.append(li);
       }
       const total=regular.length+(unsupported.length?1:0);
@@ -316,7 +289,7 @@ globalThis.WaffleDesignReview = (() => {
         showMore();
         notesCount.textContent=String(notes.childElementCount);
         emptyNotes.hidden=notes.childElementCount>0;
-        write.disabled=false;
+        ready(true);
       }catch(error){
         if(active(ticket)){
           clear();
@@ -360,12 +333,11 @@ globalThis.WaffleDesignReview = (() => {
         const c=meta.counts||{},totals=(doc.kind==="pcb"||whole&&c.footprints!=null)?
           [[c.footprints,"footprint"],[c.pads,"pad"],[c.segments,"track"],[c.vias,"via"]]:
           [[c.symbols,"symbol"],[c.pins,"pin"],[c.wires,"wire"],[c.junctions,"junction"]];
-        countsBox.textContent=totals.filter(([n])=>n!=null).map(([n,lbl])=>count(n,lbl)).join(" · ");
-        summaryText.hidden=true;
+        summary=totals.filter(([n])=>n!=null).map(([n,lbl])=>count(n,lbl)).join(" · ");
         const msgs=[...(r.report.notes||[])];
         if(!whole && r.files.length>1)msgs.push("Use KiCad project (.zip) to include "+r.files.slice(1).map(f=>f.name).join(", ")+".");
         renderGroupedNotes(msgs);
-        setStatus("");write.disabled=false;
+        setStatus("");ready(true);
       }catch(error){if(ticket===request){clear();setStatus(error.message);}}
     }
     function formats(){
@@ -393,41 +365,16 @@ globalThis.WaffleDesignReview = (() => {
       frameExport=undefined;preview();
     };
 
-    const body=el("div",null,"ui-split-workspace");
-    const side=el("div",null,"ui-workspace-controls");
-    const secDocs=el("div",null,"ui-workspace-sec");
-    const docsHd=el("div",null,"ui-workspace-sec-hd");
-    const docsLabel=el("span");docsLabel.append("Documents ",docCount);
-    docsHd.append(docsLabel,toggleAllBtn);
-    secDocs.append(docsHd,checklist,select);
+    // A manager split, each pane scrolling: the choices, and the notes on what the format cannot carry.
+    const side=el("div",null,"exp-pane"),notesPane=el("div",null,"exp-pane");
+    side.append(K.section("Documents",{actions:[docCount,toggleAllBtn]},checklist,select),
+      K.section("Format",{note:"Select multiple documents to bundle into a KiCad project (.zip)."},format,K.toolbar([choose,split,link,isolateBtn],{label:"Source",wrap:true})));
+    notesPane.append(K.section("Export notes",{actions:[notesCount]},notes,more,emptyNotes));
+    const body=el("div",null,"ui-split-manager"),choices=el("div",null,"ui-manager-side"),main=el("div",null,"ui-manager-main");
+    choices.append(side);main.append(notesPane);body.append(choices,main);
 
-    const secFmt=el("div",null,"ui-workspace-sec");
-    const fmtHd=el("div",null,"ui-workspace-sec-hd");fmtHd.append(el("span","Format"));
-    const inlineActs=el("div",null,"exp-actions-inline");inlineActs.append(choose,split,link,isolateBtn);
-    secFmt.append(fmtHd,format,inlineActs,el("p","Select multiple documents to bundle into a KiCad project (.zip).","exp-help"));
-
-    const secSum=el("div",null,"ui-workspace-sec");
-    const sumHd=el("div",null,"ui-workspace-sec-hd");sumHd.append(el("span","Summary"));
-    secSum.append(sumHd,countsBox,summaryText);
-    side.append(secDocs,secFmt,secSum);
-
-    const right=el("div",null,"exp-notes-pane");
-    const rightHd=el("div",null,"exp-notes-hd");
-    const rightTitle=el("span",null,"exp-notes-title");rightTitle.append("Export notes ",notesCount);
-    rightHd.append(rightTitle);
-    right.append(rightHd,status,notes,more,emptyNotes);
-    body.append(side,right);
-
-    const bomBtn=button("Open Active BOM…",()=>{d.close();globalThis.WaffleNavHost?.act?.("bom");},"quiet");
-    bomBtn.classList.add("review-bom-note");
-    const foot=el("footer",null,"ui-split-foot");
-    const footLeft=el("div",null,"ui-split-foot-start");footLeft.append(bomBtn);
-    const actions=el("div",null,"work-actions ui-split-foot-end");
-    actions.append(button("Cancel",()=>d.close()),write);
-    foot.append(footLeft,actions);
-
-    d.append(head,body,foot);
-    globalThis.WaffleShell.openDialog(d,{title:heading,body,actions,order:"provided",initialFocus:format,onClose:()=>abort.abort()});
+    d=globalThis.WaffleShell.dialog({title:"Export design",size:"large",className:"exp-dialog",body:[body],initialFocus:format,onClose:()=>abort.abort(),
+      actions:[{label:"Open active BOM…",role:"utility",run(dialog){dialog.close();globalThis.WaffleNavHost?.act?.("bom");}},{label:"Cancel",role:"dismiss"},write]});
     if (session?.ensureImportReports) {
       setStatus("Preparing export…",true);
       session.ensureImportReports().catch(error=>ctx.info(error.message)).then(()=>{if(d.open)formats();});

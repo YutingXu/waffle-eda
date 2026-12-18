@@ -534,19 +534,21 @@ globalThis.WaffleReviewComments = (() => {
     return d.toISOString().slice(0, 10);
   }
   function saveFilter() { try { localStorage.setItem(FILTER_KEY, JSON.stringify({status: filter.status, scope: filter.scope})); } catch {} }
+  // Two toolbar rows: the add modes and the ⋯ menu (the canvas pins, an immediate setting), then the filters, which
+  // wrap in a narrow dock. The empty state sits at the top of the list; the open count is the panel's foot line.
   function build() {
-    const nav = document.getElementById("navigator");
+    const nav = document.getElementById("navigator"), K = globalThis.WaffleUIKit;
     if (!nav) return false;
     panel = el("section", null, "panel ui-dock-panel"); panel.dataset.dock = "comments"; panel.setAttribute("aria-labelledby", "rc-heading"); panel.hidden = true;
     const head = el("header", null, "pane-heading"), h2 = el("h2", "Comments"); h2.id = "rc-heading";
-    const count = el("span", null, "ui-dock-count");
     const close = el("button", "×", "ui-close ui-dock-close"); close.type = "button"; close.onclick = () => toggle(false);
     close.title = "Close Comments"; close.setAttribute("aria-label", "Close Comments");
-    head.append(h2, count, close);
-    const tools = el("div", null, "rc-tools");
-    const addPoint = btn("Add comment", () => startAdd(false), "rc-add");
-    const addArea = btn("Area", () => startAdd(true), "rc-add-area", "Add a comment on an area");
-    addArea.title = "Drag out an area to comment on";
+    head.append(h2, close);
+    const addPoint = K.button("Add comment", {variant: "quiet", run: () => startAdd(false)});
+    const addArea = K.button("Area", {variant: "quiet", title: "Drag out an area to comment on", run: () => startAdd(true)});
+    addArea.setAttribute("aria-label", "Add a comment on an area");
+    const more = globalThis.WaffleNavCommon.actionMenu(K.iconButton("more", "More comment options"), () => [{label: "Show pins on the canvas", checked: visible, run: () => setVisible(!visible)}]);
+    more.dataset.menuIndicator = "custom"; // the ⋯ is its own indicator
     const status = el("select", null, "ui-field"); status.setAttribute("aria-label", "Show comments");
     for (const [v, t] of [["open", "Open"], ["resolved", "Resolved"], ["all", "All"]]) status.add(new Option(t, v));
     status.value = filter.status; status.onchange = () => { filter.status = status.value; saveFilter(); paint(); host?.invalidate?.(); };
@@ -557,18 +559,12 @@ globalThis.WaffleReviewComments = (() => {
     search.oninput = e => { if (!e.isComposing) filterSoon(search.value); };
     search.addEventListener("compositionend", () => filterSoon(search.value));
     search.onkeydown = e => e.stopPropagation();
-    const row = el("div", null, "rc-row");
-    row.append(status, scope);
-    const show = el("label", null, "rc-show"), box = el("input", null, "ui-checkbox"); box.type = "checkbox"; box.checked = visible;
-    box.onchange = () => setVisible(box.checked); show.append(box, el("span", "Show pins on the canvas"));
-    const actions = el("div", null, "rc-actions");
-    actions.append(addPoint, addArea);
-    tools.append(actions, row, WaffleUI.searchField(search), show);
     const list = el("div", null, "ui-dock-list pane-scroll"); list.setAttribute("role", "list"); list.setAttribute("aria-label", "Comment threads");
-    const empty = el("p", null, "empty-state ui-dock-empty"); empty.hidden = true;
-    panel.append(head, tools, list, empty);
+    const empty = K.empty({}), count = el("p", null, "ui-dock-foot"); count.setAttribute("role", "status");
+    empty.hidden = count.hidden = true;
+    panel.append(head, K.toolbar([addPoint, addArea, "->", more], {label: "Comments"}), K.toolbar([WaffleUI.searchField(search), status, scope], {label: "Filter comments", wrap: true}), empty, list, count);
     nav.append(panel);
-    ui = {count, list, empty, status, scope, search, show: box};
+    ui = {count, list, empty, status, scope, search};
     return true;
   }
   function docName(id) { return host?.docById?.(id)?.name || host?.project?.().documents.find(d => d.id === id)?.name || "Document"; }
@@ -597,11 +593,12 @@ globalThis.WaffleReviewComments = (() => {
       }
       group.append(card(t));
     }
-    ui.count.textContent = openCount ? openCount + " open" : "";
+    ui.count.textContent = openCount ? openCount + " open" : ""; ui.count.hidden = !openCount;
     ui.list.replaceChildren(...groups.values());
-    ui.empty.hidden = !!groups.size;
-    ui.empty.textContent = filter.query ? "No comments match." : filter.status === "resolved" ? "No resolved comments." :
-      "No comments yet. Choose Add comment, then click a part, net, track or point on the canvas.";
+    const empty = globalThis.WaffleUIKit.empty(filter.query ? {title: "No comments match."} : filter.status === "resolved" ? {title: "No resolved comments."} :
+      {title: "No comments yet", text: "Choose Add comment, then click a part, net, track or point on the canvas."});
+    empty.hidden = !!groups.size;
+    ui.empty.replaceWith(empty); ui.empty = empty;
   }
   function card(t) {
     const c = el("article", null, "rc-thread"); c.setAttribute("role", "listitem"); c.dataset.status = t.status;
@@ -678,7 +675,6 @@ globalThis.WaffleReviewComments = (() => {
   }
   function setVisible(on) {
     visible = !!on;
-    if (ui) ui.show.checked = visible;
     globalThis.WaffleNavCommon?.setChecked("comments-show", visible);
     host?.invalidate?.();
     host?.info?.(visible ? "Comment pins shown" : "Comment pins hidden");
@@ -716,28 +712,26 @@ globalThis.WaffleReviewComments = (() => {
     const b = itemBox(doc, host.defs(), item);
     return b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : [item.x || 0, item.y || 0];
   }
-  // The composer: where the comment attaches and the text. The author comes from author().
+  // The composer: where the comment attaches and the text. The author comes from author(). Enter in Attach to
+  // commits nothing (Cmd/Ctrl+Enter in the text does).
   function compose(doc, options, extra = {}) {
-    const form = el("div", null, "rc-form");
+    const K = globalThis.WaffleUIKit;
     const where = el("select", null, "ui-field"); where.setAttribute("aria-label", "Attach to");
     options.forEach((o, n) => where.add(new Option(o.label, String(n))));
-    const text = el("textarea", null, "rc-input ui-field"); text.rows = 4; text.maxLength = MAX_TEXT; text.placeholder = "Comment (@name to mention)"; text.setAttribute("aria-label", "Comment");
-    const lab = (t, c) => { const l = el("label", null, "work-row"); l.append(el("span", t), c); return l; };
-    form.append(lab("Attach to", where), lab("Comment", text));
-    const status = el("p", null, "rc-status"); status.setAttribute("role", "status");
-    // An empty comment or a failed edit stays open with the reason.
-    const ok = {label: "Add Comment", primary: true, default: false, run: d => {
-      if (!clean(text.value).trim()) { status.textContent = "Write a comment first."; text.focus(); return false; }
+    const text = el("textarea", null, "ui-field"); text.rows = 4; text.maxLength = MAX_TEXT; text.placeholder = "Add a comment (@name to mention)"; text.setAttribute("aria-label", "Comment");
+    // An empty comment or a failed edit stays open with the reason in the footer's status line.
+    const ok = {label: "Comment", role: "primary", default: false, run: d => {
+      if (!clean(text.value).trim()) { d.update({status: "Write a comment first."}); text.focus(); return false; }
       let made = null;
       try { host.edit(() => { made = add(host.project(), {doc: doc.id, anchor: options[+where.value], text: text.value, author: author(), diff: extra.diff}); }, undefined, REVIEW); }
-      catch (e) { status.textContent = e.message; return false; }
+      catch (e) { d.update({status: K.statusLine(e.message, {tone: "danger"})}); return false; }
       d.close(); host.info("Comment added");
       if (made) focus(made.id, false);
     }};
     const detach = globalThis.WaffleMentions?.attachInput?.(text, {host, project: () => host.project(), doc: () => doc});
-    for (const f of [text]) f.onkeydown = e => { if (e.defaultPrevented) return; e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ok.button.click(); } };
-    return globalThis.WaffleShell.dialog({title: "Add Comment", label: "Add Comment", className: "rc-dialog", body: [form, status], initialFocus: text,
-      actions: [{label: "Cancel"}, ok], onClose() { detach?.(); host.canvas?.()?.focus?.(); }});
+    text.onkeydown = e => { if (e.defaultPrevented) return; e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ok.button.click(); } };
+    return globalThis.WaffleShell.dialog({title: "Add comment", labelWidth: 120, body: [K.propRow("Attach to", where), K.propRow("Comment", text)], initialFocus: text,
+      actions: [{label: "Cancel", role: "dismiss"}, ok], onClose() { detach?.(); host.canvas?.()?.focus?.(); }});
   }
 
   // ------------------------------------------------------------------ canvas
