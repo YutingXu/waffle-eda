@@ -2606,7 +2606,7 @@ globalThis.WaffleSchChannels = (() => {
     if (mark) focusBack(card, mark);
     else if (!reuse) {
       G.WaffleSurfaceMotion?.popover?.(card, true);
-      displaySeg.querySelector("[aria-pressed=true]")?.focus({preventScroll: true});
+      displaySeg.querySelector("[aria-checked=true]")?.focus({preventScroll: true});
     }
   }
 

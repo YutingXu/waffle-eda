@@ -70,8 +70,9 @@ function cases(page) {
   const assertMeasures = async target => {
     const layouts = await target.locator(".ui-field-measure:visible:has(input.ui-field-number)").evaluateAll(nodes => nodes.map(node => {
       const input = node.querySelector("input"), unit = node.querySelector(".ui-field-unit");
-      // In a property row the measure is the field's box and holds the unit; elsewhere the unit follows the field.
-      const inside = node.matches(".ui-prop-row > .ui-field-measure, .ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > .ui-field-measure");
+      // Where the library puts the unit inside the field, the measure is the field's box (it has the border and the input
+      // none) and holds the unit; elsewhere the unit follows the field.
+      const drawn = n => parseFloat(getComputedStyle(n).borderLeftWidth) > 0, inside = drawn(node) && !drawn(input);
       const field = (inside ? node : input).getBoundingClientRect(), marker = unit.getBoundingClientRect();
       return {
         name:input.getAttribute("aria-label") || input.labels?.[0]?.textContent?.trim(), inside, width:field.width, height:field.height,
@@ -655,6 +656,30 @@ function cases(page) {
         await dialog("Snap targets").waitFor();
       },
       finish:() => page.evaluate(() => document.querySelector(".ui-popover:has(> .ui-popover-head)")?.remove()),
+    },
+    // The library's manager composition, which features migrate onto: a side list under its heading (K.section with +),
+    // a second side section with a note, and a main pane with its bar, a detail pane and a list. Library specimens
+    // must be in this suite's reach, so a layout rule fails here before it fails every dialog built on it.
+    {
+      name:"Manager frame with a side list",
+      async open() {
+        await page.evaluate(async () => {
+          const K = await WaffleLazy.need("WaffleUIKit");
+          const sideList = (noun, titles) => { const list = K.list(titles.map(title => K.row({title, meta:"7", actions:[K.iconButton("delete", "Delete " + title, {size:"sm"})]})), {label:noun});
+            list.classList.add("ui-manager-side-list"); return list; };
+          const side = K.el("div", "ui-manager-side"), main = K.el("div", "ui-manager-main"), bar = K.el("div", "ui-manager-bar"), detail = K.el("div");
+          side.append(K.section("Variants", {quiet:true, actions:[K.iconButton("plus", "New variant", {size:"sm"})]}, sideList("Variants", ["Base design", "Low cost"])),
+            K.section("Shared", {quiet:true, note:"Variants other boards use."}, sideList("Shared", ["Evaluation kit"])));
+          bar.append(K.el("span", null, "Low cost"), K.button("Duplicate", {size:"sm"}));
+          // A text field and a stepper in one column: the stepper's end-aligned value is not a misaligned text column.
+          detail.append(K.section("Fitted", {}, K.propRow("Parts", "54 of 62"), K.propRow("Name", K.field({value:"Low cost", label:"Name"})),
+            K.propRow("Copies", K.stepper({value:"2", min:1, max:9, label:"Copies"}))));
+          main.append(bar, detail, K.list([K.row({title:"R12", meta:"Not fitted"})], {label:"Changes"}));
+          const split = K.el("div", "ui-split-manager"); split.append(side, main);
+          WaffleShell.dialog({title:"Manager specimen", size:"large", frame:"banded", body:[split], actions:[{label:"Close", role:"dismiss"}]});
+        });
+        await dialog("Manager specimen").waitFor();
+      },
     },
   ];
 }
