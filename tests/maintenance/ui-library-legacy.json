@@ -76,7 +76,6 @@
   "dialog | app/packages/schematic-authoring/sch-object-forms.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/schematic-authoring/sheet-sync.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/spice/spice-import-ui.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/stress/stress.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/tables/table-editor.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/translator-worker/import-worker-client.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/widgets/sheet-widget-editor.js |  | hand-built <dialog>": 1,
