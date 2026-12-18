@@ -67,7 +67,7 @@ function cases(page) {
       await clickFile(button(target, "Open index file…"), {
         name:"waffle-samples.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(index))
       });
-      await target.getByText("Silkscreen Label Generator", {exact:true}).waitFor();
+      await target.locator(".ui-manager-bar").getByText("Silkscreen Label Generator", {exact:true}).waitFor();
       await button(target, "Install from file…").waitFor();
       assert.equal(await target.getByRole("textbox", {name:"Registry URL"}).inputValue(), "");
     }},
@@ -75,6 +75,16 @@ function cases(page) {
       await loadPackage(await manager());
       await install().getByRole("checkbox", {name:/read:project/}).waitFor();
       assert.equal(await page.evaluate(id => WaffleExtensions.list().some(extension => extension.id === id), sampleManifest.id), false);
+    }},
+    {name:"Uninstall confirmation for an installed package", async open() {
+      const target = await manager();
+      await loadPackage(target);
+      await button(install(), "Install").click();
+      await target.getByText(sampleManifest.name + " " + sampleManifest.version + " installed.").waitFor();
+      await button(target.locator(".ui-manager-bar"), "Uninstall").click();
+      await button(dialog("Uninstall " + sampleManifest.name), "Uninstall").waitFor();
+    }, async finish() {
+      await page.evaluate(id => WaffleExtensions.list().some(e => e.id === id) && WaffleExtensions.uninstall(id), sampleManifest.id);
     }},
     {name:"Modeless extension development console after loading an unpacked sample", async open() {
       await page.evaluate(async () => {
@@ -96,7 +106,8 @@ function cases(page) {
       // The title has the head to itself, and every toolbar label keeps one line ("Extensio/ns", "Stop/all" before).
       const lines = await target.evaluate(d => [d.querySelector(".ui-dialog-title"), ...d.querySelectorAll(".ui-sheet-toolbar button")]
         .map(node => {
-          const range = document.createRange(); range.selectNodeContents(node);
+          // A menu button's label is its span (its chevron is an icon beside it).
+          const range = document.createRange(); range.selectNodeContents(node.querySelector(":scope > span") || node);
           return [node.textContent.trim(), new Set([...range.getClientRects()].filter(box => box.width).map(box => Math.round(box.top))).size];
         }));
       for (const [name, count] of lines) assert.equal(count, 1, `${name} keeps one line in the Extensions head.`);
