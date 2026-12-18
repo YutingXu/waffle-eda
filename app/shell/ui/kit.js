@@ -335,9 +335,13 @@ globalThis.WaffleUIKit = (() => {
     if (onChange) input.addEventListener("change", () => onChange(Number(input.value), input));
     if (!output) return input;
     const row = el("div", "ui-slider-row"), out = /** @type {HTMLOutputElement} */ (el("output"));
-    const show = () => { out.value = typeof output === "function" ? output(Number(input.value)) : input.value; };
+    const text = v => String(typeof output === "function" ? output(v) : v);
+    const show = () => { out.value = text(Number(input.value)); };
     input.addEventListener("input", show);
     show();
+    // The output holds its widest value (the range's ends, plus 1ch for letters wider than a digit), so the track never
+    // moves as the value changes and "100 %" or "100 mm" never overflows.
+    row.style.setProperty("--ui-slider-output", Math.max(text(min).length, text(max).length) + 1 + "ch");
     row.append(input, out);
     return Object.assign(row, {input});
   }

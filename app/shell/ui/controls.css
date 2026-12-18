@@ -18,10 +18,10 @@
 :where(.ui-button:is(button,a):has(> .icon):not(.ui-stepper-button,[aria-label]:has(> .icon:only-child))) {display:inline-flex;gap:var(--s-4)}
 /* Adopted buttons share a face with ordinary controls in older dialogs. A tool surface adopts its
    plain buttons the same way, but leaves the library controls that carry their own face (icon button,
-   close, row, chip) alone; the older dialogs keep the rule they always had. A menu opened from a control in a dialog
+   close, row, chip) alone; the older dialogs leave the close bare too, as it is everywhere else. A menu opened from a control in a dialog
    or tool is placed in it (WaffleContextMenu.popup): its items keep the menu's own face, as everywhere else. */
 :where(.ui-button,
-  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.nav-menu-item),
+  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.ui-close,.nav-menu-item),
   .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip,.nav-menu-item)):is(button,a) {
   box-sizing:border-box;
   /* A button a feature lays out as flex keeps its icon and label on the button's centre line. */
@@ -37,7 +37,7 @@
   transition:background-color var(--motion-instant) linear,color var(--motion-instant) linear,border-color var(--motion-instant) linear;
 }
 :where(.ui-button,
-  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.nav-menu-item),
+  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.ui-close,.nav-menu-item),
   .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip,.nav-menu-item)):hover:not(:disabled) {
   background:var(--ui-button-hover,var(--button-secondary-hover,var(--button-hover)));
 }
@@ -67,6 +67,15 @@
   --ui-button-border:transparent;
   --ui-button-hover:var(--hover);
   --ui-edge-outdent:calc(var(--ctl-px) + 1px); /* padding and border: its text ends a row on the edge (components.css) */
+}
+/* A quiet toggle button (aria-pressed, one label: a lone mode or state in a toolbar) shows its on state with the
+   pressed face every button uses: the selection fill and the accent edge. */
+:where(.ui-button[data-variant=quiet][aria-pressed=true]) {
+  --ui-button-fill:var(--selection);
+  --ui-button-border:var(--accent);
+  --ui-button-ink:var(--selection-ink);
+  --ui-button-hover:var(--button-selected-hover,color-mix(in srgb, var(--selection), var(--focus-edge-dark) 12%));
+  --ui-button-active:var(--button-selected-active,color-mix(in srgb, var(--selection), var(--focus-edge-dark) 24%));
 }
 :where(.ui-button[data-variant=danger]) {
   --ui-button-fill:var(--danger-fill);

@@ -244,6 +244,7 @@ globalThis.WaffleUIGallery = (() => {
       family("button", "Buttons", "One face per variant: soft-fill secondary, primary, quiet and danger. Sizes sm, md (default) and lg.",
         specimen("Variants", b("Secondary"), b("Primary", {variant: "primary"}), b("Quiet", {variant: "quiet"}), b("Delete", {variant: "danger"})),
         specimen("Sizes", b("Small", {size: "sm"}), b("Medium"), b("Large", {size: "lg"})),
+        specimen("Quiet toggle", b("Pin", {variant: "quiet", pressed: true}), b("Pin", {variant: "quiet"})),
         specimen("States", b("Pressed", {pressed: true}), b("Disabled", {disabled: true}), b("Primary disabled", {variant: "primary", disabled: true}), focusDemo(b("Keyboard focus"))),
         specimen("With an icon", iconLabel("Show history", "history", "sm"), iconLabel("Locate", "locate"), k.menuButton("Export", menuEntries))),
       family("icon-button", "Icon buttons", "A square button around one icon; its label is the tooltip and accessible name.",
@@ -417,6 +418,10 @@ globalThis.WaffleUIGallery = (() => {
           t.style.maxInlineSize = "320px"; return t; })()),
         specimen("Captioned field", k.toolbar([k.toolbarField("Before", k.select(["Working design", "Rev B"], {value: "Rev B", label: "Before"})), k.button("Swap", {variant: "quiet", size: "sm"}),
           k.toolbarField("After", k.select(["Working design", "Rev B"], {value: "Working design", label: "After"}))], {label: "Compare"})),
+        specimen("Units in fields", (() => { const unit = () => k.field({type: "number", value: "0.15", unit: "mm", label: "Clearance"});
+          const table = k.el("table", "ui-table"); table.innerHTML = "<tbody><tr><td>GND</td><td></td></tr></tbody>"; table.rows[0].cells[1].append(unit());
+          const box = k.el("div"); box.style.cssText = "display:grid;gap:8px;inline-size:420px";
+          box.append(k.toolbar([k.toolbarField("Clearance", unit())], {label: "Units"}), table, k.settingRow("Clearance", unit())); return box; })()),
         specimen("Table header", tableToolbar), specimen("Table actions", reportActions),
         specimen("Current copper layer", copperLayer),
         specimen("Floating", (() => { const t = k.toolbar([k.pager({index: 2, count: 12, unit: "slide"}), k.el("span", "ui-toolbar-title", "Power stage"), "|", k.button("Notes", {variant: "quiet", size: "sm", pressed: false}), k.button("End", {variant: "quiet", size: "sm"})], {label: "Specimen presentation", floating: true}); t.classList.add("ui-gallery-floating"); return t; })()),
@@ -448,6 +453,9 @@ globalThis.WaffleUIGallery = (() => {
       family("empty", "Empty states", "Say what is missing and offer the one action that fills it.",
         specimen("In a list", k.empty({title: "No saved views", text: "Save the current camera, layers and filter to come back to it.", actions: [b("Save View")]})),
         specimen("Plain", k.empty({text: "No matches for “net:VREF”."})),
+        specimen("Under a section head", (() => { const box = k.el("div"); box.style.inlineSize = "320px";
+          box.append(k.section("Results", {}, k.empty({text: "No results yet. Click Run to check the board."})),
+            k.section("Variants", {}, Object.assign(k.list([], {label: "Variants"}), {}))); box.lastChild.querySelector(".ui-list").append(k.empty({text: "No variants yet."})); return box; })()),
         specimen("In a preview well", well(null, k.empty({title: "No preview", text: "Pick a footprint to see it here.", centred: true})),
           well("paper", k.empty({title: "No symbol", text: "Pick a part to see its symbol.", centred: true})))),
       family("progress", "Progress and spinners", "A bar when progress is measurable, a spinner for a short unmeasured wait.",
@@ -501,6 +509,14 @@ globalThis.WaffleUIGallery = (() => {
       family("panel", "Panels and list-detail", "A panel: heading with actions, scrolling body, footer. Detail panes reuse sections and property rows.",
         specimen("Inspector", detailPane()),
         specimen("Overlay drawers", ...["workspace", "sheet"].map(edge => Object.assign(k.el("aside", "ui-drawer ui-gallery-static", edge === "sheet" ? "Columns" : "Workspace"), {style: `--ui-drawer-shadow:var(--elev-${edge}-drawer);background:var(--surface);padding:var(--s-8)`}))),
+        specimen("Manager rhythm", (() => {
+          const split = k.el("div", "ui-split-manager ui-gallery-split-demo"), side = k.el("div", "ui-manager-side"), main = k.el("div", "ui-manager-main");
+          const sideList = titles => { const l = k.list(titles.map(title => k.row({title, meta: "7"})), {label: "Variants"}); l.classList.add("ui-manager-side-list"); return l; };
+          side.append(k.section("Variants", {quiet: true, actions: [k.iconButton("plus", "New variant", {size: "sm"})]}, sideList(["Base design", "Low cost"])),
+            k.section("Shared", {quiet: true, note: "Variants other boards use."}, sideList(["Evaluation kit"])));
+          const bar = k.el("div", "ui-manager-bar"); bar.append(k.el("span", null, "Low cost"), b("Duplicate", {size: "sm"}));
+          const detail = k.el("div"); detail.append(k.section("Fitted", {}, k.propRow("Parts", "54 of 62")));
+          main.append(bar, detail); split.append(side, main); split.style.blockSize = "300px"; return split; })()),
         specimen("Master-detail manager", (() => {
           const split = k.el("div", "ui-split-manager ui-gallery-split-demo");
           split.style.setProperty("--ui-manager-side", "144px");

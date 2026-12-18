@@ -326,6 +326,28 @@ async function inkCentres(page, rects) {
   return out;
 }
 
+// The bottom row of the ink inside each rectangle (CSS px, page coordinates): where flat-bottomed glyphs stand.
+async function inkBottoms(page, rects) {
+  const out = [];
+  for (const rect of rects) {
+    const clip = {x:Math.floor(rect.x) - 1, y:Math.floor(rect.y) - 1, width:Math.ceil(rect.width) + 3, height:Math.ceil(rect.height) + 3};
+    const png = (await page.screenshot({clip})).toString("base64");
+    out.push(await page.evaluate(async ({png, clip, rect}) => {
+      const img = new Image(); img.src = "data:image/png;base64," + png; await img.decode();
+      const c = Object.assign(document.createElement("canvas"), {width:img.width, height:img.height}), x = c.getContext("2d"), scale = img.width / clip.width;
+      x.drawImage(img, 0, 0);
+      const data = x.getImageData(0, 0, img.width, img.height).data, lum = i => (data[i] + data[i + 1] + data[i + 2]) / 3;
+      const x0 = Math.max(0, Math.round((rect.x - clip.x) * scale)), x1 = Math.min(img.width, Math.round((rect.x + rect.width - clip.x) * scale));
+      const y0 = Math.max(0, Math.round((rect.y - clip.y) * scale)), y1 = Math.min(img.height, Math.round((rect.y + rect.height - clip.y) * scale));
+      const bg = lum((y0 * img.width + x0) * 4), rows = [];
+      let deepest = 0;
+      for (let y = y0; y < y1; y++) { let m = 0; for (let px = x0; px < x1; px++) m = Math.max(m, Math.abs(bg - lum((y * img.width + px) * 4))); rows.push([y, m]); deepest = Math.max(deepest, m); }
+      return clip.y + (rows.filter(([, m]) => m > deepest / 2).at(-1)[0] + 1) / scale;
+    }, {png, clip, rect}));
+  }
+  return out;
+}
+
 // Each pairing the owner reads together, measured with the probe: a box in a table cell against the next cell's text,
 // option rows, an icon beside its label, a dialog head's badge and ×, a popover's ×, a row's action glyph against its
 // title. The search glyph is measured in rendered pixels (renderedPairs); a select's chevron is a background image the
@@ -740,6 +762,180 @@ async function managerLayouts(page) {
   });
 }
 
+// Lists under E2 and E3: with no actions in any row the meta ends on the trailing edge; a tree (role=tree) and a
+// reorderable list share their meta and action columns between rows, so the meta ends on one x down the list, while the
+// tree keeps its disclosure, icon and text at its depth (8 + depth x 16 px, then the 12 px disclosure) and the
+// reorderable list its handle.
+async function listColumns(page) {
+  await installCapProbe(page);
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), {inkEdges} = window.capProbe, out = [];
+    const box = n => n.getBoundingClientRect(), on = (label, value, target) => out.push([label, +(value - target).toFixed(2)]);
+    const glyph = n => K.iconButton("delete", "Remove " + n, {size:"sm"});
+    const plain = K.list([K.row({title:"R12", meta:"0402"}), K.row({title:"C4", meta:"10 µF 0805"})], {label:"Parts"});
+    const tree = K.list([K.row({title:"Board", meta:"3 sheets", depth:0, expanded:true, icon:"board"}),
+      K.row({title:"Power", meta:"12 parts", depth:1, expanded:false, actions:[glyph("Power")], reveal:false}),
+      K.row({title:"Regulator", meta:"4", depth:2, icon:"board"})], {label:"Documents"});
+    tree.setAttribute("role", "tree");
+    const reorder = K.list([K.row({title:"Place", meta:"P", actions:[glyph("Place")], reveal:false}), K.row({title:"Route single track", meta:"Ctrl+Shift+X"})], {label:"Toolbar"});
+    K.reorderable(reorder, {onMove() {}});
+    const dialog = WaffleShell.dialog({title:"Lists", size:"medium", body:[plain, tree, reorder], actions:[{label:"Close", role:"dismiss"}]});
+    const edge = box(plain).right - 8; // the trailing text edge: the list overhangs it by its rows' 8 px inset
+    const metaEnds = list => [...list.querySelectorAll(".ui-row-meta")].map(n => box(n).right);
+    for (const [i, end] of metaEnds(plain).entries()) on(`no actions: row ${i + 1} meta on the trailing edge`, end, edge);
+    for (const [name, list] of [["tree", tree], ["reorderable", reorder]]) {
+      const ends = metaEnds(list);
+      for (const [i, end] of ends.entries()) on(`${name}: row ${i + 1} meta in line`, end, ends[0]);
+    }
+    const rowLeft = n => box(n).left;
+    for (const [i, row] of [...tree.children].entries()) {
+      const depth = i, start = rowLeft(row) + 8 + depth * 16, icon = row.querySelector(".ui-row-icon");
+      on(`tree: row ${i + 1} disclosure at its depth`, box(row.querySelector(".ui-disclosure")).left, start);
+      on(`tree: row ${i + 1} text at its depth`, inkEdges(row.querySelector(".ui-row-title")).left, start + 24 + (icon ? 16 : 0));
+      if (icon) on(`tree: row ${i + 1} icon at its depth`, box(icon).left, start + 18);
+    }
+    for (const [i, row] of [...reorder.children].entries()) on(`reorderable: row ${i + 1} handle on the row's inset`, box(row.querySelector(".ui-drag-handle")).left, rowLeft(row) + 8);
+    dialog.close();
+    return out;
+  });
+}
+
+// The close is bare at rest inside a builder dialog and an older hand-built dialog, as everywhere else; a slider's
+// output holds its widest value (the range's ends) without overflowing and without moving the track.
+async function smallParts(page) {
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), closes = [K.closeButton(() => {}, "Close"), K.closeButton(() => {}, "Close")];
+    const formats = {"percent":v => v + "\u00a0%", "decimal":v => v.toFixed(1) + "\u00a0%", "millimetres":v => v + "\u00a0mm"};
+    const sliders = Object.entries(formats).map(([k, output]) => [k, K.slider({value:100, min:0, max:100, output, label:k})]);
+    const dialog = WaffleShell.dialog({title:"Parts", size:"medium", body:sliders.map(([, s]) => s), actions:[{label:"Close", role:"dismiss"}]});
+    dialog.querySelector(".ui-dialog-body").append(closes[0]);
+    const legacy = K.el("dialog", "work-dialog ui-dialog"); legacy.append(closes[1]); document.body.append(legacy); legacy.show();
+    const bare = closes.map(c => getComputedStyle(c).backgroundColor === "rgba(0, 0, 0, 0)");
+    const fits = Object.fromEntries(sliders.map(([k, s]) => {
+      const out = s.querySelector("output"), r = document.createRange(), width = () => out.getBoundingClientRect().width;
+      r.selectNodeContents(out); const atMax = width(), text = r.getBoundingClientRect().width;
+      s.input.value = "0"; s.input.dispatchEvent(new Event("input"));
+      return [k, text <= atMax && width() === atMax];
+    }));
+    dialog.close(); legacy.remove();
+    return {bare, fits};
+  });
+}
+
+// K.codeBlock keeps its own face (6/8 px padding, 11 px mono on the soft well) inside a hand-built dialog whose legacy
+// rules style every pre, and inside a property row's value it is not clipped: its well's outdent shows whole.
+async function codeBlocks(page) {
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), legacy = K.el("dialog", "work-dialog ui-dialog");
+    const block = K.codeBlock(["kicad-cli pcb export gerbers", "  --layers F.Cu,B.Cu"]), value = K.el("div", "ui-prop-value");
+    const inRow = K.codeBlock("make fab"); value.append(inRow);
+    const row = K.propRow("Command", value); legacy.append(block, row); document.body.append(legacy); legacy.show();
+    const cs = getComputedStyle(block), b = inRow.getBoundingClientRect(), v = value.getBoundingClientRect();
+    const out = {padding:cs.padding, font:[cs.fontSize, cs.fontFamily.includes("mono") || cs.fontFamily.includes("Menlo") || cs.fontFamily.includes("monospace")],
+      clipped:getComputedStyle(value).overflowX !== "visible" && (b.left < v.left - .5 || b.right > v.right + .5)};
+    legacy.remove();
+    return out;
+  });
+}
+
+// A property row's help line starts on its value's text edge: under a field, a read-only value and a headline value.
+async function helpLines(page) {
+  await installCapProbe(page);
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), {inkEdges, fieldTextX} = window.capProbe;
+    const rows = {field:K.propRow("Name", K.field({value:"VREF", label:"Name"}), {help:"Shown on the schematic."}),
+      "read-only":K.propRow("Package", "SOT-23-5", {help:"From the library part."}),
+      headline:K.propRow("Total", "54 parts", {headline:true, help:"Fitted on this board."})};
+    const dialog = WaffleShell.dialog({title:"Help lines", size:"medium", body:Object.values(rows), actions:[{label:"Close", role:"dismiss"}]});
+    const out = Object.fromEntries(Object.entries(rows).map(([k, row]) => {
+      const value = row.querySelector("input") ? fieldTextX(row.querySelector("input")) : inkEdges(row.querySelector(".ui-prop-value")).left;
+      return [k, +(inkEdges(row.querySelector(".ui-prop-help")).left - value).toFixed(2)];
+    }));
+    dialog.close();
+    return out;
+  });
+}
+
+// A quiet toggle button (STANDARD: a lone mode or state in a toolbar) pressed: the same face as a pressed secondary
+// button (selection fill, accent edge), its label readable on it, in light, dark and high-contrast themes.
+async function quietPressed(page) {
+  const out = {};
+  for (const preset of ["light", "dark", "hc"]) {
+    out[preset] = await page.evaluate(async preset => {
+      WaffleTheme.set({preset, followSystem:false});
+      const K = await WaffleLazy.need("WaffleUIKit"), quiet = K.button("Pin", {variant:"quiet", pressed:true}), secondary = K.button("Pin", {pressed:true}), off = K.button("Pin", {variant:"quiet"});
+      const bar = K.toolbar([quiet, secondary, off]); document.body.append(bar);
+      const cs = n => getComputedStyle(n), rgb = c => c.match(/[\d.]+/g).slice(0, 3).map(Number);
+      const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+      const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+      const result = {sameFace:cs(quiet).backgroundColor === cs(secondary).backgroundColor && cs(quiet).borderTopColor === cs(secondary).borderTopColor,
+        filled:cs(quiet).backgroundColor !== cs(off).backgroundColor, readable:ratio(cs(quiet).color, cs(quiet).backgroundColor) >= 4.5};
+      bar.remove();
+      return result;
+    }, preset);
+  }
+  await page.evaluate(() => WaffleTheme.set({preset:"light", followSystem:false}));
+  return out;
+}
+
+// A number's unit inside its field (R15) in a property row, a settings row, a table cell, a toolbar field and an option
+// row: the box carries the field's face (the input inside has none), it is the field's 28 px, the unit ends 9 px inside
+// it (its 8 px padding and border), and the unit stands on the value's baseline (rendered: the ink bottoms of "1.27"
+// and "mm" on one pixel row).
+async function fieldUnits(page) {
+  const found = await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), f = () => K.field({type:"number", value:"1.27", unit:"mm", label:"Clearance"});
+    const table = K.el("table", "ui-table"); table.innerHTML = "<tbody><tr><td></td></tr></tbody>"; table.rows[0].cells[0].append(f());
+    const option = K.checkbox("Round to"); option.append(f());
+    const where = {"property row":K.propRow("Width", f()), "settings row":K.settingRow("Clearance", f()), "table cell":table,
+      "toolbar field":K.toolbar([K.toolbarField("Clearance", f())]), "option row":option};
+    const dialog = WaffleShell.dialog({title:"Units", size:"medium", body:Object.values(where), actions:[{label:"Close", role:"dismiss"}]});
+    window.unitsDialog = dialog;
+    document.activeElement?.blur(); // the dialog focuses its first field: its caret is not ink
+    const r = n => { const b = n.getBoundingClientRect(); return {x:b.left, y:b.top, width:b.width, height:b.height, right:b.right}; };
+    return Object.fromEntries(Object.entries(where).map(([k, host]) => {
+      const m = host.querySelector(".ui-field-measure"), input = m.querySelector("input"), unit = m.querySelector(".ui-field-unit"), box = r(m), u = r(unit);
+      return [k, {face:[getComputedStyle(m).borderTopWidth, getComputedStyle(input).borderTopWidth], height:box.height, unitEnd:+(box.right - u.right).toFixed(2),
+        value:{x:box.x + 4, y:box.y + 3, width:24, height:box.height - 6}, unit:{x:u.x, y:box.y + 3, width:u.width, height:box.height - 6}}];
+    }));
+  });
+  const out = {};
+  for (const [k, v] of Object.entries(found)) {
+    const [value, unit] = await inkBottoms(page, [v.value, v.unit]);
+    out[k] = {face:v.face, height:v.height, unitEnd:v.unitEnd, baseline:Math.abs(value - unit) <= .5 || `${unit} vs ${value}`};
+  }
+  await page.evaluate(() => window.unitsDialog.close());
+  return out;
+}
+
+// Empty states (STANDARD: at the top of what they describe, on the text edge; centred only in a well or a whole empty
+// pane): under a section head, in a list, in a popover, in a settings group and in a well.
+async function emptyStates(page) {
+  await installCapProbe(page);
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), {inkEdges} = window.capProbe, out = [];
+    const box = n => n.getBoundingClientRect(), on = (label, value, target) => out.push([label, +(value - target).toFixed(2)]);
+    const line = text => K.empty({text});
+    const section = K.section("Results", {}, line("No results yet. Click Run to check the board."));
+    const list = K.list([], {label:"Variants"}); list.append(line("No variants yet."));
+    const listed = K.section("Variants", {}, list), group = K.settingGroup("Keyboard", {}, line("No shortcuts match."));
+    const well = K.el("div", "ui-cad-well"); well.style.blockSize = "160px"; well.append(K.empty({title:"No preview", text:"Pick a part to see it.", centred:true}));
+    const dialog = WaffleShell.dialog({title:"Empty states", size:"medium", body:[section, listed, group, well], actions:[{label:"Close", role:"dismiss"}]});
+    const pop = K.popover({title:"Matches", body:[line("No matches.")], onClose() {}});
+    pop.style.cssText = "position:fixed;inset:40px auto auto 40px"; document.body.append(pop);
+    const text = empty => inkEdges(empty.querySelector("p")).left;
+    on("under a section head: on the title's text edge", text(section.querySelector(".ui-empty")), inkEdges(section.querySelector(".ui-section-title")).left);
+    on("in a list: on the rows' text edge", text(list.querySelector(".ui-empty")), box(list).left + 8);
+    on("in a settings group: on the group title's edge", text(group.querySelector(".ui-empty")), inkEdges(group.querySelector(".ui-settings-group-title")).left);
+    on("in a popover: on the title's text edge", text(pop.querySelector(".ui-empty")), inkEdges(pop.querySelector(".ui-section-title")).left);
+    on("at the top: 4 px under a section head", box(section.querySelector(".ui-empty")).top - box(section.querySelector(".ui-section-head")).bottom, 4);
+    const w = box(well), e = box(well.querySelector(".ui-empty"));
+    on("in a well: centred", (e.left + e.right) / 2, (w.left + w.right) / 2);
+    dialog.close(); pop.remove();
+    return out;
+  });
+}
+
 // A manager's side list under its heading: + appends a row named in place (K.nameRow), the way a rename works.
 // The field's text sits on the title's x and baseline and the row keeps its height; Enter commits, a refused name
 // stays open and says why, Escape and an empty name drop the row and give the focus back to +.
@@ -946,6 +1142,16 @@ async function libraryParts(browser, touch) {
       return out;
     });
     assert.deepEqual(heights, touch ? {sm:44, md:44, menu:44, plain:44} : {sm:20, md:24, menu:20, plain:20}, "L5: a button with an icon paints at its size");
+    assert.deepEqual(await smallParts(page), {bare:[true, true], fits:{percent:true, decimal:true, millimetres:true}},
+      "the close is bare at rest in dialogs; a slider's output holds its widest value");
+    for (const [check, off] of await listColumns(page)) assert.ok(Math.abs(off) <= .5, `list columns: ${check} is ${off} px off`);
+    assert.deepEqual(await codeBlocks(page), {padding:"6px 8px", font:["11px", true], clipped:false}, "a code block keeps its face in a hand-built dialog and is not clipped in a property value");
+    for (const [value, off] of Object.entries(await helpLines(page))) assert.ok(Math.abs(off) <= .5, `a help line under a ${value} value is ${off} px off its text`);
+    assert.deepEqual(await quietPressed(page), Object.fromEntries(["light", "dark", "hc"].map(p => [p, {sameFace:true, filled:true, readable:true}])),
+      "a pressed quiet button shows the pressed face, readable, in light, dark and high contrast");
+    for (const [where, unit] of Object.entries(await fieldUnits(page)))
+      assert.deepEqual(unit, {face:["1px", "0px"], height:28, unitEnd:9, baseline:true}, `a number's unit inside its field in a ${where} (${touch ? "touch" : "desktop"})`);
+    for (const [check, off] of await emptyStates(page)) assert.ok(Math.abs(off) <= .5, `empty state: ${check} is ${off} px off (${touch ? "touch" : "desktop"})`);
     for (const [check, off] of await managerLayouts(page)) assert.ok(Math.abs(off) <= .5, `manager layout: ${check} is ${off} px off (${touch ? "touch" : "desktop"})`);
     await sideList(page);
     await rowMenus(page);
