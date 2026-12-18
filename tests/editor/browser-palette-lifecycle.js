@@ -116,8 +116,10 @@ module.exports = async function paletteLifecycle(browser) {
   async function toggle(enabled) {
     await showManager();
     await fableCard.click();
-    await button(manager, enabled ? "Enable" : "Disable").click();
-    await button(manager, enabled ? "Disable" : "Enable").waitFor();
+    // An extension that is only installed offers Activate on its bar; Disable is in its row's menu.
+    if (enabled) await button(manager, "Enable").click();
+    else { await fableCard.focus(); await page.keyboard.press("Shift+F10"); await page.getByRole("menuitem", {name: "Disable", exact: true}).click(); }
+    await manager.locator(".ui-manager-bar").getByRole("button", {name: enabled ? /^(Activate|Disable)$/ : /^Enable$/}).first().waitFor();
     await button(manager, "Close").click();
   }
   async function uninstall() {

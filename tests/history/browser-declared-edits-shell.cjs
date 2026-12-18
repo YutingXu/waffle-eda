@@ -192,7 +192,7 @@ async function projectRecords(page) {
   await step(page, "save a script in the project", async () => {
     await act(page, "scripting-console");
     await page.getByRole("button", {name: "Save this script"}).click();
-    const dialog = page.locator("dialog.script-save[open]");
+    const dialog = page.getByRole("dialog", {name: "Save script", exact: true});
     await dialog.getByLabel("Script name").fill("Tidy");
     await dialog.getByLabel("Save location").selectOption("project");
     await dialog.getByRole("button", {name: "Save", exact: true}).click();

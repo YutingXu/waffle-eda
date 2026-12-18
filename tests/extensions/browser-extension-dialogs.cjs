@@ -1,0 +1,284 @@
+"use strict";
+// The extensions group's dialogs do their job through their controls (dialog redesign, 2026-12-18): install consent,
+// the Extensions manager, New extension, Browse extensions, Save script, the scripting console, the snap grid, the
+// keyboard shortcuts editor, Import macro and AI integration. Each case fails if its main action does nothing, if a
+// required field is dropped or if two buttons swap their effects.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const {createHash} = require("node:crypto");
+const {pathToFileURL} = require("node:url");
+const automation = require("../support/dialog-geometry-automation.cjs");
+
+const root = path.join(__dirname, "../..");
+const sample = path.join(root, "extensions/examples/silk-labels");
+const manifest = JSON.parse(fs.readFileSync(path.join(sample, "waffle-extension.json"), "utf8"));
+const samplePackage = Buffer.from(JSON.stringify({manifest, files:{"main.js":fs.readFileSync(path.join(sample, "main.js"), "utf8")}}));
+
+async function demo(browser) {
+  const page = await browser.newPage({viewport:{width:1280, height:800}, reducedMotion:"reduce"});
+  page.setDefaultTimeout(8000);
+  page.on("dialog", d => d.dismiss());
+  await page.goto(pathToFileURL(path.join(root, "app/index.html")).href);
+  await page.getByRole("button", {name:"Try the Demo", exact:true}).click();
+  await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
+  return page;
+}
+const act = (page, name) => page.evaluate(async name => {
+  const host = WaffleNavHost, deps = WaffleLazy.forAction(name, host.doc().kind);
+  if (deps) await WaffleLazy.need(deps);
+  host.act(name);
+}, name);
+const dialog = (page, name) => page.getByRole("dialog", {name, exact:true});
+const button = (scope, name) => scope.getByRole("button", {name, exact:true});
+async function manager(page) {
+  await act(page, "extensions");
+  const d = dialog(page, "Extensions");
+  await button(d, "Install").waitFor();
+  return d;
+}
+async function choose(page, trigger, file) {
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), trigger.click()]);
+  await chooser.setFiles(file);
+}
+async function consent(page, m) {
+  await button(m, "Install").click();
+  await choose(page, page.getByRole("menuitem", {name:"Install from package…", exact:true}),
+    {name:"silk-labels.waffle-extension", mimeType:"application/json", buffer:samplePackage});
+  const d = dialog(page, "Install Silkscreen Label Generator?");
+  await d.waitFor();
+  return d;
+}
+const installed = page => page.evaluate(id => WaffleExtensions.list().some(e => e.id === id), manifest.id);
+
+async function installConsent(browser) {
+  const page = await demo(browser);
+  try {
+    const m = await manager(page);
+    // The checkboxes are real boxes (they were squashed into 3 px bars); nothing installs on Enter, Escape or Cancel.
+    let d = await consent(page, m);
+    const boxes = d.getByRole("checkbox");
+    assert.equal(await boxes.count(), manifest.permissions.length, "one box per permission, in the manifest's order");
+    for (let i = 0; i < manifest.permissions.length; i++) {
+      const box = boxes.nth(i);
+      assert.match(await box.evaluate(b => b.closest("label").textContent), new RegExp(manifest.permissions[i].replace(":", "\\:")));
+      const {width, height} = await box.boundingBox();
+      assert.ok(width >= 12 && height >= 12, `the ${manifest.permissions[i]} box is visible (${width} × ${height})`);
+      assert.equal(await box.isChecked(), true, "these permissions start ticked, as before");
+    }
+    await boxes.first().focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await d.isVisible(), true, "Enter on a box does not install");
+    await page.keyboard.press("Escape");
+    await d.waitFor({state:"hidden"});
+    assert.equal(await installed(page), false, "Escape grants nothing");
+    d = await consent(page, m);
+    await button(d, "Cancel").click();
+    await d.waitFor({state:"hidden"});
+    assert.equal(await installed(page), false, "Cancel grants nothing");
+    // Install grants exactly what is ticked.
+    d = await consent(page, m);
+    await d.getByRole("checkbox", {name:/propose:edits/}).uncheck();
+    await button(d, "Install").click();
+    await d.waitFor({state:"hidden"});
+    await m.getByText(manifest.name + " " + manifest.version + " installed.").waitFor();
+    assert.equal(await installed(page), true, "Install installs");
+    const live = await page.evaluate(id => WaffleExtensions.permissions(id).live, manifest.id);
+    assert.equal(live["read:project"], true);
+    assert.equal(live["propose:edits"], false, "an unticked permission is not granted");
+  } finally { await page.close(); }
+}
+
+async function extensionsManager(browser) {
+  const page = await demo(browser);
+  try {
+    const m = await manager(page);
+    const row = m.locator('.ui-manager-side [data-extension="waffle.ai-assistant"]');
+    await row.click();
+    const bar = m.locator(".ui-manager-bar");
+    await bar.getByText("AI Assistant", {exact:true}).waitFor();
+    // An extension that is only installed offers Activate; Disable is in its row's menu (OWNER-DECISIONS section 7).
+    assert.equal(await m.locator('[data-extension="waffle.ai-assistant"] .ui-badge', {hasText:"Installed"}).count(), 1);
+    await button(bar, "Activate").waitFor();
+    assert.equal(await button(bar, "Disable").count(), 0);
+    await row.focus();
+    await page.keyboard.press("Shift+F10");
+    await page.getByRole("menuitem", {name:"Disable", exact:true}).click();
+    await m.locator('[data-extension="waffle.ai-assistant"] .ui-badge', {hasText:"Disabled"}).waitFor();
+    assert.equal(await page.evaluate(() => WaffleExtensions.list().find(e => e.id === "waffle.ai-assistant").enabled), false, "Disable disables");
+    await button(bar, "Enable").click();
+    await button(bar, "Activate").waitFor();
+    assert.equal(await page.evaluate(() => WaffleExtensions.list().find(e => e.id === "waffle.ai-assistant").enabled), true, "Enable enables");
+    // The tabs switch the body: Output shows the log.
+    await m.getByRole("tab", {name:"Output"}).click();
+    await m.locator(".ext-output").waitFor();
+    await m.getByRole("tab", {name:"Installed"}).click();
+    await row.waitFor();
+    await button(m, "Close").click();
+    await m.waitFor({state:"hidden"});
+  } finally { await page.close(); }
+}
+
+async function newExtension(browser) {
+  const page = await demo(browser);
+  try {
+    await page.evaluate(() => { globalThis.savedScaffolds = []; WaffleIO.exportFile = async name => { savedScaffolds.push(name); }; });
+    const m = await manager(page);
+    await button(m, "New extension…").click();
+    let d = dialog(page, "New extension");
+    const id = d.getByRole("textbox", {name:/^Extension id/});
+    await d.getByText("publisher.name, for example yourname.my-extension").waitFor();
+    await id.fill("not an id");
+    await button(d, "Save scaffold…").click();
+    await d.locator(".ui-prop-error", {hasText:/Use an id like yourname.my-extension/}).waitFor();
+    assert.equal(await id.getAttribute("aria-invalid"), "true", "a refused id stays open and marks the field");
+    assert.equal(await d.getByText("publisher.name, for example").count(), 0, "the error takes the help line's slot");
+    await button(d, "Cancel").click();
+    await d.waitFor({state:"hidden"});
+    assert.deepEqual(await page.evaluate(() => savedScaffolds), [], "Cancel saves nothing");
+    await button(m, "New extension…").click();
+    d = dialog(page, "New extension");
+    await id.fill("probe.inspect-nets");
+    await id.press("Enter");
+    await d.waitFor({state:"hidden"});
+    await page.waitForFunction(() => savedScaffolds.length === 1);
+    assert.deepEqual(await page.evaluate(() => savedScaffolds), ["inspect-nets.zip"], "Save scaffold… saves the id's folder");
+  } finally { await page.close(); }
+}
+
+async function browseExtensions(browser) {
+  const page = await demo(browser);
+  try {
+    const m = await manager(page);
+    await button(m, "Browse…").click();
+    const d = dialog(page, "Browse extensions");
+    const url = d.getByRole("textbox", {name:"Registry URL"});
+    await url.focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await d.isVisible(), true, "Enter in the registry URL does not close the dialog");
+    const index = {format:"atrium-extension-index", version:1, name:"Waffle samples", extensions:[{...manifest, size:samplePackage.length, license:"MIT",
+      sha256:createHash("sha256").update(samplePackage).digest("hex"), download:"https://example.org/silk-labels.waffle-extension"}]};
+    await choose(page, button(d, "Open index file…"), {name:"waffle-samples.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(index))});
+    await d.getByText("Waffle samples · 1 extension", {exact:true}).waitFor();
+    await d.getByText("Loaded waffle-samples.json. Choose each package file to install; it is checked against the index.").waitFor();
+    for (const label of ["SHA-256", "Package", "Signature"]) await d.locator(".ui-prop-row", {hasText:label}).first().waitFor();
+    // Install from file… is a start utility acting on the selected package; it installs through the consent prompt.
+    const install = button(d.locator(".ui-split-foot-start"), "Install from file…");
+    await choose(page, install, {name:"silk-labels.waffle-extension", mimeType:"application/json", buffer:samplePackage});
+    const prompt = dialog(page, "Install Silkscreen Label Generator?");
+    await button(prompt, "Install").click();
+    await d.getByText(manifest.name + " " + manifest.version + " installed.").waitFor();
+    assert.equal(await installed(page), true);
+    await d.locator(".ui-manager-bar .ui-badge", {hasText:"Installed"}).waitFor();
+    assert.equal(await button(d, "Install from file…").count(), 0, "an installed package offers no install");
+    await button(d, "Close").click();
+    await d.waitFor({state:"hidden"});
+  } finally { await page.close(); }
+}
+
+async function scripting(browser) {
+  const page = await demo(browser);
+  try {
+    await act(page, "scripting-console");
+    const panel = page.locator("#script-console");
+    const clear = button(panel, "Clear");
+    await panel.getByText("No output yet", {exact:true}).waitFor();
+    assert.equal(await clear.isDisabled(), true, "Clear is off while there is no output");
+    await panel.getByRole("spinbutton", {name:"Time limit"}).waitFor();
+    await panel.getByRole("textbox", {name:"Script", exact:true}).fill('return "probe result";');
+    await button(panel, "Run script").click();
+    await panel.getByRole("log").getByText("probe result").waitFor();
+    assert.equal(await clear.isDisabled(), false);
+    await clear.click();
+    await panel.getByText("No output yet", {exact:true}).waitFor();
+    // Save script: Save stores it under its name in the chosen place; Cancel stores nothing.
+    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("atrium.scripts.v1") || "[]").map(s => s.name));
+    await button(panel, "Save this script").click();
+    let d = dialog(page, "Save script");
+    await d.getByRole("textbox", {name:"Script name"}).fill("Probe script");
+    await button(d, "Cancel").click();
+    await d.waitFor({state:"hidden"});
+    assert.deepEqual(await saved(), []);
+    await button(panel, "Save this script").click();
+    d = dialog(page, "Save script");
+    await d.getByRole("textbox", {name:"Script name"}).fill("Probe script");
+    await d.getByRole("combobox", {name:"Save location"}).selectOption("user");
+    await button(d, "Save").click();
+    await d.waitFor({state:"hidden"});
+    assert.deepEqual(await saved(), ["Probe script"]);
+  } finally { await page.close(); }
+}
+
+async function snapGridAndKeys(browser) {
+  const page = await demo(browser);
+  try {
+    const grid = () => page.evaluate(() => WaffleNavHost.doc().grid);
+    const before = await grid();
+    await act(page, "grid-picker");
+    let d = dialog(page, "PCB snap grid");
+    const other = await d.getByRole("combobox", {name:"Grid spacing"}).evaluate((s, now) => [...s.options].map(o => o.value).find(v => v !== "custom" && Number(v) !== now), before);
+    await d.getByRole("combobox", {name:"Grid spacing"}).selectOption(other);
+    await button(d, "Cancel").click();
+    await d.waitFor({state:"hidden"});
+    assert.equal(await grid(), before, "Cancel keeps the spacing");
+    await act(page, "grid-picker");
+    d = dialog(page, "PCB snap grid");
+    await d.getByRole("combobox", {name:"Grid spacing"}).selectOption(other);
+    await button(d, "Apply").click();
+    await d.waitFor({state:"hidden"});
+    assert.equal(await grid(), Number(other), "Apply sets the spacing");
+
+    // Keyboard shortcuts: Enter in the search keeps it open; Restore defaults… needs a binding of yours.
+    await page.evaluate(() => WaffleKeymap.open());
+    const keys = dialog(page, "Keyboard shortcuts editor");
+    const search = keys.getByRole("searchbox", {name:"Search shortcuts"});
+    await search.waitFor();
+    await search.press("Enter");
+    assert.equal(await keys.isVisible(), true);
+    const restore = button(keys, "Restore defaults…");
+    assert.equal(await restore.isDisabled(), true, "nothing to restore without a binding of yours");
+    await page.evaluate(() => WaffleKeymap.setBindings("save", ["F7"]));
+    await keys.locator('tr[data-command="save"] .ui-badge', {hasText:"User"}).waitFor();
+    assert.equal(await restore.isDisabled(), false);
+    await restore.click();
+    await button(dialog(page, "Reset key bindings"), "Restore defaults").click();
+    await keys.locator('tr[data-command="save"] .ui-badge', {hasText:"User"}).waitFor({state:"detached"});
+    await keys.getByText("All bindings reset to the preset.").waitFor();
+    await button(keys, "Close").click();
+    await keys.waitFor({state:"hidden"});
+  } finally { await page.close(); }
+}
+
+async function macroAndAI(browser) {
+  const page = await demo(browser);
+  try {
+    const cases = automation.cases(page), open = name => cases.find(c => c.name === name).open();
+    await open("Import a portable macro record");
+    const d = dialog(page, "Import macro"), record = d.getByRole("textbox", {name:"Macro record", exact:true});
+    await record.fill("{");
+    await button(d, "Open in editor").click();
+    await d.getByText("This is not a macro record.").waitFor();
+    assert.equal(await record.getAttribute("aria-invalid"), "true", "a record that does not parse keeps the dialog open");
+    await button(d, "Cancel").click();
+    await d.waitFor({state:"hidden"});
+
+    await act(page, "mcp");
+    const ai = dialog(page, "AI integration");
+    const project = ai.getByRole("textbox", {name:"Saved project"});
+    await project.fill("/home/designer/board.waffle");
+    await project.press("Enter");
+    assert.equal(await ai.isVisible(), true, "Enter in a field does not close AI integration");
+    await ai.getByText("Client configuration", {exact:true}).click();
+    assert.match(await ai.locator("[data-config-preview]").textContent(), /board\.waffle/, "the configuration follows the saved project");
+    await button(ai.locator(".ui-split-foot-start"), "Review proposal…").waitFor();
+    await button(ai, "Close").click();
+    await ai.waitFor({state:"hidden"});
+  } finally { await page.close(); }
+}
+
+module.exports = async function extensionDialogs(browser) {
+  for (const check of [installConsent, extensionsManager, newExtension, browseExtensions, scripting, snapGridAndKeys, macroAndAI]) {
+    await check(browser);
+    console.log("PASS " + check.name);
+  }
+};

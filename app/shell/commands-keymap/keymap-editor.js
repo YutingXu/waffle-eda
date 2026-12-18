@@ -31,7 +31,7 @@ globalThis.WaffleKeymapEditor = (() => {
     const seg=K.segmented([["bound","Bound"],["all","All"],["modified","Modified"]],{value:mode,label:"Filter bindings",onChange:id=>{if(mode===id)return;mode=id;render();}});
     const modeBtns=Object.fromEntries([...seg.children].map(b=>[b.value,b]));
 
-    const scope=K.select([["all","All editors"],["schematic","Schematic"],["pcb","PCB layout"]],{label:"Context"});
+    const scope=K.select([["all","All editors"],["schematic","Schematic"],["pcb","PCB layout"]],{value:"all",label:"Context"});
 
     const rail=el("div",null,"ui-list km-rail");rail.setAttribute("role","listbox");rail.setAttribute("aria-label","Command categories");
     rail.addEventListener("keydown",e=>{

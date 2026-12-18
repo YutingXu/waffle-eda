@@ -211,12 +211,14 @@ globalThis.WaffleExtensionRegistry = (() => {
   // The manager split of Extensions: packages under their source in the side list, the selected one's detail beside
   // it. The registry URL belongs to the whole dialog, so it is a captioned field on the toolbar.
   let view = null;
-  async function open(opts = {}) {
+  // Without a document nothing opens (null at once); otherwise it resolves with the view once the kit is loaded.
+  function open(opts = {}) {
     const doc = deps.document();
     if (!doc) return null;
-    if (view) { view.render(); return view; }
-    const K = await globalThis.WaffleLazy.need("WaffleUIKit");
-    if (view) { view.render(); return view; }
+    if (view) { view.render(); return Promise.resolve(view); }
+    return globalThis.WaffleLazy.need("WaffleUIKit").then(K => view ? (view.render(), view) : build(doc, K, opts));
+  }
+  function build(doc, K, opts) {
     const X = deps.extensions();
     const el = (tag, text, cls) => WaffleNavCommon.elementIn(doc, tag, text, cls);
     const quiet = (label, run) => K.button(label, {variant: "quiet", size: "sm", run});

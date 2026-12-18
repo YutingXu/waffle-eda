@@ -4,8 +4,8 @@ Extensions add commands, menus, panels and design automation in plain JavaScript
 
 **The 15-minute path:**
 
-1. `python3 scripts/new-extension.py yourname.my-tool` (or **Tools › Extensions… › New Extension…**, which saves the same starter as a `.zip`).
-2. Turn on **Preferences › Extension Development › Developer mode**, then **Tools › Extensions… › Load unpacked…** and pick the folder.
+1. `python3 scripts/new-extension.py yourname.my-tool` (or **Tools › Extensions… › New extension…**, which saves the same starter as a `.zip`).
+2. Turn on **Preferences › Extension Development › Developer mode**, then **Tools › Extensions… › Install › Load unpacked…** and pick the folder.
 3. Edit `main.js`, press **Reload from folder**, watch **Console**.
 4. Run its sandbox test: `jsc tests/jsc-shim.js -- "$PWD/extensions/examples/my-tool/test.cjs"` on macOS, or `node extensions/examples/my-tool/test.cjs`.
 5. Copy idioms from the examples in [`extensions/examples/`](../extensions/examples/).
@@ -84,12 +84,12 @@ Panels are declarative data: headings, text, tables, lists, forms, buttons and p
 ## 2. Try it
 
 1. Turn on **Preferences › Extension Development › Developer mode**.
-2. **Tools → Extensions… → Load unpacked…** and pick `hello-nets/`. The dialog lists the permissions requested. The extension carries a **Developer** badge.
+2. **Tools → Extensions… → Install → Load unpacked…** and pick `hello-nets/`. The dialog lists the permissions requested. The extension carries a **Developer** badge.
 3. Run **Tools → Hello Nets: Show**, or find it in the command palette.
 4. Edit `main.js` and press **Reload from folder** in the manager. **Console** shows its `console.log` output and errors live.
 5. Try API calls first in **Tools → Scripting console**. It runs the body of an async function with `api`, `console` and `args`, and `Mod+Enter` runs it.
 
-Without developer mode, **Install folder…** installs the folder as an ordinary extension.
+Without developer mode, **Install › Install folder…** installs the folder as an ordinary extension.
 
 ### Developer mode
 
@@ -211,7 +211,7 @@ HTML view type: extension text is always shown as text.
 
 ## 6. Ship it
 
-**Package.** Zip the folder, or write a `.waffle-extension` bundle (`{"manifest": {...}, "files": {"main.js": "..."}}`). Users install it with **Install from package…**.
+**Package.** Zip the folder, or write a `.waffle-extension` bundle (`{"manifest": {...}, "files": {"main.js": "..."}}`). Users install it with **Install › Install from package…**.
 
 **Inside a project.** **Add to project** stores the extension in the `.waffle` file. Anyone who opens the project sees it as *Blocked* until they choose **Trust and enable**. Trust is bound to `id@sha256` of the canonical bundle, so any change to the code blocks it again and shows the permissions again.
 
