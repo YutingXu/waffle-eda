@@ -36,7 +36,7 @@ async function closeBom(page) {
   await page.evaluate(() => document.querySelector("dialog.bom-dialog[open]")?.close());
   await page.locator("dialog.bom-dialog").waitFor({state: "detached"});
 }
-const lineCount = page => page.evaluate(() => Number(/(\d+) lines?/.exec(document.querySelector(".bom-summary").textContent)?.[1]));
+const lineCount = page => page.evaluate(() => Number(/(\d+) lines?/.exec(document.querySelector("dialog.bom-dialog .ui-dialog-status").textContent)?.[1]));
 
 async function dnp(page) {
   const dialog = await openBom(page);
@@ -55,18 +55,18 @@ async function dnp(page) {
   assert.ok(await dialog.locator("tr.is-dnp").count() > 0, "DNP lines are drawn struck through");
   await toggle.uncheck();
   assert.equal(await lineCount(page), before);
-  // The header's excluded count links to the list of excluded parts and why.
-  const excluded = dialog.locator(".bom-summary .bom-link").first();
-  assert.match(await excluded.textContent(), /excluded part/);
-  await excluded.click();
-  assert.equal(await dialog.locator("#bom-excluded").evaluate(n => n.open), true, "the excluded link opens the list");
-  assert.match(await dialog.locator("#bom-excluded").textContent(), /DNP \(do not populate\)/);
-  // The DNP count in the header turns the toggle on.
-  await dialog.locator(".bom-summary .bom-link").nth(1).click();
-  assert.equal(await toggle.isChecked(), true, "the DNP count shows the DNP parts");
+  // The excluded parts, and why, are a closed section under the lines; its DNP entry turns the toggle on.
+  const excluded = dialog.locator("#bom-excluded");
+  assert.match(await excluded.locator("summary").textContent(), /excluded/);
+  await excluded.locator("summary").click();
+  assert.equal(await excluded.evaluate(n => n.open), true, "the excluded section opens the list");
+  assert.match(await excluded.textContent(), /DNP \(do not populate\)/);
+  await excluded.getByRole("button", {name: "Show in the lines"}).click();
+  assert.equal(await toggle.isChecked(), true, "the excluded list shows the DNP parts");
+  assert.match(await dialog.locator(".ui-dialog-status").textContent(), /\d+ DNP/, "the status counts the DNP parts");
   await toggle.uncheck();
   await closeBom(page);
-  console.log("PASS BOM DNP toggle: labelled, described, toggles the excluded DNP parts; header links");
+  console.log("PASS BOM DNP toggle: labelled, described, toggles the excluded DNP parts; the excluded list");
 }
 
 async function columnsPanel(page) {
@@ -309,7 +309,7 @@ async function gridLayout(browser, url = appUrl, evidence) {
             if (prefix === "bom") Object.assign(watch, {
               panel: ".bom-columns", panelHead: ".bom-panel-head", panelFold: ".bom-panel-fold",
               panelEdge: ".bom-panel-edge", column: ".bom-column", source: 'select[aria-label="BOM source"]',
-              dnp: ".bom-dnp-toggle", export: 'select[aria-label="Export format"]'
+              dnp: ".ui-checkbox-row:has(#bom-show-dnp)", export: 'select[aria-label="Export format"]'
             });
             const at = d.getBoundingClientRect();
             const box = Object.fromEntries(Object.entries(watch).map(([name, selector]) => {

@@ -16,7 +16,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/annotate/annotate.js | modal | 1 | Annotate schematics |
 | app/packages/schematic-authoring/blocks.js | modal | 1 | Layout blocks, Save layout block and Place layout block |
 | app/packages/pcb-editing/board-shape-ui.js | modal | 1 | Board perimeter |
-| app/packages/bom/bom.js | modal | 1 | Bill of Materials |
+| app/packages/bom/bom.js | shell | 1 | Bill of materials |
 | app/packages/pcb-routing/bus-route.js | modal | 1 | Interactive bus routing |
 | app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part, Place calculation and Edit calculation |
 | app/packages/schematic-authoring/channels.js | popover | 2 | Repeat as channels card and channel group card |
@@ -89,7 +89,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/widgets/sheet-widget-editor.js | modal | 1 | Edit sheet widget |
 | app/shell/workbench/start-page.js | modal | 1 | New project and project templates |
 | app/packages/mcad-dxf/step-export.js | modal | 1 | Export 3D model |
-| app/packages/stress/stress.js | modal | 1 | Component Stress |
+| app/packages/stress/stress.js | shell | 1 | Component stress |
 | app/packages/library/symbols.js | modal | 1 | Symbol styles and skipped mappings report |
 | app/packages/tables/table-editor.js | modal | 1 | Edit full table |
 | app/packages/pcb-editing/teardrops.js | modal | 1 | Teardrops |
@@ -101,14 +101,14 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/shell/navigation/view-config.js | popover | 1 | View Configuration |
 | app/packages/view3d/view3d.js | popover | 1 | 3D view options |
 | app/packages/onboarding-compat/vscode-keys.js | modal | 1 | Import VS Code keybindings |
-| app/packages/onboarding-compat/vscode-theme.js | modal | 1 | Import VS Code theme and Theme capabilities |
+| app/packages/onboarding-compat/vscode-theme.js | shell | 2 | Import VS Code colour theme and Import VS Code keybindings |
 | app/packages/pcb-routing/xsignals.js | modal | 1 | xSignals Wizard |
 | app/packages/annotate/pcb-annotate.js | modal | 1 | Positional re-annotate PCB and Board-level channel designators |
 | app/packages/drawings/drawing-titleblock-ui.js | modal | 2 | Title Block Editor and Drawing Templates |
 | app/packages/drc/testpoint-manager.js | modal | 1 | Testpoint Manager |
 | app/packages/schematic-authoring/parameter-manager.js | modal | 1 | Parameter Manager |
 | app/packages/schematic-authoring/sheet-sync.js | modal | 1 | Synchronize Sheet Entries and Ports |
-| app/packages/spice/spice-import-ui.js | modal | 1 | Import vendor SPICE model |
+| app/packages/spice/spice-import-ui.js | shell | 1 | Import vendor SPICE model |
 
 ## Tool surfaces
 
@@ -121,9 +121,9 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/packages/pcb-editing/board-shape-ui.js | tool | 1 | Board Shape |
 | app/packages/pcb-editing/component-classes.js | tool | 1 | Component Classes |
 | app/packages/pcb-editing/via-fence.js | tool | 1 | Via Fencing |
-| app/packages/pdn/pdn-view.js | tool | 1 | PDN Analyzer |
-| app/packages/si/si.js | tool | 1 | Signal Integrity |
-| app/packages/thermal/thermal-view.js | tool | 1 | Thermal Analysis |
+| app/packages/pdn/pdn-view.js | tool | 1 | PDN analyser |
+| app/packages/si/si.js | tool | 1 | Signal integrity |
+| app/packages/thermal/thermal-view.js | tool | 1 | Thermal analysis |
 
 ## Shared shell workflows
 
