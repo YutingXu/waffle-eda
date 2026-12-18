@@ -135,7 +135,7 @@ const sections = {
     await select(page, ["c1"]);
     await act(page, "place-decoupling");
     await card.getByLabel("Add ground vias").check();
-    const placed = await step(page, "place a decoupling capacitor", () => card.getByRole("button", {name: /^Apply/}).click());
+    const placed = await step(page, "place a decoupling capacitor", () => card.getByRole("button", {name: /^Place \d/}).click());
     const after = JSON.parse(placed.after.json).documents[1].items, before = JSON.parse(placed.before.json).documents[1].items;
     assert.equal(after.find(i => i.id === "c1").layer, "Bottom", "the capacitor went behind its pin");
     assert.equal(after.length, before.length + 1, "a ground via was added");

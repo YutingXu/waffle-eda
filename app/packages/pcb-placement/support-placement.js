@@ -614,10 +614,11 @@ globalThis.WaffleSupportPlace = (() => {
     const sel = new Set(H.selection());
     return board.items.filter(i => i.kind === "part" && sel.has(i.id)).map(i => i.id);
   }
-  const TITLES = {decoupling: "Place Decoupling", terminations: "Place Terminations", support: "Place Support Components"};
-  function open(set) {
+  const TITLES = {decoupling: "Place decoupling", terminations: "Place terminations", support: "Place support components"};
+  async function open(set) {
     const board = H.doc();
     if (!board || board.kind !== "pcb") { H.info("Open a board layout to place support components."); return; }
+    const K = await WaffleLazy.need("WaffleUIKit");
     const switching = !!card;
     closeCard(true);
     const ids = scopeIds(board), project = H.project();
@@ -630,71 +631,52 @@ globalThis.WaffleSupportPlace = (() => {
       return;
     }
     session = {set, board, proposal: prop, on: new Set(prop.moves.map(m => m.id)), focus: null, vias: !!prop.prefs.vias, ids};
-    card = el("section", null, "spc-card ui-popover"); card.dataset.anchor = "right";
-    card.setAttribute("role", "dialog"); card.setAttribute("aria-labelledby", "spc-title");
-    const head = el("div", null, "spc-head"), title = el("h2", TITLES[set], "spc-title"); title.id = "spc-title";
-    head.append(title, el("span", prop.moves.length + " part" + (prop.moves.length === 1 ? "" : "s") + (ids.length ? " · selection" : " · unplaced"), "spc-sub"));
-    const close = el("button", null, "ui-button spc-icon spc-close"); close.type = "button"; close.dataset.variant = "quiet"; close.dataset.size = "sm";
-    close.title = "Cancel"; close.setAttribute("aria-label", "Cancel"); close.onclick = () => closeCard();
-    head.append(close);
-    const intro = el("p", "Each part goes next to the pin it serves. Arrows point from the part to its pin. Untick a row to leave that part where it is.", "spc-intro");
-    const opts = el("div", null, "spc-opts");
-    const select = (label, value, options, onchange) => {
-      const l = el("label", null, "spc-opt ui-field-row"), s = el("select", null, "ui-field");
-      for (const [v, t] of options) s.add(new Option(t, v));
-      s.setAttribute("aria-label",label);
-      s.value = value; s.onchange = () => onchange(s.value); l.append(el("span", label), s); return l;
-    };
     const P = prop.prefs;
     const refresh = patch => {
       try { H.edit(() => setPrefs(board, patch), undefined, SYNC(board)); } catch (e) { H.info(e.message); }
-      const keep = session; open(set); if (!session && keep) H.info("Nothing left to place with these settings.");
+      const keep = session; open(set).then(() => { if (!session && keep) H.info("Nothing left to place with these settings."); });
     };
-    if (set !== "terminations") opts.append(select("Side", P.side, [["same", "Same side as the IC"], ["opposite", "Opposite side, behind the pin"]], v => refresh({side: v})));
-    if (set !== "decoupling") opts.append(select("Terminations", P.termination, [["source", "At the driver (source)"], ["receiver", "At the receiver"]], v => refresh({termination: v})));
-    const dist = el("label", null, "spc-opt ui-field-row"), dIn = el("input", null, "ui-field ui-field-number"); dIn.type = "number"; dIn.min = "0.5"; dIn.max = "50"; dIn.step = "0.5"; dIn.dataset.numericUnit = "mm"; dIn.value = String(P.maxDistance);
-    dIn.setAttribute("aria-label","Max distance (mm)");
+    const opts = [];
+    const select = (label, value, options, onchange) => opts.push(K.propRow(label, K.select(options, {value, onChange: onchange})));
+    if (set !== "terminations") select("Side", P.side, [["same", "Same side as the IC"], ["opposite", "Opposite side, behind the pin"]], v => refresh({side: v}));
+    if (set !== "decoupling") select("Terminations", P.termination, [["source", "At the driver (source)"], ["receiver", "At the receiver"]], v => refresh({termination: v}));
+    const dist = K.field({type: "number", value: String(P.maxDistance), unit: "mm"}), dIn = dist.querySelector("input");
+    dIn.min = "0.5"; dIn.max = "50"; dIn.step = "0.5"; dIn.dataset.numericUnit = "mm";
     dIn.onchange = () => refresh({maxDistance: +dIn.value});
-    const measure = el("span", null, "ui-field-measure");
-    measure.append(dIn,el("span","mm","ui-field-unit"));
-    dist.append(el("span", "Max distance"),measure); opts.append(dist);
-    const flag = (label, on, title, fn) => { const l = el("label", null, "spc-opt spc-check"), b = el("input", null, "ui-checkbox"); b.type = "checkbox"; b.checked = on; b.onchange = () => fn(b.checked); l.title = title; l.append(b, el("span", label)); return l; };
-    if (set === "support") opts.append(flag("Snap connectors to the board edge", !!P.connectors, "Connectors move to the nearest board edge.", v => refresh({connectors: v})));
-    if (set !== "terminations") opts.append(flag("Add ground vias", session.vias, "Adds the suggested ground via beside each decoupling capacitor.", v => { session.vias = v; H.redraw(); }));
-    const list = el("ul", null, "spc-list");
-    const rows = new Map();
+    opts.push(K.propRow("Max distance", dist));
+    const flag = (label, on, title, fn) => { const row = K.checkbox(label, {checked: on, onChange: fn}); row.title = title; opts.push(row); };
+    if (set === "support") flag("Snap connectors to the board edge", !!P.connectors, "Connectors move to the nearest board edge.", v => refresh({connectors: v}));
+    if (set !== "terminations") flag("Add ground vias", session.vias, "Adds the suggested ground via beside each decoupling capacitor.", v => { session.vias = v; H.redraw(); });
+    // The parts: a row each, ticked to place it; hovering one marks it on the board, a press zooms to it.
+    const list = el("div", null, "spc-list");
     for (const m of prop.moves) {
-      const li = el("li", null, "spc-row" + (m.far ? " is-far" : "")), box = el("input", null, "ui-checkbox"), lab = el("label");
-      box.type = "checkbox"; box.checked = true; box.setAttribute("aria-label", "Place " + m.ref);
-      box.onchange = () => { if (box.checked) session.on.add(m.id); else session.on.delete(m.id); li.classList.toggle("is-off", !box.checked); count(); H.redraw(); };
-      const text = el("span", null, "spc-text");
-      text.append(el("b", m.ref), document.createTextNode(" " + (m.text || LABEL[m.kind])));
-      const dist2 = el("span", m.distance == null ? "edge" : m.distance.toFixed(1) + " mm", "spc-dist");
-      if (m.far) dist2.title = "Farther than " + P.maxDistance + " mm: the area next to the pin is taken.";
-      lab.append(box, text); li.append(lab, dist2);
-      li.onmouseenter = li.onfocusin = () => { session.focus = m.id; H.redraw(); };
-      li.onclick = e => { if (e.target === box) return; session.focus = m.id; H.zoomTo?.([m.box[0] - 6, m.box[1] - 6, m.box[2] + 6, m.box[3] + 6]); H.redraw(); };
-      rows.set(m.id, li); list.append(li);
+      const distance = el("span", m.distance == null ? "edge" : m.distance.toFixed(1) + " mm", "ui-row-meta" + (m.far ? " spc-far" : ""));
+      if (m.far) distance.title = "Farther than " + P.maxDistance + " mm: the area next to the pin is taken.";
+      const row = K.checkbox(m.ref, {checked: true, detail: m.text || LABEL[m.kind], meta: distance, onChange: on => {
+        if (on) session.on.add(m.id); else session.on.delete(m.id);
+        row.classList.toggle("spc-off", !on); count(); H.redraw();
+      }});
+      row.querySelector("input").setAttribute("aria-label", "Place " + m.ref);
+      row.onmouseenter = row.onfocusin = () => { session.focus = m.id; H.redraw(); };
+      row.onclick = () => { session.focus = m.id; H.zoomTo?.([m.box[0] - 6, m.box[1] - 6, m.box[2] + 6, m.box[3] + 6]); H.redraw(); };
+      list.append(row);
     }
-    const notes = el("ul", null, "spc-notes");
-    for (const n of prop.notes.slice(0, 6)) notes.append(el("li", n));
-    const foot = el("div", null, "spc-actions"), status = el("span", "", "spc-count");
-    const cancel = el("button", "Cancel", "ui-button"); cancel.type = "button"; cancel.onclick = () => closeCard();
-    const ok = el("button", "Apply", "ui-button spc-primary"); ok.type = "button"; ok.dataset.variant = "primary";
-    const count = () => { const n = session?.on.size || 0; status.textContent = n + " of " + prop.moves.length + " selected"; ok.disabled = !n; ok.textContent = n ? "Apply " + n : "Apply"; };
-    ok.onclick = () => {
+    const body = [el("p", "Each part goes next to the pin it serves. Arrows point from the part to its pin. Untick a row to leave that part where it is."), ...opts, list];
+    if (prop.notes.length) { const notes = el("ul", null, "spc-notes"); for (const n of prop.notes.slice(0, 6)) notes.append(el("li", n)); body.push(notes); }
+    const status = K.statusLine(""), statusText = status.querySelector(".ui-status-text");
+    const ok = K.button("Place", {variant: "primary", run: () => {
       const s = session; if (!s) return;
       let r = null;
       try { H.edit(() => { r = apply(H.project(), s.board, s.proposal, {ids: [...s.on], vias: s.vias}); }, undefined, () => [{doc: s.board, items: r?.touched || [], library: r?.library || []}]); } catch (e) { H.info(e.message); return; }
       closeCard();
       H.info(r.moved + " part" + (r.moved === 1 ? "" : "s") + " placed next to their pins" + (r.vias ? ", " + r.vias + " ground via" + (r.vias === 1 ? "" : "s") + " added" : "") + ". Undo reverts all of them.");
-    };
-    foot.append(status, cancel, ok);
-    card.append(head, intro, opts, list);
-    if (prop.notes.length) card.append(notes);
-    card.append(foot);
+    }});
+    const count = () => { const n = session?.on.size || 0; statusText.textContent = n + " of " + prop.moves.length + " selected"; ok.disabled = !n; ok.textContent = n ? "Place " + n : "Place"; };
+    // The × and Escape leave the parts where they are; an outside press does not close the card.
+    card = K.popover({title: TITLES[set], body, actions: [ok], status, onClose: () => closeCard()});
+    card.classList.add("spc-card"); card.dataset.anchor = "right";
+    card.querySelector(".ui-popover-head .ui-section-title").after(K.badge(ids.length ? "Selection" : "Unplaced"));
     (document.querySelector("#editor-panes") || document.body).append(card);
-    card.addEventListener("keydown", e => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeCard(); } });
     count(); H.redraw();
     const all = prop.moves.map(m => m.box).reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
     // Fit the moves into the canvas left of the card.
