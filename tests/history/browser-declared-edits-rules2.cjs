@@ -68,13 +68,13 @@ async function pours(browser) {
     // Fabrication outputs wait for stale pours to fill: that fill is an edit too.
     await stale("Ground");
     await step(page, "fill stale pours before outputs", () => committed(1, () => page.evaluate(() => { const h = WaffleNavHost; return WafflePolygonPour.settle(h.doc(), h.defs(), {project: h.project()}).then(() => true); })));
-    // The pour dialog's OK edits the polygon and pours it and the pours after it in one step.
+    // The pour dialog's Pour edits the polygon and pours it and the pours after it in one step.
     await row("Ground");
     await page.locator(panel + " .pm-actions button", {hasText: "More"}).click(); await menuItem(page, "Properties");
     await page.locator("dialog[open] .pp-foot").waitFor();
-    await step(page, "pour dialog: OK", async () => {
+    await step(page, "pour dialog: Pour", async () => {
       await page.evaluate(() => { const i = [...document.querySelectorAll("dialog[open] input")].find(i => i.type === "text" && i.value === "Ground"); i.value = "Ground plane"; i.dispatchEvent(new Event("input", {bubbles: true})); i.dispatchEvent(new Event("change", {bubbles: true})); });
-      await press(page, "OK");
+      await press(page, "Pour");
     });
   } finally { await page.close(); }
 }
