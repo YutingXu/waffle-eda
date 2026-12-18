@@ -190,7 +190,8 @@ globalThis.WaffleHDI = (() => {
       const stored = (() => {try {return globalThis.WaffleStackup?.stored?.(doc)?.drillPairs || [];} catch {return [];}})();
       for (const p of stored) if (!pairs.some(q => q.from === p.from && q.to === p.to)) {const s = H().spanStatus(b, p.from, p.to, defs, c); pairs.push({...p, kind:s.kind, method:s.method, ok:s.ok, extra:true});}
       const legend = el("span", null, "hdi-legend");
-      legend.append(el("span", null, "hdi-swatch is-mech"), "Mechanical drill", el("span", null, "hdi-swatch is-laser"), "Laser microvia");
+      // The legend's words take the row meta's face, which the library trims to its capitals like the title beside it.
+      legend.append(el("span", null, "hdi-swatch is-mech"), el("span", "Mechanical drill", "ui-row-meta"), el("span", null, "hdi-swatch is-laser"), el("span", "Laser microvia", "ui-row-meta"));
       const table = el("table", null, "ui-table hdi-table"), thead = el("thead"), hr = el("tr"), tbody = el("tbody");
       for (const h of ["Drill pair", "Type", "Drilled", "Layer stack"]) hr.append(el("th", h, null, {scope:"col"}));
       thead.append(hr); table.append(thead, tbody);
