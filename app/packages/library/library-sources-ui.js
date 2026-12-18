@@ -7,11 +7,12 @@
 //   getKiCad(ctx, o)       Get KiCad libraries…: on request only, downloads the official kicad-symbols and
 //                          kicad-footprints archives into this app's storage (outside every project and repository).
 //   folderDetail(ctx, host, lib, o), restore()
-// No hover pop-ups (its dialogs opt out of cut-text tooltips); Esc closes every dialog (WaffleLibrary.ui.dialog).
+// No hover pop-ups (its dialogs opt out of cut-text tooltips). Its dialogs are WaffleShell.dialog builds.
 globalThis.WaffleLibrarySourcesUI = (() => {
   const S = () => globalThis.WaffleLibrarySources, L = () => globalThis.WaffleLibrary;
   const ui = () => L().ui;
   const quiet = d => { d.dataset.noCutTooltip = ""; return d; };
+  const failed = (K, text) => K.statusLine(text, {tone: "danger"});
   const n = (k, one, many = one + "s") => k.toLocaleString("en") + " " + (k === 1 ? one : many);
   // The official KiCad libraries (CC-BY-SA 4.0 with the KiCad libraries exception), as GitLab archives.
   // The request carries no cookies, no referrer and no custom headers.
@@ -156,73 +157,66 @@ globalThis.WaffleLibrarySourcesUI = (() => {
   }
 
   function saveToFolder(ctx, def, done) {
-    const U = ui(), d = quiet(U.dialog("Save to folder", "lib-small")), select = U.el("select"), abort = new AbortController();
-    d.addEventListener("close", () => abort.abort());
-    const owner = ctx.currentProject ? ctx.currentProject() : ctx.project, revision = ctx.revision?.();
+    const K = WaffleUIKit, owner = ctx.currentProject ? ctx.currentProject() : ctx.project, revision = ctx.revision?.();
+    const writable = S().folders().filter(f => f.writable || f.kind === "directory");
+    const select = K.select([...writable.map(f => [f.id, f.name]), ["@new", "Choose a folder…"]], {label: "Library folder"});
+    let d;
     const currentProject = () => d.open && (!ctx.currentProject || ctx.currentProject() === owner) &&
       revision === ctx.revision?.() && owner.library.find(x => x.id === def.id) === def;
-    select.setAttribute("aria-label", "Library folder");
-    const writable = S().folders().filter(f => f.writable || f.kind === "directory");
-    for (const f of writable) select.add(new Option(f.name, f.id));
-    select.add(new Option("Choose a folder…", "@new"));
-    const foot = U.el("div", null, "lib-actions"), message = U.el("p", "", "fe-note");
-    message.setAttribute("role", "status");
-    const go = U.button("Save", async () => {
-      go.disabled = true;
-      try {
-        let rec = writable.find(f => f.id === select.value), provider;
-        if (!rec) {
-          const picked = await chooseFolder(true);
-          if (!picked) return;
-          ({rec, provider} = picked); S().addFolder(rec);
-        } else if (rec.kind === "directory") {
-          const handle = await S().db.get("handles", rec.id);
-          if (!handle || (handle.requestPermission && await handle.requestPermission({mode: "readwrite"}) !== "granted")) {
-            throw Error("Choose a folder Waffle may write to.");
+    d = quiet(WaffleShell.dialog({title: "Save to folder", labelWidth: 120, body: [K.propRow("Library folder", select)],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Save", role: "primary", run: async (_, signal) => {
+        try {
+          let rec = writable.find(f => f.id === select.value), provider;
+          if (!rec) {
+            const picked = await chooseFolder(true);
+            if (!picked) return false;
+            ({rec, provider} = picked); S().addFolder(rec);
+          } else if (rec.kind === "directory") {
+            const handle = await S().db.get("handles", rec.id);
+            if (!handle || (handle.requestPermission && await handle.requestPermission({mode: "readwrite"}) !== "granted")) {
+              throw Error("Choose a folder Waffle may write to.");
+            }
+            rec = {...rec, writable: true}; S().addFolder(rec);
+            provider = S().providers.directoryHandle(handle);
           }
-          rec = {...rec, writable: true}; S().addFolder(rec);
-          provider = S().providers.directoryHandle(handle);
-        }
-        if (!d.open) return;
-        const current = S().library(rec.id);
-        const lib = !provider && current && !current.scan && !current.offline ? current :
-          (await S().scan(rec, {provider, signal: abort.signal})).library;
-        if (!d.open) return;
-        if (!currentProject()) throw Error("The project changed. Reopen Save to folder from the current component.");
-        const saved = await S().save(lib, def, owner, currentProject);
-        d.close(); status(ctx, def.name + " saved in " + rec.name + " · revision " + saved.rev); done?.();
-      } catch (e) { if (e?.name !== "AbortError") message.textContent = e.message; }
-      finally { go.disabled = false; }
-    }, "lib-primary");
-    foot.append(U.button("Cancel", () => d.close()), go);
-    d.append(U.label("Library folder", select), message, foot); U.show(d);
+          if (!d.open) return false;
+          const current = S().library(rec.id);
+          const lib = !provider && current && !current.scan && !current.offline ? current :
+            (await S().scan(rec, {provider, signal})).library;
+          if (!d.open) return false;
+          if (!currentProject()) throw Error("The project changed. Reopen Save to folder from the current component.");
+          const saved = await S().save(lib, def, owner, currentProject);
+          status(ctx, def.name + " saved in " + rec.name + " · revision " + saved.rev); done?.();
+        } catch (e) { if (e?.name !== "AbortError") d.update({status: failed(K, e.message)}); return false; }
+      }}]}));
     return d;
   }
 
   async function modelFolders() {
     const M = globalThis.WaffleKiCadModels || await globalThis.WaffleLazy.need("WaffleKiCadModels");
-    const U = ui(), d = quiet(U.dialog("KiCad 3D model folders", "lib-small"));
-    const body = U.el("div", null, "lib-diff"), list = U.el("ul");
-    const variable = U.el("input");
-    variable.placeholder = "For example, KICAD10_3DMODEL_DIR";
+    const K = WaffleUIKit, variable = K.field({label: "Path variable", placeholder: "Optional"}), folders = K.section("Folders", {quiet: true});
     variable.spellcheck = false;
-    const message = U.el("p", "", "fe-note");
-    message.setAttribute("role", "status");
-    const render = () => {
-      list.replaceChildren();
-      for (const [key, f] of M.list()) {
-        const li = U.el("li", (key === "*" ? "All versions" : key) + " · " + f.name + " ");
-        li.append(U.button("Remove", async () => { await M.remove(key); render(); }, "lib-mini")); list.append(li);
-      }
+    // A removed folder leaves the focus in the list: on the first row left, or on the variable when none is left.
+    const render = focus => {
+      const rows = [...M.list()].map(([key, f]) => {
+        const name = key === "*" ? "All versions" : key;
+        return K.row({title: name, meta: f.name, role: "listitem", reveal: false, actions: [K.iconButton("delete", "Remove " + name, {size: "sm", run: async () => { await M.remove(key); render(true); }})]});
+      });
+      folders.hidden = !rows.length;
+      folders.querySelector(":scope > .ui-list")?.remove();
+      if (rows.length) folders.append(K.list(rows, {role: "list", label: "Folders"}));
+      if (focus) (folders.querySelector(".ui-row-actions button") || variable).focus();
     };
-    body.append(U.el("p", "Choose the folder that contains the KiCad .3dshapes folders. Leave the variable blank to use it for all versions."),
-      U.label("KiCad path variable (optional)", variable), list, message);
-    const foot = U.el("div", null, "lib-actions");
-    foot.append(U.button("Done", () => d.close()), U.button("Choose folder…", async () => {
-      try { if (await M.choose(variable.value.trim().toUpperCase() || "*")) render(); message.textContent = ""; }
-      catch (e) { if (e?.name !== "AbortError") message.textContent = e.message; }
-    }, "lib-primary"));
-    d.append(body, foot); U.show(d); render();
+    const d = quiet(WaffleShell.dialog({title: "KiCad 3D model folders", labelWidth: 120,
+      body: [WaffleNavCommon.el("p", "Choose the folder that contains the KiCad .3dshapes folders. Leave the variable blank to use it for all versions."),
+        K.propRow("Path variable", variable, {help: "For example, KICAD10_3DMODEL_DIR"}), folders],
+      actions: [{label: "Close", role: "dismiss"}, {label: "Choose folder…", role: "primary", run: async () => {
+        try { if (await M.choose(variable.value.trim().toUpperCase() || "*")) render(); d.update({status: null}); }
+        catch (e) { if (e?.name !== "AbortError") d.update({status: failed(K, e.message)}); }
+        return false;
+      }}]}));
+    render();
+    return d;
   }
 
   // ------------------------------------------------------------------ import (pairing review)
@@ -278,33 +272,33 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     if (ctx.currentProject && ctx.currentProject() !== owner || revision !== ctx.revision?.()) { status(ctx, "The project changed. Reopen Import library files."); return null; }
     return review(ctx, result, o);
   }
-  // The pairing report as a table; nothing joins the project until Add.
+  // The pairing report as a table; nothing joins the project until Add. The footprints no symbol found are a warning
+  // (report.unmatched); the importers' other notes are plain lines, apart from their pairing summary, which the status
+  // line and the intro already say.
   function review(ctx, {library, componentFamilies = [], report, translations = []}, o = {}) {
-    const U = ui(), el = U.el, d = quiet(U.dialog("Import library components", "lib-small lib-import"));
+    const K = WaffleUIKit, el = ui().el;
     const owner = ctx.currentProject ? ctx.currentProject() : ctx.project, revision = ctx.revision?.();
-    const body = el("div", null, "lib-diff");
-    body.append(el("p", n(library.length, "component") + ": " + report.paired + " paired, " + report.symbolOnly + " symbol only, " + report.footprintOnly + " footprint only. Every component starts as a draft.", "fe-note"));
-    const notes = el("ul"); for (const t of report.notes) notes.append(el("li", t)); body.append(notes);
-    const table = el("table", null, "ui-table lib-import-table"), head = el("tr");
-    for (const t of ["", "Component", "Symbol", "Footprint", "Pins / pads"]) head.append(el("th", t));
-    const thead = el("thead"); thead.append(head); table.append(thead);
-    const tbody = el("tbody"), checks = [];
-    const mismatch = new Map(report.mismatches.map(m => [m.name, m]));
-    for (const def of library.slice(0, 2000)) {
-      const tr = el("tr"), box = el("input"); box.type = "checkbox"; box.checked = true; box.setAttribute("aria-label", "Add " + def.name); checks.push([box, def]);
-      const c0 = el("td"); c0.append(box);
+    const unmatched = report.unmatched || [];
+    const missing = unmatched.length ? [K.notice({tone: "warning", title: n(unmatched.length, "footprint") + (unmatched.length === 1 ? " is" : " are") + " not in the selected files.",
+      text: unmatched.slice(0, 8).map(u => u.symbol + " → " + u.footprint).join("; ") + (unmatched.length > 8 ? "…" : "") + "."})] : [];
+    const notes = report.notes.filter(t => !/^Paired \d|^Footprints not in the selected /.test(t)).map(t => el("p", t));
+    const checks = [], mismatch = new Map(report.mismatches.map(m => [m.name, m]));
+    const table = K.analysisTable(["", "Component", "Symbol", "Footprint", "Pins / pads"], library.slice(0, 2000), def => {
+      const box = el("input"); box.type = "checkbox"; box.checked = true; box.setAttribute("aria-label", "Add " + def.name); checks.push([box, def]);
       const m = mismatch.get(def.name), pins = def.symbol?.pins?.length || 0, pads = def.footprint?.pads?.length || 0;
-      const fit = el("td", (pins || "–") + " / " + (pads || "–") + (m ? " · " + [m.noPad.length ? "pins without pads " + m.noPad.join(", ") : "", m.noPin.length ? "pads without pins " + m.noPin.join(", ") : ""].filter(Boolean).join("; ") : ""));
-      if (m) fit.className = "lib-warning";
-      tr.append(c0, el("td", def.name), el("td", def.symbol ? "yes" : "—"), el("td", def.footprint?.name || (def.footprintName ? def.footprintName + " (not found)" : "—")), fit);
-      tbody.append(tr);
-    }
-    table.append(tbody); body.append(table);
-    if (library.length > 2000) body.append(el("p", (library.length - 2000) + " more are added with the first 2,000.", "fe-note"));
-    const foot = el("div", null, "lib-actions"), addBtn = U.button("Add " + n(library.length, "component"), null, "lib-primary");
+      const fit = el("td", (pins || "–") + " / " + (pads || "–") + (m ? " · " + [m.noPad.length ? "pins without pads " + m.noPad.join(", ") : "", m.noPin.length ? "pads without pins " + m.noPin.join(", ") : ""].filter(Boolean).join("; ") : ""), "is-number");
+      if (m) fit.classList.add("lib-warning");
+      const footprint = el("td", def.footprint?.name || def.footprintName || "—");
+      if (!def.footprint && def.footprintName) footprint.append(" ", K.badge("Not found", "warning"));
+      const tr = el("tr"), c0 = el("td");
+      c0.append(box); tr.append(c0, el("td", def.name), el("td", def.symbol ? "Yes" : "—"), footprint, fit);
+      return tr;
+    }).firstElementChild;
+    table.classList.add("ui-table");
+    table.querySelector("th:last-child").classList.add("is-number");
+    const more = library.length > 2000 ? [el("p", (library.length - 2000) + " more are added with the first 2,000.")] : [];
     const chosen = () => [...checks.filter(([b]) => b.checked).map(([, def]) => def), ...library.slice(2000)];
-    for (const [b] of checks) b.onchange = () => { addBtn.textContent = "Add " + n(chosen().length, "component"); addBtn.disabled = !chosen().length; };
-    addBtn.onclick = async () => {
+    const add = {label: "Add " + n(library.length, "component"), role: "primary", disabled: !library.length, run: async () => {
       const defs = chosen(), project = ctx.currentProject ? ctx.currentProject() : ctx.project;
       try {
         if (owner !== project || revision !== ctx.revision?.()) throw Error("The project changed. Reopen Import library files.");
@@ -331,11 +325,13 @@ globalThis.WaffleLibrarySourcesUI = (() => {
           const report = added === total ? result.report : {...result.report,notes:[...result.report.notes,"Added " + added + " of " + total + " translated library entries from this selection."]};
           await h?.showImportReport?.({...result,provenance,report},[],original.files.map(f => f.name));
         }
-      } catch (e) { status(ctx, e.message); }
-    };
-    if (!library.length) addBtn.disabled = true;
-    foot.append(U.button("Cancel", () => d.close()), addBtn);
-    d.append(body, foot); U.show(d);
+      } catch (e) { status(ctx, e.message); return false; }
+    }};
+    for (const [b] of checks) b.onchange = () => { add.button.textContent = "Add " + n(chosen().length, "component"); add.button.disabled = !chosen().length; };
+    const d = quiet(WaffleShell.dialog({title: "Import library components", frame: "banded",
+      body: [el("p", "Every component starts as a draft."), ...missing, ...notes, table, ...more],
+      status: n(library.length, "component") + " · " + report.paired + " paired · " + report.symbolOnly + " symbol only · " + report.footprintOnly + " footprint only",
+      actions: [{label: "Cancel", role: "dismiss"}, add]}));
     return d;
   }
 
@@ -360,46 +356,36 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     return out;
   }
   function getKiCad(ctx, o = {}) {
-    const U = ui(), el = U.el, d = quiet(U.dialog("Get KiCad libraries", "lib-small"));
-    const body = el("div", null, "lib-diff");
-    body.append(el("p", "Waffle can download the official KiCad symbol and footprint libraries (kicad-symbols and kicad-footprints, about 60 MB) from gitlab.com and show them as a folder library in the Library panel."),
-      kiCadCredit(), el("p", "You can use the libraries in your designs without licensing the design files under CC-BY-SA. The licence and attribution apply when you share the library parts themselves."),
-      el("p", "Waffle stores the downloads and their licence notices outside your projects. The download sends no account or project information.", "fe-note"));
-    const progress = el("p", "", "fe-note"); progress.setAttribute("role", "status");
-    body.append(progress);
-    const foot = el("div", null, "lib-actions"), abort = new AbortController();
-    const go = U.button("Download", null, "lib-primary");
-    let indexing = false;
-    d.addEventListener("close", () => { if (!indexing) abort.abort(); });
-    go.onclick = async () => {
-      go.disabled = true;
-      try {
-        const zips = {};
-        for (const [key, url] of Object.entries(KICAD.archives)) {
-          zips[key] = await download(url, (got, total) => { progress.textContent = "Downloading kicad-" + key + "… " + (got / 1e6).toFixed(1) + (total ? " of " + (total / 1e6).toFixed(1) : "") + " MB"; }, abort.signal);
+    const K = WaffleUIKit, el = ui().el;
+    const d = quiet(WaffleShell.dialog({title: "Get KiCad libraries",
+      body: [el("p", "Waffle can download the official KiCad symbol and footprint libraries (kicad-symbols and kicad-footprints, about 60 MB) from gitlab.com and show them as a folder library in the Library panel."),
+        kiCadCredit(), el("p", "You can use the libraries in your designs without licensing the design files under CC-BY-SA. The licence and attribution apply when you share the library parts themselves."),
+        el("p", "Waffle stores the downloads and their licence notices outside your projects. The download sends no account or project information.")],
+      // The download stops with Cancel or Escape; once the archives are in, indexing goes on after the dialog closes.
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Download", role: "primary", run: async (_, signal) => {
+        let indexing = false;
+        try {
+          const zips = {};
+          for (const [key, url] of Object.entries(KICAD.archives)) {
+            zips[key] = await download(url, (got, total) => { d.update({status: "Downloading kicad-" + key + "… " + (got / 1e6).toFixed(1) + (total ? " of " + (total / 1e6).toFixed(1) : "") + " MB"}); }, signal);
+          }
+          const blobs = Object.fromEntries(Object.entries(zips).map(([k, b]) => [k, new Blob([b], {type: "application/zip"})]));
+          const rec = {id: KICAD.id, name: KICAD.name, kind: "zip", root: KICAD.root, libraryId: KICAD.id};
+          const provider = S().providers.archiveProvider(blobs);
+          S().addFolder(rec);
+          const scan = S().scan(rec, {provider});
+          o.started?.(rec.id);
+          indexing = true; d.close();
+          const r = await scan;
+          const kept = await S().db.set("archives", KICAD.id, {blobs, notices: r.library.attribution});
+          status(ctx, KICAD.name + ": " + summary(r.library, r.stats) + (kept ? "" : " · available for this session"));
+          o.done?.(r.library.id);
+        } catch (e) {
+          if (indexing) { status(ctx, e?.name === "AbortError" ? "Library indexing stopped." : e.message); return; }
+          if (e?.name !== "AbortError") d.update({status: failed(K, e.message)});
+          return false;
         }
-        const blobs = Object.fromEntries(Object.entries(zips).map(([k, b]) => [k, new Blob([b], {type: "application/zip"})]));
-        const rec = {id: KICAD.id, name: KICAD.name, kind: "zip", root: KICAD.root, libraryId: KICAD.id};
-        const provider = S().providers.archiveProvider(blobs);
-        S().addFolder(rec);
-        const scan = S().scan(rec, {provider});
-        o.started?.(rec.id);
-        indexing = true; d.close();
-        const r = await scan;
-        const kept = await S().db.set("archives", KICAD.id, {blobs, notices: r.library.attribution});
-        status(ctx, KICAD.name + ": " + summary(r.library, r.stats) + (kept ? "" : " · available for this session"));
-        o.done?.(r.library.id);
-      } catch (e) {
-        if (indexing) {
-          status(ctx, e?.name === "AbortError" ? "Library indexing stopped." : e.message);
-          return;
-        }
-        if (e?.name === "AbortError") return;
-        progress.textContent = e.message; progress.className = "lib-error"; go.disabled = false;
-      }
-    };
-    foot.append(U.button("Cancel", () => d.close()), go);
-    d.append(body, foot); U.show(d);
+      }}]}));
     return d;
   }
   return Object.freeze({KICAD, restore, addFolder, rescan, folderDetail, sourceNotice, saveToFolder, modelFolders, importFiles, pairFiles, review, getKiCad, download});

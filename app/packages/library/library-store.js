@@ -37,7 +37,7 @@ globalThis.WaffleLibraryStore = (() => {
 
   // ------------------------------------------------------------------ lifecycle states
   const LIFECYCLE_STATES = Object.freeze(["draft", "review", "released", "deprecated", "obsolete"]);
-  const LIFECYCLE_LABELS = Object.freeze({draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"});
+  const LIFECYCLE_LABELS = Object.freeze({draft: "Draft", review: "In review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"});
   const LIFECYCLE_TONES = Object.freeze({draft: "", review: "info", released: "success", deprecated: "warning", obsolete: "danger"});
   const isStarterOrBuiltin = def => obj(def) && (
     def.source === "atrium-starter" ||

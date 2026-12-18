@@ -187,28 +187,6 @@ function cases(page) {
     await dialog(/^Component history · /).locator("svg.ld-svg").first().waitFor();
   });
 
-  outcomes.push({
-    name:"Inspect a library revision through the exported diff helper",
-    attribution:"direct exported helper, no normal UI caller",
-    async open() {
-      const {id} = await linkedComponent();
-      const changes = await page.evaluate(id => {
-        const host = WaffleNavHost, project = host.project(), lib = WaffleLibrary;
-        const before = project.library.find(def => def.id === id);
-        const source = lib.sourceStore.sources().find(item => item.id === before.libraryRef.library);
-        const after = source.defs.find(def => def.id === "geometry-source-resistor");
-        const changes = lib.diffDefs(before, after);
-        lib.showDiff("Library revision changes", changes, () => host.edit(() => {
-          lib.updateFromLibrary(project, before, source, after);
-        }, "Update library revision"));
-        return changes;
-      }, id);
-      const change = changes.find(line => line.includes("22 kΩ"));
-      assert.ok(change, "the real library differ reports the source value change");
-      await dialog("Library revision changes").getByText(change, {exact:true}).waitFor();
-    },
-  });
-
   add("Review a library component revision", async () => {
     const {name} = await linkedComponent();
     await library("geometry-source");
@@ -226,13 +204,13 @@ function cases(page) {
   add("Check the project library", async () => {
     await library();
     await libraryCommand("Check library…");
-    await dialog("Check project library").getByText(/error\(s\), .*warning\(s\)/).waitFor();
+    await dialog("Check project library").getByRole("status").filter({hasText:/ in \d+ components?$/}).waitFor();
   });
   add("Check a registered portable library", async () => {
     await linkedComponent();
     await library("geometry-source");
     await libraryCommand("Check library…");
-    await dialog("Check Geometry library").getByText(/error\(s\), .*warning\(s\)/).waitFor();
+    await dialog("Check Geometry library").getByRole("status").filter({hasText:/ in \d+ components?$/}).waitFor();
   });
   add("Check a folder library while its native entries load", async () => {
     const sourceId = await page.evaluate(async () => {
@@ -255,7 +233,7 @@ function cases(page) {
     await library(sourceId);
     await libraryCommand("Check library…");
     const target = dialog("Check Geometry folder library");
-    await target.getByRole("status").filter({hasText:/Checking 0 of 1 components/}).waitFor();
+    await target.getByRole("progressbar", {name:"Checking components"}).waitFor();
     await target.evaluate(d => d.addEventListener("close", () => window.geometryReleaseLibraryCheck(), {once:true}));
   });
   add("Manage component family memberships", async () => {
@@ -289,7 +267,7 @@ function cases(page) {
   add("Add an alternate footprint to a library component", async () => {
     await selectDefinition("std-r", "Resistor");
     await componentCommand("Add alternate footprint…");
-    await dialog(/^Add alternate footprint — /).getByRole("combobox", {name:"Footprint", exact:true}).waitFor();
+    await dialog(/^Add alternate footprint to /).getByRole("combobox", {name:"Footprint", exact:true}).waitFor();
   });
   add("Save a library component to a new portable library", async () => {
     await selectDefinition("std-r", "Resistor");
@@ -301,7 +279,7 @@ function cases(page) {
   add("Manage registered library sources", async () => {
     await linkedComponent();
     await action("library-sources");
-    await dialog("Library sources").getByRole("row").filter({hasText:"Geometry library"}).waitFor();
+    await dialog("Library sources").getByRole("option").filter({hasText:"Geometry library"}).waitFor();
   });
   add("Save a library component to a folder", async () => {
     await selectDefinition("std-r", "Resistor");
@@ -318,7 +296,7 @@ function cases(page) {
     const chooser = page.waitForEvent("filechooser");
     await addLibrary("Import library files…");
     await (await chooser).setFiles(path.join(__dirname, "../fixtures/kicad/Lab_Amp.kicad_sym"));
-    await dialog("Import library components").locator(".lib-import-table tbody tr").first().waitFor();
+    await dialog("Import library components").locator("table tbody tr").first().waitFor();
   });
   add("Choose whether to download the KiCad libraries", async () => {
     await library();
@@ -374,7 +352,7 @@ function cases(page) {
   add("Filter the Library panel by parameter", async () => {
     await library();
     await button(panel, "Filters").click();
-    await dialog("Parameter filters").locator("input,button").first().waitFor();
+    await dialog("Filters").locator("input,button").first().waitFor();
   });
   const workspace = page.locator("#doc-view-library");
   async function libraryTab() {

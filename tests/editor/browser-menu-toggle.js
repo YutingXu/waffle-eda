@@ -343,12 +343,12 @@ async function keyboardThenPointer(browser) {
 async function oneActiveItem(browser) {
   const {context, page, errors} = await boot(browser, {name:"one active item"});
   const lit = scope => page.evaluate(scope => {
-    const root = scope === "library" ? document.getElementById("library-list") : document.activeElement?.closest("[role=menu]");
+    const root = scope === "library" ? document.querySelector("dialog[open] .cat-list") : document.activeElement?.closest("[role=menu]");
     const rows = [...root.querySelectorAll(scope === "library" ? "button.library-row" : "[role^=menuitem]")].filter(row => row.getClientRects().length);
     const face = getComputedStyle(root).backgroundColor;
     return {focused:document.activeElement?.textContent.trim(), rows:rows.filter(row => !["rgba(0, 0, 0, 0)", face].includes(getComputedStyle(row).backgroundColor)).map(row => row.textContent.trim())};
   }, scope);
-  const rowsOf = scope => scope === "library" ? page.locator("#library-list button.library-row") :
+  const rowsOf = scope => scope === "library" ? page.locator("dialog[open] .cat-list button.library-row") :
     page.locator(":focus").locator("xpath=ancestor-or-self::*[@role='menu'][1]").locator(":scope > [role^=menuitem]:not(:disabled), :scope > * > [role^=menuitem]:not(:disabled):not(.submenu-trigger)");
   async function check(label, scope = "menu") {
     const before = await lit(scope);
@@ -395,8 +395,8 @@ async function oneActiveItem(browser) {
     await palette.waitFor({state:"hidden"});
     await page.mouse.move(4, 400);
     await page.evaluate(() => WaffleNavHost.act("library-catalogue"));
-    await page.locator("#library-dialog[open] #library-search").fill("r");
-    await page.locator("#library-list button.library-row[aria-selected=true]").waitFor();
+    await page.getByRole("dialog", {name:"Component library", exact:true}).getByRole("searchbox").fill("r");
+    await page.locator("dialog[open] .cat-list button.library-row[aria-selected=true]").waitFor();
     await check("component pick list", "library");
     assert.deepEqual(errors, []);
   } finally {

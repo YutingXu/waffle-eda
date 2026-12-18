@@ -70,7 +70,8 @@ async function run() {
   assert.match(dialog.textContent, /pads without pins 4/, "the SOT-223 tab is reported");
   const box = rows.find(r => r.textContent.includes("OPA_DUAL_DFN")).querySelector("input[type=checkbox]");
   box.checked = false; box.dispatchEvent(new window.Event("change"));
-  const addBtn = [...dialog.querySelectorAll(".lib-actions button")].find(b => /^Add /.test(b.textContent));
+  assert.match(dialog.querySelector(".ui-dialog-status").textContent, /^3 components · \d+ paired · \d+ symbol only · \d+ footprint only$/, "the counts are the footer's status");
+  const addBtn = [...dialog.querySelectorAll(".ui-split-foot-end button")].find(b => /^Add /.test(b.textContent));
   assert.equal(addBtn.textContent, "Add 2 components");
   assert.ok(addBtn.matches('button[type="button"].ui-button[data-variant="primary"]'), "Add remains the primary shared button");
   const n0 = project().library.length;
@@ -101,7 +102,7 @@ async function run() {
   esc.dispatchEvent(new window.Event("cancel", {cancelable: true}));
   assert.ok(!esc.open, "Esc closes the dialog");
   const d = UI.getKiCad(ctx);
-  const go = [...d.querySelectorAll(".lib-actions button")].find(b => b.textContent === "Download");
+  const go = [...d.querySelectorAll(".ui-split-foot-end button")].find(b => b.textContent === "Download");
   assert.match(d.textContent, /CC-BY-SA 4.0 with the KiCad libraries exception/);
   go.click();
   await until(() => !d.open && S.library("kicad-official")?.stats, "download and index");

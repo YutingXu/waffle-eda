@@ -69,7 +69,7 @@ function cases(page) {
       const panel = page.locator(".panel-library:visible");
       if (!await panel.isVisible()) await action("library-panel");
       await panel.getByRole("button", {name:"Filters", exact:true}).click();
-      await dialog("Parameter filters").locator("input,button").first().waitFor();
+      await dialog("Filters").locator("input,button").first().waitFor();
     }},
     {name:"Narrow comparison routing delta", async open() {
       await comparison();

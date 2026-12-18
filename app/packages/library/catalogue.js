@@ -17,7 +17,7 @@
 //   WaffleCatalogue.find(query, {project, defs, limit, all}) -> [{id, name, category, value, package, …}]
 //   WaffleCatalogue.get(id, {project, defs})                 -> the def (hidden duplicates included)
 //   WaffleCatalogue.query(defs, query, {ids, state, keep, footprints}) -> {items, counts, hidden}
-//   WaffleCatalogue.render(list, o)        Place › Component: facets | tree | preview
+//   WaffleCatalogue.open(o), render(list, o)  Place › Component: the Component library dialog, its facets, tree and detail
 //   WaffleCatalogue.preview(host, def, o)  symbol + footprint side by side, plus parameters
 //   WaffleCatalogue.facetsUI(host, key, counts, onChange, o)
 //   WaffleCatalogue.tree(list, defs, row, o)
@@ -108,7 +108,7 @@ globalThis.WaffleCatalogue = (() => {
     return th && smd ? "SMD + TH" : th ? "TH" : smd ? "SMD" : "";
   }
   const LIFE_ORDER = Object.freeze(["draft", "review", "released", "deprecated", "obsolete"]);
-  const LIFE_LABELS = Object.freeze({draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"});
+  const LIFE_LABELS = Object.freeze({draft: "Draft", review: "In review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"});
   const LIFE_TONES = Object.freeze({draft: "", review: "info", released: "success", deprecated: "warning", obsolete: "danger"});
   const lifeStates = () => globalThis.WaffleLibraryStore?.LIFECYCLE_STATES || LIFE_ORDER;
   const lifeLabel = st => (globalThis.WaffleLibraryStore?.LIFECYCLE_LABELS || LIFE_LABELS)[st] || st;
@@ -592,7 +592,7 @@ globalThis.WaffleCatalogue = (() => {
   function makeDisclosure(cls, name, count) {
     const node = el("details", null, "cat-node " + cls);
     const summary = el("summary", null, "ui-chrome-action ui-chrome-action-compact ui-disclosure-marker");
-    summary.append(el("span", name), el("small", String(count)));
+    summary.append(el("span", name), typeof count === "number" ? WaffleUIKit.count(count) : el("small", String(count)));
     node.append(summary);
     return {node, summary};
   }
@@ -790,7 +790,9 @@ globalThis.WaffleCatalogue = (() => {
   }
   const sourced = def => param(def, /^(lcsc ?#?|lcsc part|mpn|manufacturer part number|supplier part number|jlc ?#?)$/i);
   // Symbol and footprint side by side (live renders through WaffleCanvas.preview), then the
-  // parameters. o.params === false shows the pictures only (the Library panel has its own list).
+  // parameters. o.params === false shows the pictures only (the Library panel has its own list). o.rows (the Component
+  // library) draws them as the library does: each picture in its well under an overlay label, the parameters as
+  // property rows.
   function preview(host, def, o = {}) {
     cancelPreview(host);
     const box = el("div", null, "cat-pv"); box.dataset.def = def?.id || "";
@@ -818,9 +820,12 @@ globalThis.WaffleCatalogue = (() => {
     }
     const pics = el("div", null, "cat-pv-pics"), drawings = [];
     for (const [kind, label] of [["schematic", "Symbol"], ["pcb", "Footprint"]]) {
-      const fig = el("figure"), c = el("canvas"), g = kind === "pcb" ? def.footprint : def.symbol;
+      const c = el("canvas"), g = kind === "pcb" ? def.footprint : def.symbol;
+      const caption = g ? (kind === "pcb" ? (o.rows ? label : def.footprint.name || label) : label + (def.symbol.parts > 1 ? " · " + def.symbol.parts + " gates" : "")) : "No " + label.toLowerCase();
+      const fig = el(o.rows ? "div" : "figure", null, o.rows ? "ui-cad-well" : null);
+      if (o.rows && kind === "schematic") fig.dataset.face = "paper";
       c.dataset.kind = kind;
-      fig.append(c, el("figcaption", g ? (kind === "pcb" ? def.footprint.name || label : label + (def.symbol.parts > 1 ? " · " + def.symbol.parts + " gates" : "")) : "No " + label.toLowerCase()));
+      fig.append(c, o.rows ? WaffleUIKit.overlayLabel(caption) : el("figcaption", caption));
       if (g) {
         c.setAttribute("role", "img"); c.setAttribute("aria-label", label + " of " + def.name); drawings.push([c, kind]);
       } else {
@@ -832,7 +837,10 @@ globalThis.WaffleCatalogue = (() => {
     const pins = def.symbol?.pins;
     if (o.pins && pins?.length) {
       const disclosure = el("details", null, "cat-pv-pins"), gated = def.symbol.parts > 1;
-      disclosure.append(el("summary", "Pins (" + pins.length + ")"));
+      // In the Component library the disclosure is the library's: its chevron and a count.
+      const summary = el("summary", o.rows ? "Pins" : "Pins (" + pins.length + ")", o.rows ? "ui-disclosure-marker" : null);
+      if (o.rows) summary.append(" ", WaffleUIKit.count(pins.length));
+      disclosure.append(summary);
       disclosure.addEventListener("toggle", () => {
         if (!disclosure.open || disclosure.children.length > 1) return;
         const table = el("table", null, "ui-table"), head = table.createTHead().insertRow(), body = table.createTBody();
@@ -851,12 +859,22 @@ globalThis.WaffleCatalogue = (() => {
       box.append(disclosure);
     }
     if (o.params !== false) {
-      const dl = el("dl", null, "cat-pv-params"), add = (k, v) => { if (v !== "" && v != null) dl.append(el("dt", k), el("dd", String(v))); };
+      const facts = [], add = (k, v) => { if (v !== "" && v != null) facts.push([k, String(v)]); };
       const f = r.f, seen = new Set(["value", "tolerance", "voltage", "package", "case", "lcsc #"]);
       add("Value", f.value); add("Package", f.package); add("Mounting", f.mounting); add("Pins", f.pins); add("Tolerance", f.tolerance); add("Voltage", f.voltage);
       for (const [k, v] of Object.entries(def.parameters || {})) if (!seen.has(fold(k)) && typeof v !== "object" && String(v).trim()) add(k, v);
-      const id = el("dd", def.id, "cat-id"); dl.append(el("dt", "Library id"), id);
-      box.append(dl);
+      if (o.rows) {
+        const rows = el("div", null, "cat-pv-rows");
+        // A package name breaks only after its "_" separators.
+        const wrapped = v => { const n = el("span", null, "ui-prop-value ui-selectable"); v.split("_").forEach((part, i) => n.append(...(i ? ["_", el("wbr")] : []), part)); return n; };
+        rows.append(...[...facts, ["Library id", def.id]].map(([k, v]) => WaffleUIKit.propRow(k, k === "Package" ? wrapped(v) : v)));
+        box.append(rows);
+      } else {
+        const dl = el("dl", null, "cat-pv-params");
+        for (const [k, v] of facts) dl.append(el("dt", k), el("dd", v));
+        dl.append(el("dt", "Library id"), el("dd", def.id, "cat-id"));
+        box.append(dl);
+      }
       const s = sourced(def);
       box.append(uiNotice(s ? "success" : "warning", s ? "Supplier part: " + s : "Generic part: needs sourcing before ordering (BOM › Optimise › Suppliers)."));
       if (def.description) box.append(el("p", def.description, "cat-pv-desc"));
@@ -870,84 +888,136 @@ globalThis.WaffleCatalogue = (() => {
     }));
     return box;
   }
-  // Place › Component: facets | category tree | preview, around the dialog's #library-list.
-  function shell(list, key) {
-    let sh = list.parentElement;
-    if (!sh?.classList.contains("cat-shell")) {
-      sh = el("div", null, "cat-shell"); list.before(sh);
-      const facetsCol = el("aside", null, "cat-col cat-facet-col"), pv = el("aside", null, "cat-col cat-preview");
-      pv.setAttribute("aria-live", "polite"); pv.setAttribute("aria-label", "Component preview");
-      sh.append(facetsCol, list, pv);
-      const dialog = list.closest("dialog"), search = dialog?.querySelector("#library-search");
-      dialog?.classList.add("cat-wide");
-      const close = dialog?.querySelector('[data-action="close-dialog"]');
-      if (close) globalThis.WaffleNavCommon?.shortcutTitle(close, "Close library", "Escape");
-      const closed = () => { cancelPreview(pv); stateOf(key).selected = null; stateOf(key).owner = null; };
-      dialog?.addEventListener("beforetoggle", e => { if (e.newState === "closed") closed(); });
-      dialog?.addEventListener("cancel", () => cancelPreview(pv));
-      dialog?.addEventListener("close", () => { if (!dialog.open) closed(); });
-      dialog?.addEventListener("keydown", e => {
-        const tab = e.key === "Tab" && !e.metaKey && !e.ctrlKey && !e.altKey;
-        if (tab && e.shiftKey && e.target.matches(".cat-place")) {
-          const id = e.target.closest(".cat-pv").dataset.def;
-          const row = visibleRows(list).find(node => node.dataset.def === id);
-          if (row) { e.preventDefault(); row.focus(); }
-          return;
-        }
-        const fromSearch = e.target === search;
-        if (!fromSearch && !list.contains(e.target)) return;
-        if (tab && !e.shiftKey && e.target.matches(".library-row")) {
-          const place = pv.querySelector(".cat-place");
-          if (place && place.closest(".cat-pv").dataset.def === e.target.dataset.def) {
-            e.preventDefault(); place.focus(); return;
-          }
-        }
-        if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && !(fromSearch && e.key === "Enter")) return;
-        const rows = visibleRows(list), first = rows[0], index = rows.indexOf(document.activeElement);
-        e.preventDefault();
-        if (e.key === "Enter") {
-          if (first?.matches(".library-row:not([data-package-choice])")) first.click(); else first?.focus();
-        } else if (e.key === "ArrowUp" && index <= 0) search?.focus();
-        else rows[Math.min(rows.length - 1, index + (e.key === "ArrowDown" ? 1 : -1))]?.focus();
+  // Place › Component: the Component library dialog (WaffleShell.dialog, banded large): the New menu at the head's end,
+  // the search in the toolbar, the parameter facets in the side, the tree and the shown part's detail, the count on the
+  // status line, Cancel and Place. A press on a row selects it; Enter or Space on it, a double-click and Place place it.
+  // The keys of main stay: ArrowDown from the search enters the rows, ArrowUp from the first row returns, Enter in the
+  // search places the first match, Tab from the shown row goes to Place and Shift+Tab back. A press outside cancels.
+  // o: {commands() (the New menu's entries), onCancel(), onSearch()}. Returns the dialog with .list and .search.
+  const shells = new WeakMap();
+  function open(o) {
+    const K = WaffleUIKit;
+    const search = K.search({placeholder: "Search families, components and packages", label: "Search component library"});
+    const clear = K.button("Clear", {variant: "quiet", size: "sm", title: "Clear every parameter filter"});
+    clear.dataset.ref = "clear"; clear.hidden = true;
+    const facets = el("div", null, "ui-manager-side-list cat-side"), side = el("aside", null, "ui-manager-side");
+    facets.setAttribute("role", "group"); facets.setAttribute("aria-label", "Filter by parameter");
+    const list = el("div", null, "ui-menu-picks cat-col cat-list"), detail = el("aside", null, "cat-col cat-preview"), main = el("div", null, "ui-manager-main cat-main");
+    detail.setAttribute("aria-live", "polite"); detail.setAttribute("aria-label", "Component preview");
+    side.append(facets); main.append(list, detail);
+    const body = el("div", null, "ui-split-manager"); body.append(side, main);
+    const sh = {facets, preview: detail, clear, shown: null, render: null};
+    const place = {label: "Place", role: "primary", disabled: true, run: () => { if (sh.shown) sh.pick?.(sh.shown); return false; }};
+    const d = WaffleShell.dialog({title: "Component library", size: "large", height: 640, labelWidth: 96, className: "cat-dialog",
+      headActions: [K.menuButton("New", () => o.commands(sh))], toolbar: [search, clear], body: [body], status: " ",
+      actions: [{label: "Cancel", role: "dismiss", run: () => { o.onCancel?.(); }}, place], initialFocus: search.input});
+    sh.place = place; sh.dialog = d;
+    search.input.addEventListener("input", () => o.onSearch?.());
+    const placeRow = row => sh.pick?.(sh.byRow.get(row));
+    d.addEventListener("click", e => { if (e.target === d) d.querySelector(".ui-split-foot-end button")?.click(); }); // the backdrop: Cancel
+    d.addEventListener("close", () => { cancelPreview(detail); const st = stateOf(sh.key || "dialog"); st.selected = null; st.owner = null; }, {once: true});
+    d.addEventListener("keydown", e => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      const tab = e.key === "Tab";
+      if (tab && e.shiftKey && e.target === place.button) {
+        const row = visibleRows(list).find(node => node.dataset.def === sh.shown?.id);
+        if (row) { e.preventDefault(); row.focus(); }
+        return;
+      }
+      if (tab && e.shiftKey && e.target === inDetail()[0] && !place.button.disabled) { e.preventDefault(); place.button.focus(); return; }
+      const fromSearch = e.target === search.input, onRow = e.target.matches?.(".library-row");
+      if (!fromSearch && !list.contains(e.target)) return;
+      if (tab && !e.shiftKey && onRow && !place.button.disabled && e.target.dataset.def === sh.shown?.id) { e.preventDefault(); place.button.focus(); return; }
+      if (onRow && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); placeRow(e.target); return; }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && !(fromSearch && e.key === "Enter")) return;
+      const rows = visibleRows(list), first = rows[0], index = rows.indexOf(document.activeElement);
+      e.preventDefault();
+      if (e.key === "Enter") {
+        if (first?.matches(".library-row:not([data-package-choice])")) placeRow(first); else first?.focus();
+      } else if (e.key === "ArrowUp" && index <= 0) search.input.focus();
+      else rows[Math.min(rows.length - 1, index + (e.key === "ArrowDown" ? 1 : -1))]?.focus();
+    });
+    // The focus order of main, where Place led the detail: row → Place → the detail's controls, and back. Place ends the
+    // dialog, so its Tab is taken before the modal's own wrap (shell/ui/dialog.js, on the document).
+    const inDetail = () => [...detail.querySelectorAll("summary, button, a[href], input, select")].filter(n => !n.disabled && n.getClientRects().length);
+    const win = d.ownerDocument.defaultView, placeTab = e => {
+      if (e.key !== "Tab" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.target !== place.button || !inDetail()[0]) return;
+      e.preventDefault(); inDetail()[0].focus();
+    };
+    win.addEventListener("keydown", placeTab, true);
+    d.addEventListener("close", () => win.removeEventListener("keydown", placeTab, true), {once: true});
+    shells.set(list, sh);
+    return Object.assign(d, {list, search: search.input});
+  }
+  // The side's facets: a collapsible section per parameter of check rows with their counts. Values within a facet are
+  // OR'd; facets are AND'd. The focus keeps its control across a refill (data-ref).
+  function sideFacets(sh, key, counts, onChange) {
+    const K = WaffleUIKit, st = stateOf(key), host = sh.facets;
+    const focus = host.contains(document.activeElement) || document.activeElement === sh.clear ? document.activeElement.dataset.ref : null;
+    const nActive = Object.values(st.facets).reduce((n, m) => n + m.size, 0);
+    sh.clear.hidden = !nActive; sh.clear.onclick = () => { clearFacets(key); onChange(); };
+    const lifeOrd = lifeStates(), parts = [];
+    for (const [k, label] of FACETS) {
+      const m = counts[k]; if (!m?.size) continue;
+      const sel = st.facets[k] || (st.facets[k] = new Map());
+      // Pins in numeric order; Value and Package by how many parts share them (the short list shows the common ones);
+      // the rest in natural order.
+      const values = [...m].sort((a, b) => (k === "state" ? (lifeOrd.indexOf(a[0]) - lifeOrd.indexOf(b[0])) : k === "pins" ? (+a[1].label) - (+b[1].label) : k === "value" || k === "package" ? b[1].n - a[1].n : 0) || natural(a[1].label, b[1].label));
+      const cap = st.more.has(k) ? Infinity : 8, rows = [];
+      values.forEach(([v, c], i) => {
+        if (i >= cap && !sel.has(v)) return;
+        const row = K.checkbox(c.label, {checked: sel.has(v), meta: K.count(c.n), onChange: on => { if (on) sel.set(v, c.label); else sel.delete(v); onChange(); }});
+        const box = row.querySelector("input");
+        box.dataset.ref = k + "|" + v; box.setAttribute("aria-label", label + " " + c.label + ", " + c.n + (c.n === 1 ? " part" : " parts"));
+        if (!c.n) row.dataset.zero = "";
+        rows.push(row);
       });
+      if (values.length > cap) { const more = K.button("Show all " + values.length, {variant: "quiet", size: "sm", run: () => { st.more.add(k); onChange(); }}); more.dataset.ref = "more|" + k; rows.push(more); }
+      const g = K.section(label, {quiet: true, collapsible: true, open: sel.size > 0 || !st.folded.has(k), actions: sel.size ? [K.count(sel.size, {tone: "accent"})] : []}, ...rows);
+      g.dataset.facet = k;
+      g.addEventListener("toggle", () => { if (g.open) st.folded.delete(k); else st.folded.add(k); });
+      parts.push(g);
     }
-    return {facets: sh.querySelector(".cat-facet-col"), preview: sh.querySelector(".cat-preview")};
+    host.replaceChildren(...(parts.length ? parts : [uiEmpty("No parameters to filter by.")]));
+    if (focus) [sh.clear, ...host.querySelectorAll("[data-ref]")].find(n => n.dataset.ref === focus && !n.hidden)?.focus();
   }
   function render(list, o) {
     const key = o.key || "dialog", st = stateOf(key), target = o.target || "schematic", q = String(o.query || "");
+    const sh = shells.get(list);
     if (st.owner !== o.owner) { st.owner = o.owner; st.selected = null; }
     const t0 = globalThis.performance?.now?.() || 0;
     const members = globalThis.WaffleComponentFamilies?.memberships(o.owner);
     const res = query(o.pool, q, {ids: o.ids, state: st.facets, footprints: o.footprints, keep: o.keep, members});
-    const sh = shell(list, key);
-    const dialog = list.closest("dialog"), manage = dialog?.querySelector("#manage-library-families");
-    if (manage && o.manage) {
-      manage.disabled = false;
-      manage.onclick = async () => {
-        try {
-          if (!globalThis.WaffleLibraryFamiliesUI) await WaffleLazy.need("WaffleLibrary");
-          if (dialog.open) WaffleLibraryFamiliesUI.manage(o.manage, {done: o.onChange});
-        } catch (e) { o.manage.info?.(e.message); }
-      };
-    }
-    facetsUI(sh.facets, key, res.counts, o.onChange || (() => {}), {total: res.items.length});
+    sh.key = key; sh.pick = o.onPick; sh.byRow = new WeakMap();
+    // The New menu's Manage families… works on the project the dialog shows.
+    sh.manage = o.manage && (async () => {
+      try {
+        if (!globalThis.WaffleLibraryFamiliesUI) await WaffleLazy.need("WaffleLibrary");
+        if (sh.dialog.open) WaffleLibraryFamiliesUI.manage(o.manage, {done: o.onChange});
+      } catch (e) { o.manage.info?.(e.message); }
+    });
+    sideFacets(sh, key, res.counts, o.onChange || (() => {}));
     list.replaceChildren();
-    let shown, highlighted, choosePackage;
+    let highlighted, choosePackage;
     const show = (def, row, grouped = false) => {
       if (highlighted !== row) {
         highlighted?.setAttribute("aria-selected", "false");
         highlighted = row;
         highlighted?.setAttribute("aria-selected", "true");
       }
-      if (shown === def && choosePackage === grouped) return;
-      shown = def; choosePackage = grouped; st.selected = def?.id || null; sh.preview.replaceChildren();
-      preview(sh.preview, def, {member: members?.get(def?.id), onPlace: o.onPick, choosePackage, pins: true});
+      sh.place.button.disabled = !def || rec(def).state === "obsolete";
+      sh.place.button.title = def && rec(def).state === "obsolete" ? "Obsolete components cannot be placed." : "";
+      if (sh.shown === def && choosePackage === grouped && sh.preview.firstChild) return;
+      sh.shown = def; choosePackage = grouped; st.selected = def?.id || null; sh.preview.replaceChildren();
+      preview(sh.preview, def, {member: members?.get(def?.id), choosePackage, pins: true, rows: true});
     };
     const row = (def, variant) => {
       const b = el("button", null, "ui-row library-row"); b.type = "button"; b.dataset.def = def.id;
       b.setAttribute("aria-selected", "false");
       if (variant) b.dataset.packageChoice = "";
-      b.onclick = () => o.onPick?.(def);
+      sh.byRow.set(b, def);
+      b.onclick = () => { show(def, b); b.focus(); };
+      b.ondblclick = () => o.onPick?.(def);
       b.onfocus = () => show(def, b);
       // Filtering can put a different row under a stationary pointer.
       b.onpointermove = e => { if (e.pointerType !== "touch") show(def, b); };
@@ -978,11 +1048,12 @@ globalThis.WaffleCatalogue = (() => {
     const choice = previous || (!grouped && res.items[0]);
     const selected = choice && visibleRows(list).find(r => r.dataset.def === choice.id);
     show(selected ? choice : null, selected || null, grouped);
+    sh.dialog.update({status: res.items.length + (res.items.length === 1 ? " part" : " parts")});
     const ms = (globalThis.performance?.now?.() || 0) - t0;
     list.dataset.renderMs = ms.toFixed(1);
     return res;
   }
   return Object.freeze({fold, compact, natural, GROUPS, LEAVES, FACETS, SUPERSEDED, category, groupOf, groupFor, hidden, uniqueFootprints, fpKey,
     packageOf, facets, pinCount, mounting, matches, parse, query, prepare, queryPrepared, pick, find, get, summary, record: rec, built: () => built,
-    facetsUI: (...a) => hasDOM() ? facetsUI(...a) : 0, tree, componentTree, groupByCategory, familyPackageRows, sourced, visibleRows, rowIcons, subtitle, preview, cancelPreview, render, clearFacets, state: stateOf});
+    facetsUI: (...a) => hasDOM() ? facetsUI(...a) : 0, tree, componentTree, groupByCategory, familyPackageRows, sourced, visibleRows, rowIcons, subtitle, preview, cancelPreview, open, render, clearFacets, state: stateOf});
 })();

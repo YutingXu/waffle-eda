@@ -256,7 +256,8 @@ async function run(){
   function pointer(x,y){pointerEvent("pointerdown",x,y);pointerEvent("pointerup",x,y);}
   const status=()=>node("#status").textContent;
   const save=folders.save;
-  function closeDialog(){const dlg=node("dialog[open]");dlg.close();if(dlg.isConnected && dlg.id!=="library-dialog")dlg.remove();}
+  function closeDialog(){const dlg=node("dialog[open]");dlg.close();if(dlg.isConnected)dlg.remove();}
+  const catalogue=()=>[...document.querySelectorAll("dialog[open]")].find(d=>d.querySelector(".ui-dialog-title")?.textContent==="Component library");
   await until(()=>calls.get("stroke")>0,"first frame");
   assert.equal(node("#doc-name").textContent,"Sensor board");
   {
@@ -402,13 +403,16 @@ async function run(){
   // Place › Component: the Library panel with its search focused; Enter on a row places it like the catalogue dialog.
   let focused=null;const realFocus=window.HTMLElement.prototype.focus;window.HTMLElement.prototype.focus=function(...a){focused=this;return realFocus?.apply(this,a);};
   action("library");await until(()=>focused?.matches?.(".panel-library input[type=search]"),"Library panel search focused");window.HTMLElement.prototype.focus=realFocus;
-  assert.ok(!node("#library-dialog").open,"Place › Component opens the Library panel, not the dialog");
+  assert.ok(!catalogue(),"Place › Component opens the Library panel, not the dialog");
   {const lib=node(".panel-library"),search=focused;search.value="test point";search.dispatchEvent(new window.Event("input",{bubbles:true}));
     const find=()=>[...lib.querySelectorAll(".lib-row")].find(r=>/test point/i.test(r.textContent));await until(find,"a Test point row");const row=find();
     row.click();const e=new window.Event("keydown",{bubbles:true,cancelable:true});e.key="Enter";row.dispatchEvent(e);
     await until(()=>WaffleNavHost.tool?.()==="place","placing from the Library panel");key("Escape");}
-  action("library-catalogue");assert.ok(node("#library-dialog").open);
-  button("#library-list button","Test point");pointer(560,105);
+  action("library-catalogue");await until(()=>catalogue()?.querySelector(".library-row"),"the Component library");
+  // Enter on a row places it (a press only selects).
+  {const row=[...catalogue().querySelectorAll(".library-row")].find(n=>n.textContent.includes("Test point"));assert.ok(row,"a Test point row");
+    const e=new window.Event("keydown",{bubbles:true,cancelable:true});e.key="Enter";row.dispatchEvent(e);}
+  pointer(560,105);
   const part=host.doc().items.find(i=>i.kind==="part"&&i.ref==="J1");
   const pad=Waffle.pins(part,host.defs().get(part.def),"pcb").find(p=>part.pinNets[p.number]),view=host.view();
   view.restoreCamera({...view.camera(),cx:pad.at[0]+1.5,cy:pad.at[1],scale:40});host.redraw();
@@ -501,7 +505,7 @@ async function run(){
     input.dispatchEvent(new window.Event("input",{bubbles:true}));
     input.value=previous;
   };
-  typeRepour(node("#library-search"));
+  typeRepour(node(".panel-library input[type=search]"));
   assert.equal(spec.stats.intents.palette ?? 0,paletteIntents,"library input is outside pour intent");
   typeRepour(node("#palette input"));
   assert.equal(spec.stats.intents.palette,paletteIntents+1,"the real palette input signals pour intent");

@@ -29,10 +29,3 @@
   .km-rail,.km-body > .ui-splitter {display:none}
   .km-table thead th:nth-child(1),.km-table thead th:nth-child(2) {width:auto}
 }
-/* Swap pickers */
-.swap-pick {width:min(420px,calc(100vw - 32px))}
-.swap-pick .swap-find {width:100%;margin-bottom:8px}
-/* The choices are library .ui-row options; the detail is a mono meta column. */
-.swap-list {max-height:46vh;overflow:auto;overscroll-behavior:contain;display:grid;align-content:start}
-.swap-list .ui-row-meta {font-family:var(--mono)}
-.swap-list .swap-current {color:var(--accent-text)}

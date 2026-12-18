@@ -88,11 +88,11 @@ async function shellInputs(page, measure) {
   assert.equal(await parts(), before + 1);
   await menu("place").locator(":scope > summary").click();
   await measure("catalogue-open", () => menu("place").locator('[data-action="library-catalogue"]').click());
-  const catalogue = page.locator("#library-dialog[open]");
+  const catalogue = page.getByRole("dialog", {name:"Component library", exact:true});
   await catalogue.getByRole("searchbox").focus();
   await measure("catalogue-search", () => page.keyboard.type("resistor", {delay:24}));
   assert.equal(await catalogue.getByRole("searchbox").inputValue(), "resistor");
-  await catalogue.getByRole("button", {name:"Close library"}).click();
+  await catalogue.getByRole("button", {name:"Cancel", exact:true}).click();
   const sash = page.locator(".dock-sash-left:visible"), rect = await sash.boundingBox();
   assert.ok(rect, "visible dock sash");
   const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;

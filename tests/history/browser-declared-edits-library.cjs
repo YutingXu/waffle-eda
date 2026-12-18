@@ -117,22 +117,24 @@ async function partRows(page) {
 async function dialogs(page) {
   await step(page, "symbol styles", async () => {
     await act(page, "symbols");
-    const styles = page.locator("dialog.symbol-styles-dialog[open]");
+    const styles = page.getByRole("dialog", {name: "Symbol styles", exact: true});
     await styles.getByLabel("Resistors").selectOption({index: 1});
     await styles.getByRole("button", {name: "Apply to project"}).click();
-    await styles.getByRole("button", {name: "Done"}).click().catch(() => {});
+    await styles.getByRole("button", {name: "Close", exact: true}).click().catch(() => {});
   });
   await select(page, ["R1"]);
   await act(page, "related-components");
-  const related = page.locator("dialog.related-components-dialog[open]");
+  const related = page.getByRole("dialog", {name: "Related components", exact: true});
   await step(page, "add a related component", async () => { await related.getByLabel("Manufacturer part number").fill("RC0603FR-0710KL"); await related.getByRole("button", {name: "Add", exact: true}).click(); });
   await step(page, "remove a related component", () => related.getByRole("button", {name: "Remove"}).first().click());
   await related.evaluate(d => d.close());
   await select(page, ["R2"]);
   await step(page, "replace a component", async () => {
     await act(page, "swap-library");
-    const pick = page.locator("dialog.swap-pick[open]");
+    // A press selects the part; Replace replaces it.
+    const pick = page.getByRole("dialog", {name: "Replace R2", exact: true});
     await pick.getByRole("option").filter({hasText: "Capacitor"}).first().click();
+    await pick.getByRole("button", {name: "Replace", exact: true}).click();
   });
 }
 
@@ -304,7 +306,7 @@ async function dockDialogs(page) {
   await choose(page, DOCK, "Capacitor");
   await step(page, "save a component to a library", async () => {
     await more(page, DOCK, /^Save to library/);
-    await top().getByRole("button", {name: "Save and export .atrlib"}).click();
+    await top().getByRole("button", {name: "Save and export…"}).click();
     await page.waitForFunction(() => !!WaffleNavHost.project().library.find(d => d.id === "std-c").libraryRef);
   });
   await choose(page, DOCK, "Capacitor");

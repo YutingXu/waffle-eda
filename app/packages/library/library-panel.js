@@ -1658,13 +1658,10 @@ globalThis.WaffleLibrary = (() => {
       return document.getElementById("doc-view-" + tabId)?.querySelector(":scope > dialog")?.editor || {};
     },
     showSurface(surface) {
-      if (!surface._isTab) { ui.show(surface); return; }
+      if (!surface._isTab) return; // the modal fallback (ui.dialog) is open already
       const V = globalThis.WaffleDocViews, id = surface._tabId;
       // The editors ask showOpenTab first; an editor built anyway releases its canvas input (on "close").
       if (V.isOpen(id)) { surface.dispatchEvent(new Event("close")); V.show(id); return; }
-      // The modal path adopts the action row in WaffleShell.adoptDialog; the tab adopts it alone.
-      const actions = surface.querySelector(":scope > .lib-actions");
-      if (actions) globalThis.WaffleUI?.adoptActions?.(actions);
       const title = surface.heading?.querySelector("h2")?.textContent || surface.getAttribute("aria-label") || "Editor";
       // A project switch asks first (WaffleDocViews.mayDiscard: the tab is shown, then the editor asks about
       // unsaved changes; keep() forgets the answer when the switch stops), then closes the tab on "replace", so a
@@ -1684,29 +1681,19 @@ globalThis.WaffleLibrary = (() => {
       });
       if (!surface.open) surface.show();
     },
-    // Large modal work surface; Escape closes unless a child handled it.
-    // d.requestClose (set by editors with unsaved state) decides whether × and Esc may close.
+    // The editors' modal frame when no document view can host their tab (editorSurface): the builder's workspace dialog,
+    // opened at once, its × and Escape asking the editor (d.requestClose) when it has unsaved work to protect. The editor
+    // mounts its own split body and footer beside the head (as in its tab), so the builder's empty body region stays hidden.
     dialog(title, cls = "") {
-      const d = ui.el("dialog", null, "lib-dialog " + cls); d.setAttribute("aria-label", title);
-      const head = ui.el("header", null, "lib-dialog-head"); head.append(ui.el("h2", title));
-      const ask = () => { if (Object.hasOwn(d, "requestClose")) d.requestClose(); else d.close(); }; // not the native HTMLDialogElement.requestClose (re-fires cancel)
-      d.addEventListener("cancel", e => { e.preventDefault(); ask(); });
-      const close = ui.button("×", ask, "ui-close lib-close"); close.dataset.variant = "quiet"; close.setAttribute("aria-label", "Close");
-      const drawingEditor = cls === "se-dialog" || cls === "fe-dialog";
-      ui.shortcut(close, "Close", "Escape", drawingEditor ? " with no active tool or selection" : "");
-      head.append(close); d.append(head); d.heading = head;
-      d.addEventListener("close", () => d.remove(), {once: true});
+      const d = WaffleShell.dialog({title, className: cls, size: "workspace", actions: [], close: true});
+      const ask = event => { if (!Object.hasOwn(d, "requestClose")) return; event.preventDefault(); event.stopImmediatePropagation(); d.requestClose(); };
+      const closer = d.querySelector(":scope > .ui-split-head .ui-close");
+      ui.shortcut(closer, "Close", "Escape", " with no active tool or selection");
+      d.addEventListener("click", event => { if (event.target.closest?.(".ui-close") === closer) ask(event); }, true);
+      d.addEventListener("cancel", ask);
+      d.querySelector(":scope > .ui-dialog-body").hidden = true;
+      d.heading = d.querySelector(":scope > .ui-split-head");
       return d;
-    },
-    show(d) {
-      const actions = d.querySelector(":scope > .lib-actions");
-      const body = [...d.children].filter(n => n !== d.heading && n !== actions);
-      globalThis.WaffleShell?.adoptDialog?.(d, {
-        title:d.heading.querySelector("h2"), body, actions, defaultAction:d.classList.contains("lib-small"),
-      });
-      document.body.append(d); d.showModal();
-      if (document.activeElement?.classList?.contains("lib-close"))
-        d.querySelector("select:not(:disabled),input:not([type=hidden]):not(:disabled),textarea:not(:disabled)")?.focus();
     },
     // Each library editor has its own coordinates, draft and undo history.
     paletteSurface(dialog, kind, canvas, stage, actions) {
@@ -1899,20 +1886,13 @@ globalThis.WaffleLibrary = (() => {
     else if (globalThis.WaffleLazy) WaffleLazy.need("WaffleLibrarySourcesUI").then(go, e => panel?.ctx?.info?.(e.message));
     else panel?.ctx?.info?.("Library folders are unavailable in this build.");
   }
+  const count = (k, one, many = one + "s") => k + " " + (k === 1 ? one : many);
   // Older copies linked by provenance; none is retargeted unless ticked.
   function chooseCopies(def, older, done) {
-    const d = ui.dialog("Update parts from " + def.name, "lib-small"), box = ui.el("div", null, "lib-diff"), picks = new Map();
-    box.append(ui.el("p", "Placed parts of " + def.name + " are re-synced. Parts placed from these linked copies can also be moved to " + def.name + ":", "fe-note"));
-    for (const o of older) {
-      const l = ui.el("label", null, "fw-check"), c = ui.el("input"); c.type = "checkbox"; picks.set(o.id, c);
-      l.append(c, ui.el("span", o.name + (o.value ? " · " + o.value : "") + (o.libraryRef ? " (from " + (o.libraryRef.name || "library") + ")" : o.sourceName ? " (" + o.sourceName + ")" : "")));
-      box.append(l);
-    }
-    const foot = ui.el("div", null, "lib-actions");
-    foot.append(ui.button("Cancel", () => d.close()), ui.button("Update", () => {
-      d.close(); done(older.filter(o => picks.get(o.id).checked).map(o => o.id));
-    }, null, "primary"));
-    d.append(box, foot); ui.show(d);
+    const K = WaffleUIKit, picks = older.map(o => [o, K.checkbox(o.name + (o.value ? " · " + o.value : "") + (o.libraryRef ? " (from " + (o.libraryRef.name || "library") + ")" : o.sourceName ? " (" + o.sourceName + ")" : ""))]);
+    WaffleShell.dialog({title: "Update parts from " + def.name,
+      body: [ui.el("p", "Placed parts of " + def.name + " are re-synced. Parts placed from these linked copies can also be moved to " + def.name + ":"), ...picks.map(([, box]) => box)],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Update", role: "primary", run: () => { done(picks.filter(([, box]) => box.querySelector("input").checked).map(([o]) => o.id)); }}]});
   }
   // ------------------------------------------------------------------ status and health
   const STATE_MARK = {update: "●", edited: "✎", diverged: "◆", missing: "○"};
@@ -1929,20 +1909,22 @@ globalThis.WaffleLibrary = (() => {
   // The short badge for a libraryStatus() state; stateText() is its sentence (the badge's tooltip).
   const STATE_LABEL = {current: "Current", update: "Update", edited: "Edited", diverged: "Diverged", missing: "Missing", pending: "Not read"};
   const stateLabel = s => STATE_LABEL[s?.missing ? "missing" : s?.state] || "";
-  // Library › Check: health checks of the project library or a library source (WaffleLibraryStore.health).
+  // Library › Check: health checks of the project library or a library source (WaffleLibraryStore.health), in one
+  // banded dialog: a folder library's unloaded entries load first under a progress row, which the result replaces.
   // o.current: whether the host that asked still shows `lib` (default: the dock); o.reveal(id): show a project def.
+  const LEVEL = {error: ["Error", "danger"], warning: ["Warning", "warning"], info: ["Note", "info"]};
   function checkLibrary(ctx, lib, checked, o = {}) {
     const S = globalThis.WaffleLibraryStore;
     if (!S) { ctx.info?.("Library checks are unavailable in this build."); return null; }
-    const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
+    const K = WaffleUIKit, project = ctx.currentProject ? ctx.currentProject() : ctx.project;
+    const title = "Check " + (lib ? lib.name : "project library");
     if (lib?.kind === "folder" && !checked && lib.defs.some(d => d.stub)) {
-      const d = ui.dialog("Check " + lib.name, "lib-small"), line = ui.el("p", "", "fe-note");
-      const actions = ui.el("div", null, "lib-actions"); actions.append(ui.button("Cancel", () => d.close()));
-      line.setAttribute("role", "status"); d.append(line, actions); ui.show(d);
+      const rows = lib.defs, bar = K.progress({value: 0, max: rows.length, label: "Checking components", detail: "0 of " + rows.length});
+      const d = WaffleShell.dialog({title, frame: "banded", body: [bar], actions: [{label: "Cancel", role: "dismiss", variant: "secondary"}]});
       const source = globalThis.WaffleLibrarySources;
       const shown = o.current || (() => !panel || panel.lib === lib && !panel.node.hidden);
       const current = () => d.open && (!ctx.currentProject || ctx.currentProject() === project) && shown() && source.library(lib.folder) === lib;
-      const rows = lib.defs, checked = new Map();
+      const found = new Map();
       // A duplicate-name check needs a content hash only for a repeated name/package.
       const seen = new Set(), repeated = new Set(), key = row => JSON.stringify([row.name?.trim().toLowerCase(), row.footprint?.name || row.package || ""]);
       for (const row of rows) { const k = key(row); if (seen.has(k)) repeated.add(k); seen.add(k); }
@@ -1950,54 +1932,52 @@ globalThis.WaffleLibrary = (() => {
         let last = -Infinity;
         for (let i = 0; i < rows.length && current(); i++) {
           if (performance.now() - last > 12) {
-            line.textContent = "Checking " + i + " of " + rows.length + " components…";
+            bar.set(i, i + " of " + rows.length);
             await new Promise(resolve => setTimeout(resolve, 0)); last = performance.now();
           }
           if (!current()) break;
           const row = rows[i];
           try {
             const full = await source.load(lib, row.id);
-            checked.set(row.id, {issues: S.health([full]).issues, hash: repeated.has(key(row)) ? S.contentHash(full) : null});
+            found.set(row.id, {issues: S.health([full]).issues, hash: repeated.has(key(row)) ? S.contentHash(full) : null});
           } catch (e) {
-            checked.set(row.id, {issues: [{level: "error", code: "unavailable", def: row.id, name: row.name, message: e.message}]});
+            found.set(row.id, {issues: [{level: "error", code: "unavailable", def: row.id, name: row.name, message: e.message}]});
           }
         }
-        const show = current(); if (d.open) d.close();
-        if (show) checkLibrary(ctx, lib, checked, o);
+        if (current()) d.update(checkResult(ctx, () => d, K, lib, project, S.health(lib.defs, {checked: found}), o));
+        else if (d.open) d.close();
       })().catch(e => { if (d.open) d.close(); ctx.info?.(e.message); });
       return d;
     }
-    const r = S.health(lib ? lib.defs : project.library, lib ? {checked} : {project});
-    const d = ui.dialog("Check " + (lib ? lib.name : "project library"), "lib-small"), box = ui.el("div", null, "lib-diff");
-    box.append(ui.el("p", r.counts.error + " error(s), " + r.counts.warning + " warning(s), " + r.counts.info + " note(s) in " + (lib ? lib.defs : project.library).filter(x => !x.mirrorOf).length + " components.", "fe-note"));
-    const t = ui.el("table", null, "ui-table se-table");
-    for (const x of r.issues.slice(0, 500)) {
-      const tr = ui.el("tr", null, "lib-health-" + x.level);
-      const name = ui.el("td");
-      if (x.def && !lib) name.append(ui.button(x.name, () => { d.close(); if (o.reveal) o.reveal(x.def); else if (panel) { panel.source = "project"; panel.selected = x.def; panel.render?.(); } }, "lib-mini")); else name.append(ui.el("span", x.name));
-      tr.append(ui.el("td", x.level), name, ui.el("td", x.message)); t.append(tr);
-    }
-    if (r.issues.length) box.append(t); else box.append(ui.el("p", "No issues found.", "fe-note"));
-    const foot = ui.el("div", null, "lib-actions");
-    if (!lib && r.issues.some(x => x.code === "inline-3d" || x.code === "unused-3d") && S.hoistAll) foot.append(ui.button("Store 3D models once", () => {
-      let out; try { ctx.edit(() => { out = S.hoistAll(project); out.pruned = S.pruneBlobs(project); }, "Store 3D models once", () => [{library: out.defs}, {fields: ["blobs"]}]); } catch (e) { ctx.info?.(e.message); return; }
-      d.close(); ctx.info?.(out.models + " 3D model(s) now stored once" + (out.saved ? " · " + Math.round(out.saved / 1024) + " KB of duplicates removed" : "") + (out.pruned ? " · " + out.pruned + " unused removed" : ""));
-    }));
-    foot.append(ui.button("Close", () => d.close(), null, "primary"));
-    d.append(box, foot); ui.show(d);
-    return r;
+    let d = null;
+    const result = checkResult(ctx, () => d, K, lib, project, S.health(lib ? lib.defs : project.library, lib ? {checked} : {project}), o);
+    return d = WaffleShell.dialog({title, frame: "banded", ...result});
+  }
+  // The result's body, status and actions: one list row per issue, the component with the problem under it and its
+  // severity at the end; a project component's row shows it in the library (a press, Enter or Space on the row, or its
+  // book button). The counts are the status line; Close, the primary, has the focus (STANDARD: Initial focus).
+  function checkResult(ctx, dialog, K, lib, project, r, o) {
+    const S = globalThis.WaffleLibraryStore, reveal = x => { dialog().close(); if (o.reveal) o.reveal(x.def); else if (panel) { panel.source = "project"; panel.selected = x.def; panel.render?.(); } };
+    const shows = x => x.def && !lib;
+    const rows = r.issues.slice(0, 500).map(x => {
+      const [word, tone] = LEVEL[x.level] || [x.level, null];
+      // The book's press reaches the row, whose click shows the component.
+      const row = K.row({title: x.name, detail: x.message, meta: K.badge(word, tone), reveal: false,
+        actions: shows(x) ? [K.iconButton("book", "Show " + x.name + " in the library", {size: "sm"})] : []});
+      if (shows(x)) row.addEventListener("click", () => reveal(x));
+      return row;
+    });
+    const total = (lib ? lib.defs : project.library).filter(x => !x.mirrorOf).length;
+    const counts = [["error", "error"], ["warning", "warning"], ["info", "note"]].filter(([k]) => r.counts[k]).map(([k, word]) => count(r.counts[k], word));
+    const store = !lib && r.issues.some(x => x.code === "inline-3d" || x.code === "unused-3d") && S.hoistAll ? [{label: "Store 3D models once", role: "utility", run: () => {
+      let out; try { ctx.edit(() => { out = S.hoistAll(project); out.pruned = S.pruneBlobs(project); }, "Store 3D models once", () => [{library: out.defs}, {fields: ["blobs"]}]); } catch (e) { ctx.info?.(e.message); return false; }
+      ctx.info?.(out.models + " 3D model(s) now stored once" + (out.saved ? " · " + Math.round(out.saved / 1024) + " KB of duplicates removed" : "") + (out.pruned ? " · " + out.pruned + " unused removed" : ""));
+    }}] : [];
+    return {body: [rows.length ? K.list(rows, {label: "Issues"}) : K.empty({text: "No issues found."})],
+      status: (counts.length ? counts.join(" · ") + " in " : "") + count(total, "component"),
+      actions: [...store, {label: "Close", role: "dismiss", focus: true}]};
   }
   // ------------------------------------------------------------------ library file dialogs
-  function showDiff(title, changes, apply, applyLabel = "Apply") {
-    const d = ui.dialog(title, "lib-small");
-    const box = ui.el("div", null, "lib-diff");
-    if (!changes.length) box.append(ui.el("p", "No differences.", "fe-note"));
-    else { const ul = ui.el("ul"); for (const c of changes.slice(0, 400)) ul.append(ui.el("li", c)); box.append(ul); if (changes.length > 400) box.append(ui.el("p", (changes.length - 400) + " more…", "fe-note")); }
-    const foot = ui.el("div", null, "lib-actions");
-    foot.append(ui.button("Cancel", () => d.close()), ui.button(applyLabel, () => { d.close(); apply(); }, null, "primary"));
-    d.append(box, foot); ui.show(d);
-    return d;
-  }
   async function readPortable(f,{signal}={}) {
     const bytes = typeof f.bytes === "function" ? await f.bytes() : f.bytes || new Uint8Array(await f.arrayBuffer());
     const client = globalThis.WaffleTranslatorClient || await WaffleLazy.need("WaffleTranslatorClient");
@@ -2094,88 +2074,72 @@ globalThis.WaffleLibrary = (() => {
         portable = projection.toLegacy({documents:[],library:[def]},provenance).library[0];
       } catch (e) { ctx.info?.(e.message); return; }
     }
-    const list = sourceStore.list();
-    const d = ui.dialog("Save " + def.name + " to a library", "lib-small");
-    const sel = ui.el("select"); sel.setAttribute("aria-label", "Target library");
-    for (const l of list) sel.add(new Option(l.name + " (" + l.defs.length + ")", l.id));
-    sel.add(new Option("New library…", "@new"));
+    const list = sourceStore.list(), K = WaffleUIKit;
+    const sel = K.select([...list.map(l => [l.id, l.name + " (" + l.defs.length + ")"]), ["@new", "New library"]], {label: "Target library"});
     if (def.libraryRef && list.some(l => l.id === def.libraryRef.library)) sel.value = def.libraryRef.library;
-    const name = ui.el("input"); name.placeholder = "Library name"; name.setAttribute("aria-label", "New library name"); name.value = "My parts";
-    const box = ui.el("div", null, "lib-diff");
-    const message = ui.el("p", null, "lib-error"); message.setAttribute("role", "status");
+    const name = K.field({value: "My parts", label: "New library name"}), rows = [K.propRow("Library", sel), K.propRow("Library name", name)];
     let reviewed;
     const target = () => sel.value === "@new" ? null : sourceStore.sources().find(l => l.id === sel.value);
-    function show() {
-      name.hidden = sel.value !== "@new"; box.replaceChildren();
+    // The body for the chosen library: a new entry is one sentence; a library's own copy lists what saving changes in it.
+    function body() {
+      rows[1].hidden = sel.value !== "@new";
       const lib = target(), ref = def.libraryRef, old = lib?.defs.find(x => x.id === (sameLibrary(lib, ref) ? ref.id : def.id));
       reviewed = lib;
-      const changes = old ? diffDefs(old, portable) : ["new entry " + def.name];
-      const ul = ui.el("ul"); for (const c of changes.slice(0, 300)) ul.append(ui.el("li", c)); box.append(ui.el("p", old ? "Changes to the library's copy:" : "Adds a new entry:", "fe-note"), ul);
+      return [...rows, old ? K.section("Changes to the library's copy", {quiet: true}, K.list(diffDefs(old, portable).slice(0, 300).map(c => K.row({title: c, role: "listitem"})), {role: "list", label: "Changes"}))
+        : ui.el("p", "Adds " + def.name + " to " + (lib ? lib.name : "a new library") + ".")];
     }
-    sel.onchange = show;
-    const foot = ui.el("div", null, "lib-actions");
-    const go = ui.button("Save and export .atrlib", async () => {
-      go.disabled = true;
-      try {
-        const lib = await writeSources(all => {
-          if (!d.open || ctx.currentProject && ctx.currentProject() !== owner || revision !== ctx.revision?.() ||
-              owner.library.find(x => x.id === def.id) !== def) throw Error("The project changed. Reopen Save to library for the current component.");
-          const create = sel.value === "@new";
-          let lib = create ? null : all.find(l => l.id === sel.value);
-          if (!create && (!lib || !sameSource(lib, reviewed))) { show(); throw changedSource(); }
-          if (create) { lib = {id: A.id(), name: name.value.trim() || "Library", description: "", defs: [], path: "", added: new Date().toISOString()}; all.push(lib); }
-          let saved = false;
-          ctx.edit(() => {
-            saveToLibrary(lib, def, owner, portable);
-            lib.modified = true; storeSources(all); saved = true;
-          }, undefined, [{library: [def]}]);   // the project's copy records the library entry it now follows
-          return saved ? lib : null;
-        });
-        if (!lib) return;
-        d.close(); await exportLibrary(ctx, lib); done?.();
-      } catch (e) { message.textContent = e.message; }
-      finally { go.disabled = false; }
-    });
-    go.dataset.variant = "primary";
-    foot.append(ui.button("Cancel", () => d.close()), go);
-    d.append(ui.label("Library", sel), name, box, message, foot); ui.show(d); show();
+    const show = () => d.update({body: body()});
+    sel.addEventListener("change", show);
+    const d = WaffleShell.dialog({title: "Save " + def.name + " to a library", labelWidth: 120, body: body(),
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Save and export…", role: "primary", run: async () => {
+        try {
+          const lib = await writeSources(all => {
+            if (!d.open || ctx.currentProject && ctx.currentProject() !== owner || revision !== ctx.revision?.() ||
+                owner.library.find(x => x.id === def.id) !== def) throw Error("The project changed. Reopen Save to library for the current component.");
+            const create = sel.value === "@new";
+            let lib = create ? null : all.find(l => l.id === sel.value);
+            if (!create && (!lib || !sameSource(lib, reviewed))) { show(); throw changedSource(); }
+            if (create) { lib = {id: A.id(), name: name.value.trim() || "Library", description: "", defs: [], path: "", added: new Date().toISOString()}; all.push(lib); }
+            let saved = false;
+            ctx.edit(() => {
+              saveToLibrary(lib, def, owner, portable);
+              lib.modified = true; storeSources(all); saved = true;
+            }, undefined, [{library: [def]}]);   // the project's copy records the library entry it now follows
+            return saved ? lib : null;
+          });
+          if (!lib) return false;
+          d.close(); await exportLibrary(ctx, lib); done?.();
+        } catch (e) { d.update({status: K.statusLine(e.message, {tone: "danger"})}); return false; }
+      }}]});
   }
   // Settings → Library sources: the library files this browser knows, with their paths.
   function manageLibraries(ctx, done) {
-    const d = ui.dialog("Library sources", "lib-small");
-    const body = ui.el("div", null, "lib-sources");
-    function render() {
-      body.replaceChildren();
+    const K = WaffleUIKit, files = ui.el("div");
+    // After a change the focus stays in the list: on the row at `at`, or on Open library file… when none is left.
+    function render(at) {
       const list = sourceStore.list();
-      if (!list.length) body.append(ui.el("p", "No library files yet. Open a .atrlib file, or use Save to library on a project component.", "fe-note"));
-      const table = ui.el("table", null, "ui-table se-table");
-      const head = ui.el("tr"); for (const t of ["Library", "Path", "Parts", ""]) head.append(ui.el("th", t)); table.append(head);
-      for (const l of list) {
-        const tr = ui.el("tr");
-        tr.append(ui.el("td", l.name + (l.modified ? " •" : "")), ui.el("td", l.path || "(not saved)"), ui.el("td", String(l.defs.length)));
-        const td = ui.el("td");
-        if (canReload(l)) td.append(ui.button("Reload", () => reloadLibraryFile(ctx, l).then(() => { render(); done?.(); }), "lib-mini")); // native-library-reload-button
-        td.append(ui.button("Save…", () => exportLibrary(ctx, l).then(render), "lib-mini"), ui.button("Remove", () => writeSources(list => {
-          const i = list.findIndex(x => x.id === l.id);
-          if (!sameSource(list[i], l)) throw changedSource();
-          list.splice(i, 1); storeSources(list); render(); done?.();
-        }).catch(e => ctx.info?.(e.message)), "lib-mini"));
-        tr.append(td); table.append(tr);
-      }
-      if (list.length) body.append(table);
-      body.append(ui.el("p", "Each source keeps its file name or path and a copy of its components in this browser. Re-open a file to refresh it after it changes on disk. Library files never store API keys, tokens or passwords.", "fe-note"));
+      const rows = list.map(l => K.row({title: l.name + (l.modified ? " •" : ""), detail: l.path || "Not saved", meta: count(l.defs.length, "part"), actions: [
+        ...(canReload(l) ? [K.button("Reload", {size: "sm", run: () => reloadLibraryFile(ctx, l).then(() => { render(list.indexOf(l)); done?.(); })})] : []), // native-library-reload-button
+        K.button("Save…", {size: "sm", run: () => exportLibrary(ctx, l).then(() => render(list.indexOf(l)))}),
+        K.button("Remove", {size: "sm", run: () => writeSources(all => {
+          const i = all.findIndex(x => x.id === l.id);
+          if (!sameSource(all[i], l)) throw changedSource();
+          all.splice(i, 1); storeSources(all); render(i); done?.();
+        }).catch(e => ctx.info?.(e.message))})]}));
+      files.replaceChildren(rows.length ? K.list(rows, {label: "Library files"}) : K.empty({text: "No library files yet. Open a .atrlib file, or use Save to library on a project component."}));
+      if (at != null) queueMicrotask(() => (rows[Math.min(at, rows.length - 1)] || open).focus());
     }
-    const foot = ui.el("div", null, "lib-actions");
-    foot.append(ui.button("Open library file…", () => openLibraryFile(ctx).then(() => { render(); done?.(); })),
-      ui.button("New empty library", () => writeSources(list => {
-        list.push({id: A.id(), name: WaffleLibrary.uniqueName({library: list}, "New library"), defs: [], path: "", added: new Date().toISOString(), modified: true});
-        storeSources(list); render(); done?.();
-      }).catch(e => ctx.info?.(e.message))),
-      ui.button("Done", () => d.close(), null, "primary"));
-    if (globalThis.WaffleHost?.chooseLibraryFolder || globalThis.showDirectoryPicker) {
-      foot.prepend(ui.button("KiCad 3D model folders…", () => folderUI(u => u.modelFolders())));
-    }
-    d.append(body, foot); ui.show(d); render();
+    const open = K.button("Open library file…", {variant: "quiet", size: "sm", run: () => openLibraryFile(ctx).then(() => { render(); done?.(); })});
+    const create = K.button("New empty library", {variant: "quiet", size: "sm", run: () => writeSources(list => {
+      list.push({id: A.id(), name: WaffleLibrary.uniqueName({library: list}, "New library"), defs: [], path: "", added: new Date().toISOString(), modified: true});
+      storeSources(list); render(list.length - 1); done?.();
+    }).catch(e => ctx.info?.(e.message))});
+    render();
+    WaffleShell.dialog({title: "Library sources", frame: "banded",
+      body: [K.section("Library files", {actions: [open, create]}, files),
+        ui.el("p", "Each source keeps its file name or path and a copy of its components in this browser. Re-open a file to refresh it after it changes on disk. Library files never store API keys, tokens or passwords.")],
+      actions: [...(globalThis.WaffleHost?.chooseLibraryFolder || globalThis.showDirectoryPicker ? [{label: "KiCad 3D model folders…", role: "utility", run: () => { folderUI(u => u.modelFolders()); return false; }}] : []),
+        {label: "Close", role: "dismiss", focus: true}]}); // STANDARD: Initial focus, the primary
   }
   function focusPanel(ctx) {
     const p = togglePanel(ctx, true);
@@ -2213,7 +2177,7 @@ globalThis.WaffleLibrary = (() => {
   }
   function addAlternateFootprintDialog(ctx, def, done) {
     const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
-    const S = globalThis.WaffleLibraryStore, K = globalThis.WaffleUIKit;
+    const S = globalThis.WaffleLibraryStore;
     if (!S || !def) return;
     const existingNames = new Set(S.footprintsOf(def).map(f => String(f.name || "").trim().toUpperCase()));
     const choices = [];
@@ -2232,32 +2196,22 @@ globalThis.WaffleLibrary = (() => {
     }
     choices.sort((a, b) => a.label.localeCompare(b.label, "en", {numeric: true, sensitivity: "base"}));
     if (!choices.length) { ctx.info?.("No other footprints are available in the project library to attach."); return; }
-    const dlg = ui.dialog("Add alternate footprint — " + def.name, "lib-small");
-    const sel = K?.select
-      ? K.select(choices.map(c => [c.id, c.label]), {value: choices[0].id, label: "Footprint"})
-      : (() => { const s = ui.el("select", null, "ui-field"); s.setAttribute("aria-label", "Footprint"); for (const c of choices) s.add(new Option(c.label, c.id)); return s; })();
-    const makeActive = K?.checkbox ? K.checkbox("Set as default footprint", {checked: false}) : null;
-    const body = ui.el("div", null, "lib-family-body");
-    body.append(K?.propRow ? K.propRow("Footprint", sel) : ui.label("Footprint", sel));
-    if (makeActive) body.append(makeActive);
-    const err = ui.el("p", null, "lib-error"); err.setAttribute("role", "status");
-    const foot = ui.el("div", null, "lib-actions");
-    const addBtn = ui.button("Add footprint", () => {
-      const pick = choices.find(c => c.id === sel.value);
-      if (!pick) return;
-      try {
-        const live = project.library.find(d => d.id === def.id);
-        if (!live) throw Error("This component is no longer in the project library.");
-        const next = JSON.parse(JSON.stringify(live));
-        S.addFootprint(next, pick.fp, {activate: !!makeActive?.querySelector?.("input")?.checked});
-        if (!commitDef(ctx, next)) return;
-        dlg.close();
+    const K = WaffleUIKit;
+    const sel = K.select(choices.map(c => [c.id, c.label]), {value: choices[0].id, label: "Footprint"});
+    const makeActive = K.checkbox("Set as default footprint", {checked: false});
+    const d = WaffleShell.dialog({title: "Add alternate footprint to " + def.name, labelWidth: 120,
+      body: [K.propRow("Footprint", sel), K.propRow("", makeActive)],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Add footprint", role: "primary", run: () => {
+        const pick = choices.find(c => c.id === sel.value);
+        try {
+          const live = project.library.find(x => x.id === def.id);
+          if (!live) throw Error("This component is no longer in the project library.");
+          const next = JSON.parse(JSON.stringify(live));
+          S.addFootprint(next, pick.fp, {activate: makeActive.querySelector("input").checked});
+          if (!commitDef(ctx, next)) return false;
+        } catch (e) { d.update({status: K.statusLine(e.message, {tone: "danger"})}); return false; }
         done?.();
-      } catch (e) { err.textContent = e.message; }
-    }, null, "primary");
-    foot.append(ui.button("Cancel", () => dlg.close()), addBtn);
-    dlg.append(body, err, foot);
-    ui.show(dlg);
+      }}]});
   }
   const finishEditorCommit = (ctx, kind) => (made, place) => {
     if (!commitDef(ctx, made)) return false;
@@ -2340,5 +2294,5 @@ globalThis.WaffleLibrary = (() => {
   return Object.freeze({ELECTRICAL, electricalCode, setPinElectrical, inferElectrical, parseTable, pinsFromTable, tableFromPins, symbolFromPins, symbolFromGates, buildSymbol, symbolModel, symbolForFootprint,
     createFootprint, createSymbol, gateLetter, scrub, defHash, kiCadCredit, portableSource, portableDefinition, libraryFile, readLibraryFile, compareLands, landChanges, sourceChanges, modelChange, diffDefs, libraryRefFor, fromLibrary, sameLibrary, addFromLibrary, libraryStatus, checkUpdate, updateFromLibrary, saveToLibrary, sourceStore,
     pinGeometry, checkFootprint, validateDef, usage, duplicate, remove, rewire, updateParts, replaceDef, similar, search, facts, uniqueName,
-    ui, workflows, panelApi, mountPanel, togglePanel, focusPanel, reveal: (def, source) => panel?.reveal(def, source), commitDef, showDiff, checkLibrary, stateText, openLibraryFile, openPortableFiles, readPortable, exportLibrary, manageLibraries, addAlternateFootprintDialog, openWizard, openFootprintEditor, openSymbolEditor, registerCommands});
+    ui, workflows, panelApi, mountPanel, togglePanel, focusPanel, reveal: (def, source) => panel?.reveal(def, source), commitDef, checkLibrary, stateText, openLibraryFile, openPortableFiles, readPortable, exportLibrary, manageLibraries, addAlternateFootprintDialog, openWizard, openFootprintEditor, openSymbolEditor, registerCommands});
 })();

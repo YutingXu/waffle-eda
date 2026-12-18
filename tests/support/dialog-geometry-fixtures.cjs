@@ -373,7 +373,7 @@ function cases(page) {
           host.select([id]);
           host.act("swap-library");
         });
-        await dialog(/^Replace .+ with$/).getByRole("option").first().waitFor();
+        await dialog(/^Replace [^ ]+$/).getByRole("option").first().waitFor();
       },
     },
     {

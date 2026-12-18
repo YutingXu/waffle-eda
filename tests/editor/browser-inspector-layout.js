@@ -229,15 +229,16 @@ module.exports = async function inspectorLayout(browser) {
       })));
       assert.ok(names.some(n => n.text === "Manufacturer Part Number") && names.every(n => !n.clipped), theme + ": schematic parameter names wrap instead of hiding behind an ellipsis " + JSON.stringify(names));
       await page.evaluate(() => WaffleNavHost.act("library-catalogue")); // Place › Component catalogue… (Place › Component opens the Library dock)
-      await page.locator("#library-dialog[open] #new-library-component").waitFor();
+      const catalogue = page.getByRole("dialog", {name: "Component library", exact: true});
+      await catalogue.getByRole("button", {name: "New"}).waitFor();
       await buttons("the component library");
-      const heading = await page.evaluate(() => [...document.querySelectorAll("#library-dialog .dialog-heading button:not(.ui-icon-button)")].map(b => {
-        const s = getComputedStyle(b);
-        return {text: b.textContent.trim(), border: parseFloat(s.borderTopWidth), style: s.borderTopStyle};
-      }));
-      assert.ok(heading.length >= 4 && heading.every(b => b.border >= 1 && b.style === "solid"), theme + ": library heading buttons are outlined " + JSON.stringify(heading));
-      await page.locator("#new-library-component").focus();
-      await page.keyboard.press("Tab");
+      // The four creation commands are the head's New menu (a quiet menu button), not outlined buttons.
+      await catalogue.getByRole("button", {name: "New"}).click();
+      await page.getByRole("menuitem").first().waitFor();
+      assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["New component…", "Manage families…", "Symbol wizard…", "IPC wizard…"], theme + ": the New menu");
+      await page.keyboard.press("Escape");
+      await catalogue.getByRole("button", {name: "Place", exact: true}).focus();
+      await page.keyboard.press("Shift+Tab");
       const ring = await page.evaluate(() => { const s = getComputedStyle(document.activeElement); return s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 1; });
       assert.ok(ring, theme + ": a keyboard-focused library button shows a focus ring");
       await page.keyboard.press("Escape");
