@@ -735,6 +735,13 @@ async function managerLayouts(page) {
     const side = K.el("div", "ui-manager-side");
     side.append(K.section("Variants", {quiet:true, actions:[K.iconButton("plus", "New variant", {size:"sm"})]}, sideList("Variants", ["Base design", "Low cost"])),
       K.section("Shared", {quiet:true, note:"Variants other boards use."}, sideList("Shared", ["Evaluation kit"])));
+    // A heading with no action (Shared, above) and a quiet family sub-head inside a side list keep their height too.
+    side.querySelector(".ui-manager-side-list").prepend(K.section("Resistors", {quiet:true}));
+    // Rows with a count and no action under a heading with + (Layer sets, Component classes): the counts end where the
+    // + ends.
+    const counted = K.list(["Signal", "Plane"].map((title, i) => K.row({title, meta:String(4 + i)})), {label:"Layer sets"});
+    counted.classList.add("ui-manager-side-list");
+    side.append(K.section("Layer sets", {quiet:true, actions:[K.iconButton("plus", "New layer set", {size:"sm"})]}, counted));
     const main = K.el("div", "ui-manager-main"), bar = K.el("div", "ui-manager-bar"), detail = K.el("div");
     bar.append(K.el("span", null, "Low cost"), K.button("Duplicate", {size:"sm"}));
     detail.append(K.section("Fitted", {}, K.propRow("Parts", "54 of 62")));
@@ -752,6 +759,8 @@ async function managerLayouts(page) {
     const listEnd = section => { const list = section.querySelector(".ui-list"); return box(list.lastElementChild).bottom + parseFloat(getComputedStyle(list).paddingBottom); };
     on("side sections stand 12 px apart (the first is as tall as its content)", box(second).top - listEnd(first), 12);
     on("a side note starts on the rows' text", inkEdges(second.querySelector(".ui-section-note")).left, rowText);
+    const plus = side.querySelector(":scope > .ui-section:last-child .ui-section-actions > :last-child");
+    for (const meta of counted.querySelectorAll(".ui-row-meta")) on("a count under a heading's + ends where the + ink ends", meta.getBoundingClientRect().right, inkEdges(plus).right);
     const edge = box(main).left + 16;
     on("main bar text on the main's edge", box(bar.firstElementChild).left, edge);
     on("main detail section title on the main's edge", inkEdges(detail.querySelector(".ui-section-title")).left, edge);
@@ -846,6 +855,175 @@ async function cadWells(page) {
     }, preset);
   }
   await page.evaluate(() => WaffleTheme.set({preset:"light", followSystem:false}));
+  return out;
+}
+
+// An empty state in a well, inside a builder dialog: its title and its line both take the well's ink (a dialog styles
+// every p muted), reading at 4.5:1 or better on the canvas and paper faces, in light and dark.
+async function wellEmpties(page) {
+  const out = {};
+  for (const preset of ["light", "dark"]) {
+    out[preset] = await page.evaluate(async preset => {
+      WaffleTheme.set({preset, followSystem:false});
+      const K = await WaffleLazy.need("WaffleUIKit"), wells = ["canvas", "paper"].map(face => {
+        const w = K.el("div", "ui-cad-well"); if (face === "paper") w.dataset.face = "paper"; w.style.blockSize = "120px";
+        w.append(K.empty({title:"No preview", text:"Pick a part to see it here.", centred:true})); return [face, w]; });
+      const dialog = WaffleShell.dialog({title:"Preview", body:wells.map(([, w]) => w), actions:[{label:"Close", role:"dismiss"}]});
+      const cs = n => getComputedStyle(n), rgb = c => c.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => c.startsWith("color(") ? v * 255 : v);
+      const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+      const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+      const result = Object.fromEntries(wells.map(([face, w]) => [face, ["ui-empty-title", "ui-empty"].map(cls =>
+        +ratio(cs(w.querySelector(cls === "ui-empty" ? ".ui-empty > p:not(.ui-empty-title)" : ".ui-empty-title")).color, cs(w).backgroundColor).toFixed(2))]));
+      dialog.close();
+      return result;
+    }, preset);
+  }
+  await page.evaluate(() => WaffleTheme.set({preset:"light", followSystem:false}));
+  return out;
+}
+
+// Defects and options the dialog migrations reported (items 18 to 32 of the library-gaps list), each in the frame where
+// it was found. Returns one result per item; the caller states what each must be.
+async function migrationGaps(page) {
+  await installCapProbe(page);
+  const out = await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), {inkEdges, fieldTextX} = window.capProbe, box = n => n.getBoundingClientRect(), r2 = v => +v.toFixed(2), res = {};
+    // 18: a row being named ends its field before the meta, keeping the title's x and the row's height.
+    {
+      const row = K.row({title:"Signal", meta:"4 layers"}), list = K.list([row], {label:"Layer sets"});
+      const d = WaffleShell.dialog({title:"Layer sets", body:[list], actions:[{label:"Close", role:"dismiss"}]});
+      const x = box(row.querySelector(".ui-row-title")).left, h = box(row).height;
+      K.nameRow(row, {label:"Layer set name"}); const input = row.querySelector("input");
+      res.nameRow = {overlap:r2(Math.max(0, box(input).right - box(row.querySelector(".ui-row-meta")).left)), x:Math.abs(fieldTextX(input) - x) <= .5, height:box(row).height === h};
+      input.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true})); d.close();
+    }
+    // 19: help and error under a stacked value and after a caption-less field start on the value's text.
+    {
+      const stacked = K.propRow("Description", K.field({value:"Power stage", label:"Description"}), {stacked:true, help:"Shown in the BOM."});
+      const stackedText = K.propRow("Origin", "Library part", {stacked:true, error:"The part is missing."});
+      const lone = K.field({value:"VREF", label:"Net name"}), help = K.el("span", "ui-prop-help", "Letters, digits and _ only.");
+      const d = WaffleShell.dialog({title:"Rename net", body:[stacked, stackedText, lone, help], actions:[{label:"Close", role:"dismiss"}]}); lone.after(help);
+      res.help = {stacked:r2(inkEdges(stacked.querySelector(".ui-prop-help")).left - fieldTextX(stacked.querySelector("input"))),
+        stackedError:r2(inkEdges(stackedText.querySelector(".ui-prop-error")).left - inkEdges(stackedText.querySelector(".ui-prop-value")).left),
+        oneColumn:getComputedStyle(stacked).gridTemplateColumns.split(" ").length, lone:r2(inkEdges(help).left - fieldTextX(lone)),
+        faces:[getComputedStyle(help).fontSize, getComputedStyle(help).color === getComputedStyle(stacked.querySelector(".ui-prop-help")).color]};
+      d.close();
+    }
+    // 21: a docked dialog keeps its own height over the builder's height option.
+    {
+      const d = WaffleShell.dialog({title:"Tuning", frame:"banded", height:300, body:[K.el("p", null, "x")], actions:[{label:"Close", role:"dismiss"}]});
+      const free = box(d).height; d.dataset.docked = "true"; const docked = box(d).height; d.close();
+      res.height = {free, dockedOwn:docked !== 300};
+    }
+    // 22: a stage head's quiet action, a field-with's quiet end, a body toolbar's quiet end and a library panel's head
+    // glyph end on their trailing edge (ink).
+    {
+      const stage = K.el("div", "ui-workspace-stage"), stageHd = K.el("div", "ui-workspace-stage-hd");
+      stageHd.append(K.el("span", null, "Preview"), K.button("Fit", {variant:"quiet", size:"sm"})); stage.append(stageHd);
+      const ws = K.el("div", "ui-split-workspace"), rail = K.el("div", "ui-workspace-controls"); rail.append(K.propRow("Pitch", "1.27 mm")); ws.append(rail, stage);
+      const withField = K.fieldWith(K.field({value:"Sensor board", label:"Project"}), K.button("Browse", {variant:"quiet", size:"sm"}));
+      const bar = K.toolbar([K.button("Add pad", {size:"sm"}), "->", K.button("Clear", {variant:"quiet", size:"sm"})], {label:"Pads"});
+      const d = WaffleShell.dialog({title:"Panelize", size:"large", body:[ws], actions:[{label:"Close", role:"dismiss"}]});
+      const d2 = WaffleShell.dialog({title:"Project", body:[K.propRow("Project", withField), bar], actions:[{label:"Close", role:"dismiss"}]});
+      const stageEdge = box(stage).right - parseFloat(getComputedStyle(stage).paddingRight);
+      const valueEnd = box(withField).right, barEnd = box(bar).right;
+      const panel = K.panel({title:"Layers", actions:[K.iconButton("plus", "Add layer", {size:"sm"})], body:[K.el("p", null, "x")]});
+      panel.style.cssText = "position:fixed;inset:40px auto auto 40px;inline-size:260px"; document.body.append(panel);
+      const head = panel.querySelector(".ui-panel-head"), headEdge = box(head).right - parseFloat(getComputedStyle(head).paddingRight);
+      res.trailing = {stage:r2(inkEdges(stageHd.lastElementChild).right - stageEdge), fieldWith:r2(inkEdges(withField.lastElementChild).right - valueEnd),
+        toolbar:r2(inkEdges(bar.lastElementChild).right - barEnd), panel:r2(inkEdges(head.lastElementChild).right - headEdge)};
+      d.close(); d2.close(); panel.remove();
+    }
+    // 23: a compact field in a dialog stays 20 px; a dot or a lead keeps its own size in a row's leading place.
+    {
+      const compact = K.el("input", "ui-compact-field"), dot = K.dot("warning", {label:"Stale"}), check = K.el("input", "ui-checkbox"); check.type = "checkbox";
+      const rows = K.list([K.row({title:"Stale", icon:dot}), K.row({title:"Fitted", lead:check})], {label:"Parts"});
+      const d = WaffleShell.dialog({title:"Compact", body:[compact, rows], actions:[{label:"Close", role:"dismiss"}]});
+      res.sizes = {compact:box(compact).height, dot:box(dot).width, check:box(check).width}; d.close();
+    }
+    // 24: a stacked row's caption above its select is not trimmed as a same-row caption.
+    {
+      const row = K.propRow("Scope", K.select(["Board", "Selection"], {label:"Scope"}), {stacked:true});
+      const d = WaffleShell.dialog({title:"Teardrops", body:[row], actions:[{label:"Close", role:"dismiss"}]});
+      res.stackedCaption = getComputedStyle(row.firstElementChild).textBoxTrim || "none"; d.close();
+    }
+    // 26: a popover's and a tool's caption column take labelWidth, as the builder's does.
+    {
+      const pop = K.popover({title:"Snap", labelWidth:120, body:[K.propRow("Grid", "0.1 mm")], onClose() {}});
+      pop.style.cssText = "position:fixed;inset:40px auto auto 40px"; document.body.append(pop);
+      const T = await WaffleLazy.need("WaffleToolSurface"), tool = T.specimen({id:"label-width", title:"Tool", host:"window", labelWidth:160, content:K.propRow("Clearance", "0.2 mm")});
+      const host = K.el("div"); host.style.cssText = "position:fixed;inset:200px auto auto 40px;inline-size:520px;block-size:200px;display:flex"; host.append(tool); document.body.append(host);
+      const col = row => r2(box(row.querySelector(".ui-prop-value")).left - box(row.firstElementChild).left - 8);
+      res.labelWidth = {popover:col(pop.querySelector(".ui-prop-row")), tool:col(tool.querySelector(".ui-prop-row"))};
+      pop.remove(); host.remove();
+    }
+    // 27: aria-disabled dims a table row and a property row; 28: a check row's title wraps.
+    {
+      const t = K.el("table", "ui-table"); t.innerHTML = "<tbody><tr aria-disabled='true'><td>Ignored</td></tr></tbody>";
+      const prop = K.propRow("Value", K.field({value:"10k", label:"Value"})); prop.setAttribute("aria-disabled", "true");
+      const check = K.list([K.row({title:"Include every unrouted connection in the report, also those inside a component", checked:true})], {label:"Options"});
+      check.style.inlineSize = "220px";
+      const d = WaffleShell.dialog({title:"Columns", body:[t, prop, check], actions:[{label:"Close", role:"dismiss"}]});
+      const title = check.querySelector(".ui-row-title");
+      res.dimmed = [getComputedStyle(t.rows[0].cells[0]).opacity, getComputedStyle(prop).opacity];
+      res.wraps = box(title).height > parseFloat(getComputedStyle(title).lineHeight) * 1.5; d.close();
+    }
+    // 29: the icon set has up and down chevrons and a swap glyph.
+    res.icons = ["chevron-up", "chevron-down", "swap"].map(n => !!document.getElementById("i-" + n));
+    // 32: update() changes a banded dialog's meta and badges.
+    {
+      const d = WaffleShell.dialog({title:"History", frame:"banded", meta:"3 commits", body:[K.el("p", null, "x")], actions:[{label:"Close", role:"dismiss"}]});
+      d.update({meta:"5 commits", badges:[["Draft", "warning"]]});
+      res.update = [d.querySelector(".ui-split-meta")?.textContent, d.querySelector(".ui-split-head-main .ui-badge")?.textContent]; d.close();
+    }
+    return res;
+  });
+  // 20: a menu with no enabled item takes the focus, and Escape closes only the menu.
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), row = K.row({title:"Base design", menu:[{label:"Rename", enabled:false}, {label:"Delete", enabled:false}]});
+    window.menuDialog = WaffleShell.dialog({title:"Variants", body:[K.list([row], {label:"Variants"})], actions:[{label:"Close", role:"dismiss"}]});
+  });
+  await page.locator(".ui-row", {hasText:"Base design"}).click({button:"right"});
+  await page.locator(".nav-menu").waitFor();
+  const inMenu = await page.evaluate(() => !!document.activeElement.closest(".nav-menu"));
+  await page.keyboard.press("Escape"); await page.waitForTimeout(150);
+  out.emptyMenu = {inMenu, ...await page.evaluate(() => ({menuClosed:!document.querySelector(".nav-menu"), dialogOpen:window.menuDialog.open}))};
+  await page.evaluate(() => window.menuDialog.close());
+  // 31: a menu entry's title is its tooltip, on hover and on keyboard focus, and its description; one without has none.
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit");
+    window.menuButton = K.menuButton("Export", [{label:"Report (HTML)", title:"Every change with its before and after.", run() {}}, {label:"Patch", run() {}}]);
+    window.menuDialog = WaffleShell.dialog({title:"Export", body:[window.menuButton], actions:[{label:"Close", role:"dismiss"}]});
+  });
+  await page.evaluate(() => window.menuButton.click());
+  const entry = page.locator(".nav-menu-item", {hasText:"Report (HTML)"}), plain = page.locator(".nav-menu-item", {hasText:"Patch"});
+  await entry.waitFor();
+  const tip = () => page.evaluate(() => { const t = [...document.querySelectorAll(".ui-tooltip")].find(n => n.getBoundingClientRect().width && getComputedStyle(n).visibility !== "hidden" && getComputedStyle(n).display !== "none"); return t?.textContent || ""; });
+  await entry.hover(); await page.waitForTimeout(900); const hovered = await tip();
+  await plain.hover(); await page.waitForTimeout(900); const plainHover = await tip();
+  await page.mouse.move(0, 0); await page.keyboard.press("Home"); await page.waitForTimeout(900); // the first entry, by key
+  const keyed = await page.evaluate(() => document.activeElement.textContent) + " | " + await tip();
+  out.menuTips = {hovered, plainHover, keyed, description:await entry.getAttribute("aria-description")};
+  await page.keyboard.press("Escape"); await page.evaluate(() => window.menuDialog.close()); await page.mouse.move(0, 0);
+  return out;
+}
+
+// Enter in a number field (the numeric engine attached, as features attach it) inside a builder dialog commits the
+// value and then runs the dialog's default action, as a form's submit did on main; with default:false on the primary
+// it only commits.
+async function enterInNumber(page) {
+  const out = {};
+  for (const dflt of [true, false]) {
+    await page.evaluate(async dflt => {
+      const K = await WaffleLazy.need("WaffleUIKit"), ui = await WaffleLazy.need("WaffleNumericFields"), f = K.field({type:"number", value:"3", label:"Mitre"});
+      window.ran = 0;
+      window.enterDialog = WaffleShell.dialog({title:"Length tuning", body:[K.propRow("Mitre", f)],
+        actions:[{label:"Cancel", role:"dismiss"}, {label:"Apply", role:"primary", ...(dflt ? {} : {default:false}), run:() => { window.ran++; }}]});
+      ui.attach(f, {}); f.focus(); f.select();
+    }, dflt);
+    await page.keyboard.type("5"); await page.keyboard.press("Enter"); await page.waitForTimeout(400);
+    out[dflt ? "default" : "noDefault"] = await page.evaluate(() => { const r = {ran:window.ran, open:window.enterDialog.open}; if (window.enterDialog.open) window.enterDialog.close(); return r; });
+  }
   return out;
 }
 
@@ -1077,8 +1255,11 @@ async function sideList(page) {
   assert.deepEqual(await field.evaluate(n => [n.value, n.selectionStart, n.selectionEnd, n === document.activeElement]), ["Variant 3", 0, 9, true]);
   await field.fill("Low cost");
   await field.press("Enter");
-  assert.deepEqual(await field.evaluate(n => [n.isConnected, n.getAttribute("aria-invalid"), n.dataset.tooltip, n.getAttribute("aria-description")]),
-    [true, "true", "A variant named Low cost exists", "A variant named Low cost exists"], "a refused name stays open and says why");
+  // The reason is rendered on the field's error line under it, inside the 240 px side list, and describes the field.
+  assert.deepEqual(await field.evaluate(n => { const line = n.parentElement.querySelector(":scope > .ui-prop-error"), side = n.closest(".ui-manager-side").getBoundingClientRect(), r = line?.getBoundingClientRect();
+    return [n.isConnected, n.getAttribute("aria-invalid"), line?.textContent, !!r && r.height > 0 && r.top >= n.getBoundingClientRect().bottom - .5 && r.right <= side.right && getComputedStyle(line).visibility === "visible",
+      document.getElementById(n.getAttribute("aria-describedby"))?.textContent]; }),
+    [true, "true", "A variant named Low cost exists", true, "A variant named Low cost exists"], "a refused name stays open and shows why on its error line");
   await field.press("Escape");
   assert.equal(await field.count(), 0);
   assert.equal(await focused(), "New variant", "Escape drops the row and focus returns to +");
@@ -1227,6 +1408,18 @@ async function libraryParts(browser, touch) {
       return out;
     });
     assert.deepEqual(heights, touch ? {sm:44, md:44, menu:44, plain:44} : {sm:20, md:24, menu:20, plain:20}, "L5: a button with an icon paints at its size");
+    {
+      const gaps = await migrationGaps(page), tip = "Every change with its before and after.";
+      for (const [k, v] of Object.entries(gaps.trailing)) assert.ok(Math.abs(v) <= .5, `the trailing edge: ${k} is ${v} px off`);
+      delete gaps.trailing;
+      assert.deepEqual(gaps, {nameRow:{overlap:0, x:true, height:true}, help:{stacked:0, stackedError:0, oneColumn:1, lone:0, faces:["11px", true]},
+        height:{free:300, dockedOwn:true}, sizes:{compact:20, dot:8, check:14}, stackedCaption:"none", labelWidth:{popover:120, tool:160},
+        dimmed:["0.45", "0.45"], wraps:true, icons:[true, true, true], update:["5 commits", "Draft"], emptyMenu:{inMenu:true, menuClosed:true, dialogOpen:true},
+        menuTips:{hovered:tip, plainHover:"", keyed:"Report (HTML) | " + tip, description:tip}}, "the migrations' defects and options (items 18 to 32)");
+    }
+    assert.deepEqual(await enterInNumber(page), {default:{ran:1, open:false}, noDefault:{ran:0, open:true}}, "Enter in a number field runs the default action, not when it is default:false");
+    for (const [preset, faces] of Object.entries(await wellEmpties(page))) for (const [face, ratios] of Object.entries(faces))
+      assert.ok(ratios.every(r => r >= 4.5), `an empty state's title and line in a ${face} well read at 4.5:1 (${preset}): ${ratios}`);
     assert.deepEqual(await page.evaluate(async () => { const K = await WaffleLazy.need("WaffleUIKit");
       return [K.diff("1.27 mm", "0.95 mm"), K.diff(null, "0.95 mm"), K.diff("", "0.95 mm"), K.diff("—", "0.95 mm")].map(d => [...d.children].map(n => n.className)); }),
       [["ui-diff-before", "ui-diff-arrow", "ui-diff-after"], ["ui-diff-after"], ["ui-diff-after"], ["ui-diff-after"]], "K.diff with no before value shows the after value alone");

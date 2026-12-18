@@ -560,7 +560,9 @@ function cases(page) {
           side.append(K.section("Variants", {quiet:true, actions:[K.iconButton("plus", "New variant", {size:"sm"})]}, sideList("Variants", ["Base design", "Low cost"])),
             K.section("Shared", {quiet:true, note:"Variants other boards use."}, sideList("Shared", ["Evaluation kit"])));
           bar.append(K.el("span", null, "Low cost"), K.button("Duplicate", {size:"sm"}));
-          detail.append(K.section("Fitted", {}, K.propRow("Parts", "54 of 62")));
+          // A text field and a stepper in one column: the stepper's end-aligned value is not a misaligned text column.
+          detail.append(K.section("Fitted", {}, K.propRow("Parts", "54 of 62"), K.propRow("Name", K.field({value:"Low cost", label:"Name"})),
+            K.propRow("Copies", K.stepper({value:"2", min:1, max:9, label:"Copies"}))));
           main.append(bar, detail, K.list([K.row({title:"R12", meta:"Not fitted"})], {label:"Changes"}));
           const split = K.el("div", "ui-split-manager"); split.append(side, main);
           WaffleShell.dialog({title:"Manager specimen", size:"large", frame:"banded", body:[split], actions:[{label:"Close", role:"dismiss"}]});

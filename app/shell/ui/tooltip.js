@@ -126,9 +126,11 @@ globalThis.WaffleTooltip = (() => {
     }).filter(Boolean).join(" · ");
   }
   // What the tooltip says for element: its own tooltip unless its label already shows whole, else its cut text.
+  // A tooltip that only repeats a fully visible label stays hidden; one marked data-tooltip-describe explains the
+  // control (a menu entry's title) and shows whatever the label.
   function tip(element) {
     const own = label(element);
-    return own ? (hasVisibleLabel(element) ? "" : own) : clipped(element);
+    return own ? (hasVisibleLabel(element) && !element.hasAttribute("data-tooltip-describe") ? "" : own) : clipped(element);
   }
   // The element whose tooltip a pointer or focus on node asks for: the nearest with a tooltip of its own (it
   // always wins), else the nearest host that may hold cut text, when node is that host or part of its text (a

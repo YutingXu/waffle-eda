@@ -216,7 +216,8 @@ function fieldResults(items) {
       const end = item.direction === "rtl" ? item.text?.x : item.text?.x + item.text?.width;
       metrics.push({kind:"stepper text end", label:item.name, actual:end, expected:item.valueEnd});
     }
-    const column = columns.get(item.column);
+    // A stepper's value is end-aligned by design (its number sits before its − / +), so it is no text column member.
+    const column = item.valueEnd === null ? columns.get(item.column)?.filter(entry => entry.valueEnd === null) : null;
     const columnX = entry => entry?.text == null ? null : entry.direction === "rtl"
       ? entry.text.x + entry.text.width + (entry.search ? 20 : 0)
       : entry.text.x - (entry.search ? 20 : 0);

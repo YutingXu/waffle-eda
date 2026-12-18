@@ -353,6 +353,10 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Collapsible", k.section("Advanced", {collapsible: true}, k.el("p", "ui-gallery-filler", "Shown while the section is open.")), k.section("Output options", {collapsible: true, open: false})),
         specimen("Actions under a list", k.section("Parts", {foot: [b("Remove", {size: "sm"}), b("Move up", {size: "sm"})]}, parts()))),
       family("prop-row", "Property rows", "Caption and value side by side; Properties, inspectors and settings.",
+        specimen("Help and error lines", (() => { const box = k.el("div"); box.style.cssText = "display:grid;gap:8px;inline-size:360px";
+          const lone = k.field({value: "VREF", label: "Net name"});
+          box.append(k.propRow("Description", k.field({value: "Power stage", label: "Description"}), {stacked: true, help: "Shown in the BOM."}),
+            k.propRow("Origin", "Library part", {stacked: true, error: "The part is missing."}), lone, k.el("span", "ui-prop-help", "Letters, digits and _ only.")); return box; })()),
         specimen("Rows", k.propRow("Designator", k.field({value: "U3", label: "Designator"})), k.propRow("Width", k.field({type: "number", value: "0.2", unit: "mm", label: "Width"})),
           k.propRow("Locked", k.switchRow("", {checked: true})), k.propRow("Package", "SOT-23-5"), k.propRow("Value", WaffleNavCommon.elWithAttributes("input", null, "ui-field", {value:"1k2k", "aria-label":"Value", "data-edit-rejected":""}), {error: "Not a resistance"})),
         specimen("Unit inside the field", k.propRow("X", k.field({value: "18.5", unit: "mm", label: "X (mm)"})), k.propRow("Rotation", k.field({value: "90", unit: "°", label: "Rotation (°)"})),
@@ -378,6 +382,8 @@ globalThis.WaffleUIGallery = (() => {
           k.settingRow("Include previews", k.switchRow("Include previews", {hideLabel: true}), {depends: true}),
           k.settingRow("Update server", [k.field({value: "https://updates.example", label: "Update server"}), b("Test", {size: "sm"})], {stack: true})))),
       family("row", "List and tree rows", "One row shape for lists and trees: icon, title, detail, meta, actions on hover.",
+        specimen("Leading checkbox and dot", (() => { const check = k.el("input", "ui-checkbox"); check.type = "checkbox"; check.checked = true; check.setAttribute("aria-label", "Fitted");
+          const list = k.list([k.row({title: "R12", lead: check, meta: "0402"}), k.row({title: "Stale footprint", icon: k.dot("warning", {label: "Stale"}), meta: "U3"})], {label: "Parts"}); list.style.inlineSize = "280px"; return list; })()),
         specimen("Picker (Up, Down, Enter)", (() => { const box = k.el("div"); box.style.inlineSize = "280px"; const search = k.search({label: "Find a variant"});
           box.append(search, k.list(["Base design", "Low cost", "Evaluation kit"].map((title, i) => k.row({title, selected: i === 1})), {label: "Variants", onSelect: () => {}, search: search.input})); return box; })()),
         specimen("List", k.list([
@@ -405,6 +411,7 @@ globalThis.WaffleUIGallery = (() => {
       family("table", "Tables", "Sticky muted header, 24 px rows, tabular numbers; errors mark the cell.",
         specimen("Data table", table()),
         specimen("Row actions", actionTable()),
+        specimen("Rows not in effect", (() => { const t = k.el("table", "ui-table"); t.innerHTML = "<thead><tr><th>Column</th><th>Maps to</th></tr></thead><tbody><tr><td>Designator</td><td>Reference</td></tr><tr aria-disabled='true'><td>Notes</td><td>Ignored</td></tr></tbody>"; return t; })()),
         specimen("Caption column", (() => { const box = k.el("div"); box.style.cssText = "inline-size:360px;--ui-prop-label:120px";
           const t = k.el("table", "ui-table"); t.dataset.caption = ""; t.innerHTML = "<tbody><tr><td>Net</td><td>VREF_2V5</td></tr><tr><td>Layer</td><td>Top copper</td></tr></tbody>";
           box.append(k.propRow("Board", "Sensor board"), t); return box; })()),
@@ -432,7 +439,8 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Floating", (() => { const t = k.toolbar([k.pager({index: 2, count: 12, unit: "slide"}), k.el("span", "ui-toolbar-title", "Power stage"), "|", k.button("Notes", {variant: "quiet", size: "sm", pressed: false}), k.button("End", {variant: "quiet", size: "sm"})], {label: "Specimen presentation", floating: true}); t.classList.add("ui-gallery-floating"); return t; })()),
         specimen("Note formatting", k.toolbar([k.select([["text","Text"]], {label:"Paragraph style", native:true}), WaffleNavCommon.elWithAttributes("button", "B", null, {type:"button","aria-pressed":"true","aria-label":"Bold"}), WaffleNavCommon.elWithAttributes("input", null, "ui-field", {type:"url","aria-label":"Link URL","data-field-face":"paper",placeholder:"https://"})], {label:"Note formatting",floating:"editing"}))),
       family("menu", "Menus", "Menus and context menus come from WaffleContextMenu (popup, dropdown); shortcuts sit at the end.",
-        specimen("Menu", menu()), specimen("Menu button", (() => {
+        specimen("Menu", menu()), specimen("Entries that explain", k.menuButton("Export", [{label: "Report (HTML)", title: "Every change with its before and after.", run: () => {}},
+          {label: "Patch", title: "Only the changed objects, to apply to another copy.", run: () => {}}])), specimen("Menu button", (() => {
           const t = b("Options…"); globalThis.WaffleNavCommon?.actionMenu?.(t, [{label: "Rename", run: () => {}}, {label: "Duplicate", run: () => {}}]); return t;
         })()), specimen("Command picks", (() => { const group = k.el("details", "ui-menu-picks"); group.open = true; group.append(WaffleNavCommon.elWithAttributes("summary", "Resistors", "ui-chrome-action ui-chrome-action-compact", {"data-fill": "soft"}), k.el("button", "selected", "10 kΩ, 0402")); return group; })())),
       family("popover", "Popovers, tooltips and hover cards", "Tooltips and hover cards are WaffleTooltip: small, never in the way, gone on camera moves.",

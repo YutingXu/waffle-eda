@@ -571,8 +571,9 @@ globalThis.WaffleUIKit = (() => {
   /** A list row. Pass selected for the selection fill, checked for a radio-like choice (role "radio",
    *  aria-checked), depth/expanded for a tree row. press marks a row whose run is a command (its title in the
    *  accent ink), not a choice. menu gives the row a context menu (the entries of WaffleContextMenu.dropdown, or a
-   *  function that returns them), headed by its title: Rename, Duplicate, Delete live there, not as glyphs. */
-  function row({title, detail, icon: iconName, meta, actions = [], selected, checked, current, depth, expanded, state, role = "option", reveal = true, run, press, menu} = {}) {
+   *  function that returns them), headed by its title: Rename, Duplicate, Delete live there, not as glyphs. lead puts a
+   *  checkbox or a status dot in the icon's place (the row's one leading item), at its own size. */
+  function row({title, detail, icon: iconName, lead, meta, actions = [], selected, checked, current, depth, expanded, state, role = "option", reveal = true, run, press, menu} = {}) {
     const tree = depth != null || expanded != null;
     const r = el(run ? "button" : "div", "ui-row" + (tree ? " ui-tree-row" : ""));
     if (run) { /** @type {HTMLButtonElement} */ (r).type = "button"; r.addEventListener("click", run); }
@@ -586,7 +587,8 @@ globalThis.WaffleUIKit = (() => {
     if (checked != null) { r.setAttribute("role", "radio"); r.setAttribute("aria-checked", String(!!checked)); }
     if (state) r.dataset.state = state;
     if (tree) r.append(el("span", "ui-disclosure"));
-    if (iconName) { const i = typeof iconName === "string" ? icon(iconName) : iconName; i.classList.add("ui-row-icon"); r.append(i); }
+    if (lead) { lead.classList.add("ui-row-icon", "ui-row-lead"); r.append(lead); }
+    else if (iconName) { const i = typeof iconName === "string" ? icon(iconName) : iconName; i.classList.add("ui-row-icon"); r.append(i); }
     const text = el("span", "ui-row-text");
     text.append(el("span", "ui-row-title", title));
     if (detail) text.append(el("span", "ui-row-detail", detail));
@@ -600,6 +602,7 @@ globalThis.WaffleUIKit = (() => {
    *  why a name is refused (taken, too long): Enter then keeps the field open, invalid, with the reason as its tooltip
    *  and description, and leaving it cancels. Resolves with the name, or null on cancel; the row gets its title back
    *  (the name, or the old title) and the focus. New item: append a K.row for it, name it, remove it on null. */
+  let nameErrors = 0;
   function nameRow(row, {value, label, validate} = {}) {
     const title = row.querySelector(":scope > .ui-row-text > .ui-row-title"), before = title.textContent;
     const input = /** @type {HTMLInputElement} */ (field({value: value ?? before, label, doc: docOf(row) || doc}));
@@ -613,18 +616,27 @@ globalThis.WaffleUIKit = (() => {
         open = false;
         title.textContent = name ?? before;
         input.replaceWith(title);
+        line?.remove();
         delete row.dataset.editing;
         if (row.isConnected) row.focus({preventScroll: true});
         resolve(name);
       };
-      const refuse = why => { input.setAttribute("aria-invalid", "true"); input.dataset.tooltip = why; input.setAttribute("aria-description", why); };
+      // A refused name shows why on the field's error line, under the field inside the row, while the field is open
+      // (STANDARD: an error about one field takes its error line); the row grows by that line and shrinks back.
+      let line = null;
+      const refuse = why => {
+        input.setAttribute("aria-invalid", "true");
+        line ||= el("span", "ui-prop-error", null, docOf(row) || doc);
+        line.id ||= "ui-name-error-" + ++nameErrors;
+        line.textContent = why; input.after(line); input.setAttribute("aria-describedby", line.id);
+      };
       const commit = keepOpen => {
         const name = input.value.trim(), why = name && validate?.(name);
         if (!name || !why) close(name || null);
         else if (keepOpen) refuse(why);
         else close(null);
       };
-      input.addEventListener("input", () => { for (const a of ["aria-invalid", "data-tooltip", "aria-description"]) input.removeAttribute(a); });
+      input.addEventListener("input", () => { input.removeAttribute("aria-invalid"); input.removeAttribute("aria-describedby"); line?.remove(); });
       // Keys and presses stay in the field: the list's own keys (arrows, type-ahead) and the row's selection wait.
       input.addEventListener("keydown", event => {
         event.stopPropagation();
@@ -987,7 +999,7 @@ globalThis.WaffleUIKit = (() => {
    *  buttons, never a Cancel) at the end. table lets a popover whose body is a table grow from 340 to 480 px. The
    *  feature places it. Without onClose, closing removes it and gives the focus back to its opener: the element that
    *  had the focus when it was built, or opener. */
-  function popover({title, body = [], headActions = [], actions = [], status, table, onClose, opener = doc.activeElement} = {}) {
+  function popover({title, body = [], headActions = [], actions = [], status, table, labelWidth, onClose, opener = doc.activeElement} = {}) {
     const p = el("div", "ui-popover"), head = el("div", "ui-section-head ui-popover-head"), h = el("h2", "ui-section-title", title);
     const close = onClose || (() => { p.remove(); if (opener?.isConnected) opener.focus({preventScroll: true}); });
     p.setAttribute("role", "dialog");
@@ -998,6 +1010,8 @@ globalThis.WaffleUIKit = (() => {
     h.id = "ui-popover-" + ++popovers;
     p.setAttribute("aria-labelledby", h.id);
     if (table) p.dataset.table = "";
+    // The caption column of its property rows, as the builder's labelWidth: 96, 120 or 160 px.
+    if (labelWidth) { if (![96, 120, 160].includes(labelWidth)) throw Error(`labelWidth ${labelWidth} is not 96, 120 or 160`); p.dataset.labelWidth = String(labelWidth); }
     const tail = el("div", "ui-section-actions");
     tail.append(...headActions, closeButton(close, "Close " + title));
     head.append(h, tail);

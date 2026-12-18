@@ -127,16 +127,26 @@ globalThis.WaffleUI = (() => {
     }
     for (const section of [].concat(body || [])) section?.classList?.add("ui-dialog-body");
     if (actions) adoptActions(actions, {order});
-    if (!dialogOptions.has(d)) d.addEventListener("keydown", event => {
-      if (event.key !== "Enter" || event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
-      const input = event.target, options = dialogOptions.get(d);
-      if (!options.defaultAction || !input.matches?.(FIELD) || input.closest("dialog") !== d || input.closest("[role=combobox]") || input.matches?.('[data-query-filter]')) return;
-      if (input.form?.querySelector("button[type=submit],input[type=submit],button:not([type])")) return;
-      const primary = defaultButton(buttonsOf(options.actions));
-      if (!available(primary)) return;
-      event.preventDefault();
-      primary.click();
-    });
+    // Enter in a field (a text or number field, a select) runs the dialog's default action, as a form's submit did: one
+    // rule for a keydown that reaches the dialog and for a field that consumed its Enter to commit a value first
+    // (numeric-fields.js dispatches "waffle-submit" after the commit). Not when the dialog has no default action
+    // (defaultAction:false), the action says default:false or is unavailable, or a real form will submit instead.
+    if (!dialogOptions.has(d)) {
+      const runDefault = (input, event) => {
+        const options = dialogOptions.get(d);
+        if (!options.defaultAction || !input.matches?.(FIELD) || input.closest("dialog") !== d || input.closest("[role=combobox]") || input.matches?.('[data-query-filter]')) return;
+        if (input.form?.querySelector("button[type=submit],input[type=submit],button:not([type])")) return;
+        const primary = defaultButton(buttonsOf(options.actions));
+        if (!available(primary)) return;
+        event?.preventDefault();
+        primary.click();
+      };
+      d.addEventListener("keydown", event => {
+        if (event.key !== "Enter" || event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+        runDefault(event.target, event);
+      });
+      d.addEventListener("waffle-submit", event => runDefault(event.target));
+    }
     dialogOptions.set(d, {actions, initialFocus, defaultAction});
     return d;
   }
@@ -228,10 +238,12 @@ globalThis.WaffleUI = (() => {
     if (banded) d.classList.add("ui-split-dialog");
     if (size === "large" || size === "workspace") d.dataset.size = size;
     if (labelWidth) d.dataset.labelWidth = String(labelWidth);
-    if (height) d.style.blockSize = height + "px";
+    // A height is a custom property, not an inline block-size, so a docked dialog's own height wins (components.css).
+    if (height) { d.dataset.height = ""; d.style.setProperty("--ui-dialog-height", height + "px"); }
     if (label) d.setAttribute("aria-label", label);
     const heading = el("h2", null, title || "");
-    const marks = badges.map(mark => Array.isArray(mark) ? badge(mark[0], mark[1], targetDoc) : mark);
+    const toMarks = list => list.map(mark => Array.isArray(mark) ? badge(mark[0], mark[1], targetDoc) : mark);
+    let marks = toMarks(badges);
     // The banded body is one region, the tab strip's panel; a split layout in it fills the frame.
     const region = banded ? el("div") : null;
     let strip = null;
@@ -427,16 +439,21 @@ globalThis.WaffleUI = (() => {
     d.addEventListener("cancel", cancel);
     // Progress and its result share one frame: replace the body, the actions or the status in place. A status alone
     // swaps only the status line; buttons stay unless actions are given; the head changes only when its × comes or
-    // goes. Focus stays where it was, or moves to the start point when its part went. A refused update changes nothing.
-    d.update = ({body: nextBody, actions: nextActions, status: nextStatus} = {}) => {
+    // goes, or when meta or badges change (the head line of a banded dialog that follows its state). Focus stays where
+    // it was, or moves to the start point when its part went. A refused update changes nothing.
+    d.update = ({body: nextBody, actions: nextActions, status: nextStatus, meta: nextMeta, badges: nextBadges} = {}) => {
       if (nextActions) check(nextActions);
+      if (nextMeta !== undefined && nextMeta !== null && !banded) fail("meta needs the banded frame");
       const nextLine = nextStatus === undefined ? statusNode : statusOf(nextStatus);
       const active = targetDoc.activeElement, inside = d.contains(active);
       if (nextBody) placeBody(nextBody);
       if (nextLine !== statusNode) placeStatus(nextLine);
       if (nextActions) { actions = nextActions; renderActions(); }
       syncFooter();
-      if (!!closer !== wantsCloser()) renderHead();
+      const headChanged = nextMeta !== undefined || nextBadges !== undefined;
+      if (nextMeta !== undefined) meta = nextMeta;
+      if (nextBadges !== undefined) marks = toMarks(nextBadges);
+      if (headChanged || !!closer !== wantsCloser()) renderHead();
       if (inside && d.contains(active)) { if (targetDoc.activeElement !== active) active.focus({preventScroll:true}); }
       else if (inside) startPoint().focus({preventScroll:true});
       return d;
