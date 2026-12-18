@@ -233,6 +233,19 @@ module.exports = async function groupLibrary(browser, {theme = "light", capture}
     await openGroup();
     const dialog = page.getByRole("dialog", {name: "Group library", exact: true});
     await createGroup(dialog, "Portable fixtures");
+    // Main's Group library select took the arrow keys. The list is one tab stop (the chosen row, after the +):
+    // ArrowUp moves the focus to the other library and Space picks it.
+    await createGroup(dialog, "Second fixtures");
+    const focused = () => page.evaluate(() => ({name: document.activeElement?.textContent, selected: document.activeElement?.getAttribute("aria-selected")}));
+    await dialog.getByRole("button", {name: "New group library", exact: true}).focus();
+    await page.keyboard.press("Tab");
+    assert.deepEqual(await focused(), {name: "Second fixtures", selected: "true"}, "Tab from + reaches the chosen library");
+    await page.keyboard.press("ArrowUp");
+    assert.deepEqual(await focused(), {name: "Portable fixtures", selected: "false"}, "ArrowUp moves the focus");
+    await page.keyboard.press("Space");
+    await page.waitForFunction(() => document.activeElement?.textContent === "Portable fixtures" && document.activeElement.getAttribute("aria-selected") === "true");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Display name", "the list is one tab stop");
     await dialog.getByLabel("Display name").fill("Test contributor");
     await dialog.getByRole("button", {name: "Propose revision…"}).click();
     const draft = page.getByRole("dialog", {name: "Propose a component revision"});
@@ -395,6 +408,8 @@ module.exports = async function groupLibrary(browser, {theme = "light", capture}
     await openPanel();
     await page.waitForFunction(id => !!document.querySelector('.lib-source option[value="' + id + '"]'), sourceInfo.ref.library);
     await openGroup();
+    // Two group libraries exist: pick the one the project's copy came from.
+    await dialog.getByRole("option", {name: "Portable fixtures", exact: true}).click();
     await dialog.getByRole("list", {name: "Proposals"}).getByRole("listitem").nth(1).waitFor();
     assert.equal(await page.evaluate(id => WaffleGroupLocal.current(id).pending().length, sourceInfo.ref.library), 2);
     await openReview(dialog);
