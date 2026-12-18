@@ -140,26 +140,12 @@ globalThis.WaffleLayerSets = (() => {
         const row = K.row({title:s.name, meta:s.meta, selected:s.id === cur,
           menu:saved ? () => [{label:"Rename…", run:() => renameRow(row, s.name)}, "-", {label:"Delete", run:safe(() => {remove(s.name); paint();})}] : null});
         row.dataset.id = s.id;
-        row.tabIndex = -1;
         row.addEventListener("click", safe(() => {if (!("editing" in row.dataset) && applySet(s.id)) paint(s.id);}));
         return row;
       }));
-      const home = rowOf(focusId) || rowOf(cur) || list.firstElementChild;
-      home.tabIndex = 0;
-      if (focusId) home.focus();
+      // The list's keys and its one tab stop are the library's (↑/↓, Home, End; Enter or Space shows a set).
+      if (focusId) queueMicrotask(() => rowOf(focusId)?.focus());
     }
-    // The list is one tab stop: arrows, Home and End move through the sets; Enter or Space shows one.
-    list.addEventListener("keydown", e => {
-      const rows = [...list.children], at = rows.indexOf(e.target);
-      if (at < 0) return;
-      if (e.key === "Enter" || e.key === " ") {e.preventDefault(); e.target.click(); return;}
-      const to = e.key === "ArrowDown" ? at + 1 : e.key === "ArrowUp" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : null;
-      if (to == null) return;
-      e.preventDefault();
-      const next = rows[Math.max(0, Math.min(rows.length - 1, to))];
-      for (const r of rows) r.tabIndex = r === next ? 0 : -1;
-      next.focus();
-    });
     async function renameRow(row, name) {
       const to = await K.nameRow(row, {label:"Layer set name", validate:to => refusal(host.doc(), to, name)});
       if (to && to !== name) safe(() => {rename(name, to); paint("custom:" + to);})();
@@ -180,7 +166,9 @@ globalThis.WaffleLayerSets = (() => {
     paint();
     dlg = WaffleShell.dialog({title:"Layer sets", size:"small", frame:"banded",
       body:[K.el("p", null, "Show a named group of layers. Save the layers shown now as a set; sets are stored with the board."), K.section("Sets", {quiet:true, actions:[plus]}, list)],
-      initialFocus:() => list.querySelector('[tabindex="0"]'), onClose:() => host.canvas()?.focus()});
+      onClose:() => host.canvas()?.focus()});
+    // The focus starts on the list's tab stop (the shown set, else the first), which the library sets a microtask on.
+    queueMicrotask(() => { if (!saveNow) /** @type {HTMLElement} */ (list.querySelector('[tabindex="0"]'))?.focus(); });
     if (saveNow) add();
     return dlg;
   }

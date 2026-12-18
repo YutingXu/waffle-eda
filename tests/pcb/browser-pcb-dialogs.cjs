@@ -1,7 +1,7 @@
 "use strict";
 // The pcb-editing dialogs through the real app: Teardrops (its scope, Add, Remove and the count it reports, and Enter
-// in a field leaves the board alone) and Length tuning properties (one Enter after editing Mitre applies and closes,
-// as the form on main did).
+// in a field leaves the board alone), Length tuning properties (one Enter after editing Mitre applies and closes,
+// as the form on main did) and the arrow keys of Layer sets and Component classes.
 // Run: node tests/pcb/browser-pcb-dialogs.cjs
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -65,7 +65,7 @@ async function teardropDialog(browser) {
   } finally { await page.close(); }
 }
 
-// Waits on the library: a number field's Enter runs the dialog's default action, as a form submit did on main.
+// Length tuning properties was a form on main: one Enter in a number field runs Apply (the builder's `form`).
 async function lengthPropertiesEnter(browser) {
   const page = await openDemo(browser);
   try {
@@ -87,7 +87,51 @@ async function lengthPropertiesEnter(browser) {
   } finally { await page.close(); }
 }
 
-module.exports = async browser => { await teardropDialog(browser); await lengthPropertiesEnter(browser); };
+// The choosers whose arrow keys worked on main: Layer sets (↑/↓ move the focus, Enter shows the set) and Component
+// classes' side list (↑/↓ choose the class). Each list is one tab stop.
+async function chooserKeys(browser) {
+  const page = await openDemo(browser);
+  try {
+    await page.evaluate(() => WaffleNavHost.act("layer-sets"));
+    const sets = page.getByRole("dialog", {name: "Layer sets", exact: true});
+    const list = sets.getByRole("listbox", {name: "Layer sets", exact: true});
+    await list.waitFor();
+    assert.equal(await list.locator('[tabindex="0"]').count(), 1, "Layer sets' list is one tab stop");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "All layersBuilt in", "focus starts on the first set");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelector('dialog[open] [role=option][aria-selected="true"]')?.textContent.startsWith("Plane layers"));
+    await page.keyboard.press("End");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Mechanical layersBuilt in", "End reaches the last set");
+    await page.keyboard.press("Escape");
+    await sets.waitFor({state: "detached"});
+
+    await page.evaluate(() => WaffleNavHost.act("component-classes"));
+    const side = page.getByRole("listbox", {name: "Component classes", exact: true});
+    await side.waitFor();
+    // The demo board has one generated class; the + names a second in place.
+    await page.getByRole("button", {name: "New class", exact: true}).click();
+    await page.keyboard.press("Enter");
+    await side.getByRole("option").nth(1).waitFor();
+    const names = await side.getByRole("option").evaluateAll(rows => rows.map(r => r.querySelector(".ui-row-title").textContent));
+    assert.ok(names.length >= 2, "the demo board has classes to step through (" + names + ")");
+    assert.equal(await side.locator('[tabindex="0"]').count(), 1, "the class list is one tab stop");
+    await side.locator('[tabindex="0"]').focus();
+    const chosen = name => page.waitForFunction(name => document.querySelector('[aria-label="Component classes"] [aria-selected="true"] .ui-row-title')?.textContent === name, name);
+    await page.keyboard.press("Home");
+    await chosen(names[0]);
+    await page.keyboard.press("ArrowDown");
+    await chosen(names[1]);
+    assert.equal(await page.evaluate(() => document.activeElement.querySelector(".ui-row-title")?.textContent), names[1], "focus follows the chosen class");
+    await page.keyboard.press("ArrowUp");
+    await chosen(names[0]);
+    assert.deepEqual(page.errors, []);
+    console.log("PASS chooser keys: Layer sets and Component classes, one tab stop each, arrows as on main");
+  } finally { await page.close(); }
+}
+
+module.exports = async browser => { await teardropDialog(browser); await lengthPropertiesEnter(browser); await chooserKeys(browser); };
 if (require.main === module) (async () => {
   const {chromium} = require("../support/playwright.cjs");
   const browser = await chromium.launch({headless: true, ...(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"})});

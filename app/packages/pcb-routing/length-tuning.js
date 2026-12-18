@@ -3525,7 +3525,8 @@ globalThis.WaffleLength = (() => {
       }
       apply(next);
     };
-    WaffleShell.dialog({title: "Length tuning properties", size: "small", labelWidth: 120, className: "length-properties", body: rows,
+    // A form, as on main: one Enter after typing a number applies it.
+    WaffleShell.dialog({title: "Length tuning properties", size: "small", labelWidth: 120, className: "length-properties", body: rows, form: true,
       initialFocus: fields.style, onClose: closed,
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Apply", role: "primary", run: submit}]});
   }

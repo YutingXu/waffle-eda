@@ -1,6 +1,4 @@
 /* Board shape tool and inspector section. Uses shared .ui-tool-surface / .ui-split-workspace primitives. */
-/* The rail's captions take the dialogs' 120 px column. */
-.bsh-dialog {--ui-prop-label:120px}
 .bsh-root {display:flex;flex-direction:column;flex:1 1 auto;min-block-size:0;min-inline-size:0;overflow:hidden}
 .bsh-panel {padding:0;overflow:hidden;min-height:0;min-width:0;flex:1 1 auto;display:flex;flex-direction:column}
 .bsh-panel[hidden] {display:none}

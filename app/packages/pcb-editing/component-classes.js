@@ -601,10 +601,11 @@ globalThis.WaffleComponentClasses = (() => {
             const row = K.row({title: c.name, meta, selected: activeClass === c,
               menu: () => user ? [{label: "Rename…", run: () => renameClass(c)}, "-", {label: "Delete", run: () => deleteClass(c)}] : [{label: "Copy as user class", run: () => copyClass(c)}]});
             row._class = c;
-            row.tabIndex = activeClass === c ? 0 : -1;
             row.addEventListener("click", () => { if ("editing" in row.dataset) return; current = c; selectedRef = null; pickerOpen = false; paint(); });
             return row;
           }));
+          // The list's tab stop and Enter are the library's; ↑/↓, Home and End choose the class itself (selection follows
+          // the focus, as on main), so they are handled here and the library leaves them.
           sideList.onkeydown = e => {
             const step = {ArrowDown: 1, ArrowUp: -1}[e.key];
             const edge = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : -1;

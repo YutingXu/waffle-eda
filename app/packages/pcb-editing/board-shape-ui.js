@@ -276,6 +276,7 @@ globalThis.WaffleBoardShapeUI = (() => {
     return globalThis.WaffleShell.openTool({
       id: "board-shape",
       title: "Board shape",
+      labelWidth: 120,
       scope: "pcb",
       defaultHost: "float",
       preferredDockArea: "right",

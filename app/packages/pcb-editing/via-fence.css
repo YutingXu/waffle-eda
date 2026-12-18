@@ -1,6 +1,4 @@
 /* Via fencing tool (WaffleViaFence.open). Uses shared .ui-tool-surface / .ui-split-workspace primitives. */
-/* The rail's captions take the dialogs' 120 px column. */
-.via-fence-panel {--ui-prop-label:120px}
 .via-fence-panel .vf-root {display:flex;flex-direction:column;flex:1 1 auto;min-block-size:0;min-inline-size:0;overflow:hidden}
 .via-fence-panel .vf-pick {display:block;min-inline-size:0}
 .via-fence-panel .vf-pick > select {inline-size:100%;min-inline-size:0}
