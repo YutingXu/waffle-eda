@@ -9,7 +9,8 @@ globalThis.WafflePlaceholderUI = (() => {
   const el = (tag, text, cls) => U().el(tag, text, cls);
   const button = (text, fn, cls) => U().button(text, fn, cls);
   const select = (options, value, label) => U().select(options, value != null ? String(value) : value, label);
-  const field = (parent, label, control, cls = "gp-field") => U().field(parent, label, control, cls);
+  const field = (parent, label, control, cls) => U().field(parent, label, control, cls);
+  const K = () => globalThis.WaffleUIKit;
   // The parameters each family's form offers: [key, label, choices | "int" | "bool", min, max].
   const FORM = {
     opamp: [["units", "Units", [[1, "1"], [2, "2 (dual)"], [4, "4 (quad)"]]], ["power", "Power pins", [["shared", "On each unit"], ["separate", "Separate power unit"]]], ["shutdown", "Shutdown pin", "bool"]],
@@ -25,15 +26,18 @@ globalThis.WafflePlaceholderUI = (() => {
     mcu: [["gpio", "GPIO pins", "int", 0, 64], ["spi", "SPI buses", "int", 0, 3], ["i2c", "I²C buses", "int", 0, 3], ["uart", "UARTs", "int", 0, 4], ["usb", "USB", "bool"], ["swd", "SWD debug", "bool"]],
     switch: [["type", "Type", [["spst", "SPST"], ["spdt", "SPDT"], ["tactile", "Tactile (4 pins)"]]]]
   };
-  function paramForm(parent, family, params, change) {
+  // One row per parameter: a yes/no as a checkbox at the start of the value column, a count as a stepper (in a
+  // dialog), a choice as a select. The Properties panel passes its own row class (cls).
+  function paramForm(parent, family, params, change, cls) {
     for (const [k, label, kind, min, max] of FORM[family] || []) {
       if (family === "memory" && (k === "address" || k === "data") && params.bus !== "parallel") continue;
       if (family === "logic" && k === "inputs" && ["not", "buffer", "tristate"].includes(params.function)) continue;
       let c;
-      if (kind === "bool") { c = el("input"); c.type = "checkbox"; c.checked = !!params[k]; c.onchange = () => change({[k]: c.checked}); }
+      if (kind === "bool") { c = el("input", null, cls ? null : "ui-checkbox"); c.type = "checkbox"; c.checked = !!params[k]; c.onchange = () => change({[k]: c.checked}); }
+      else if (kind === "int" && !cls) { field(parent, label, K().stepper({value: params[k], min, max, label, onChange: v => change({[k]: Number(v)})})); continue; }
       else if (kind === "int") { c = el("input"); c.type = "number"; c.min = min; c.max = max; c.value = params[k]; c.onchange = () => change({[k]: Number(c.value)}); }
       else { c = select(kind, params[k], label); c.onchange = () => change({[k]: /^\d+$/.test(c.value) ? Number(c.value) : c.value}); }
-      field(parent, label, c);
+      field(parent, label, c, cls);
     }
   }
   const packageChoices = (family, params) => [["", "None (symbol only)"], ...PH().FAMILIES[family].packages(PH().FAMILIES[family].params(params)).map(p => [p, p + " (provisional)"])];
@@ -41,36 +45,28 @@ globalThis.WafflePlaceholderUI = (() => {
   // ------------------------------------------------------------------ Place › Placeholder…
   function placeDialog(host) {
     let family = "opamp", params = {}, pkg = undefined, def = null, views = null;
-    const {ui, d, list, form, preview, status} = U().createPickerDialog("Place Placeholder", {
+    const {d, list, form, preview, status} = U().createPickerDialog("Place placeholder", {
       groupLabel: "Placeholder family",
-      onPlace: () => { if (!def) return; d.close(); GPUI().startPlace(host, {family, params, package: pkg}); }
+      onPlace: dialog => { if (!def) return false; dialog.close(); GPUI().startPlace(host, {family, params, package: pkg}); }
     });
     function make() {
-      try { def = GP().make({family, params, package: pkg}, host.project()); status.textContent = def.symbol.pins.length + " pins" + (def.symbol.parts > 1 ? " in " + def.symbol.parts + " units" : "") + (def.footprint ? " · provisional " + def.package : " · no footprint"); status.classList.remove("is-error"); }
-      catch (e) { def = null; status.textContent = e.message; status.classList.add("is-error"); }
+      try { def = GP().make({family, params, package: pkg}, host.project()); status(def.symbol.pins.length + " pins" + (def.symbol.parts > 1 ? " in " + def.symbol.parts + " units" : "") + (def.footprint ? " · provisional " + def.package : " · no footprint")); }
+      catch (e) { def = null; status(e.message, true); }
     }
-    function tiles() {
-      list.replaceChildren();
-      for (const f of PH().ORDER) {
-        const b = button(PH().FAMILIES[f].title, () => { family = f; params = {}; pkg = undefined; tiles(); build(); }, "gp-tile");
-        b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(f === family));
-        list.append(b);
-      }
-      U().radios(list);
-    }
+    const tiles = () => U().familyRows(list, PH().ORDER, f => PH().FAMILIES[f].title, family, f => { family = f; params = {}; pkg = undefined; tiles(); build(); });
     function build() {
       const F = PH().FAMILIES[family];
       params = F.params(params);
-      form.replaceChildren(el("h3", F.title + " placeholder"));
-      paramForm(form, family, params, change => { params = {...params, ...change}; pkg = undefined; build(); });
+      const rows = K().section(F.title + " placeholder", {quiet: true, note: "A placeholder never carries a manufacturer part number. Resolve… replaces it with a library component later; nets stay connected."});
+      form.replaceChildren(rows);
+      paramForm(rows, family, params, change => { params = {...params, ...change}; pkg = undefined; build(); });
       const choices = packageChoices(family, params);
       if (pkg === undefined) pkg = choices[1]?.[0] ?? "";
-      field(form, "Footprint", select(choices, pkg, "Footprint")).onchange = e => { pkg = e.target.value; refresh(); };
-      form.append(el("p", "A placeholder never carries a manufacturer part number. Resolve… replaces it with a library component later; nets stay connected.", "gp-note"));
+      field(rows, "Footprint", select(choices, pkg, "Footprint")).onchange = e => { pkg = e.target.value; refresh(); };
       refresh();
     }
     function refresh() { make(); if (GPUI()?.stages) { if (!views) views = GPUI().stages(preview, () => def); views.refresh(); } }
-    tiles(); ui.show(d); build();
+    tiles(); build();
     return d;
   }
 
@@ -87,7 +83,7 @@ globalThis.WafflePlaceholderUI = (() => {
       return r;
     });
     if (F) {
-      paramForm(box, g.family, g.params, change => apply({params: {...g.params, ...change}, package: PH().FAMILIES[g.family].packages(F.params({...g.params, ...change})).includes(g.package) ? g.package : ""}));
+      paramForm(box, g.family, g.params, change => apply({params: {...g.params, ...change}, package: PH().FAMILIES[g.family].packages(F.params({...g.params, ...change})).includes(g.package) ? g.package : ""}), "gp-field");
       field(box, "Footprint", select(packageChoices(g.family, g.params), g.package || "", "Footprint"), "field-row").onchange = e => apply({package: e.target.value});
       for (const [k, label] of F.fields) {
         const c = Object.assign(el("input"), {type: "text", value: part.parameters?.[k] || ""});
@@ -217,11 +213,8 @@ globalThis.WafflePlaceholderUI = (() => {
     host.registerAction("placeholder-resolve", () => { const part = selected(host); if (part) resolveDialog(host, part); else noneDialog(); });
   }
   function noneDialog() {
-    const ui = L().ui, d = ui.dialog("Resolve Placeholder", "lib-small"), box = el("div", null, "lib-diff");
-    box.append(el("p", "This design has no unresolved placeholders. Place one with Place › Placeholder…, then resolve it here, from its Properties or from Design Insights.", "fe-note"));
-    const foot = el("div", null, "lib-actions"); foot.append(Object.assign(button("Close", () => d.close()), {className: "lib-primary"}));
-    d.append(box, foot); ui.show(d);
-    return d;
+    return WaffleShell.dialog({title: "Resolve placeholder", body: [K().empty({title: "No unresolved placeholders in this design",
+      text: "Place one with Place › Placeholder…, then resolve it here, from its Properties or from Design insights."})]});
   }
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});

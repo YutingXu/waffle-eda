@@ -133,22 +133,22 @@ function cases(page) {
   add("Place Generic Component with resistor fields", async () => {
     await schematic();
     await action("generic-part");
-    await dialog("Place Generic Component").getByRole("combobox", {name:"Package", exact:true}).waitFor();
+    await dialog("Place generic component").getByRole("combobox", {name:"Package", exact:true}).waitFor();
   });
   add("Connector Generator for a new header", async () => {
     await schematic();
     await action("generic-connector");
-    await button(dialog("Connector / Header Generator"), "Place").waitFor();
+    await button(dialog("Connector and header generator"), "Place").waitFor();
   });
   add("Connector Generator for a placed header", async () => {
     const ref = await placeFixture("connector");
     await button(page.locator("#inspector"), "Edit Connector…").click();
-    await dialog("Edit Connector " + ref).getByText("Every pin keeps its connections", {exact:false}).waitFor();
+    await dialog("Edit connector " + ref).getByText("Every pin keeps its connections", {exact:false}).waitFor();
   });
   add("Bind a placed resistor to a manufacturer part", async () => {
     const ref = await placeFixture("resistor");
     await action("generic-bind");
-    const list = dialog("Bind " + ref + " to a Manufacturer Part").getByRole("listbox", {name:"Matching parts"});
+    const list = dialog("Bind " + ref + " to a manufacturer part").getByRole("listbox", {name:"Matching parts"});
     await list.getByRole("option", {name:/GEOMETRY-R/}).waitFor();
   });
   add("Finalise a dynamic connector with library destination", async () => {
@@ -161,7 +161,7 @@ function cases(page) {
   add("Add another part of a dynamic connector", async () => {
     const ref = await placeFixture("dynamic");
     await action("dynamic-connector-add-part");
-    await dialog("Add a Part of " + ref).getByRole("combobox", {name:"Sheet", exact:true}).waitFor();
+    await dialog("Add a part of " + ref).getByRole("combobox", {name:"Sheet", exact:true}).waitFor();
   });
 
   add("Group library with a signed revision history", group);
@@ -329,7 +329,7 @@ function cases(page) {
   add("Place an op-amp placeholder", async () => {
     await schematic();
     await action("generic-placeholder");
-    const target = dialog("Place Placeholder");
+    const target = dialog("Place placeholder");
     await target.getByRole("combobox", {name:"Footprint", exact:true}).waitFor();
     // A yes/no parameter is a library checkbox at the start of the value column, not a field stretched across it.
     for (const family of ["LDO regulator", "Op-amp"]) {
@@ -345,7 +345,7 @@ function cases(page) {
   add("Resolve Placeholder before any placeholders are placed", async () => {
     await schematic();
     await action("placeholder-resolve");
-    await dialog("Resolve Placeholder").getByText(/no unresolved placeholders/).waitFor();
+    await dialog("Resolve placeholder").getByText(/No unresolved placeholders/).waitFor();
   });
   add("Review replacement for a placed placeholder", async () => {
     const ref = await placeFixture("placeholder");

@@ -250,6 +250,9 @@ p.library.push(real);
   for (const m of ["nav-common", "generic-parts-ui", "placeholder-ui"]) require(require("../support/app-source-paths.cjs").appFile(m));
   const {withMiniDOM} = require("./support/mini-dom.cjs");
   withMiniDOM(({doc}) => {
+    // The dialog builder and the kit it composes, loaded against this document.
+    for (const m of ["dialog", "kit"]) require(require("../support/app-source-paths.cjs").appFile(m));
+    globalThis.WaffleShell = {dialog: WaffleUI.dialog};
     const dlg = WafflePlaceholderUI.placeDialog({project: () => p});
     const first = dlg.querySelector('[role="radio"][aria-checked="true"]');
     assert.equal(first.textContent, PH.FAMILIES[PH.ORDER[0]].title);

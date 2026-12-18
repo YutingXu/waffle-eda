@@ -170,7 +170,10 @@ async function generics(page) {
   await select(page, ["GR"]);
   await step(page, "bind a manufacturer part", async () => {
     await page.locator(box).getByRole("button", {name: "Bind to Manufacturer Part…"}).click();
-    await page.locator("dialog[open] .gp-candidate").first().click();
+    // A press selects a matching part; Bind binds it.
+    const d = page.locator("dialog[open]").last();
+    await d.getByRole("option").first().click();
+    await d.getByRole("button", {name: "Bind", exact: true}).click();
   });
   await select(page, ["GR"]);
   await step(page, "unbind a manufacturer part", () => page.locator(box).getByRole("button", {name: "Unbind"}).click());
@@ -235,7 +238,7 @@ async function dynamic(page) {
   await step(page, "finalise a dynamic connector", async () => {
     await act(page, "dynamic-connector-finalise");
     const d = page.locator("dialog[open]").last();
-    await d.locator(".gp-check input").check();
+    await d.getByRole("checkbox", {name: "Also save it to a library"}).check();
     await d.getByRole("button", {name: "Finalise"}).click();
   }, {steps: 2});
 }

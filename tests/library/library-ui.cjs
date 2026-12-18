@@ -16,8 +16,11 @@ async function run() {
 
   // Place › Placeholder…: the dialog builds every family's form and preview.
   H.act("generic-placeholder"); await tick();
-  const place = open("Place Placeholder");
-  for (const tile of [...place.querySelectorAll(".gp-tile")]) { tile.click(); await tick(); assert.ok(!/Unknown|Cannot/.test(place.querySelector(".gp-status").textContent), tile.textContent + ": " + place.querySelector(".gp-status").textContent); }
+  const place = open("Place placeholder"), status = () => place.querySelector(".ui-dialog-status")?.textContent || "";
+  // Choosing a family rebuilds the rows, so each is found again by its place.
+  const families = place.querySelectorAll('[role="radio"]').length;
+  assert.ok(families, "the placeholder families are radio rows");
+  for (let i = 0; i < families; i++) { const tile = place.querySelectorAll('[role="radio"]')[i]; tile.click(); await tick(); assert.ok(status() && !/Unknown|Cannot/.test(status()), tile.textContent + ": " + status()); }
   button(place, "Cancel").click();
 
   // A placeholder on the sheet, a real dual op-amp in the library, then Resolve….
