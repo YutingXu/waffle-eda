@@ -921,13 +921,14 @@ globalThis.WaffleVSCode = (() => {
         for (const k of ["app", "chrome", "panel", "panel-head", "field", "ink", "muted", "accent", "selection", "primary", "focus", "line"]) sw(swatches, k, r.tokens[k]);
         if (r.canvas) for (const [k, v] of Object.entries({...r.canvas.pcb.colors, board:r.canvas.pcb.system.board, workspace:r.canvas.pcb.system.workspace})) sw(layers, k, v);
         const rep = r.report, lines = [];
-        lines.push(rep.name + ": " + rep.kind + " theme on Waffle's " + Th.PRESETS[rep.preset].label + " base; " + Object.keys(rep.mapped).length + " colours mapped, " + rep.derived.length + " derived, " + rep.adjusted.length + " adjusted for contrast.");
-        for (const w of rep.warnings) lines.push(w);
-        for (const w of r.canvas?.warnings || []) lines.push("Canvas: " + w);
+        lines.push([rep.name + ": " + rep.kind + " theme on Waffle's " + Th.PRESETS[rep.preset].label + " base; " + Object.keys(rep.mapped).length + " colours mapped, " + rep.derived.length + " derived, " + rep.adjusted.length + " adjusted for contrast.", false]);
+        for (const w of rep.warnings) lines.push([w, true]);
+        for (const w of r.canvas?.warnings || []) lines.push(["Canvas: " + w, true]);
         const worst = rep.contrast.reduce((m, x) => x.ratio / x.min < m.ratio / m.min ? x : m, {ratio:99, min:1});
-        if (worst.token) lines.push("Lowest text contrast: " + worst.token + " on " + worst.on + " " + worst.ratio + ":1 (needs " + worst.min + ":1).");
-        if (rep.unused.length) lines.push(rep.unused.length + " VS Code colours have no Waffle counterpart (editor syntax, terminal, minimap…).");
-        list.append(...lines.map(t => el("li", null, t)));
+        if (worst.token) lines.push(["Lowest text contrast: " + worst.token + " on " + worst.on + " " + worst.ratio + ":1 (needs " + worst.min + ":1).", worst.ratio < worst.min]);
+        if (rep.unused.length) lines.push([rep.unused.length + " VS Code colours have no Waffle counterpart (editor syntax, terminal, minimap…).", false]);
+        // A warning line leads with the library's warning dot.
+        list.append(...lines.map(([t, bad]) => { const li = el("li"); if (bad) li.append(K.dot("warning", {label: "Warning"}), " "); li.append(t); return li; }));
         list.hidden = false;
         status(rep.warnings.length ? rep.warnings.length + " contrast warning" + (rep.warnings.length === 1 ? "" : "s") + "; the colours were adjusted." : "Ready to apply.", rep.warnings.length > 0);
       } catch (e) { status(e.message, true); }
@@ -968,7 +969,10 @@ globalThis.WaffleVSCode = (() => {
           const tr = el("tr");
           const key = el("td", null, r.atrium ? null : r.key);
           if (r.atrium) key.append(WaffleShortcut.render(r.atrium, {variant:"inline"}));
-          tr.append(el("td", null, r.vscode), key, el("td", null, r.title || "—"), el("td", null, LABEL[r.status] + (r.detail ? " · " + r.detail : "")));
+          // A conflict or an invalid entry shows its state as a warning badge.
+          const result = el("td"), warn = r.status === "conflict" || r.status === "invalid";
+          result.append(warn ? K.badge(LABEL[r.status], "warning") : LABEL[r.status], r.detail ? (warn ? " " : " · ") + r.detail : "");
+          tr.append(el("td", null, r.vscode), key, el("td", null, r.title || "—"), result);
           body.append(tr);
         }
         const thead = el("thead"); thead.append(head);

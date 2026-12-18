@@ -145,15 +145,11 @@ globalThis.WaffleThermalView = (() => {
   }
   // A caption and its field; a number shows its unit inside the field's box.
   function propRow(label, input, unit) {
-    if (input.matches?.("input,select,textarea")) {
-      input.classList.add("ui-field");
-      if (unit) input.classList.add("ui-field-number");
-    }
-    if (!unit) return WaffleUIKit.propRow(label, input);
-    const m = el("span", null, "ui-field-measure");
-    m.append(input, el("span", unit, "ui-field-unit"));
-    return WaffleUIKit.propRow(label, m);
+    if (input.matches?.("input,select,textarea")) input.classList.add("ui-field");
+    return WaffleUIKit.propRow(label, unit ? withUnit(input, unit) : input);
   }
+  // The library's field box with its unit inside (K.field), holding the tool's own nullable number input.
+  const withUnit = (input, unit) => { const m = WaffleUIKit.field({unit, doc: activeDoc()}); m.querySelector("input").replaceWith(input); return m; };
   const meta = text => el("span", text, "ui-split-meta");
   // A quiet small button on a section's heading row.
   const action = (text, run, title) => WaffleUIKit.button(text, {variant: "quiet", size: "sm", run, title});
@@ -478,8 +474,7 @@ globalThis.WaffleThermalView = (() => {
     for (const p of list) {
       const tr = el("tr");
       const inp = numInput(p.power, v => { S.power[p.ref] = Math.max(0, v ?? 0); ui?.redrawMap?.(); }, {min: "0", unit: "W", label: p.ref + " power (W)"});
-      const m = el("span", null, "ui-field-measure"); m.append(inp, el("span", "W", "ui-field-unit"));
-      const td = el("td"); td.append(m);
+      const td = el("td"); td.append(withUnit(inp, "W"));
       tr.append(el("td", p.ref), td, el("td", p.source));
       tb.append(tr);
     }
@@ -487,21 +482,21 @@ globalThis.WaffleThermalView = (() => {
       const ids = new Set(H.selection()), parts = doc.items.filter(i => ids.has(i.id) && i.kind === "part" && i.ref);
       if (!parts.length) { say("Select parts on the board first."); return; }
       for (const p of parts) if (!(S.power[p.ref] > 0)) S.power[p.ref] = .5;
-      paint();
+      view.added = "power"; paint();
     }, "Give the selected parts a power (0.5 W; edit it in the table)");
+    // A section the user just added to opens, so the addition shows.
+    const added = view.added; view.added = null;
     left.append(WaffleUIKit.section("Part power (" + list.length + " part" + (list.length === 1 ? "" : "s") + ", " + totalPower + " W)",
-      {collapsible: true, open: list.length > 0 && list.length <= 6, actions: [addSelected]},
+      {collapsible: true, open: added === "power" || list.length > 0 && list.length <= 6, actions: [addSelected]},
       list.length ? pt : WaffleUIKit.empty({text: "No part has a power. Add \"Power Dissipation\" (W) to parts, or add selected parts."})));
 
     // Heatsinks
     const sinks = S.sinks.map((s, i) => {
       const row = el("div", null, "thm-sink-row");
-      const valMeasure = el("span", null, "ui-field-measure");
       const valNum = s.mode === "fixed"
         ? numInput(s.rise, v => { s.rise = v ?? 0; }, {unit: "Δ°C", label: "Rise held (°C above ambient)"})
         : numInput(s.h, v => { s.h = v ?? 1000; }, {min: "0", label: "Heatsink h (W/m²·K)"});
-      valNum.classList.add("ui-field", "ui-field-number");
-      valMeasure.append(valNum, el("span", s.mode === "fixed" ? "°C" : "W/m²K", "ui-field-unit"));
+      const valMeasure = withUnit(valNum, s.mode === "fixed" ? "°C" : "W/m²K");
       row.append(el("span", (s.name || "Heatsink " + (i + 1)) + " · " + s.side, "thm-note"),
         select([["h", "h"], ["fixed", "Held at"]], s.mode, v => { s.mode = v; paint(); }, "Heatsink kind"),
         valMeasure,
@@ -517,9 +512,9 @@ globalThis.WaffleThermalView = (() => {
       }
       if (!b) { say("Select the objects the heatsink covers first."); return; }
       S.sinks.push({id: "sink" + Date.now().toString(36), name: "", side, box: b, mode: "h", h: 1000, rise: 0});
-      paint();
+      view.added = "sinks"; paint();
     };
-    left.append(WaffleUIKit.section("Heatsinks (" + S.sinks.length + ")", {collapsible: true, open: false, actions: [
+    left.append(WaffleUIKit.section("Heatsinks (" + S.sinks.length + ")", {collapsible: true, open: added === "sinks", actions: [
       action("Add on top", addSink("top"), "Add a heatsink on the top face over selected objects"),
       action("Add on bottom", addSink("bottom"), "Add a heatsink or cold plate on the bottom face")]}, ...sinks));
 
@@ -563,7 +558,7 @@ globalThis.WaffleThermalView = (() => {
       bar.style.backgroundImage = TH().gradient(dark);
       legend.append(el("span", "+" + scale(R).lo.toFixed(1) + " °C", "ui-tool-tick"), bar, el("span", "+" + s.maxRise + " °C", "ui-tool-tick"));
       right.append(legend);
-      ui.readout = el("p", (R.revision !== H.revision() ? "Board changed since the analysis — analyse again · " : "") + "Hover over the board for a reading.", "thm-readout", {"aria-live": "off"});
+      ui.readout = el("p", (R.revision !== H.revision() ? "Board changed since the analysis; analyse again · " : "") + "Hover over the board for a reading.", "thm-readout", {"aria-live": "off"});
       right.append(ui.readout);
     } else ui.readout = null;
 

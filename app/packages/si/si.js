@@ -2675,10 +2675,9 @@ globalThis.WaffleSI = (() => {
         // Three toolbar bands: the SI physics, the impedance targets (and their fallback), the canvas overlays.
         const inputs = {};
         const makeField = (k, label, u, dv) => {
-          const inp = el("input", null, "ui-field", {type: "number", step: "any", min: "0", "aria-label": label + " (" + u + ")"});
-          inp.dataset.numericUnit = u; inp.value = String(prefs[k] ?? dv); inputs[k] = inp;
+          const wrap = WaffleUIKit.field({type: "number", value: String(prefs[k] ?? dv), unit: u, label: label + " (" + u + ")", doc: tDoc()}), inp = wrap.querySelector("input");
+          inp.step = "any"; inp.min = "0"; inp.dataset.numericUnit = u; inputs[k] = inp;
           inp.onchange = () => { prefs[k] = inp.value === "" ? null : +inp.value; savePrefs(prefs); refreshTargetBadges(); run(); };
-          const wrap = el("span", null, "ui-field-measure"); wrap.append(inp, el("span", u, "ui-field-unit"));
           return WaffleUIKit.toolbarField(label, wrap);
         };
         // A band's caption beside what is not a field (text, badges, chips): the toolbar field's face, not a label.
@@ -2896,11 +2895,9 @@ globalThis.WaffleSI = (() => {
             modelled ? plot(n, tDoc()) : WaffleUIKit.empty({text: "No impedance model along this net."}));
 
           const metrics = el("div", null, "si-metrics");
-          const mRow = (label, value, tone) => {
-            const r = WaffleUIKit.propRow(label, value);
-            if (tone) r.querySelector(".ui-prop-value").dataset.tone = tone;
-            return r;
-          };
+          // A value with a state (the worst deviation against its tolerance) is a badge in that state's tone.
+          const TONES = {fail: "danger", warn: "warning", ok: "success"};
+          const mRow = (label, value, tone) => WaffleUIKit.propRow(label, tone ? WaffleUIKit.badge(value, TONES[tone]) : value);
           metrics.append(
             mRow("Impedance", n.zMin != null ? n.zMin + "–" + n.zMax + " Ω" : "No model"),
             mRow("Target", n.target ? n.target + " Ω ±" + n.tolerance + " %" + (n.profileName ? " (" + n.profileName + ")" : n.source === "default" ? " (fallback)" : "") : "None"),

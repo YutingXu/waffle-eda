@@ -4,3 +4,5 @@
 .stress-table td.stress-detail {white-space:normal;min-width:240px}
 .stress-net-grid {display:grid;grid-template-columns:minmax(80px,max-content) 9em 1fr;gap:4px 8px;align-items:center;font-size:var(--fs-12);padding:4px 0}
 .stress-source {color:var(--muted);font-size:var(--fs-11)}
+/* Touch keeps main's 44 px Locate target until touch sizing lands for the whole product. */
+@media (any-pointer:coarse) {.stress-table .ui-row-actions > .ui-icon-button {min-inline-size:var(--ctl-h-touch);block-size:var(--ctl-h-touch)}}

@@ -238,15 +238,15 @@ function fieldClipResults(items) {
 }
 
 // Fields still clipped for other causes (issue 528: long option labels and placeholders, hand-set column widths),
-// as [surface, field]. A surface is its title without the object after " · " (the project, a part), which varies by
-// fixture. The list can only shrink: an exhaustive run fails on an entry it no longer sees clipped.
+// as [surface, field]. The list can only shrink: an exhaustive run fails on an entry it no longer sees clipped.
 const CLIPPED_FIELDS = [
   ["AI integration", "Saved project"],
   ["AI integration", "Workspace root folder"],
   ["Add New Drawing", "Contents"],
-  ["Bill of materials", "Filter Line #"],
-  ["Bill of materials", "Manufacturer part number"],
-  ["Bill of materials", "Supplier part number"],
+  ["Bill of materials · Reference", "Filter Line #"],
+  ["Bill of materials · Sensor interface", "Filter Line #"],
+  ["Bill of materials · Sensor interface", "Manufacturer part number"],
+  ["Bill of materials · Sensor interface", "Supplier part number"],
   ["Connector / Header Generator", "Numbering"],
   ["Constraint Manager", "Filter Status"],
   ["Edit Connector J3", "Numbering"],
@@ -257,7 +257,7 @@ const CLIPPED_FIELDS = [
   ["Panelize", "Check against"],
   ["Sheet templates and title blocks", "Template name"],
 ];
-const clipKey = (surface, label) => JSON.stringify([surface.split(" · ")[0], label]);
+const clipKey = (surface, label) => JSON.stringify([surface, label]);
 const clippedAllowed = new Set(CLIPPED_FIELDS.map(([surface, label]) => clipKey(surface, label)));
 
 function allowedClip(surface, metric) {

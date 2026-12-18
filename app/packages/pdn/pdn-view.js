@@ -135,14 +135,12 @@ globalThis.WafflePDNView = (() => {
   };
 
   const numInput = (value, onValue, opts) => globalThis.WaffleUIKit.nullableNumber(value, onValue, {...opts, doc: activeDoc()});
+  // The library's field box with its unit inside (K.field), holding the tool's own nullable number input.
+  const withUnit = (input, unit) => { const m = WaffleUIKit.field({unit, doc: activeDoc()}); m.querySelector("input").replaceWith(input); return m; };
   // A caption and its field; a number shows its unit inside the field's box.
   function propRow(label, control, unit) {
     control.classList.add("ui-field");
-    if (!unit) return WaffleUIKit.propRow(label, control);
-    control.classList.add("ui-field-number");
-    const m = el("span", null, "ui-field-measure");
-    m.append(control, el("span", unit, "ui-field-unit"));
-    return WaffleUIKit.propRow(label, m);
+    return WaffleUIKit.propRow(label, unit ? withUnit(control, unit) : control);
   }
   const quiet = (text, run, title) => WaffleUIKit.button(text, {variant: "quiet", size: "sm", run, title});
   function updateHeadSummary() {
@@ -269,11 +267,9 @@ globalThis.WafflePDNView = (() => {
       pin.value = ld.pins.join(", "); pin.onchange = () => { ld.pins = pins(pin.value); updateHeadSummary(); };
       ref.onchange = () => { ld.ref = ref.value; ld.pins = []; pin.value = ""; updateHeadSummary(); paintMap(); };
       const amps = numInput(ld.current, v => { ld.current = Math.max(0, v ?? 0); updateHeadSummary(); }, {min: "0", unit: "A", label: "Load " + (i + 1) + " current (A)"});
-      amps.classList.add("ui-field", "ui-field-number");
       // The unit sits inside the field's box only in a property row (the library has no cell face for it yet).
       const amtRow = el("div", null, "ui-prop-row pdn-loads-amt");
-      const amtMeasure = el("span", null, "ui-field-measure"); amtMeasure.append(amps, el("span", "A", "ui-field-unit"));
-      amtRow.append(amtMeasure);
+      amtRow.append(withUnit(amps, "A"));
       const mode = el("select", null, "ui-field", {"aria-label": "Load " + (i + 1) + " current applies to"});
       option(mode, "total", "Total", ld.mode !== "per-pin"); option(mode, "per-pin", "Each pin", ld.mode === "per-pin");
       mode.onchange = () => { ld.mode = mode.value; updateHeadSummary(); };

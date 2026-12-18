@@ -253,11 +253,9 @@ globalThis.WaffleVSKeys = (() => {
       const kind = scope.value, pend = pending(true, kind), groups = sheet(true, kind);
       if (pend?.rows.length) groups.unshift({group: t("keys.after_keys"), rows: pend.rows, pending: true});
       groups.forEach((g, i) => {
-        // Each group under the library's section head (sentence case, no eyebrow).
-        const col = el("section", "ui-section kcs-group" + (g.pending ? " is-pending" : "")); col.style.setProperty("--i", String(i));
-        const head = el("div", "ui-section-head"), heading = el("h3", "ui-section-title");
-        heading.append(...(g.pending ? WaffleNavCommon.shortcutParts(g.group, {keys:pend.prefix}) : [t(g.group)]));
-        head.append(heading); col.append(head);
+        // Each group under the library's section head (sentence case, no eyebrow); a pending chord's head shows its keys.
+        const col = WaffleUIKit.section(t(g.group)); col.classList.add("kcs-group"); if (g.pending) col.classList.add("is-pending"); col.style.setProperty("--i", String(i));
+        if (g.pending) col.querySelector(".ui-section-title").replaceChildren(...WaffleNavCommon.shortcutParts(g.group, {keys:pend.prefix}));
         const dl = el("dl");
         for (const r of g.rows) {
           const dt = el("dt", null, r.title), dd = el("dd");

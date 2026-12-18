@@ -42,9 +42,6 @@
 .si-step.si-nomodel {stroke:var(--err-mark);stroke-dasharray:3 2}
 
 .si-dialog {--ui-prop-label:120px}
-.si-metrics .ui-prop-value[data-tone="fail"] {color:var(--error-ink);font-weight:var(--fw-semibold)}
-.si-metrics .ui-prop-value[data-tone="warn"] {color:var(--warn-ink);font-weight:var(--fw-semibold)}
-.si-metrics .ui-prop-value[data-tone="ok"] {color:var(--ok-ink)}
 .si-finding-note {margin:0;font-size:var(--fs-11);line-height:var(--lh)}
 .si-zoom-btn {width:100%;justify-content:center}
 
