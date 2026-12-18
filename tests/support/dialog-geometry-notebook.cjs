@@ -101,7 +101,7 @@ function cases(page) {
     {name:"Edit a saved linked checklist", async open() {
       const dialog = await itemEditor("review-todo", "Edit checklist", "To-do list");
       // The first item is selected in the side list; its fields show beside it.
-      await dialog.getByRole("option", {name:/^Confirm the rail/, selected:true}).waitFor();
+      await dialog.locator(".ui-list .ui-row[aria-selected=true]", {hasText:"Confirm the rail"}).waitFor();
       assert.equal(await dialog.getByRole("textbox", {name:"Assignee", exact:true}).inputValue(), "Reviewer");
       await libraryButtons(dialog);
     }},

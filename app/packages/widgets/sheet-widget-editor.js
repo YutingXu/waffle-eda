@@ -22,7 +22,8 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
     e.value=value ?? "";e.onchange=()=>fn(e.value,e);return e;
   }
   const find=(h,docId,itemId)=>h.project().documents.find(d=>d.id===docId)?.items.find(i=>i.id===itemId);
-  // The widget editors (docs/ui-library.md › Dialogs): the to-do list is a side list beside the selected item, the simple
+  // The widget editors (docs/ui-library.md › Dialogs): the to-do list is a side list beside the selected item (large, so a
+  // linked object's name fits beside the library's 240 px side list), the simple
   // table one table with its commands in the toolbar, the other widgets their rows. Edits apply as they are made, so the
   // footer holds a lone Close, which Enter never presses; focus starts on it, as Done's did.
   async function open(itemId,h=G.WaffleNavHost) {
@@ -78,8 +79,8 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
       if(current&&!choices.some(c=>c[0]===JSON.stringify([current.docId,current.itemId]))) choices.push([JSON.stringify([current.docId,current.itemId]),"Unavailable object"]);
       return control("Linked object",current?JSON.stringify([current.docId,current.itemId]):"",v=>{const pair=v?JSON.parse(v):null;fn(pair?{docId:pair[0],itemId:pair[1]}:null);},{options:choices});
     }
-    // A cell's source and value. In the simple table each cell is a field with its source select at its end; a
-    // calculation adds its block and instance under it. The power budget keeps its captioned rows (rows: true).
+    // A cell's source and value. In the simple table each cell stacks its source over its value, so every field in a
+    // column starts on the column's edge; the power budget keeps its captioned rows (rows: true).
     function cell(form,data,replace,{rows=true}={}) {
       const v=data || {kind:"literal",text:""}, choices=[["literal","Text or quantity"],["field","Design field"],["calculation","Calculation"]];
       const at=(label,value,fn,options)=>rows?input(form,label,value,fn,options):control(label,value,fn,options);
@@ -101,7 +102,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
         else rest.push(at("Calculation block ID",v.blockId==="unbound"?"":v.blockId,blockId=>replace({...v,blockId:blockId || "unbound"})));
         rest.push(at("Instance (optional)",v.instanceId || "",instanceId=>{const n={...v};if(instanceId)n.instanceId=instanceId;else delete n.instanceId;replace(n);}));
       }
-      if(!rows)form.prepend(K.fieldWith(first,source),...rest);
+      if(!rows)form.prepend(source,first,...rest);
     }
     // The to-do list: the items in the side list (done box, title, assignee · due), the selected item's fields beside it.
     let items=null;
@@ -275,7 +276,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
           await G.WaffleButterEditor.apply("butter.tables.upgrade",{documentId:doc.id,itemId});
         }catch(error){say(error.message);}
       }})]:[])]:undefined;
-    dlg=G.WaffleShell.dialog({title:isTable?"Edit table":W.types[widgetType] || found.text,className:"sw-editor",frame:grows?"banded":"plain",size:isTable?"large":"medium",
+    dlg=G.WaffleShell.dialog({title:isTable?"Edit table":W.types[widgetType] || found.text,className:"sw-editor",frame:grows?"banded":"plain",size:isTable || widgetType==="todo"?"large":"medium",
       labelWidth:widgetType==="todo"?96:undefined,toolbar,body:[content],status,onClose:cleanup,
       actions:[{label:"Close",role:"primary",default:false,focus:true,run:async()=>{const ui=G.WaffleNumericFields;if(ui?.pending(dlg) && !await ui.flush(dlg))return false;}}]});
     session={dialog:dlg,close};render();
