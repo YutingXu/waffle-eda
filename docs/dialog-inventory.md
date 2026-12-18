@@ -20,7 +20,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/bom/bom.js | modal | 1 | Bill of Materials |
 | app/packages/pcb-routing/bus-route.js | modal | 1 | Interactive bus routing |
 | app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part, Place calculation and Edit calculation |
-| app/packages/schematic-authoring/channels.js | popover | 2 | Repeat as channels card and channel group card |
+| app/packages/schematic-authoring/channels.js | popover | 1 | Channel group card |
 | app/packages/collab-ui/collab-presence.js | modal | 2 | People here, Collaboration, save before joining, local network access, Live Session and host restore progress |
 | app/packages/library/component-swap.js | modal | 1 | Swap component, library replacement and variant picker |
 | app/packages/drc/constraints.js | modeless | 1 | Constraint Manager |

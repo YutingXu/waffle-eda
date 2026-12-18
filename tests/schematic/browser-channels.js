@@ -79,9 +79,9 @@ async function browserChannels(browser) {
     await card.waitFor({state: "visible"});
     assert.equal(await card.locator(".ui-section-title").first().textContent(), "Repeat as channels");
 
-    // The card's property rows, switches included, stack without overlapping.
+    // The card's property rows stack without overlapping.
     const rows = await card.locator(".ui-prop-row").evaluateAll(list => list.filter(r => r.offsetParent).map(r => r.getBoundingClientRect()).map(r => [r.top, r.bottom]));
-    assert.ok(rows.length >= 7, "card is built from property rows");
+    assert.ok(rows.length >= 6, "card is built from property rows");
     for (let i = 1; i < rows.length; i++) assert.ok(rows[i][0] >= rows[i - 1][1] - 0.5, "property row " + i + " does not overlap the row above it");
 
     // Choosing an option with the mouse keeps the card open; Escape with the list open closes only the list.
@@ -98,7 +98,7 @@ async function browserChannels(browser) {
     await optionList.waitFor({state: "hidden"});
     assert.ok(await card.isVisible(), "Escape closes the option list, not the card");
     await naming.click();
-    await optionList.locator(".ui-select-option", {hasText: "Channel suffix"}).click();
+    await optionList.locator(".ui-select-option", {hasText: "Suffix"}).click();
     assert.equal(await naming.inputValue(), "suffix");
 
     // 2. Test interactive controls: switch to Grid layout, toggle a net chip, switch back to 4 channels
@@ -305,7 +305,7 @@ async function browserChannels(browser) {
       await touch.close();
     }
     await settleUndo(browser);
-    // A small window: the repeater fits the stage with Cancel and Repeat in view, puts each warning on a
+    // A small window: the repeater fits the stage with Repeat in view, puts each warning on a
     // line of its own (nets the channels would join first), leaves its modal state when Tab leaves it, and
     // repeats a typed count with one Enter.
     const small = await browser.newContext({viewport: {width: 1024, height: 600}});
@@ -345,7 +345,7 @@ async function browserChannels(browser) {
         return {inside: r.top >= st.top && r.bottom <= st.bottom + 0.5, buttons, submitButtons: card.querySelectorAll("button:not([type=button])").length};
       });
       assert.ok(fit.inside, "the repeater stays inside a short stage");
-      assert.equal(fit.buttons.length, 2);
+      assert.equal(fit.buttons.length, 1, "a popover that commits has its primary and no Cancel");
       for (const b of fit.buttons) assert.ok(b.inStage && b.hit, b.text + " is in view and clickable at 1024×600");
       assert.equal(fit.submitButtons, 0, "no button in the repeater form submits it");
       const warnings = await scard.locator('.ui-status-line[data-tone="warning"]').allTextContents();
