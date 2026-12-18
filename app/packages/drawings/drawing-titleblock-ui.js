@@ -258,18 +258,24 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
     // Results and errors go to the footer status.
     const status = text => dialog?.update({status: text});
 
-    const listEl = K.list([], {label: "Drawing templates"});
+    // A picker list (the library's keys: one tab stop, Enter, Space or a click picks). On main the arrows, Home and End
+    // chose the template as they moved, where the library's only move the focus, so the list keeps that here.
+    const listEl = K.list([], {label: "Drawing templates", onSelect: row => { selectedId = row.dataset.templateId; }});
+    listEl.addEventListener("keydown", ev => {
+      const rows = [...listEl.children], at = rows.indexOf(ev.target);
+      const to = at < 0 ? null : {ArrowDown: rows[at + 1], ArrowUp: rows[at - 1], Home: rows[0], End: rows.at(-1)}[ev.key];
+      if (!to) return;
+      ev.preventDefault();
+      to.click();
+      to.focus();
+    });
     let renderedRows = [];
-    const selectTemplate = (id, focusRow = false) => {
-      selectedId = id;
-      renderList(focusRow);
-    };
-    const renderList = (focusSelected = false) => {
+    const renderList = () => {
       listEl.replaceChildren();
       renderedRows = [];
       const templates = DT.listTemplates(project);
       if (!templates.some(t => t.id === selectedId)) selectedId = templates[0]?.id || "";
-      templates.forEach((tpl, idx) => {
+      templates.forEach(tpl => {
         const isSel = tpl.id === selectedId, shown = DT.labelOf(tpl);
         const rowActions = [];
         if (!tpl.builtin) {
@@ -296,24 +302,10 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
         const meta = tpl.size + " · " + (tpl.orientation === "portrait" ? "Portrait" : "Landscape") + scopeTag;
         // No run on K.row: a div[role=option] row, so its delete button is never a button inside a button.
         const row = K.row({title: shown.name, detail: shown.description, meta, icon: "drawing", selected: isSel, actions: rowActions});
-        row.tabIndex = isSel ? 0 : -1;
         row.dataset.templateId = tpl.id;
-        row.addEventListener("click", ev => {
-          if (ev.target?.closest?.("button")) return;
-          selectTemplate(tpl.id);
-        });
-        row.addEventListener("keydown", ev => {
-          if (ev.target?.closest?.("button")) return;
-          const to = {ArrowDown: templates[Math.min(templates.length - 1, idx + 1)], ArrowUp: templates[Math.max(0, idx - 1)],
-            Home: templates[0], End: templates.at(-1), Enter: tpl, " ": tpl}[ev.key];
-          if (!to) return;
-          ev.preventDefault();
-          selectTemplate(to.id, true);
-        });
         listEl.append(row);
         renderedRows.push(row);
       });
-      if (focusSelected) renderedRows.find(r => r.dataset.templateId === selectedId)?.focus?.();
     };
 
     // Save the current drawing as a template (Project or User scope); the same scope receives an imported one.

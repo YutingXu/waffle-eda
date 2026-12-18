@@ -17,9 +17,10 @@ globalThis.WaffleNotebookImageUI = (() => {
     input.box=box;return input;
   }
   // Both the image and the datasheet page editors are dialogs on the builder that resolve with their result, or null.
+  // Both were one <form> on main, so Enter in any field runs the primary (form:true).
   function open(K,options){
     let result=null;
-    const d=G.WaffleShell.dialog({className:"notebook-image-dialog",labelWidth:120,...options,onClose:()=>resolve(result)});
+    const d=G.WaffleShell.dialog({className:"notebook-image-dialog",labelWidth:120,form:true,...options,onClose:()=>resolve(result)});
     let resolve;const done=new Promise(r=>{resolve=r;});
     return {d,done,finish(value){result=value;},say:text=>d.update({status:text?K.statusLine(text,{tone:"danger"}):null})};
   }

@@ -1,7 +1,7 @@
 /* Widget editors (sheet-widget-editor.js) on the builder. The to-do item's fields take the detail pane's inset; the simple
    table's fields fill their cells; the other widgets keep their captioned rows and fieldsets. */
 .sw-detail {padding:var(--s-12) var(--s-16);overflow:auto}
-/* A date field's text starts on the same inset as the other fields' text. */
+/* A date field's text starts on the same inset as the other fields' text: the library insets a date field's text 1 px further (kept after #562). */
 .sw-detail input[type=date]::-webkit-datetime-edit-day-field,
 .sw-detail input[type=date]::-webkit-datetime-edit-month-field,
 .sw-detail input[type=date]::-webkit-datetime-edit-year-field {padding-inline-start:0}

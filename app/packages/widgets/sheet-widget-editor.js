@@ -117,7 +117,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
       selectedRow=next?.id ?? null;focusAfter=next?.id ?? "add";
       write("Remove checklist row",n=>{n.rows=n.rows.filter(x=>x.id!==r.id);},true);
     };
-    function choose(rowId,focus=false){selectedRow=rowId;render();if(focus)items?.querySelector(`[data-row-id="${rowId}"]`)?.focus();}
+    function choose(rowId){if(rowId===selectedRow)return;selectedRow=focusAfter=rowId;render();}
     function addItem(add){
       // A new item is named in place: Enter adds it, Escape or an empty name drops it.
       const row=K.row({title:"New item"});items.append(row);
@@ -131,21 +131,16 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
     function todo(item,s) {
       if(!s.rows.some(r=>r.id===selectedRow))selectedRow=s.rows[0]?.id ?? null;
       const add=K.iconButton("plus","Add item",{size:"sm",run:()=>addItem(add)});
-      items=K.list(s.rows.map((r,idx)=>{
+      items=K.list(s.rows.map(r=>{
         const check=el("input",null,"ui-checkbox");check.type="checkbox";check.checked=W.checked(project,r)===true;check.disabled=W.checked(project,r)===null;
         check.setAttribute("aria-label",r.text);check.onclick=e=>e.stopPropagation();
         check.onchange=()=>{const live=get();focusAfter=r.id;try{h.edit(()=>W.setDone(project,live,r.id,check.checked),"Check to-do",r.threadId?[{fields:["review"]}]:[live]);}catch(e){say(e.message);}};
         const row=K.row({icon:check,title:r.text,detail:rowDetail(r),selected:r.id===selectedRow,menu:[{label:"Remove item",run:()=>removeRow(r)}]});
-        row.dataset.rowId=r.id;row.tabIndex=r.id===selectedRow?0:-1;
-        row.addEventListener("click",()=>{if(r.id!==selectedRow)choose(r.id);});
-        row.addEventListener("keydown",e=>{
-          if(e.target!==row)return;
-          const to={ArrowDown:s.rows[idx+1],ArrowUp:s.rows[idx-1],Home:s.rows[0],End:s.rows.at(-1)}[e.key];
-          if(to){e.preventDefault();choose(to.id,true);}
-          else if(e.key===" "&&!check.disabled){e.preventDefault();check.click();}
-        });
+        row.dataset.rowId=r.id;
+        // Space toggles the item's done box, as the box's own Space did on main; Enter and a click choose the item.
+        row.addEventListener("keydown",e=>{if(e.target===row&&e.key===" "&&!check.disabled){e.preventDefault();check.click();}});
         return row;
-      }),{label:"Items"});
+      }),{label:"Items",onSelect:row=>choose(row.dataset.rowId)});
       side.replaceChildren(K.section("Items",{quiet:true,actions:[add]},items));
       if(focusAfter){(focusAfter==="add"?add:items.querySelector(`[data-row-id="${focusAfter}"]`))?.focus();focusAfter=null;}
       const r=s.rows.find(x=>x.id===selectedRow);

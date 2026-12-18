@@ -107,7 +107,7 @@ async function fields(page, session, scope) {
         node.closest("dialog,[role=dialog]").contains(root))).map((node, index) => {
       node.dataset.geometryField = index;
       const box = node.getBoundingClientRect(), style = getComputedStyle(node);
-      const stepper = node.closest(".ui-stepper,.prf-stepper");
+      const stepper = node.closest(".ui-stepper,.prf-stepper"), pager = node.matches(".ui-pager > .ui-pager-input");
       // Where the unit sits inside the field (a property row, a toolbar field, a table cell, a settings or option row:
       // components.css, R15), the measure draws the field's box and the input has none. Read that from the rendered
       // face rather than a copy of the library's selector, so the probe measures the box wherever the library draws it.
@@ -149,7 +149,7 @@ async function fields(page, session, scope) {
       return {index, name:node.getAttribute("aria-label") || node.labels?.[0]?.textContent?.trim() || node.name || node.id || node.tagName,
         native, value, probe, date, column:column(node), text:native ? null : textRect(node), height:visualField.height, width:visualField.width, x:visualField.x,
         leftBorder:visualBorder, valueEnd, direction:style.direction, unitNumber:number && !boxed && !!node.parentElement.querySelector(".ui-field-unit,[data-field-unit]"),
-        stepper:Boolean(stepper), touch:matchMedia("(any-pointer:coarse)").matches,
+        stepper:Boolean(stepper), pager, touch:matchMedia("(any-pointer:coarse)").matches,
         search, palette, valueWidth:native ? box.width - ["Left", "Right"].reduce((sum, side) =>
           sum + parseFloat(style[`border${side}Width`]) + parseFloat(style[`padding${side}`]), 0) : null};
     });
@@ -172,7 +172,7 @@ async function fields(page, session, scope) {
 
 function fieldResults(items) {
   const metrics = [], columns = new Map();
-  for (const item of items.filter(item => !item.palette && item.valueEnd === null)) {
+  for (const item of items.filter(item => !item.palette && !item.pager && item.valueEnd === null)) {
     const column = columns.get(item.column) || [];
     column.push(item);
     columns.set(item.column, column);
@@ -195,6 +195,14 @@ function fieldResults(items) {
       ];
       if (touch) checks.push(["touchable editor edges", hitEdges, 1]);
       metrics.push(...checks.map(([kind, actual, expected]) => ({kind:`palette ${kind}`, label:item.name, actual, expected})));
+      continue;
+    }
+    // The page field of the library's pager (K.pager({editable}), components.css .ui-pager-input) is the pager's own
+    // part, not a form field: the compact 20 px control (--ctl-h-sm) in every profile, its number centred between the
+    // pager's arrows. A wrong size or an off-centre number still fails; it takes no field inset and is no column member.
+    if (item.pager) {
+      metrics.push({kind:"pager field height", label:item.name, actual:item.height, expected:20});
+      metrics.push({kind:"pager number centred", label:item.name, actual:item.text ? item.text.x + item.text.width / 2 : null, expected:item.x + item.width / 2});
       continue;
     }
     // On touch, .ui-stepper grows to --ctl-h-touch (44px) high so its −/+ buttons meet touch target size.

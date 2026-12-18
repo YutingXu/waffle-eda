@@ -315,7 +315,8 @@ globalThis.WaffleMathEditor = (() => {
         }
         result = item || null;
       }
-      const dialog = G.WaffleShell.dialog({title: existing ? "Edit equation" : "Insert equation", className: "math-editor", labelWidth: 120,
+      // A <form> on main: Enter in Size saves the equation (form:true); Enter in the source is a new line.
+      const dialog = G.WaffleShell.dialog({title: existing ? "Edit equation" : "Insert equation", className: "math-editor", labelWidth: 120, form: true,
         body: [content, keyboard, K.propRow("Size", sizeBox)], actions: [{label: "Cancel", role: "dismiss"}, save], initialFocus: source, onClose: clean});
       dialog.dataset.mathEditor = "";
       // On a phone the sheet docks above the on-screen keyboard (math-editor.css).

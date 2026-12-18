@@ -730,7 +730,16 @@ function makeFabProject() {
     chips(items) { const d = new MockEl("div"); d.className = "ui-chips"; d.append(...items); return d; },
     propRow(caption, control) { const r = new MockEl("div"); r.caption = caption; r.append(control); return r; },
     section(title, {actions = []} = {}, ...content) { const s = new MockEl("section"); s.title = title; s.append(...actions, ...content); return s; },
-    list(rows) { const l = new MockEl("div"); l.className = "ui-list"; l.append(...rows); return l; },
+    // The library's picker list: a click on a row picks it (aria-selected moves, onSelect runs); its arrow keys are the
+    // feature's own here, read on the list.
+    list(rows, {onSelect} = {}) {
+      const l = new MockEl("div"); l.className = "ui-list";
+      const pick = row => { for (const r of l.children) r.setAttribute("aria-selected", String(r === row)); onSelect?.(row); };
+      const append = l.append.bind(l);
+      l.append = (...nodes) => { for (const n of nodes) n?.addEventListener?.("click", () => pick(n)); append(...nodes); };
+      l.append(...rows);
+      return l;
+    },
     row({title, run, selected, actions = []} = {}) {
       const r = new MockEl(run ? "button" : "div"); r.className = "ui-row"; r.textContent = title;
       if (!run) r.setAttribute("role", "option");
@@ -814,18 +823,17 @@ function makeFabProject() {
       return TBUI.openTemplatesDialog(host).then(async tdlg => {
         assert(tdlg && tdlg.open, "Templates dialog opened");
         const rows = tdlg.findAll(n => n.className === "ui-row");
-        assert(rows.length >= 8 && rows.every(r => r.tagName === "DIV" && r.getAttribute("role") === "option" &&
-            r.tabIndex === (r.getAttribute("aria-selected") === "true" ? 0 : -1)),
-          "template rows are <div role='option'> with roving tabIndex (0 on selected, -1 on others)");
-        assert.equal(rows.filter(r => r.tabIndex === 0).length, 1, "exactly one listbox option is in tab order");
+        assert(rows.length >= 8 && rows.every(r => r.tagName === "DIV" && r.getAttribute("role") === "option"),
+          "template rows are <div role='option'>");
+        assert.equal(rows.filter(r => r.getAttribute("aria-selected") === "true").length, 1, "exactly one template is selected");
         // Built-in templates show their names in sentence case; the stored names stay as they were.
         assert(rows.some(r => r.textContent === "Fabrication drawing") && TPL.getTemplate(project, "fabrication").name === "Fabrication Drawing");
-        // ArrowDown moves selection and roving tabIndex 0 to next option
-        const selRow0 = rows.find(r => r.tabIndex === 0);
-        selRow0.dispatchEvent({type: "keydown", key: "ArrowDown"});
-        const rowsAfterKey = tdlg.findAll(n => n.className === "ui-row");
-        assert.equal(rowsAfterKey.filter(r => r.tabIndex === 0).length, 1, "still exactly one tabIndex 0 after ArrowDown");
-        assert.notEqual(rowsAfterKey.find(r => r.tabIndex === 0).dataset.templateId, selRow0.dataset.templateId, "ArrowDown advances roving tabIndex");
+        // ArrowDown chooses the next template, as on main.
+        const selRow0 = rows.find(r => r.getAttribute("aria-selected") === "true"), list = selRow0.parentElement;
+        list.dispatchEvent({type: "keydown", key: "ArrowDown", target: selRow0});
+        const selRow1 = rows.find(r => r.getAttribute("aria-selected") === "true");
+        assert.equal(selRow1, rows[rows.indexOf(selRow0) + 1], "ArrowDown chooses the next template");
+        assert.equal(selRow1.focused, true, "and focuses it");
         // Refused host.edit must not crash on saved.id
         editRefused = true;
         const saveBtn = tdlg.findAll(n => n.tagName === "BUTTON" && n.textContent === "Save current")[0];
