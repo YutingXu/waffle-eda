@@ -8,7 +8,7 @@
 #   warm  every action in one session, in menu order (catches errors from state left by earlier actions)
 #   cold  every action in its own fresh page (an iframe with cleared storage), so each action runs its
 #         module's first load with nothing loaded before it. An action that only works after another
-#         action has loaded its module fails here (round-3 bug 4: Update Schematics from PCB).
+#         action has loaded its module fails here (round-3 bug 4: Update schematics from PCB).
 # An action fails when it throws, logs console.error, rejects a promise, leaves "Loading…" behind, or
 # shows a "missing feature" message ("unavailable in this build", "Couldn't load …", "did not load", …)
 # at any point while it runs: in the status bar (every intermediate text, not only the last one) or
@@ -219,7 +219,7 @@ async function runOne(a,loadWait){
     for(let i=0;i<loadWait&&!insightsInView()&&__errs.length===errs;i++)await wait(10);
   }
   const similar=a==="find-similar"&&KIND==="pcb";
-  const similarReady=()=>/^Select an object, then Find Similar Objects/.test(st())||document.querySelector(".pcb-edit-similar[open]");
+  const similarReady=()=>/^Select an object, then Find similar objects/.test(st())||document.querySelector(".pcb-edit-similar[open]");
   if(similar){
     // The selection inspector-demand path does not write "Loading…" to the status.
     for(let i=0;i<loadWait&&!similarReady()&&__errs.length===errs;i++)await wait(10);

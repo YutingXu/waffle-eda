@@ -88,7 +88,7 @@ ALTIUM_KEYS = {"drc": "T D", "rules": "D R", "stackup": "D K", "eco": "D U", "co
 # (a project with nothing selected or copied) does not have; each was checked by hand.
 STATEFUL = {
     "find-similar": "Find Similar Objects dialog, for the selected object",
-    "align-dialog": "Align Objects dialog, with two or more objects selected", "autoroute-room": "autorouter dialog, for a room with components",
+    "align-dialog": "Align objects dialog, with two or more objects selected", "autoroute-room": "autorouter dialog, for a room with components",
     "make-row": "pitch prompt, with two or more objects selected", "make-column": "pitch prompt, with two or more objects selected",
     "paste-array": "Paste Array dialog, with something copied", "paste-special": "Paste Special dialog, with something copied",
     "swap-library": "library picker, for the selected component", "swap-variant-pick": "footprint picker, for the selected component",

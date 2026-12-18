@@ -42,10 +42,10 @@ globalThis.WaffleExtensions = (() => {
   const scriptBase = doc?.currentScript?.src ? new URL("../../", doc.currentScript.src).href : globalThis.location?.href || "";
   const INDEX_KEY = "atrium.extensions.v1", STORE = "atrium.ext.storage.", SETTINGS = "atrium.ext.settings.", TRUST = "atrium.ext.trust.v1";
   const GRANTS = "atrium.ext.grants.v1", SAFE_MODE = "atrium.ext.safe-mode";
-  // How a permission reaches the design or the computer, shown as a chip next to it.
-  const permissionKind = p => p === "read:project" || p === "read:motion" ? ["Reads", "info"] : p === "propose:edits" ? ["You review", "success"]
+  // How a permission reaches the design or the computer, shown as a badge beside it; only the risky kinds take a tone.
+  const permissionKind = p => p === "read:project" || p === "read:motion" ? ["Reads"] : p === "propose:edits" ? ["You review"]
     : p === "write:edits" ? ["Changes", "warning"] : p === "run:external" ? ["Runs programs", "danger"] : WaffleAPI.isNetworkPermission(p) ? ["Network", "warning"]
-    : p === "outputs:write" ? ["Saves files", "info"] : ["Interface", "muted"];
+    : p === "outputs:write" ? ["Saves files"] : ["Interface"];
   const describePermission = p => WaffleAPI.describePermission(p);
   // exportBytes: a binary files.export payload (bytes, not text) may exceed messageChars up to this.
   const LIMITS = {callsPerSecond: 2000, logsPerSecond: 50, messageChars: 16e6, exportBytes: 128e6, batchMessages: 5000, viewChars: 1e6, slowMs: 1000};
@@ -1442,7 +1442,7 @@ globalThis.WaffleExtensions = (() => {
     try { globalThis.WaffleThemes?.unregisterExtension(e.id); globalThis.WaffleThemePicker?.refresh?.(); } catch {}
     for (const [id, c] of [...registry.commands]) if (c.owner === e.id) registry.commands.delete(id);
     for (const item of e.menuItems.splice(0)) item.node?.remove();
-    for (const panel of e.panels.values()) { panel.root?.remove(); panel.menuNode?.remove(); }
+    for (const panel of e.panels.values()) { closePanelTool(panel); panel.root?.remove(); panel.menuNode?.remove(); }
     e.panels.clear(); kindWatchers.delete(e.id);
     for (const h of e.keymap.splice(0)) { try { h.dispose(); } catch {} }
     installKeys();
@@ -1763,20 +1763,34 @@ globalThis.WaffleExtensions = (() => {
       if (h && root.getClientRects().length) { h.tabIndex = -1; h.focus({preventScroll: true}); }
     } catch { panel.wantFocus = false; }
   }
+  // A right-dock panel is a section the dock adopts. A floating panel is a tool (WaffleShell.openTool): its dock tab
+  // names it and closes it, and it can float, dock and pop out like any tool; its root is the view's body.
   function panelRoot(e, panel) {
     if (panel.root || !doc) return panel.root;
-    const dialog = panel.location === "dialog";
-    const root = dialog ? el("dialog", null, "work-dialog ext-dialog") : el("section", null, "ext-panel");
-    const head = el("header", null, "ext-panel-head"), body = el("div", null, "ext-panel-body"), title = el("h2", panel.title);
-    head.append(title, button(null, () => ui.show(e, panel.id, false), "ui-icon-button ext-close"));
+    const body = el("div", null, "ext-panel-body");
+    body.dataset.extension = e.id;
+    panel.root = panel.body = body;
+    if (panel.location === "dialog") return body;
+    const root = el("section", null, "ext-panel"), head = el("header", null, "ext-panel-head");
+    head.append(el("h2", panel.title), button(null, () => ui.show(e, panel.id, false), "ui-icon-button ext-close"));
     head.lastChild.setAttribute("aria-label", "Close " + panel.title); head.lastChild.append(iconNode("close"));
-    root.append(head, body); root.hidden = !dialog; root.dataset.extension = e.id;
-    if (panel.tall && !dialog) root.classList.add("is-tall");
-    if (dialog) globalThis.WaffleShell?.adoptDialog(root, {title, body, modeless:true});
-    (dialog ? doc.body : doc.getElementById("properties") || doc.body).append(root);
-    if (dialog) root.addEventListener("close", () => { if (!root.open && panel.open) ui.show(e, panel.id, false); });
-    panel.root = root; panel.body = body;
+    root.append(head, body); root.hidden = true; root.dataset.extension = e.id;
+    if (panel.tall) root.classList.add("is-tall");
+    (doc.getElementById("properties") || doc.body).append(root);
+    panel.root = root;
     return root;
+  }
+  // A reopen waits for the close before it (one tool id), and a close that belongs to an older tool changes nothing.
+  function openPanelTool(e, panel) {
+    const tool = panel.tool = Promise.resolve(panel.closing).then(() => globalThis.WaffleShell?.openTool({id: "ext:" + e.id + ":" + panel.id, title: panel.title,
+      defaultHost: "float", preferredDockArea: "right", defaultSize: {w: 560, h: 300}, build: () => panel.body,
+      onClose: () => { if (panel.tool !== tool) return; panel.tool = null; if (panel.open) ui.show(e, panel.id, false); }}));
+    tool.then(() => { if (panel.wantFocus) focusPanel(panel); }, err => host?.info?.(err.message));
+  }
+  function closePanelTool(panel) {
+    const tool = panel.tool;
+    panel.tool = null;
+    if (tool) panel.closing = tool.then(handle => handle?.close());
   }
   function menuHost(menu) {
     if (!doc) return null;
@@ -1886,14 +1900,15 @@ globalThis.WaffleExtensions = (() => {
       if (closing) panelEvent(e, "panelHidden", id);
       if (!doc) return true;
       const root = panelRoot(e, panel);
+      const tool = panel.location === "dialog";
       if (open) {
-        const opening = panel.location === "dialog" ? !root.open : root.hidden;
+        const opening = tool ? !panel.tool : root.hidden;
         if (opening) { panel.wantFocus = true; panel.focusFrom = doc.activeElement; }
         if (panel.view) paintPanel(e, panel, true);
         else if (!panel.body.childNodes.length) panel.body.append(el("p", "Loading…", "ext-text is-muted"));
-        if (panel.location === "dialog") { if (!root.open) root.show(); } else { root.hidden = false; doc.body.classList.remove("hide-right"); }
+        if (tool) { if (!panel.tool) openPanelTool(e, panel); } else { root.hidden = false; doc.body.classList.remove("hide-right"); }
         if (panel.wantFocus) focusPanel(panel);
-      } else if (panel.location === "dialog") root.open && root.close(); else root.hidden = true;
+      } else if (tool) closePanelTool(panel); else root.hidden = true;
       panel.menuNode?.setAttribute("aria-pressed", String(!!open));
       return true;
     },
@@ -2119,27 +2134,37 @@ globalThis.WaffleExtensions = (() => {
   }, owner, owner ? title : null).then(v => v === true);
 
   // ------------------------------------------------------------ consent UI
+  // Install or activate: one checkbox row per permission (its sentence, its id, its kind), each ticked unless it
+  // writes to the design directly, reaches the network or runs a program. Install is never the Enter default, and
+  // Escape, Cancel or pausing every extension grants nothing.
+  async function consent(r) {
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit"), m = r.manifest, verb = r.kind === "install" ? "Install" : "Allow";
+    const intro = el("p");
+    intro.append((m.publisher ? m.publisher + " · " : ""), el("code", m.id, "ui-code"), " " + m.version + " asks for:");
+    const boxes = r.permissions.map(perm => {
+      const [kind, tone] = permissionKind(perm);
+      const row = K.checkbox(perm === "write:edits" ? "Allow direct edits to " + r.target + ". Leave unchecked to review the request first." : describePermission(perm),
+        {checked: !(perm === "write:edits" || perm === "run:external" || WaffleAPI.isNetworkPermission(perm)), detail: "", meta: K.badge(kind, tone)});
+      row.querySelector(".ui-row-detail").append(el("code", perm, "ui-code"));
+      return [perm, row];
+    });
+    const hint = K.statusLine(""), keys = hint.querySelector(".ui-status-text");
+    keys.append("Press ", WaffleShortcut.render("Escape", {variant:"inline-keycap"}), " three times or ",
+      WaffleShortcut.render("Mod+Shift+Escape", {variant:"inline-keycap"}), " to pause all extensions.");
+    let grants = null;
+    const d = WaffleShell.dialog({title: verb + " " + m.name + "?", className: "ext-consent", status: hint,
+      body: [intro, r.developer && el("p", "Developer mode: loaded unpacked from a folder you chose. This load is pinned to " + r.developer.slice(0, 23) + "…; it runs in the same sandbox."),
+        ...(boxes.length ? boxes.map(([, row]) => row) : [el("p", "No permissions. It cannot read or change the design.", "ui-section-note")]),
+        el("p", "Extensions run in a sandbox with no access to your files, the network or the editor beyond these permissions. You can change them later in Tools › Extensions.", "ui-section-note")],
+      actions: [{label: "Cancel", role: "dismiss", focus: !boxes.length}, {label: verb, role: "primary", default: false, run: () => {
+        grants = {};
+        for (const [perm, row] of boxes) if (row.querySelector("input").checked) grants[perm] = true; else if (perm !== "write:edits") grants[perm] = false;
+      }}]});
+    return await d.done === verb ? grants : null;
+  }
   function consentDialog(r, owner) {
     const name = r.manifest.name;
-    if (r.kind === "install" || r.kind === "activate") return modal((r.kind === "install" ? "Install " : "Allow ") + name + "?", (form, actions, done) => {
-      form.append(el("p", (r.manifest.publisher ? r.manifest.publisher + " · " : "") + r.manifest.id + " " + r.manifest.version + " asks for:"));
-      if (r.developer) form.append(el("p", "Developer mode: loaded unpacked from a folder you chose. This load is pinned to " + r.developer.slice(0, 23) + "…; it runs in the same sandbox.", "ext-text ext-dev-note"));
-      const boxes = [], list = el("div", null, "ext-consent");
-      for (const perm of r.permissions) {
-        const l = el("label", null, "work-row"), cb = el("input", null, "ui-checkbox"), text = el("span", perm), [kind, tone] = permissionKind(perm);
-        // Off until the user ticks them: direct writes (then it asks each time), network hosts, programs.
-        cb.type = "checkbox"; cb.checked = !(perm === "write:edits" || perm === "run:external" || WaffleAPI.isNetworkPermission(perm));
-        text.append(" ", chip(kind, tone), el("small", perm === "write:edits" ? "Allow direct edits to " + r.target + ". Leave unchecked to review the request first." : describePermission(perm)));
-        l.append(cb, text); list.append(l); boxes.push([perm, cb]);
-      }
-      if (!r.permissions.length) list.append(el("p", "No permissions. It cannot read or change the design.", "ext-text is-muted"));
-      form.append(list, el("p", "Extensions run in a sandbox with no access to your files, the network or the editor beyond these permissions. You can change them later in Tools › Extensions.", "ext-text is-muted"));
-      actions.append(button("Cancel", () => done(null)), button(r.kind === "install" ? "Install" : "Allow", () => {
-        const out = {};
-        for (const [perm, cb] of boxes) if (cb.checked) out[perm] = true; else if (perm !== "write:edits") out[perm] = false;
-        done(out);
-      }));
-    });
+    if (r.kind === "install" || r.kind === "activate") return consent(r);
     const preview = list => {
       const box = el("div", null, "work-list ext-review");
       for (const row of list.slice(0, 200)) { const d = el("div", null, "work-row"), t = el("span", row.label); t.append(el("small", row.detail || "")); d.append(t); box.append(d); }
@@ -2534,7 +2559,7 @@ globalThis.WaffleExtensions = (() => {
     //    extension dialog is open, so Altium-style repeated Esc to end a tool is harmless.
     if (doc && !escapeHatch) {
       let presses = [];
-      const busy = () => [...pools.values()].some(p => p.worker && p.requests?.size) || !!doc.querySelector?.("dialog.ext-prompt[open]");
+      const busy = () => [...pools.values()].some(p => p.worker && p.requests?.size) || !!doc.querySelector?.("dialog:is(.ext-prompt,.ext-consent)[open]");
       escapeHatch = ev => {
         if (ev.key !== "Escape" || ev.repeat) return;
         if (ev.shiftKey && (ev.ctrlKey || ev.metaKey)) { presses = []; ev.preventDefault?.(); pauseAll(); return; }
@@ -2586,7 +2611,7 @@ globalThis.WaffleExtensions = (() => {
   // open) and meant for a native "Pause Extensions" menu item.
   function pauseAll() {
     setSafeMode(true);
-    for (const d of doc ? [...doc.querySelectorAll("dialog.ext-prompt")] : []) { try { d.close(); } catch {} }
+    for (const d of doc ? [...doc.querySelectorAll("dialog:is(.ext-prompt,.ext-consent)")] : []) { try { d.close(); } catch {} }
     host?.info?.("Extensions paused. Resume them in Tools › Extensions.");
     for (const e of exts.values()) touch(e);
   }
@@ -2602,175 +2627,167 @@ globalThis.WaffleExtensions = (() => {
     const active = [...exts.values()].filter(e => e.status === "active").length;
     return "Extension host · " + live.length + " sandboxed worker" + (live.length === 1 ? "" : "s") + " · " + active + " active";
   }
+  // The manager: the builder's banded frame with the Installed, Project and Output tabs, one toolbar, and a list of
+  // extensions beside the selected one's detail (its name and actions on the detail bar, then its sections).
+  let managerOpening = null;
   function openManager() {
     if (!doc) return;
-    if (managerView) { if (!managerView.dialog.open) managerView.dialog.showModal(); managerView.render(); return; }
-    const d = el("dialog", null, "work-dialog ext-manager");
-    d.setAttribute("aria-label", "Extensions");
-    const head = el("header", null, "ext-manager-head"), tabs = el("div", null, "ext-tabs ui-tabs"), body = el("div", null, "ext-manager-body");
-    const title = el("h2", "Extensions");
-    const list = el("div", null, "ext-cards"), detail = el("div", null, "ext-detail"), foot = el("footer", null, "work-actions ext-manager-foot");
-    const note = el("span", null, "ext-host-note"), status = el("p", null, "ext-manager-message");
-    status.setAttribute("role", "status");
-    let tab = "installed", selected = null;
+    if (managerView) { managerView.render(); return; }
+    managerOpening ||= globalThis.WaffleLazy.need("WaffleUIKit").then(K => { if (!managerView) buildManager(K); }).finally(() => { managerOpening = null; });
+    return managerOpening;
+  }
+  function buildManager(K) {
+    let tab = "installed", selected = null, message = null;
+    const notice = (text, tone) => { message = text ? K.statusLine(text, {tone}) : null; };
     const fileInput = el("input"), folderInput = el("input");
     fileInput.type = folderInput.type = "file"; fileInput.multiple = folderInput.multiple = true; fileInput.hidden = folderInput.hidden = true;
     fileInput.accept = ".zip,.waffle-extension,.json,.js"; folderInput.setAttribute("webkitdirectory", "");
     const onPick = async ev => {
-      try { const e = await install(await packageFromFiles(ev.target.files)); selected = e.id; status.textContent = e.manifest.name + " " + e.manifest.version + " installed."; }
-      catch (err) { status.textContent = err.message; }
+      try { const e = await install(await packageFromFiles(ev.target.files)); selected = e.id; notice(e.manifest.name + " " + e.manifest.version + " installed."); }
+      catch (err) { notice(err.message, "danger"); }
       ev.target.value = ""; render();
     };
     fileInput.onchange = folderInput.onchange = onPick;
-    // Browse Extensions (extension-registry.js, lazy). It contacts nothing until the user sets a registry,
+    // Browse extensions (extension-registry.js, lazy). It contacts nothing until the user sets a registry,
     // verifies each package's SHA-256 against the index and installs through install() (same prompt).
     const openRegistry = () => (globalThis.WaffleLazy ? WaffleLazy.need("WaffleExtensionRegistry") : Promise.resolve(globalThis.WaffleExtensionRegistry))
-      .then(R => { if (!R) throw Error("Browse Extensions is not available in this build."); R.open({onInstalled: id => { selected = id; tab = "installed"; render(); }}); })
-      .catch(err => { status.textContent = err.message; });
-    // Developer tools (extension-dev.js, lazy): New Extension… downloads a scaffold zip; Load unpacked…
+      .then(R => { if (!R) throw Error("Browse extensions is not available in this build."); R.open({onInstalled: id => { selected = id; tab = "installed"; d.querySelector(".ui-tabs").select(tab); render(); }}); })
+      .catch(err => { notice(err.message, "danger"); render(); });
+    // Developer tools (extension-dev.js, lazy): New extension… downloads a scaffold zip; Load unpacked…
     // (developer mode only) installs a folder through installDev(), sandboxed and pinned like any other.
     const devUI = (what, id, callbacks) => (globalThis.WaffleLazy ? WaffleLazy.need("WaffleExtensionDev") : Promise.resolve(globalThis.WaffleExtensionDev))
-      .then(D => { if (!D) throw Error("Developer tools are not available in this build."); return D[what](id, {...callbacks, onLoaded: x => { selected = x; tab = "installed"; render(); }}); })
-      .catch(err => { status.textContent = err.message; render(); });
-    const tabButton = (key, label) => { const b = button(label, () => { tab = key; render(); }, "ext-tab ui-tab"); b.dataset.tab = key; return b; };
-    tabs.append(tabButton("installed", "Installed"), tabButton("project", "Project"), tabButton("output", "Output"));
-    const pause = el("label", null, "ext-pause"), pauseBox = el("input", null, "ui-checkbox");
-    pauseBox.type = "checkbox"; pauseBox.checked = safeMode(); pause.append(pauseBox, el("span", "Pause all"));
+      .then(D => { if (!D) throw Error("Developer tools are not available in this build."); return D[what](id, {...callbacks, onLoaded: x => { selected = x; tab = "installed"; d.querySelector(".ui-tabs").select(tab); render(); }}); })
+      .catch(err => { notice(err.message, "danger"); render(); });
+    const pause = K.checkbox("Pause all", {checked: safeMode(), onChange: on => { setSafeMode(on); render(); }});
     pause.title = "Safe mode: stop every extension and keep them from starting";
-    pauseBox.onchange = () => { setSafeMode(pauseBox.checked); render(); };
-    // The head's controls are a wrapping library toolbar: where the row is short of room they flow onto a
-    // second line whole, and the title and the buttons' labels never break.
-    const tools = el("div", null, "ui-toolbar ext-tools"); tools.setAttribute("role", "toolbar"); tools.dataset.wrap = "";
-    tools.append(pause, button("Stop all", () => { stopAll(); status.textContent = "All extensions and scripts were stopped."; render(); }, "ext-install"),
-      button("Browse…", openRegistry, "ext-install"), button("New Extension…", () => devUI("scaffold"), "ext-install"),
-      ...(developerMode() ? [button("Load unpacked…", () => devUI("load"), "ext-install ext-dev-load")] : []),
-      button("Install from package…", () => fileInput.click(), "ext-install"), button("Install folder…", () => folderInput.click(), "ext-install"));
-    head.append(title, tabs, tools);
-    body.append(list, detail);
-    const close = button("Close", () => d.close()); close.dataset.variant = "primary"; close.dataset.uiDefault = "false";
-    foot.append(note, close);
-    for (const b of tools.querySelectorAll(".ext-install")) b.classList.add("ui-button");
-    d.append(head, status, body, foot, fileInput, folderInput);
-    globalThis.WaffleShell?.adoptDialog(d, {title, body:[status, body], actions:foot});
-    doc.body.append(d);
-    d.addEventListener("close", () => { managerView = null; d.remove(); });
-    function card(e) {
-      const b = button(null, () => { selected = e.id; render(); }, "ext-card");
-      b.setAttribute("aria-pressed", String(selected === e.id));
-      // The extension's monogram: a library avatar (32 px, square, the accent hue).
-      const badge = el("span", (e.manifest.name.match(/\b\w/g) || ["?"]).slice(0, 2).join("").toUpperCase(), "ui-avatar ext-badge");
-      Object.assign(badge.dataset, {size: "lg", shape: "square", hue: "0"});
-      const text = el("span", null, "ext-card-text");
-      text.append(el("strong", e.manifest.name), el("small", (e.manifest.publisher || e.id.split(".")[0]) + " · " + e.manifest.version));
-      if (e.origin === "builtin") text.lastChild.textContent += " · Built-in";
-      if (e.origin === "dev") { const dev = el("span", "Developer", "ui-badge ext-dev-badge"); dev.dataset.tone = "warning"; text.append(dev); b.title = "Loaded unpacked in developer mode · " + e.hash; }
-      const pill = el("span", STATUS[e.status] || e.status, "ui-badge ext-pill");
-      const tone = PILL_TONES[e.status];
-      if (tone) pill.dataset.tone = tone;
-      b.append(badge, text, pill);
-      return b;
+    const quiet = (label, run) => K.button(label, {variant: "quiet", size: "sm", run});
+    const installMenu = K.menuButton("Install", () => [
+      {label: "Install from package…", run: () => fileInput.click()},
+      {label: "Install folder…", run: () => folderInput.click()},
+      ...(developerMode() ? [{label: "Load unpacked…", run: () => devUI("load")}] : [])]);
+    // A picker list: one tab stop; the arrows move the focus, Enter, Space or a click shows that extension.
+    const list = K.list([], {label: "Extensions", onSelect: r => { selected = r.dataset.extension; render(); }}), detail = el("div", null, "ext-detail");
+    list.classList.add("ui-manager-side-list");
+    const side = el("div", null, "ui-manager-side"), main = el("div", null, "ui-manager-main"), split = el("div", null, "ui-split-manager");
+    side.append(K.section("Extensions", {quiet: true}, list));
+    split.append(side, main);
+    const output = K.codeBlock("", {wrap: true});
+    output.classList.add("ext-output");
+    // Enter on a tab or a row changes nothing more than it did before the builder: Close is not the Enter default.
+    const d = WaffleShell.dialog({title: "Extensions", size: "large", height: 640, labelWidth: 96, className: "ext-manager",
+      tabs: {items: [["installed", "Installed"], ["project", "Project"], ["output", "Output"]], value: tab, onChange: value => { tab = value; render(); }},
+      toolbar: [pause, "|", quiet("Stop all", () => { stopAll(); notice("All extensions and scripts were stopped."); render(); }), quiet("Browse…", openRegistry),
+        quiet("New extension…", () => devUI("scaffold")), installMenu],
+      body: [split], initialFocus: dlg => dlg.querySelector(".ui-tab[aria-selected=true]"),
+      actions: [{label: "Close", role: "primary", default: false}], onClose: () => { managerView = null; }});
+    d.append(fileInput, folderInput);
+    // The actions on one extension: on the detail bar (the ones that apply to its state) and in its row's menu (all).
+    // [label, run, primary]: the primary ones keep the emphasis they had before the builder.
+    function actionsOf(e) {
+      const m = e.manifest, run = fn => async () => { try { message = null; await fn(); } catch (err) { notice(err.message, "danger"); } render(); };
+      const out = [];
+      if (e.status === "blocked") out.push(["Trust and enable", run(() => trust(e.id)), true]);
+      else out.push([e.enabled ? "Disable" : "Enable", run(() => setEnabled(e.id, !e.enabled)), !e.enabled]);
+      if (e.enabled && e.status !== "blocked") out.push([e.status === "active" ? "Reload" : "Activate", run(() => (e.status === "active" ? reload(e.id) : activate(e.id, "manager")))]);
+      if (e.origin === "user") out.push(["Add to project", run(() => addToProject(e.id))], ["Uninstall", run(async () => { if (await dialogConfirm("Uninstall " + m.name, "Remove this extension and its stored data?", "Uninstall")) { await uninstall(e.id); selected = null; } })]);
+      if (e.origin === "dev") out.push(["Reload from folder", run(() => devUI("reload", e.id)), true], ["Console", run(() => devUI("console", e.id, {onOpen:() => d.close()}))],
+        ["Unload", run(async () => { await unloadDev(e.id); selected = null; })]);
+      return out;
     }
-    function section(parent, title) { const s = el("section", null, "ext-section"); s.append(el("h3", title)); parent.append(s); return s; }
-    function act(label, fn, primary) {
-      const b = button(label, async () => { try { status.textContent = ""; await fn(); } catch (err) { status.textContent = err.message; } render(); }, "ui-button");
-      b.dataset.variant = primary ? "primary" : "secondary";
-      return b;
+    function rowOf(e) {
+      const initials = (e.manifest.name.match(/\b\w/g) || ["?"]).slice(0, 2).join("").toUpperCase();
+      const state = K.badge(STATUS[e.status] || e.status, PILL_TONES[e.status]), meta = el("span", null, "ui-row-meta");
+      if (e.origin === "dev") meta.append(K.badge("Developer", "warning"), " ");
+      meta.append(state);
+      const r = K.row({title: e.manifest.name, icon: K.avatar(initials, {hue: 0}), meta, selected: selected === e.id,
+        detail: (e.manifest.publisher || e.id.split(".")[0]) + " · " + e.manifest.version + (e.origin === "builtin" ? " · Built-in" : ""),
+        menu: () => actionsOf(e).map(([label, run]) => ({label, run}))});
+      r.dataset.extension = e.id;
+      if (e.origin === "dev") r.title = "Loaded unpacked in developer mode · " + e.hash;
+      return r;
     }
     function showDetail(e) {
-      detail.replaceChildren();
-      if (!e) { detail.append(el("p", tab === "project" ? "Extensions saved in this project appear here. They run only after you trust them." : "Install an extension from a .zip, a .waffle-extension bundle, or a folder containing waffle-extension.json.", "ext-text is-muted")); return; }
-      if (e.writeTarget !== writeTarget()) syncPerms(e);
-      const m = e.manifest, c = m.contributes || {};
-      const top = el("div", null, "ext-detail-head");
-      top.append(el("h3", m.name), el("small", m.id + " · " + m.version + (m.publisher ? " · " + m.publisher : "") + " · API " + m.apiVersion));
-      detail.append(top);
-      if (m.description) detail.append(el("p", m.description, "ext-text"));
-      const actions = el("div", null, "ext-actions");
-      if (e.status === "blocked") actions.append(act("Trust and enable", () => trust(e.id), true));
-      else actions.append(act(e.enabled ? "Disable" : "Enable", () => setEnabled(e.id, !e.enabled), !e.enabled));
-      if (e.enabled && e.status !== "blocked") actions.append(act(e.status === "active" ? "Reload" : "Activate", () => (e.status === "active" ? reload(e.id) : activate(e.id, "manager"))));
-      if (e.origin === "user") { actions.append(act("Add to project", () => addToProject(e.id))); actions.append(act("Uninstall", async () => { if (await dialogConfirm("Uninstall " + m.name, "Remove this extension and its stored data?", "Uninstall")) { await uninstall(e.id); selected = null; } })); }
-      if (e.origin === "dev") actions.append(act("Reload from folder", () => devUI("reload", e.id), true),
-        act("Console", () => devUI("console", e.id, {onOpen:() => d.close()})),
-        act("Unload", async () => { await unloadDev(e.id); selected = null; }));
-      detail.append(actions);
-      const st = section(detail, "Status");
-      st.append(el("p", (STATUS[e.status] || e.status) + (e.activatedBy && e.status === "active" ? " · activated by " + e.activatedBy : "") + (e.origin === "project" ? " · saved in this project" : e.origin === "builtin" ? " · Built-in: bundled with Waffle, sandboxed like any extension" : e.origin === "dev" ? " · Developer: loaded unpacked, held in memory only, pinned to " + e.hash : ""), "ext-text"));
-      for (const err of e.errors.slice(-5)) st.append(el("p", err, "ext-text is-error"));
-      const perms = section(detail, "Permissions"), pl = el("ul", null, "ext-perms");
-      const declared = m.permissions || [], g = grantOf(e);
-      if (!declared.length) pl.append(el("li", "None. This extension cannot read or change the design."));
-      for (const perm of declared) {
-        const li = el("li"), v = g?.perms?.[perm], live = WaffleAPI.isNetworkPermission(perm) ? v === true : e.perms[perm];
-        let control;
-        if (perm === "write:edits") {
-          control = el("select", null, "ui-field"); control.setAttribute("aria-label", perm);
-          for (const [value, text] of [["ask", "Ask each time"], ["allow", "Allow for this project"], ["deny", "Deny"]]) control.add(new Option(text, value));
-          control.value = live === true ? "allow" : live === false ? "deny" : "ask";
-          control.onchange = () => setGrant(e, perm, control.value === "ask" ? null : control.value === "allow");
-        } else {
-          control = el("input"); control.type = "checkbox"; control.checked = live === true; control.setAttribute("aria-label", perm);
-          control.disabled = !g?.acknowledged && !WaffleAPI.isNetworkPermission(perm);
-          control.onchange = () => setGrant(e, perm, control.checked);
-        }
-        li.classList.toggle("is-granted", live === true || live === "ask");
-        li.append(el("strong", perm), el("span", describePermission(perm)), control); pl.append(li);
-      }
-      perms.append(pl);
-      if (g) perms.append(act("Reset permissions", async () => { e.editEpoch = (e.editEpoch || 0) + 1; saveGrant(e, null); syncPerms(e); await deactivate(e.id); }));
-      else if (declared.length) perms.append(el("p", "You will be asked to allow these the first time it runs.", "ext-text is-muted"));
-      const ac = section(detail, "Activation");
-      ac.append(el("p", (m.activationEvents || []).join(", ") || "Only when another extension or script calls it.", "ext-text ext-mono"));
-      const rows = [
-        ...(c.commands || []).map(x => ["Command", x.title + "  (" + x.command + (x.when ? ", when " + x.when : "") + ")"]),
-        ...Object.entries(c.menus || {}).flatMap(([menu, items]) => items.map(x => ["Menu · " + menu, x.title || registry?.commands.get(x.command)?.title || x.command])),
-        ...(c.keybindings || []).map(x => ["Key", [WaffleShortcut.render(x.key, {variant:"inline"}), " → ", x.command]]),
-        ...(c.panels || []).map(x => ["Panel", x.title + (x.location === "dialog" ? " (floating)" : " (right dock)")])
-      ];
-      if (rows.length) {
-        const s = section(detail, "Contributions"), dl = el("dl", null, "ext-kv");
-        for (const [key, value] of rows) {
-          const dd = el("dd");
-          dd.append(...[].concat(value));
-          dl.append(el("dt", key), dd);
-        }
-        s.append(dl);
-      }
-      if ((c.settings || []).length) {
-        const s = section(detail, "Settings"), values = settingsOf(e);
-        for (const def of c.settings) {
-          const l = el("label", null, "ext-field");
-          let input;
-          if (def.type === "enum") { input = el("select"); for (const o of def.options || []) input.add(new Option(String(o), String(o))); }
-          else { input = el("input"); input.type = def.type === "boolean" ? "checkbox" : def.type === "number" ? "number" : "text"; }
-          input.classList.add(def.type === "boolean" ? "ui-checkbox" : "ui-field");
-          if (def.type === "boolean") input.checked = !!values[def.key]; else input.value = values[def.key] ?? "";
-          input.onchange = () => { const all = ls.get(SETTINGS + dataKey(e), {}); all[def.key] = def.type === "boolean" ? input.checked : def.type === "number" ? Number(input.value) : input.value; ls.set(SETTINGS + dataKey(e), all); registry.emit("settingsChanged", {extension: e.id, key: def.key}); };
-          l.append(el("span", def.title || def.key), input);
-          if (def.description) l.append(el("small", def.description));
-          s.append(l);
-        }
-      }
-      if (e.logs.length) { const s = section(detail, "Recent output"); s.append(el("pre", e.logs.slice(-30).map(x => x.level.toUpperCase().padEnd(5) + " " + x.text).join("\n"), "ext-code")); }
-    }
-    function render() {
-      for (const b of tabs.children) b.setAttribute("aria-pressed", String(b.dataset.tab === tab));
-      note.textContent = hostSummary();
-      list.replaceChildren();
-      if (tab === "output") {
-        body.classList.add("is-output");
-        const all = [...exts.values()].flatMap(e => e.logs.map(l => ({...l, name: e.manifest.name}))).sort((a, b) => a.time - b.time).slice(-300);
-        detail.replaceChildren(el("pre", all.map(l => new Date(l.time).toLocaleTimeString() + "  " + l.name + "  " + l.level.toUpperCase() + "  " + l.text).join("\n") || "No output yet.", "ext-code ext-output"));
+      if (!e) {
+        main.replaceChildren(detail);
+        detail.replaceChildren(K.empty({text: tab === "project" ? "Extensions saved in this project appear here. They run only after you trust them." : "Install an extension from a .zip, a .waffle-extension bundle, or a folder containing waffle-extension.json."}));
         return;
       }
-      body.classList.remove("is-output");
+      if (e.writeTarget !== writeTarget()) syncPerms(e);
+      const m = e.manifest, c = m.contributes || {};
+      // The bar shows the actions that apply to the state (an extension that is only installed shows Activate, not
+      // Disable beside it); its More menu holds every action, as the row's context menu does, so none needs a right-click.
+      const shown = actionsOf(e).filter(([label]) => !(label === "Disable" && e.status === "inactive"));
+      const bar = el("div", null, "ui-manager-bar"), name = el("h3", m.name, "ui-section-title");
+      const more = K.iconButton("more", "More actions", {size: "sm"});
+      more.dataset.menuIndicator = "custom";
+      WaffleNavCommon.actionMenu(more, () => actionsOf(e).map(([label, run]) => ({label, run})));
+      const acts = K.toolbar([...shown.map(([label, run, primary]) => K.button(label, {size: "sm", variant: primary ? "primary" : "secondary", run})), more], {label: m.name});
+      bar.append(name, acts);
+      detail.replaceChildren(el("p", m.id + " · " + m.version + (m.publisher ? " · " + m.publisher : "") + " · API " + m.apiVersion, "ui-section-note"));
+      if (m.description) detail.append(el("p", m.description));
+      detail.append(K.section("Status", {}, el("p", (STATUS[e.status] || e.status) + (e.activatedBy && e.status === "active" ? " · activated by " + e.activatedBy : "") + (e.origin === "project" ? " · saved in this project" : e.origin === "builtin" ? " · Built-in: bundled with Waffle, sandboxed like any extension" : e.origin === "dev" ? " · Developer: loaded unpacked, held in memory only, pinned to " + e.hash : "")),
+        ...e.errors.slice(-5).map(err => K.statusLine(err, {tone: "danger"}))));
+      const declared = m.permissions || [], g = grantOf(e);
+      const rows = declared.map(perm => {
+        const v = g?.perms?.[perm], live = WaffleAPI.isNetworkPermission(perm) ? v === true : e.perms[perm];
+        if (perm === "write:edits") {
+          const control = K.select([["ask", "Ask each time"], ["allow", "Allow for this project"], ["deny", "Deny"]],
+            {value: live === true ? "allow" : live === false ? "deny" : "ask", label: perm, onChange: value => setGrant(e, perm, value === "ask" ? null : value === "allow")});
+          const r = K.row({title: describePermission(perm), detail: perm, meta: control, role: null});
+          r.querySelector(".ui-row-detail").replaceChildren(el("code", perm, "ui-code"));
+          return r;
+        }
+        const r = K.checkbox(describePermission(perm), {checked: live === true, detail: "", disabled: !g?.acknowledged && !WaffleAPI.isNetworkPermission(perm),
+          onChange: on => setGrant(e, perm, on)});
+        r.querySelector(".ui-row-detail").append(el("code", perm, "ui-code"));
+        return r;
+      });
+      if (!declared.length) rows.push(el("p", "None. This extension cannot read or change the design."));
+      detail.append(K.section("Permissions", {note: !g && declared.length ? "You will be asked to allow these the first time it runs." : undefined,
+        actions: g ? [quiet("Reset permissions", async () => { try { message = null; e.editEpoch = (e.editEpoch || 0) + 1; saveGrant(e, null); syncPerms(e); await deactivate(e.id); } catch (err) { notice(err.message, "danger"); } render(); })] : []}, ...rows));
+      detail.append(K.section("Activation", {}, el("p", (m.activationEvents || []).join(", ") || "Only when another extension or script calls it.", "ext-mono")));
+      const contributions = [
+        ...(c.commands || []).map(x => ["Command", x.title + "  (" + x.command + (x.when ? ", when " + x.when : "") + ")"]),
+        ...Object.entries(c.menus || {}).flatMap(([menu, items]) => items.map(x => ["Menu · " + menu, x.title || registry?.commands.get(x.command)?.title || x.command])),
+        ...(c.keybindings || []).map(x => { const v = el("span", null, "ui-prop-value"); v.append(WaffleShortcut.render(x.key, {variant:"inline"}), " → ", x.command); return ["Key", v]; }),
+        ...(c.panels || []).map(x => ["Panel", x.title + (x.location === "dialog" ? " (floating)" : " (right dock)")])
+      ];
+      if (contributions.length) detail.append(K.section("Contributions", {}, ...contributions.map(([key, value]) => K.propRow(key, value))));
+      if ((c.settings || []).length) {
+        const values = settingsOf(e);
+        detail.append(K.section("Settings", {}, ...c.settings.map(def => {
+          const save = value => { const all = ls.get(SETTINGS + dataKey(e), {}); all[def.key] = value; ls.set(SETTINGS + dataKey(e), all); registry.emit("settingsChanged", {extension: e.id, key: def.key}); };
+          let input;
+          if (def.type === "enum") input = K.select((def.options || []).map(String), {value: values[def.key] ?? "", onChange: save});
+          else if (def.type === "boolean") { input = el("input", null, "ui-checkbox"); input.type = "checkbox"; input.checked = !!values[def.key]; input.onchange = () => save(input.checked); }
+          else { input = K.field({type: def.type === "number" ? "number" : "text", value: values[def.key] ?? ""}); input.onchange = () => save(def.type === "number" ? Number(input.value) : input.value); }
+          return K.propRow(def.title || def.key, input, {help: def.description});
+        })));
+      }
+      if (e.logs.length) detail.append(K.section("Recent output", {}, K.codeBlock(e.logs.slice(-30).map(x => x.level.toUpperCase().padEnd(5) + " " + x.text), {wrap: true})));
+      main.replaceChildren(bar, detail);
+    }
+    function render() {
+      d.update({status: message || hostSummary()});
+      if (tab === "output") {
+        const all = [...exts.values()].flatMap(e => e.logs.map(l => ({...l, name: e.manifest.name}))).sort((a, b) => a.time - b.time).slice(-300);
+        output.textContent = all.map(l => new Date(l.time).toLocaleTimeString() + "  " + l.name + "  " + l.level.toUpperCase() + "  " + l.text).join("\n") || "No output yet.";
+        if (!output.isConnected) d.update({body: [output]});
+        return;
+      }
+      if (!split.isConnected) d.update({body: [split]});
+      const focused = list.contains(doc.activeElement) ? doc.activeElement.dataset.extension : null;
       const shown = [...exts.values()].filter(e => (tab === "project") === (e.origin === "project")).sort((a, b) => a.manifest.name.localeCompare(b.manifest.name));
-      if (!shown.length) list.append(el("p", tab === "project" ? "This project has no bundled extensions." : "No extensions installed.", "ext-text is-muted"));
-      for (const e of shown) list.append(card(e));
-      showDetail(shown.find(e => e.id === selected) || (selected = shown[0]?.id, shown[0]));
+      if (!shown.some(e => e.id === selected)) selected = shown[0]?.id ?? null;
+      list.replaceChildren(...shown.map(rowOf));
+      if (!shown.length) list.append(K.empty({text: tab === "project" ? "This project has no bundled extensions." : "No extensions installed."}));
+      // A row rebuilt under the focus takes it back, so the keyboard stays in the list.
+      if (focused) list.querySelector(`[data-extension="${CSS.escape(focused)}"]`)?.focus();
+      pause.querySelector("input").checked = safeMode();
+      showDetail(shown.find(e => e.id === selected));
     }
     managerView = {dialog: d, render};
-    render(); d.showModal();
+    render();
   }
 
   const api = Object.freeze({

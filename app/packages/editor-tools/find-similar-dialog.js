@@ -1,89 +1,46 @@
 "use strict";
-// One Find Similar Objects dialog for sheets and boards. Each editor supplies its
-// fields, defaults and select/cross-probe commit. Match rows use WaffleUIKit.select
-// and the dialog opens through WaffleUI.openDialog.
+// One Find similar objects dialog for sheets and boards. Each editor supplies its fields, defaults and its
+// select/cross-probe commit; the dialog is the same small plain form on both: a row per field with the object's
+// value and its Same/Different/Any choice, the count in the footer status, and Select as the primary.
 globalThis.WaffleFindSimilarDialog = (() => {
   const MATCH = [["same", "Same"], ["different", "Different"], ["any", "Any"]];
 
-  function open(ctx, spec) {
+  async function open(ctx, spec) {
     const item = spec.item();
     if (!item) {
       const key = globalThis.WaffleKeymap?.hintFor("find-similar", spec.kind());
-      ctx.info("Select an object, then Find Similar Objects" + (key ? " (" + key + ")" : "") + ".");
+      ctx.info("Select an object, then Find similar objects" + (key ? " (" + key + ")" : "") + ".");
       return null;
     }
-    const K = globalThis.WaffleUIKit, U = globalThis.WaffleUI;
-    if (!K?.select || !U?.openDialog) {
-      ctx.info("Find Similar Objects is unavailable in this build.");
-      return null;
-    }
-    const sheet = spec.shape === "sheet";
-    const el = K.el;
-    const dlg = document.createElement("dialog");
-    dlg.className = sheet ? "message-dialog pcb-edit-similar" : "ui-dialog message-dialog pcb-edit-similar";
-    dlg.setAttribute("aria-label", "Find Similar Objects");
-    const title = el("h2", sheet ? null : "ui-dialog-title", "Find Similar Objects");
-    const grid = el("div", "pcb-edit-similar-grid");
-    const summary = el("p", "side-note");
-    if (sheet) summary.setAttribute("role", "status");
-    const within = el("label", "pcb-edit-check");
-    const box = el("input", sheet ? null : "ui-checkbox");
-    box.type = "checkbox";
-    within.append(box, el("span", null, " Only within the current selection"));
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit"), el = K.el;
+    const rows = el("div"), within = K.checkbox("Only within the current selection"), box = within.firstElementChild;
+    const head = spec.preface ? el("p") : null;
     const choice = {};
-    const head = spec.preface ? el("p", "side-note") : null;
-    let paint = () => {};
+    let paint = () => {}, d = null;
     const api = {choice, rebuild() { paint(); }};
-    const lead = spec.lead?.(api) || [];
+    const lead = spec.lead?.(api, K) || [];
     const scope = () => box.checked ? [...ctx.selection()] : null;
-    function refresh() {
-      summary.textContent = spec.summary(spec.match(choice, scope()));
-    }
+    // A count has no final period in the status line.
+    const refresh = () => d?.update({status: spec.summary(spec.match(choice, scope())).replace(/\.$/, "")});
     paint = () => {
       for (const key of Object.keys(choice)) delete choice[key];
       if (head) head.textContent = spec.preface();
-      grid.replaceChildren();
-      for (const p of spec.fields()) {
-        if (p.key === "kind") continue;
+      rows.replaceChildren(...spec.fields().filter(p => p.key !== "kind").map(p => {
         choice[p.key] = spec.initial(p);
-        const sel = K.select(MATCH, {
-          value: choice[p.key],
-          label: p.label + " match",
-          onChange(value) { choice[p.key] = value; refresh(); },
-        });
-        grid.append(el("span", null, p.label), el("strong", null, p.text), sel);
-      }
+        const sel = K.select(MATCH, {value: choice[p.key], label: p.label + " match", onChange(value) { choice[p.key] = value; refresh(); }});
+        return K.propRow(p.label, K.fieldWith(el("span", null, p.text), sel));
+      }));
       refresh();
     };
     box.addEventListener("change", refresh);
-    const go = zoom => {
-      const hits = spec.match(choice, scope());
-      dlg.close();
-      spec.commit(hits, zoom);
-    };
-    const actions = el("div", sheet ? "work-actions" : "ui-dialog-actions");
-    const button = (label, variant, run) => {
-      const b = U.button(el("button", null, label), variant);
-      b.type = "button";
-      if (sheet && variant === "primary") b.classList.add("is-primary");
-      b.addEventListener("click", run);
-      return b;
-    };
-    actions.append(
-      button("Cancel", "secondary", () => dlg.close()),
-      button("Select", sheet ? "secondary" : "primary", () => go(false)),
-      button("Select and Zoom", sheet ? "primary" : "secondary", () => go(true)),
-    );
-    const sections = [head, ...lead, grid, within, summary].filter(Boolean);
-    const wrap = el("div", "ui-dialog-body");
-    if (!sheet) wrap.append(...sections);
-    dlg.append(title, ...(sheet ? sections : [wrap]), actions);
+    // The selection changes after the dialog closes, so the focus it gives back does not undo a zoom.
+    const go = zoom => () => { const hits = spec.match(choice, scope()); queueMicrotask(() => spec.commit(hits, zoom)); };
+    d = WaffleShell.dialog({title: "Find similar objects", size: "small", labelWidth: 120,
+      body: [head, ...lead, rows, K.propRow("", within)].filter(Boolean),
+      actions: [{label: "Select and zoom", run: go(true)}, {label: "Cancel", role: "dismiss"}, {label: "Select", role: "primary", run: go(false)}],
+      initialFocus: () => rows.querySelector("select") || box,
+      onClose() { ctx.canvas()?.focus?.(); }});
     paint();
-    U.openDialog(dlg, {
-      title, body: sheet ? sections : wrap, actions,
-      initialFocus: sheet ? undefined : () => grid.querySelector("select") || box,
-      onClose() { ctx.canvas()?.focus?.(); },
-    });
     return api;
   }
 

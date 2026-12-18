@@ -266,7 +266,7 @@ globalThis.WaffleAskUI = (() => {
   }
   async function confirmClear() {
     const d = G.WaffleShell.dialog({title:"Clear AI activity?", body:[K.el("p", null, "This removes the request log for this project on this computer.")],
-      actions:[{label:"Cancel", focus:true}, {label:"Clear", variant:"danger", default:false, run:async () => { await apply("butter.ai.clear-activity", {}); }}]});
+      actions:[{label:"Cancel", role:"dismiss"}, {label:"Clear", role:"primary", variant:"danger", run:async () => { await apply("butter.ai.clear-activity", {}); }}]});
     if (await d.done === "Clear") render();
   }
 
@@ -319,7 +319,7 @@ globalThis.WaffleAskUI = (() => {
   }
   async function forget(provider) {
     const d = G.WaffleShell.dialog({title:"Forget this key?", body:[K.el("p", null, "The key is removed from the system keychain. Requests to this provider stop until you add a key again.")],
-      actions:[{label:"Cancel", focus:true}, {label:"Forget", variant:"danger", default:false}]});
+      actions:[{label:"Cancel", role:"dismiss"}, {label:"Forget", role:"primary", variant:"danger"}]});
     if (await d.done !== "Forget") return;
     await credential(provider, "forget");
     state.credentials.set(provider, {state:"missing"});

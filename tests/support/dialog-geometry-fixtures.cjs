@@ -103,7 +103,117 @@ function cases(page) {
       await target.locator(".ui-thumb img").first().waitFor();
     },
   };
+  // The demo board with a sheet repeated as two channels, its parts and channel rooms synced to the board (Update
+  // board from channels): the state the board-level channel designators and Copy room formats need.
+  const repeatedChannels = async () => {
+    await page.evaluate(async () => {
+      await WaffleLazy.need(["WaffleSchObjects", "WaffleMultichannel", "WaffleRooms"]);
+      const host = WaffleNavHost, project = structuredClone(globalThis.geometryDemoProject);
+      const sheet = project.documents.find(doc => doc.kind === "schematic"), part = sheet.items.find(item => item.kind === "part");
+      const channel = Waffle.sheet("schematic", "Channel");
+      channel.items.push({...structuredClone(part), id:Waffle.id(), ref:"R101", link:Waffle.id(), x:0, y:0});
+      sheet.items.push({...WaffleSchObjects.make("sheetsymbol", [200, 0], {name:"Repeat(CH,1,2)", sheet:channel.id}), id:Waffle.id()});
+      project.documents.push(channel);
+      await host.replaceProject(project, {force:true, dirty:false});
+      await host.selectDocument(project.documents.find(doc => doc.kind === "pcb").id);
+      host.act("mc-sync");
+    });
+    await page.waitForFunction(() => (WaffleNavHost.doc().rooms || []).length >= 2);
+  };
+  // The dialogs that share a constructor with a surface now on the builder keep their own fixture.
+  const siblings = [
+    {
+      name:"Board-level channel designators for a repeated sheet",
+      async open() {
+        await repeatedChannels();
+        await runLoaded("board-channel-overrides");
+        await dialog("Board-level channel designators").getByRole("searchbox").waitFor();
+      },
+      finish:demo,
+    },
+    {
+      name:"Copy room formats between channel rooms",
+      async open() {
+        await repeatedChannels();
+        await runLoaded("room-replicate");
+        await dialog("Copy room formats").getByRole("combobox", {name:"Reference room", exact:true}).waitFor();
+      },
+      finish:demo,
+    },
+    {
+      name:"Save a captured layout block",
+      async open() {
+        await select("pcb");
+        await runLoaded("blocks");
+        await button(dialog("Layout blocks"), "Capture area").click();
+        await page.evaluate(() => { WaffleBlocks.canvasClick([-100, -100]); WaffleBlocks.canvasClick([100, 100]); });
+        await dialog("Save layout block").getByRole("textbox").waitFor();
+      },
+    },
+    {
+      name:"Describe an assembly variant",
+      async open() {
+        await page.evaluate(async () => {
+          await WaffleLazy.need("WaffleVariants");
+          const host = WaffleNavHost;
+          host.edit(() => WaffleVariants.create(host.project(), {name:"Low cost"}));
+          host.act("variants");
+        });
+        await dialog("Variant management").locator(".ui-manager-side .ui-row").filter({hasText:"Low cost"}).click({button:"right"});
+        await page.getByRole("menuitem", {name:"Edit description…", exact:true}).click();
+        await dialog("Description · Low cost").getByRole("textbox").waitFor();
+      },
+      finish:demo,
+    },
+    // A circuit repeated as channels on the demo sheet (Repeat as channels, as tests/schematic/browser-channels.js
+    // commits it): its group card, and the guard a delete in a linked channel raises.
+    {
+      name:"Channel group card of a repeated circuit",
+      async open() {
+        await select("schematic");
+        await page.evaluate(async () => {
+          const C = await WaffleLazy.need("WaffleSchChannels"), host = WaffleNavHost, doc = host.doc();
+          const parts = doc.items.filter(item => item.kind === "part").slice(0, 2).map(item => item.id);
+          host.edit(() => C.applyPlan(host.project(), doc, C.buildPlan(host.project(), doc, host.defs(), parts, {count:2, wrapFrames:true})), "Repeat");
+          const group = doc.channelGroups[0];
+          C.openGroupPopover(group.id, group.channels[0].id);
+        });
+        await page.locator('.sch-channels-card[aria-label^="Channels"]').waitFor();
+      },
+      finish:demo,
+    },
+    {
+      name:"Delete in a linked channel",
+      async open() {
+        await select("schematic");
+        await page.evaluate(async () => {
+          const C = await WaffleLazy.need("WaffleSchChannels"), host = WaffleNavHost, doc = host.doc();
+          const parts = doc.items.filter(item => item.kind === "part").slice(0, 2).map(item => item.id);
+          host.edit(() => C.applyPlan(host.project(), doc, C.buildPlan(host.project(), doc, host.defs(), parts, {count:2, wrapFrames:true})), "Repeat");
+          const linked = doc.channelGroups[0].channels.find(channel => channel.role !== "master");
+          host.select([doc.items.find(item => item.kind === "part" && C.findOwner(doc, item.id)?.channel?.id === linked.id).id]);
+          host.act("delete");
+        });
+        await dialog(/ is linked to /).getByRole("button", {name:"Cancel", exact:true}).waitFor();
+      },
+      finish:demo,
+    },
+    {
+      name:"Smart paste of copied net labels",
+      async open() {
+        await select("schematic");
+        await page.evaluate(() => {
+          const host = WaffleNavHost;
+          host.select(host.doc().items.filter(item => item.kind === "netlabel").map(item => item.id));
+          host.act("copy");
+        });
+        await runLoaded("sch-smart-paste");
+        await dialog("Smart Paste").getByRole("combobox").first().waitFor();
+      },
+    },
+  ];
   return [
+    ...siblings,
     ...(hasReportPrint ? [reportPrint] : []),
     {
       name:"Export a PCB from the File menu",
@@ -126,22 +236,22 @@ function cases(page) {
     {
       name:"PCB Find Similar with a selected track",
       async open() {
-        const target = await openFor("pcb", "track", "find-similar", "Find Similar Objects");
+        const target = await openFor("pcb", "track", "find-similar", "Find similar objects");
         await target.locator("select").first().waitFor();
       },
     },
     {
       name:"Schematic Find Similar with a selected component",
       async open() {
-        const target = await openFor("schematic", "part", "find-similar", "Find Similar Objects");
+        const target = await openFor("schematic", "part", "find-similar", "Find similar objects");
         await target.locator("select").first().waitFor();
       },
     },
     {
       name:"Via Stack in Full Stack mode",
       async open() {
-        const target = await openFor("pcb", "via", "viaStack", "Via stack");
-        await target.getByRole("radio", {name:"Full Stack", exact:true}).click();
+        const target = await openFor("pcb", "via", "viaStack", /^Via stack · /);
+        await target.getByRole("radio", {name:"Full stack", exact:true}).click();
         await target.locator(".vs-table input").first().waitFor();
         await assertMeasures(target);
       },
@@ -149,7 +259,7 @@ function cases(page) {
     {
       name:"Via Templates reached from a selected via",
       async open() {
-        const target = await openFor("pcb", "via", "viaStack", "Via stack");
+        const target = await openFor("pcb", "via", "viaStack", /^Via stack · /);
         await button(target, "Templates…").click();
         await dialog(/via templates/i).waitFor();
       },
@@ -232,7 +342,7 @@ function cases(page) {
         await select("pcb", "track");
         await run("copy");
         await run("paste-array");
-        await dialog("Paste Array").getByRole("textbox").first().waitFor();
+        await dialog("Paste array").getByRole("textbox").first().waitFor();
       },
     },
     {
@@ -241,11 +351,11 @@ function cases(page) {
         await select("pcb");
         await page.evaluate(() => {
           const parts = WaffleNavHost.doc().items.filter(item => item.kind === "part").slice(0,2);
-          if (parts.length !== 2) throw Error("Align Objects needs two placed PCB parts.");
+          if (parts.length !== 2) throw Error("Align objects needs two placed PCB parts.");
           WaffleNavHost.select(parts.map(part => part.id));
           WaffleNavHost.act("align-dialog");
         });
-        await dialog("Align Objects").getByRole("textbox", {name:/Horizontal spacing/}).waitFor();
+        await dialog("Align objects").getByRole("textbox", {name:/Horizontal spacing/}).waitFor();
       },
     },
     {
@@ -491,7 +601,7 @@ function cases(page) {
           host.select([symbol.id], symbol.id);
         });
         await runLoaded("sch-sync-entries");
-        await dialog("Synchronize sheet entries and ports").getByRole("combobox").first().waitFor();
+        await dialog("Synchronise sheet entries and ports").getByRole("combobox").first().waitFor();
       },
     },
     {

@@ -95,7 +95,7 @@ module.exports = async function paletteLifecycle(browser) {
   const manager = page.getByRole("dialog", {name: "Extensions", exact: true});
   const text = label => palette.getByText(label, {exact: true});
   const button = (within, name) => within.getByRole("button", {name, exact: true});
-  const fableCard = manager.locator(".ext-card").filter({hasText: "Fable Parts"});
+  const fableCard = manager.locator(".ui-manager-side [data-extension]").filter({hasText: "Fable Parts"});
   const clickCommand = label => palette.getByRole("option").filter({hasText: "Lifecycle proof " + label}).first().click();
   const hold = key => page.evaluate(key => paletteLifecycle.holds.add(key), key);
   const sent = key => page.waitForFunction(key => paletteLifecycle.packets.get(key)?.some(p => p.done), key);
@@ -110,14 +110,16 @@ module.exports = async function paletteLifecycle(browser) {
   }
   async function install(id, label) {
     const installation = page.evaluate(async files => { await WaffleExtensions.install(files); }, packageFiles(id, label));
-    await button(page.locator("dialog.ext-prompt[open]"), "Install").click();
+    await button(page.locator("dialog.ext-consent[open]"), "Install").click();
     await installation;
   }
   async function toggle(enabled) {
     await showManager();
     await fableCard.click();
-    await button(manager, enabled ? "Enable" : "Disable").click();
-    await button(manager, enabled ? "Disable" : "Enable").waitFor();
+    // An extension that is only installed offers Activate on its bar; Disable is in its row's menu.
+    if (enabled) await button(manager, "Enable").click();
+    else { await fableCard.focus(); await page.keyboard.press("Shift+F10"); await page.getByRole("menuitem", {name: "Disable", exact: true}).click(); }
+    await manager.locator(".ui-manager-bar").getByRole("button", {name: enabled ? /^(Activate|Disable)$/ : /^Enable$/}).first().waitFor();
     await button(manager, "Close").click();
   }
   async function uninstall() {

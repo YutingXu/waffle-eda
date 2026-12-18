@@ -353,7 +353,7 @@ def generate():
     w("")
     w("## Permissions")
     w("")
-    w("Declare capabilities under `permissions` in `waffle-extension.json`. Browse Extensions and direct package installation use this same list. Revoking a permission takes effect on the next call. [API version compatibility](upgrading.md#extensions)")
+    w("Declare capabilities under `permissions` in `waffle-extension.json`. Browse extensions and direct package installation use this same list. Revoking a permission takes effect on the next call. [API version compatibility](upgrading.md#extensions)")
     w("")
     w("| Permission | What it allows (as the install prompt says it) |")
     w("| --- | --- |")

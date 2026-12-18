@@ -576,7 +576,7 @@ async function shortcuts(page, session, profile, report) {
   report.sequence = sequence;
   report.controls.push(await G.changesByPixel(row.locator(shortcut).first(), "column-gap",
     async () => distance(await renderedShortcut(row.locator(shortcut).first(), "Perturbed gap")), "shortcut sequence gap"));
-  await editor.getByRole("button", {name:"Done", exact:true}).click();
+  await editor.getByRole("button", {name:"Close", exact:true}).click();
 }
 
 async function actions(page, kind) {
@@ -661,7 +661,7 @@ async function auditDialogs(page, session, report, action, context, original) {
         assert.equal(refresh.writes, 0, "Refresh keeps Chromium's existing rendered placeholder text.");
         report.controls.push({label:"Insert palette provider refresh", ...refresh});
       }
-      if (surface.name === "Add Comment" && !report.controls.some(probe => probe.label.startsWith("Comment caption text"))) {
+      if (surface.name === "Add comment" && !report.controls.some(probe => probe.label.startsWith("Comment caption text"))) {
         const readComment = async () => (await G.measureFieldText(page,session,locator)).find(item => item.control === "Comment");
         const comment = fieldText.find(item => item.control === "Comment");
         assert.equal(comment?.mode,"multiline","The review form centres its caption on its first visible textarea line.");
@@ -681,15 +681,15 @@ async function auditDialogs(page, session, report, action, context, original) {
         report.controls.push(...await G.assertFieldTextPerturbations(caption,readWidth,{move:"caption"}));
         report.controls.push(...await G.assertFieldTextPerturbations(caption.locator("xpath=following-sibling::*[1]"),readWidth,{move:"field"}));
       }
-      if (surface.name === "Auto Place (Proposal)" && report.profile === "touch") {
+      if (surface.name === "Auto place · Sensor board" && report.profile === "touch") {
         // The draft opens before the proposal arrives. Check the enlarged, settled form as well.
-        await locator.locator(".autoplace-alt").first().waitFor();
+        await locator.locator(".ui-list[role=radiogroup] > .ui-row").first().waitFor();
         const current = () => G.measureFieldText(page,session,locator);
         const prepared = (await current()).filter(row => ["Place","Strategy","Seed"].includes(row.label));
         assert.equal(prepared.length,3);
         assert.deepEqual(G.failures(G.fieldTextResults(prepared)),[]);
         const readPlace = async () => (await current()).find(item => item.label === "Place");
-        const caption = locator.locator("label.autoplace-field > span",{hasText:/^Place$/});
+        const caption = locator.locator("label.ui-toolbar-field > span",{hasText:/^Place$/});
         report.controls.push(...await G.assertFieldTextPerturbations(caption,readPlace,{move:"caption"}));
       }
       report.strays.push(...strays.map(issue => ({...issue, surface:surface.name})));

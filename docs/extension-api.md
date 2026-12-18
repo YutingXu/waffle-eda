@@ -8,7 +8,7 @@ New to extensions? Start with [extensions.md](extensions.md) (a first extension 
 
 ## Permissions
 
-Declare capabilities under `permissions` in `waffle-extension.json`. Browse Extensions and direct package installation use this same list. Revoking a permission takes effect on the next call. [API version compatibility](upgrading.md#extensions)
+Declare capabilities under `permissions` in `waffle-extension.json`. Browse extensions and direct package installation use this same list. Revoking a permission takes effect on the next call. [API version compatibility](upgrading.md#extensions)
 
 | Permission | What it allows (as the install prompt says it) |
 | --- | --- |
