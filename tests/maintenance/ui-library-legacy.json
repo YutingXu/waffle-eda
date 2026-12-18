@@ -14,7 +14,6 @@
   "dialog | app/packages/drc/rule-sets.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/drc/rules.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/drc/testpoint-manager.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/editor-tools/logo-creator.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/editor-tools/paste-special.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/erc/erc.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/fab-outputs/fab-outputs.js |  | hand-built <dialog>": 1,

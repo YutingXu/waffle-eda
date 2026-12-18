@@ -211,8 +211,10 @@ async function records(browser) {
       await dialog.waitFor({state: "detached"});
       assert.equal(await page.evaluate(() => WaffleNavHost.project().variants.find(v => v.name === "Lite").description), value || undefined);
     };
-    const fromRow = async () => { await page.locator(vr + " .ui-manager-side .ui-row").filter({hasText: "Lite"}).click({button: "right"}); await menuItem(page, "Edit description…"); };
-    const fromActions = async () => { await page.locator(vr).getByRole("button", {name: "Actions"}).click(); await menuItem(page, "Edit description…"); };
+    // The menu item is pressed as soon as it is there: the menu still slides in.
+    const describeItem = () => page.locator(".nav-menu [role=menuitem]").filter({hasText: "Edit description…"}).first().evaluate(b => b.click());
+    const fromRow = async () => { await page.locator(vr + " .ui-manager-side .ui-row").filter({hasText: "Lite"}).click({button: "right"}); await describeItem(); };
+    const fromActions = async () => { await page.locator(vr).getByRole("button", {name: "Actions"}).click(); await describeItem(); };
     await step(page, "variants: set a description", () => describe(fromRow, "Assembly without the display", ""));
     await step(page, "variants: change a description", () => describe(fromActions, "Assembly without the LCD", "Assembly without the display"));
     await step(page, "variants: clear a description", () => describe(fromRow, "", "Assembly without the LCD"));

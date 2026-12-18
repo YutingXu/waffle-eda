@@ -160,121 +160,101 @@ globalThis.WaffleLogo = (() => {
 
   // ---------------------------------------------------------------------------
   // Dialog
-  function open(ctx) {
+  // A banded large dialog: the settings rail beside the preview stage (.ui-split-workspace). The stage is a canvas
+  // well (.logo-stage, which the native drop bridge finds); before an image loads it holds the empty state.
+  async function open(ctx) {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") { ctx.info?.("Open a board layout first."); return; }
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     const U = A().units, unit = U.normal(ctx.units || ctx.project?.units);
     const PCB = globalThis.WafflePCBAppearance;
     const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
-    const button = (text, fn, cls) => { const b = el("button", text, cls); b.type = "button"; b.onclick = fn; return b; };
-    const d = el("dialog", null, "work-dialog logo-dialog"); d.setAttribute("aria-label", "Logo Creator");
-    d.onclose = () => d.remove(); document.body.append(d);
     const state = {mode: "luminance", threshold: 128, invert: false, colors: 3, smoothing: 1, tolerance: .6, minFeature: .15, enforce: false,
       width: 25, height: 0, sizeBy: "width", lock: true, layer: "Silk", mirror: false, mirrorAuto: true, layers: [], showSource: true, showThin: true};
-    let loaded = null, result = null, timer = 0;
+    let loaded = null, result = null, timer = 0, d = null;
 
     // Layout.
-    const head = el("div", null, "logo-head");
-    head.append(el("h2", "Logo Creator"), el("p", "Trace a PNG, JPEG or SVG into filled board regions. Drop an image on the preview or choose a file."));
-    const body = el("div", null, "logo-body");
-    const stage = el("div", null, "logo-stage"), canvas = el("canvas", null, "logo-preview");
+    const stage = el("div", null, "ui-cad-well logo-stage"), canvas = el("canvas", null, "logo-preview");
     canvas.setAttribute("aria-label", "Traced preview"); canvas.setAttribute("role", "img");
-    const empty = el("div", null, "ui-empty logo-empty"); empty.dataset.centred = "";
-    empty.append(el("p", "No image loaded", "ui-empty-title"), el("p", "PNG, JPEG or SVG"));
+    const empty = K.empty({title: "No image loaded", text: "Drop a PNG, JPEG or SVG here, or choose a file.", centred: true});
+    empty.classList.add("logo-empty");
     stage.append(canvas, empty);
-    const controls = el("div", null, "logo-controls");
-    const status = el("p", null, "logo-stats"), warnings = el("ul", null, "logo-warnings");
-    status.setAttribute("role", "status");
-    body.append(stage, controls);
-    const actions = el("div", null, "work-actions");
-    const place = button("Place", () => commit(), "is-primary"); place.dataset.uiDefault = "false";
-    place.disabled = true;
-    actions.append(button("Cancel", () => d.close()), place);
-    d.append(head, body, status, warnings, actions);
+    const warnings = el("div");
+    const stagePane = el("div", null, "ui-workspace-stage"), controls = el("div", null, "ui-workspace-controls");
+    stagePane.append(el("div", "Preview", "ui-workspace-stage-hd"), stage, warnings);
+    const split = el("div", null, "ui-split-workspace");
+    split.append(controls, stagePane);
+    const place = {label: "Place", role: "primary", default: false, disabled: true, run: () => commit()};
 
-    function row(label, control, hint) {
-      const l = el("label", null, "logo-row"); l.append(el("span", label), control);
-      if (hint) l.append(el("small", hint));
-      controls.append(l); return control;
-    }
-    function section(title) { controls.append(el("h3", title)); }
+    let section = null;
+    const row = (label, control, help) => { const r = K.propRow(label, control, {help}); section.append(r); return control; };
+    const sectionOf = title => { section = K.section(title, {}); controls.append(section); };
+    const box = (label, checked = false) => { const b = el("input", null, "ui-checkbox"); b.type = "checkbox"; b.checked = checked; b.setAttribute("aria-label", label); return b; };
     function slider(label, min, max, step, key, fmt) {
-      const wrap = el("span", null, "logo-slider"), r = el("input"), out = el("output");
-      r.className = "ui-slider"; r.type = "range"; r.min = min; r.max = max; r.step = step; r.value = state[key]; r.setAttribute("aria-label", label);
-      out.textContent = fmt(state[key]);
-      r.oninput = () => { state[key] = +r.value; out.textContent = fmt(state[key]); schedule(); };
-      wrap.append(r, out); return row(label, wrap);
+      const s = K.slider({value: state[key], min, max, step, label, output: fmt, onInput: v => { state[key] = +v; schedule(); }});
+      return row(label, s);
     }
     function lengthInput(label, key, after) {
-      const i = el("input"); i.type = "text"; i.inputMode = "decimal"; i.autocomplete = "off"; i.dataset.unit = unit;
+      const m = K.field({unit, label}), i = m.querySelector("input");
+      i.inputMode = "decimal"; i.autocomplete = "off"; i.dataset.unit = unit;
       const show = () => { i.value = state[key] > 0 ? String(U.value(state[key], unit)) : ""; };
-      show(); i.setAttribute("aria-label", label + " (" + unit + ")");
+      show();
       i.onchange = () => { const v = U.parse(i.value, unit); if (!(v > 0) || v > 1000) { show(); return; } state[key] = v; after?.(); schedule(); };
       i.refresh = show;
-      return row(label + " (" + unit + ")", i);
+      row(label, m);
+      return i;
     }
 
     // Source.
-    section("Source");
+    sectionOf("Source");
     const file = el("input"); file.type = "file"; file.accept = ".png,.jpg,.jpeg,.svg,.webp,.bmp,.gif,image/*"; file.hidden = true;
     file.onchange = () => { if (file.files[0]) load(file.files[0]); file.value = ""; };
-    const choose = button("Choose image…", async () => {
+    const choose = K.button("Choose image…", {run: async () => {
       if (ctx.pickFile) { try { const f = await ctx.pickFile([".png", ".jpg", ".jpeg", ".svg", ".webp", ".bmp", ".gif"]); if (f) load(f); } catch (e) { say(e.message); } }
       else file.click();
-    });
-    choose.autofocus = true;
-    const fileName = el("span", "", "logo-file");
+    }});
+    const fileName = el("span", "", "ui-row-detail");
     const pick = el("span", null, "logo-pick"); pick.append(choose, fileName, file);
     row("Image", pick);
-    const modeSel = el("select"); modeSel.setAttribute("aria-label", "Trace mode");
-    for (const [v, t] of [["luminance", "Brightness"], ["alpha", "Transparency"], ["color", "Colours"]]) modeSel.add(new Option(t, v));
-    modeSel.onchange = () => { state.mode = modeSel.value; sync(); schedule(); };
-    row("Trace", modeSel);
+    const modeSel = row("Trace", K.select([["luminance", "Brightness"], ["alpha", "Transparency"], ["color", "Colours"]], {value: state.mode, label: "Trace mode",
+      onChange: v => { state.mode = v; sync(); schedule(); }}));
     const thresholdRow = slider("Threshold", 1, 255, 1, "threshold", v => String(v));
     const colorsRow = slider("Colours", 2, 8, 1, "colors", v => String(v));
-    const inv = el("input"); inv.type = "checkbox"; inv.setAttribute("aria-label", "Invert");
+    const inv = row("Invert", box("Invert"));
     inv.onchange = () => { state.invert = inv.checked; schedule(); };
-    const invRow = row("Invert", inv);
-    slider("Smoothing", 0, 6, 1, "smoothing", v => v ? v + " px" : "off");
-    slider("Simplify", .1, 3, .1, "tolerance", v => v.toFixed(1) + " px");
+    slider("Smoothing", 0, 6, 1, "smoothing", v => +v ? v + " px" : "off");
+    slider("Simplify", .1, 3, .1, "tolerance", v => (+v).toFixed(1) + " px");
 
     // Size and layer.
-    section("Size and layer");
+    sectionOf("Size and layer");
     const widthIn = lengthInput("Width", "width", () => { state.sizeBy = "width"; });
     const heightIn = lengthInput("Height", "height", () => { state.sizeBy = "height"; });
-    const lock = el("input"); lock.type = "checkbox"; lock.checked = true; lock.setAttribute("aria-label", "Lock aspect ratio");
+    const lock = row("Lock aspect", box("Lock aspect ratio", true));
     lock.onchange = () => { state.lock = lock.checked; schedule(); };
-    row("Lock aspect", lock);
-    const layerSel = el("select"); layerSel.setAttribute("aria-label", "Layer");
-    for (const t of TARGETS) layerSel.add(new Option(t.label, t.key));
-    layerSel.onchange = () => { state.layer = layerSel.value; const t = target(state.layer); if (state.mirrorAuto) { state.mirror = !!t.bottom; mir.checked = state.mirror; }
-      state.minFeature = t.limit || state.minFeature; minIn.refresh(); schedule(); };
-    const layerRow = row("Layer", layerSel);
-    const palette = el("div", null, "logo-palette");
-    controls.append(palette);
-    const mir = el("input"); mir.type = "checkbox"; mir.setAttribute("aria-label", "Mirror");
+    const layerSel = row("Layer", K.select(TARGETS.map(t => [t.key, t.label]), {value: state.layer, label: "Layer", onChange: () => {
+      state.layer = layerSel.value; const t = target(state.layer); if (state.mirrorAuto) { state.mirror = !!t.bottom; mir.checked = state.mirror; }
+      state.minFeature = t.limit || state.minFeature; minIn.refresh(); schedule(); }}));
+    const palette = el("div");
+    section.append(palette);
+    const mir = row("Mirror", box("Mirror"), "Bottom-side artwork is mirrored so it reads correctly from below.");
     mir.onchange = () => { state.mirror = mir.checked; state.mirrorAuto = false; draw(); };
-    row("Mirror", mir, "Bottom-side artwork is mirrored so it reads correctly from below.");
     const minIn = lengthInput("Minimum feature", "minFeature");
-    const enforce = el("input"); enforce.type = "checkbox"; enforce.setAttribute("aria-label", "Remove thin features");
+    const enforce = row("Remove thin features", box("Remove thin features"));
     enforce.onchange = () => { state.enforce = enforce.checked; schedule(); };
-    row("Remove thin features", enforce);
-    const viewRow = el("span", null, "logo-pick");
-    const src = el("input"); src.type = "checkbox"; src.checked = true; src.setAttribute("aria-label", "Show source");
-    src.onchange = () => { state.showSource = src.checked; draw(); };
-    const thin = el("input"); thin.type = "checkbox"; thin.checked = true; thin.setAttribute("aria-label", "Highlight thin features");
-    thin.onchange = () => { state.showThin = thin.checked; draw(); };
-    const l1 = el("label"), l2 = el("label"); l1.append(src, " Source"); l2.append(thin, " Thin features");
-    viewRow.append(l1, l2);
+    const src = K.checkbox("Source", {checked: true, onChange: on => { state.showSource = on; draw(); }});
+    const thin = K.checkbox("Thin features", {checked: true, onChange: on => { state.showThin = on; draw(); }});
+    thin.querySelector("input").setAttribute("aria-label", "Highlight thin features");
+    const viewRow = el("span", null, "logo-pick"); viewRow.append(src, thin);
     row("Show", viewRow);
 
     function sync() {
-      const color = state.mode === "color";
-      thresholdRow.closest("label").hidden = color; invRow.closest("label").hidden = color;
-      colorsRow.closest("label").hidden = !color; layerRow.closest("label").hidden = color; palette.hidden = !color;
+      const color = state.mode === "color", hide = (control, on) => { control.closest(".ui-prop-row").hidden = on; };
+      hide(thresholdRow, color); hide(inv, color);
+      hide(colorsRow, !color); hide(layerSel, color); palette.hidden = !color;
     }
     sync();
-    function say(text) { status.textContent = text; }
+    d = WaffleShell.dialog({title: "Logo creator", size: "large", labelWidth: 120, body: [split], actions: [{label: "Cancel", role: "dismiss"}, place], initialFocus: choose});
+    function say(text) { d.update({status: text}); }
 
     // Drop target.
     // Drops inside the dialog never reach the editor's project import.
@@ -315,26 +295,23 @@ globalThis.WaffleLogo = (() => {
       const s = result.stats, ms = performance.now() - t0;
       say(s.polygons + " polygons · " + s.vertices.toLocaleString() + " vertices · " + U.format(result.size[0], unit, 3) + " × " + U.format(result.size[1], unit, 3) +
         " · pixel " + U.format(Math.min(...result.scale), unit, unit === "mil" ? 2 : 4) + " · traced in " + Math.round(ms) + " ms");
-      warnings.replaceChildren(...result.warnings.map(w => el("li", w)));
-      warnings.hidden = !result.warnings.length;
-      place.disabled = result.empty || !s.polygons;
+      warnings.replaceChildren(...result.warnings.map(w => K.statusLine(w, {tone: "warning"})));
+      place.button.disabled = result.empty || !s.polygons;
       draw();
     }
     function renderPalette() {
       const layers = result.trace.layers;
       if (state.layers.length !== layers.length) state.layers = layers.map(l => l.background ? "" : "Silk");
-      palette.replaceChildren(el("h4", "Colour layers"));
-      layers.forEach((l, i) => {
-        const r = el("label", null, "logo-row logo-swatch-row"), sw = el("span", null, "logo-swatch");
+      // One row per traced colour: its swatch, hex and region count as the caption, its layer as the value.
+      palette.replaceChildren(...layers.map((l, i) => {
+        const sw = el("span", null, "logo-swatch"), caption = el("span");
         sw.style.setProperty("--swatch", l.hex); sw.title = l.hex;
-        const s = el("select"); s.setAttribute("aria-label", "Layer for " + l.hex);
-        s.add(new Option(l.background ? "Skip (background)" : "Skip", ""));
-        for (const t of TARGETS) s.add(new Option(t.label, t.key));
-        s.value = state.layers[i];
-        s.onchange = () => { state.layers[i] = s.value; draw(); };
-        const name = el("span"); name.append(sw, " " + l.hex + " · " + l.stats.polygons);
-        r.append(name, s); palette.append(r);
-      });
+        caption.append(sw, " " + l.hex + " · " + l.stats.polygons);
+        const sel = K.select([["", l.background ? "Skip (background)" : "Skip"], ...TARGETS.map(t => [t.key, t.label])], {value: state.layers[i], label: "Layer for " + l.hex,
+          onChange: v => { state.layers[i] = v; draw(); }});
+        const r = K.propRow("", sel); r.firstElementChild.replaceWith(caption);
+        return r;
+      }));
     }
 
     // Preview: source dimmed, traced regions in layer colours, thin features red.
@@ -382,12 +359,11 @@ globalThis.WaffleLogo = (() => {
     }
 
     function commit() {
-      if (!result) return;
+      if (!result) return false;
       const keys = result.trace.layers ? state.layers : null;
       const t = target(state.layer);
       const out = build(result, {layer: state.layer, layers: keys, mirror: result.trace.layers ? undefined : state.mirror});
-      if (!out.items.length) { say("Nothing to place: assign at least one colour to a layer."); return; }
-      d.close();
+      if (!out.items.length) { say("Nothing to place: assign at least one colour to a layer."); return false; }
       if (ctx.place) { ctx.place(out.items); ctx.info?.("Click to place the logo (" + out.items.length + " regions, " + out.vertices.toLocaleString() + " vertices)."); return; }
       // Fallback: drop the group at the board centre.
       const b = A().bounds(doc.outline) || [0, 0, 0, 0], cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
@@ -395,8 +371,6 @@ globalThis.WaffleLogo = (() => {
       ctx.info?.("Logo placed on " + t.label + " (" + out.items.length + " regions).");
     }
 
-    globalThis.WaffleShell?.adoptDialog?.(d, {title:head.querySelector("h2"), body:[body,status,warnings], actions});
-    d.showModal();
     requestAnimationFrame(draw);
     return {dialog: d, load};
   }

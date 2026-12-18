@@ -138,7 +138,6 @@
   "packages/editor-tools/lasso.js|catch": 2,
   "packages/editor-tools/lasso.js|dependency": 1,
   "packages/editor-tools/logo-creator.js|catch": 3,
-  "packages/editor-tools/logo-creator.js|dependency": 1,
   "packages/editor-tools/motion-service.js|dependency": 1,
   "packages/editor-tools/paste-special.js|catch": 1,
   "packages/editor-tools/paste-special.js|dependency": 4,

@@ -54,7 +54,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/library/library-editor.js | modal | 1 | New component |
 | app/packages/library/library-panel.js | factory | 2 | Editors, wizards, library sources and component management listed below, and the Symbol and Footprint Editor tabs (a non-modal dialog in a document view) |
 | app/packages/library/library-ui.js | popover | 1 | Library parameter filters (the Library panel and the Library tab) |
-| app/packages/editor-tools/logo-creator.js | modal | 1 | Logo Creator |
 | app/packages/notebook-authoring/math-editor.js | modal | 1 | Insert or edit an equation |
 | app/packages/mcad-dxf/mcad-panel.js | modal | 1 | Mechanical collaboration prompts |
 | app/packages/history-diff-merge/merge-ui.js | modal | 1 | Resolve merge conflicts |
@@ -134,6 +133,7 @@ Ten tools open on the tool surface (`WaffleShell.openTool`) instead of a dialog.
 | app/packages/editor-tools/clip-history.js | shell | 1 | Clipboard history |
 | app/packages/editor-tools/find-similar-dialog.js | shell | 1 | Find similar objects on boards and schematics |
 | app/packages/editor-tools/paste-special.js | shell | 1 | Paste special and Paste array |
+| app/packages/editor-tools/logo-creator.js | shell | 1 | Logo creator |
 | app/packages/editor-tools/variants.js | shell | 2 | Variant management and a variant's description |
 | app/packages/eco-netlist/eco.js | shell | 1 | Sync settings (the change order in a dialog) |
 | app/packages/schematic-authoring/blocks.js | shell | 1 | Layout blocks |

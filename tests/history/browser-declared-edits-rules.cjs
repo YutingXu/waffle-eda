@@ -162,7 +162,8 @@ async function changeOrder(browser) {
     await step(page, "ECO: never sync a change", () => press(page, "Never sync", eco));
     await settings();
     await step(page, "ECO: sync a change again", () => press(page, "Sync again", eco));
-    await press(page, "Back to changes", eco);
+    // Back to changes is the same head command, in the tool's tab strip.
+    await settings();
     await press(page, "Re-compare", eco);
     await step(page, "ECO: execute the change order", async () => {
       await press(page, "Validate changes", eco);
@@ -193,9 +194,9 @@ async function annotation(browser) {
       if (quiet) await step(page, "annotate quietly", async () => { await page.evaluate(() => WaffleNavHost.act("annotate-quiet")); await page.waitForFunction(() => !WaffleNavHost.project().documents[0].items.some(i => i.ref === "R?")); });
       else {
         await page.evaluate(() => WaffleNavHost.act("annotate"));
-        await page.locator("dialog.annotate-dialog[open]").waitFor();
-        await press(page, "Update Changes List", "dialog.annotate-dialog[open]");
-        await step(page, "annotate: accept changes", () => press(page, "Accept Changes", "dialog.annotate-dialog[open]"));
+        await page.getByRole("dialog", {name: "Annotate schematics", exact: true}).waitFor();
+        await press(page, "Update change list");
+        await step(page, "annotate: accept changes", () => press(page, "Annotate"));
       }
     } finally { await page.close(); }
   }
