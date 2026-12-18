@@ -197,75 +197,72 @@ globalThis.WaffleViaStubs = (() => {
   }
 
   // ---------------------------------------------------------------- dialog
-  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  function button(text, act, cls, title) { const b = el("button", text, cls); b.classList.add("ui-button"); b.type = "button"; b.onclick = act; if (title) b.title = title; return b; }
-  const STATUS = {ok: "OK", over: "Back-drill", backdrilled: "Back-drilled", severed: "Cuts used layer", unused: "Unconnected"};
-  function open(ctx) {
+  const STATUS = {ok: ["OK", "success"], over: ["Back-drill", "warning"], backdrilled: ["Back-drilled", "success"], severed: ["Cuts used layer", "danger"], unused: ["Unconnected"]};
+  let openDialog = null;
+  async function open(ctx) {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") { ctx.info?.("Open a board layout for the via stub report."); return null; }
-    document.querySelectorAll("dialog.vstub-dialog").forEach(x => x.close());
+    const K = await WaffleLazy.need("WaffleUIKit"), el = K.el;
+    openDialog?.close();
     const U = globalThis.Waffle?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
-    const fmt = mm => U ? U.value(mm, unit, unit === "mil" ? 1 : 3) + " " + unit : round(mm) + " mm"; // "0 mm", as elsewhere in the UI
-    let max = DEFAULT_MAX, onlyIssues = false, rep = null;
-    const d = el("dialog", null, "ui-dialog work-dialog vstub-dialog", {"aria-label": "Via stub report"});
-    const head = el("div", null, "vstub-head"), summary = el("p", null, "vstub-summary", {role: "status", "aria-live": "polite"});
-    head.append(el("h2", "Via Stub Report", "ui-dialog-title"), summary);
-    const tools = el("div", null, "work-toolbar vstub-tools");
-    const limit = el("input", null, "vstub-limit ui-field", {type: "number", min: "0", step: "0.05", "aria-label": "Default stub limit in mm"});
-    limit.dataset.numericUnit = "mm"; limit.value = String(max);
+    const fmt = mm => (U ? U.value(mm, unit, unit === "mil" ? 1 : 3) : round(mm)) + "\u00a0" + unit; // "0 mm", as elsewhere in the UI
+    let max = DEFAULT_MAX, onlyIssues = false, rep = null, d = null;
+    const say = text => d.update({status: text});
+    const limitBox = K.field({type: "number", value: max, unit: "mm", label: "Limit without a rule"}), limit = limitBox.querySelector("input");
+    limit.min = "0"; limit.step = "0.05"; limit.dataset.numericUnit = "mm";
     limit.onchange = () => { const v = Number(limit.value); if (v >= 0) { max = v; paint(); } };
-    const filter = el("label", null, "vstub-filter"), box = el("input", null, "ui-checkbox", {type: "checkbox"});
-    box.onchange = () => { onlyIssues = box.checked; paint(); };
-    filter.append(box, el("span", " Only vias that need attention"));
-    const limitLabel = el("label", null, "vstub-filter");
-    limitLabel.append(el("span", "Limit without a rule (mm) "), limit);
-    tools.append(limitLabel, filter, button("Back-drill all flagged", () => {
+    const filter = K.checkbox("Only vias that need attention", {onChange: on => { onlyIssues = on; paint(); }});
+    const backdrillAll = K.button("Back-drill all flagged", {variant: "quiet", title: "Set back-drills from the exposed outer stub side(s) to the nearest used layer on every flagged via", run: () => {
       const flagged = rep.rows.filter(r => r.status === "over" && r.recommend);
-      if (!flagged.length) { summary.textContent = "No via needs back-drilling."; return; }
+      if (!flagged.length) { say("No via needs back-drilling."); return; }
       ctx.edit(() => { for (const r of flagged) { const v = ctx.doc.items.find(i => i.id === r.id); if (v) setBackdrill(v, r.recommend); } }, undefined, [{doc: ctx.doc, items: flagged.map(r => r.id)}]);
-      paint(); summary.textContent += " · " + flagged.length + " back-drill" + (flagged.length === 1 ? "" : "s") + " added.";
-    }, "", "Set back-drills from the exposed outer stub side(s) to the nearest used layer on every flagged via"));
-    const wrap = el("div", null, "vstub-table-wrap ui-dialog-body"), table = el("table", null, "ui-table vstub-table"), tbody = el("tbody");
-    const hr = el("tr");
-    for (const h of ["Via", "Net", "Span", "Used layers", "Top stub", "Bottom stub", "Residual", "Back-drill", "Status", ""]) hr.append(el("th", h, null, {scope: "col"}));
-    const thead = el("thead"); thead.append(hr); table.append(thead, tbody); wrap.append(table);
-    const footer = el("div", null, "work-actions ui-dialog-actions");
-    footer.append(button("Close", () => d.close()));
-    d.append(head, tools, wrap, footer);
-    d.addEventListener("close", () => d.remove(), {once: true});
-    d.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); d.close(); } });
+      say(paint() + " · " + flagged.length + " back-drill" + (flagged.length === 1 ? "" : "s") + " added.");
+    }});
+    const table = el("table", "ui-table vstub-table"), tbody = el("tbody"), hr = el("tr");
+    for (const [h, number] of [["Via", 1], ["Net"], ["Span"], ["Used layers"], ["Top stub", 1], ["Bottom stub", 1], ["Residual", 1], ["Back-drill"], ["Status"], ["", 0]]) {
+      const th = el("th", number ? "is-number" : null, h); th.scope = "col"; hr.append(th);
+    }
+    const thead = el("thead"); thead.append(hr); table.append(thead, tbody);
+    // Draws the rows and returns the counts line, the dialog's status.
     function paint() {
-      try { rep = report(ctx.doc, ctx.defs, {project: ctx.project, defaultMax: max}); } catch (e) { summary.textContent = e.message; return; }
+      try { rep = report(ctx.doc, ctx.defs, {project: ctx.project, defaultMax: max}); } catch (e) { return e.message; }
       const c = rep.counts;
-      summary.textContent = c.vias + " via" + (c.vias === 1 ? "" : "s") + " · " + c.stubs + " with stubs · " + c.over + " over the limit · " + c.backdrilled + " back-drilled" +
-        (c.severed ? " · " + c.severed + " cut a used layer" : "") + " · board " + fmt(rep.total) + (rep.estimated ? " (estimated stack)" : "");
       tbody.replaceChildren();
       const rows = onlyIssues ? rep.rows.filter(r => r.status === "over" || r.status === "severed") : rep.rows;
       rows.forEach((r, n) => {
-        const tr = el("tr", null, "vstub-" + r.status);
-        const bd = el("input", null, "ui-checkbox", {type: "checkbox", "aria-label": "Back-drill via " + (n + 1) + " on " + r.net});
+        const tr = el("tr");
+        const bd = el("input", "ui-checkbox");
+        bd.type = "checkbox"; bd.setAttribute("aria-label", "Back-drill via " + (n + 1) + " on " + r.net);
         bd.checked = !!r.backdrill; bd.disabled = !r.backdrill && !r.recommend;
         bd.onchange = () => {
           ctx.edit(() => { const v = ctx.doc.items.find(i => i.id === r.id); if (v) setBackdrill(v, bd.checked ? r.recommend || {from: "bottom", toLayer: r.used.at(-1)} : null); }, undefined, [{doc: ctx.doc, items: [r.id]}]);
-          paint();
+          say(paint());
         };
         const cell = el("td"); cell.append(bd);
-        if (r.backdrills?.length) cell.append(el("span", " " + r.backdrills.map(b => b.side + " → " + b.stopLayer).join(", ")));
+        if (r.backdrills?.length) cell.append(" " + r.backdrills.map(b => b.side + " → " + b.stopLayer).join(", "));
         else if (r.recommend) {
           const recTxt = r.recommend.from === "both" ? "top → " + r.recommend.top.toLayer + ", bottom → " + r.recommend.bottom.toLayer : r.recommend.from + " → " + r.recommend.toLayer;
-          cell.append(el("span", " " + recTxt, "vstub-hint"));
+          cell.append(el("span", "vstub-hint", " " + recTxt));
         }
-        const locate = button("Locate", () => { try { ctx.locate ? ctx.locate(r.id, r.at) : ctx.select?.(r.id); } catch (e) { summary.textContent = e.message; } });
-        locate.setAttribute("aria-label", "Locate via " + (n + 1) + " on " + r.net);
-        const act = el("td"); act.append(locate);
-        tr.append(el("td", String(n + 1), "n"), el("td", r.net), el("td", r.span.join("–")), el("td", r.used.join(", ") || "—"),
-          el("td", fmt(r.stubTop), "n"), el("td", fmt(r.stubBottom), "n"), el("td", fmt(r.residual), "n"), cell,
-          el("td", STATUS[r.status], "vstub-status"), act);
+        const locate = K.iconButton("locate", "Locate via " + (n + 1) + " on " + r.net, {size: "sm", run: () => { try { ctx.locate ? ctx.locate(r.id, r.at) : ctx.select?.(r.id); } catch (e) { say(e.message); } }});
+        const actions = el("span", "ui-row-actions"); actions.dataset.reveal = ""; actions.append(locate);
+        const status = el("td"), [word, tone] = STATUS[r.status]; status.append(K.badge(word, tone));
+        const num = text => el("td", "is-number", text), act = el("td"); act.append(actions);
+        tr.append(num(String(n + 1)), el("td", null, r.net), el("td", null, r.span.join("–")), el("td", null, r.used.join(", ") || "—"),
+          num(fmt(r.stubTop)), num(fmt(r.stubBottom)), num(fmt(r.residual)), cell, status, act);
         tbody.append(tr);
       });
-      if (!rows.length) { const tr = el("tr"), td = el("td", null, null, {colspan: "10"}), box = el("div", onlyIssues ? "No via needs attention." : "The board has no vias on a net.", "ui-empty vstub-empty", {"data-centred": ""}); td.append(box); tr.append(td); tbody.append(tr); }
+      if (!rows.length) {
+        const tr = el("tr"), td = el("td");
+        td.colSpan = 10; td.append(K.empty({text: onlyIssues ? "No via needs attention." : "The board has no vias on a net.", centred: true})); tr.append(td); tbody.append(tr);
+      }
+      return c.vias + " via" + (c.vias === 1 ? "" : "s") + " · " + c.stubs + " with stubs · " + c.over + " over the limit · " + c.backdrilled + " back-drilled" +
+        (c.severed ? " · " + c.severed + " cut a used layer" : "") + " · board " + fmt(rep.total) + (rep.estimated ? " (estimated stack)" : "");
     }
-    document.body.append(d); paint(); globalThis.WaffleShell?.adoptDialog?.(d); d.showModal();
+    const status = paint();
+    d = openDialog = WaffleShell.dialog({title: "Via stub report", size: "large", body: [table], status, className: "vstub-dialog", initialFocus: limit,
+      toolbar: [K.toolbarField("Limit without a rule", limitBox), filter, "->", backdrillAll],
+      actions: [{label: "Close", role: "dismiss", default: false}], onClose: () => { if (openDialog === d) openDialog = null; }});
     return d;
   }
   return Object.freeze({DEFAULT_MAX, report, drc, setBackdrill, open, physical});

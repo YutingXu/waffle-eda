@@ -13,8 +13,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/shell/workbench/about.js | modal | 1 | About Waffle EDA and Licenses and notices |
 | app/packages/ai-assistant/ai.js | modal | 1 | AI integration and proposed edit review |
 | app/packages/import-export-altium/altium-project-export.js | modal | 1 | Export Altium project |
-| app/packages/pcb-placement/autoplace.js | modal | 1 | Auto Place proposal and Plan Power Planes |
-| app/packages/pcb-autorouter/autorouter.js | modal | 1 | Autorouter |
 | app/packages/schematic-authoring/blocks.js | modal | 1 | Save layout block and Place layout block |
 | app/packages/bom/bom.js | shell | 1 | Bill of materials |
 | app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part, Place calculation and Edit calculation |
@@ -35,9 +33,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/fab-outputs/fab-outputs.js | modal | 1 | Fabrication outputs |
 | app/packages/fab-outputs/fab-presets.js | modal | 1 | Fab preset |
 | app/packages/fab-outputs/fab-profiles.js | modal | 1 | Fab profiles |
-| app/packages/pcb-autorouter/fanout.js | modal | 1 | Fanout |
 | app/shell/project-io-staging/foreign-draft-ui.js | modal | 1 | Close or restore a foreign project draft |
-| app/packages/pcb-stackup/hdi.js | modal | 1 | HDI Via Setup |
 | app/packages/translator-worker/import-worker-client.js | modal | 1 | Choose design files |
 | app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input Diagnostics (Help › Troubleshooting) |
 | app/index.html | modal | 2 | Command palette in palette.js and Component library in editor.js |
@@ -49,7 +45,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/mcad-dxf/mcad-panel.js | modal | 1 | Mechanical collaboration prompts |
 | app/packages/schematic-authoring/multichannel.js | modal | 1 | Copy room formats |
 | app/packages/editor-tools/paste-special.js | modal | 1 | Smart paste |
-| app/packages/pcb-pours/polygon-pour.js | modal | 1 | Polygon Pour |
+| app/packages/pcb-pours/polygon-pour.js | modal | 1 | Polygon pour |
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
 | app/packages/fab-outputs/print.js | modal | 1 | Print and Export PDF |
 | app/packages/fab-outputs/print-report.js | modal | 1 | Print and Export PDF for reports (BOM, Messages, comparison) |
@@ -65,18 +61,14 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/schematic-authoring/sch-object-forms.js | modal | 1 | Place sheet symbol and Add sheet entry |
 | app/packages/schematic-authoring/sch-place.js | popover | 1 | Placement properties when a dock is unavailable |
 | app/shell/commands-keymap/scripting.js | modal | 1 | Save script |
-| app/packages/pcb-stackup/stackup.js | modal | 1 | Layer Stack Manager |
 | app/shell/workbench/start-page.js | modal | 1 | New project and project templates |
 | app/packages/mcad-dxf/step-export.js | modal | 1 | Export 3D model |
 | app/packages/stress/stress.js | shell | 1 | Component stress |
-| app/packages/pcb-placement/support-placement.js | popover | 1 | Support component placement |
 | app/packages/library/symbols.js | modal | 1 | Symbol styles and skipped mappings report |
 | app/shell/prefs-theme-i18n/theme-editor.js | modal | 1 | Theme editor and customization |
 | app/shell/prefs-theme-i18n/theme-picker.js | modal | 1 | Quick theme picker |
 | app/shell/ui/dialog.js | factory | 1 | Shared dialog builder for the shell workflows listed below |
 | app/shell/ui/kit.js | popover | 1 | Shared popover frame (K.popover); each feature places it |
-| app/packages/pcb-stackup/via-stubs.js | modal | 1 | Via stub report |
-| app/packages/pcb-stackup/viastack.js | modal | 2 | Via stack and Via templates |
 | app/shell/navigation/view-config.js | popover | 1 | View Configuration |
 | app/packages/view3d/view3d.js | popover | 1 | 3D view options |
 | app/packages/onboarding-compat/vscode-keys.js | modal | 1 | Import VS Code keybindings |
@@ -125,6 +117,13 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/ai-assistant/ai-ui.js | shell | 2 | Ask AI: clear activity and forget a provider key |
 | app/shell/workbench/workspace-tools.js | shell | 1 | Review changes, shared by AI suggestions and macro replays |
 | app/packages/slides-views/links-ui.js | shell | 4 | Links: target picker, remove link, broken link and open link |
+| app/packages/pcb-placement/autoplace.js | shell | 2 | Auto place and Plan power planes |
+| app/packages/pcb-autorouter/autorouter.js | shell | 1 | Autorouter |
+| app/packages/pcb-autorouter/fanout.js | shell | 1 | Fanout options |
+| app/packages/pcb-stackup/hdi.js | shell | 1 | HDI via setup |
+| app/packages/pcb-stackup/stackup.js | shell | 1 | Layer stack manager |
+| app/packages/pcb-stackup/via-stubs.js | shell | 1 | Via stub report |
+| app/packages/pcb-stackup/viastack.js | shell | 2 | Via stack and Via templates |
 | app/packages/macros/macros-ui.js | shell | 4 | Macros: delete, import, run parameters and export |
 | app/packages/query/query-ui.js | shell | 2 | Query: save or rename a saved group and delete it |
 | app/shell/project-io-staging/window-commands-ui.js | shell | 2 | Windows (butter.windows) and Pending edit review |

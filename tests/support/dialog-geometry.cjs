@@ -269,8 +269,6 @@ const CLIPPED_FIELDS = [
   ["Bill of materials · Sensor interface", "Supplier part number"],
   ["Constraint Manager", "Filter Status"],
   ["Fabrication outputs", "Origin"],
-  ["HDI Via Setup", "Build-up"],
-  ["Layer Stack Manager", "Copper roughness model"],
   ["Panelize", "Check against"],
   ["To-do list", "Linked object"],
 ];

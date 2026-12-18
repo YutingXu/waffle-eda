@@ -328,7 +328,7 @@
   "packages/onboarding-compat/welcome.js|catch": 26,
   "packages/onboarding-compat/welcome.js|dependency": 6,
   "packages/panelize/panel-ui.js|catch": 12,
-  "packages/panelize/panel-ui.js|dependency": 5,
+  "packages/panelize/panel-ui.js|dependency": 4,
   "packages/panelize/panel.js|.catch": 2,
   "packages/panelize/panel.js|catch": 13,
   "packages/pcb-autorouter/autorouter-v2.js|catch": 15,

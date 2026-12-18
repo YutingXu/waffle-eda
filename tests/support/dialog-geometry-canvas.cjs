@@ -99,7 +99,7 @@ function cases(page) {
           }, "Move a decoupling capacitor off-board");
           h.act("place-support");
         });
-        await waitDialog("Place Support Components");
+        await waitDialog("Place support components");
       },
     },
     {

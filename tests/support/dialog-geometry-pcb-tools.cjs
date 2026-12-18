@@ -100,8 +100,8 @@ function cases(page) {
         await onBoard();
         await act("pcb-polygon");
         await page.locator("#inspector").getByRole("button",{name:"Pour the board outline…",exact:true}).click();
-        await dialog("Polygon Pour").getByRole("combobox",{name:"Connect to net",exact:true}).selectOption("DATA0");
-        await dialog("Polygon Pour").getByRole("radio",{name:"Hatched (Tracks)",exact:true}).click();
+        await dialog("Polygon pour").getByRole("combobox",{name:"Connect to net",exact:true}).selectOption("DATA0");
+        await dialog("Polygon pour").getByRole("radio",{name:"Hatched (Tracks)",exact:true}).click();
       },
     },
     {
@@ -124,7 +124,7 @@ function cases(page) {
       // shared the height out, so a three-line description drew over the next row's title.
       name:"Autorouter strategies and the Net scope",
       async open() {
-        const target = await open("autoroute-all", "Autorouter");
+        const target = await open("autoroute-all", "Autorouter · Sensor board");
         const rows = await target.locator(".ar-strategy").evaluateAll(rows => rows.map(row => {
           const box = row.getBoundingClientRect();
           return {label:row.querySelector(".ui-row-title").textContent, top:box.top, bottom:box.bottom, overflow:row.scrollHeight - row.clientHeight};
@@ -134,14 +134,30 @@ function cases(page) {
           assert.ok(row.overflow <= 0.5, `${row.label}: its text runs ${row.overflow} px past its row`);
           if (index) assert.ok(row.top >= rows[index - 1].bottom - 0.5, `${row.label} overlaps the row above it`);
         }
-        await target.getByRole("tab", {name:"Net", exact:true}).click();
-        // The dialog scrolls under its sticky action row: at the end of the scroll the scope's list clears the row.
+        await target.getByRole("radio", {name:"Net", exact:true}).click();
+        // The rail scrolls above the footer: at the end of its scroll the scope's list clears the foot band.
         const gap = await target.evaluate(dialog => {
-          dialog.scrollTop = dialog.scrollHeight;
-          const actions = [...dialog.querySelectorAll(":scope > .ui-dialog-actions")].find(row => !row.hidden);
-          return actions.getBoundingClientRect().top - dialog.querySelector(".ar-scope-body").getBoundingClientRect().bottom;
+          const rail = dialog.querySelector(".ui-workspace-controls");
+          rail.scrollTop = rail.scrollHeight;
+          return dialog.querySelector(".ui-split-foot").getBoundingClientRect().top - rail.getBoundingClientRect().bottom;
         });
-        assert.ok(gap >= -0.5, `The Net scope ends ${-gap} px under the action row`);
+        assert.ok(gap >= -0.5, `The rail runs ${-gap} px under the foot band`);
+      },
+    },
+    {
+      // A single-ended profile's table shows every column (Z0 to Model) at the dialog's 880 px without a sideways scroll.
+      name:"Layer stack manager Impedance tab with a profile",
+      async open() {
+        const target = await open("stackup", "Layer stack manager · Sensor board");
+        await target.getByRole("tab", {name:"Impedance", exact:true}).click();
+        await target.getByRole("button", {name:"Add profile", exact:true}).click();
+        const table = target.getByRole("table", {name:"Profile values per layer", exact:true});
+        await table.getByText(/Ω$/).first().waitFor();
+        const {scroll, nodes} = await overrun(target, ".ui-dialog-body", "th, .stk-imp-values");
+        assert.ok(scroll <= 0.5, `The Impedance tab scrolls ${scroll} px sideways`);
+        assert.ok(nodes.length > 10 && nodes.every(right => right <= 0.5), `A column or the values run past the body: ${nodes}`);
+        const own = await table.evaluate(node => node.scrollWidth - node.clientWidth);
+        assert.ok(own <= 0.5, `The profile table scrolls ${own} px sideways`);
       },
     },
     {

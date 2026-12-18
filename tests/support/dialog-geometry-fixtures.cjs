@@ -250,8 +250,8 @@ function cases(page) {
     {
       name:"Via Stack in Full Stack mode",
       async open() {
-        const target = await openFor("pcb", "via", "viaStack", "Via stack");
-        await target.getByRole("radio", {name:"Full Stack", exact:true}).click();
+        const target = await openFor("pcb", "via", "viaStack", /^Via stack · /);
+        await target.getByRole("radio", {name:"Full stack", exact:true}).click();
         await target.locator(".vs-table input").first().waitFor();
         await assertMeasures(target);
       },
@@ -259,7 +259,7 @@ function cases(page) {
     {
       name:"Via Templates reached from a selected via",
       async open() {
-        const target = await openFor("pcb", "via", "viaStack", "Via stack");
+        const target = await openFor("pcb", "via", "viaStack", /^Via stack · /);
         await button(target, "Templates…").click();
         await dialog(/via templates/i).waitFor();
       },

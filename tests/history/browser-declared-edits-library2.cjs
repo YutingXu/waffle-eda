@@ -166,7 +166,7 @@ async function stackup(page) {
   await down.click(); await down.click();
   await dialog.locator("tbody tr", {hasText: "Dielectric 1"}).click();
   await down.click();
-  const moved = await step(page, "swap the copper layers under a footprint", () => dialog.getByRole("button", {name: "OK"}).click());
+  const moved = await step(page, "swap the copper layers under a footprint", () => dialog.getByRole("button", {name: "Save stackup"}).click());
   const layer = j => JSON.parse(j).library.find(d => d.id === "def-cu").footprint.shapes.at(-1).layer;
   assert.notEqual(layer(moved.after.json), layer(moved.before.json), "the footprint's copper changed layer");
 }
