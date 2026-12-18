@@ -29,7 +29,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/drc/constraints.js | modeless | 1 | Constraint Manager |
 | app/packages/datasheets/datasheet-reader.js | popover | 1 | Datasheet snip preview |
 | app/packages/review/design-review.js | modal | 1 | Export Design |
-| app/packages/history-diff-merge/diff-view.js | popover | 1 | Comparison display options |
 | app/packages/drawings/drawing.js | modal | 1 | New drawing, drawing view or table, and place or edit drawing text |
 | app/packages/drc/drc-fixes.js | popover | 1 | Suggested fixes |
 | app/packages/schematic-authoring/dynamic-symbol.js | modal | 1 | Dynamic Connector Pins |
@@ -172,7 +171,7 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/packages/history-diff-merge/diff-view.js | shell | 2 | Compare picker and stale comparison review |
 | app/packages/history-diff-merge/history-panel.js | shell | 2 | Leave the live session and Restore for everyone |
 | app/packages/history-diff-merge/merge-ui.js | shell | 2 | Resolve merge conflicts, merge conflict guidance and exact saved versions |
-| app/packages/history-diff-merge/revisions-ui.js | shell | 3 | Board revisions and the revision pickers |
+| app/packages/history-diff-merge/revisions-ui.js | shell | 2 | Board revisions and the revision pickers |
 | app/packages/review/review-comments.js | shell | 1 | Add Comment to a review |
 
 ## Library dialog workflows

@@ -358,10 +358,10 @@ globalThis.WaffleRevisionsUI = (() => {
       const opts = [];
       if (withWorking && w && w.status !== "draft") opts.push({id: "working", text: "Rev " + w.letter + " (working, " + R.statusLabel(w.status).toLowerCase() + ")"});
       for (const r of revs) opts.push({id: r.id, text: "Rev " + r.letter + " · " + R.statusLabel(r.status) + " · " + r.date + (r.notes ? " — " + r.notes.slice(0, 60) : "")});
-      let d;
+      let d, body, actions, list = null;
       if (!opts.length && !(withWorking && w)) {
-        d = G.WaffleShell.dialog({title, body: [K.el("p", null, "No frozen revisions yet. Release the working revision first (Project › Release revision…).")],
-          actions: [{label: "Close", role: "dismiss"}, {label: "Open board revisions", role: "primary", run: () => { d.close(); open(ctx); }}]});
+        body = [K.el("p", null, "No frozen revisions yet. Release the working revision first (Project › Release revision…).")];
+        actions = [{label: "Close", role: "dismiss"}, {label: "Open board revisions", role: "primary", run: () => { d.close(); open(ctx); }}];
       } else {
         let at = 0;
         const rows = opts.map((o, i) => {
@@ -370,7 +370,7 @@ globalThis.WaffleRevisionsUI = (() => {
           row.onclick = () => { at = i; go(); };
           return row;
         });
-        const list = K.list(rows, {label: title, fixed: true});
+        list = K.list(rows, {label: title, fixed: true});
         list.tabIndex = 0;
         const paint = () => { rows.forEach((row, i) => row.setAttribute("aria-selected", String(i === at))); list.setAttribute("aria-activedescendant", "rev-pick-" + at); };
         const go = () => { const o = opts[at]; d.close(); if (o) done(o.id); };
@@ -380,9 +380,10 @@ globalThis.WaffleRevisionsUI = (() => {
           else if (e.key === "Enter") { e.preventDefault(); go(); }
         };
         paint();
-        d = G.WaffleShell.dialog({title, body: [K.el("p", null, prompt + ":"), list],
-          actions: [{label: "Cancel", role: "dismiss"}, {label: "Choose", role: "primary", run: go}], initialFocus: list});
+        body = [K.el("p", null, prompt + ":"), list];
+        actions = [{label: "Cancel", role: "dismiss"}, {label: "Choose", role: "primary", run: go}];
       }
+      d = G.WaffleShell.dialog({title, body, actions, initialFocus: list});
       d.dataset.noCutTooltip = "";
       return d;
     });

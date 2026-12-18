@@ -618,7 +618,8 @@ globalThis.WaffleDiffView = (() => {
     side.prepend(sash);
     body.append(nav, stage, side);
     const live = el("div", null, "visually-hidden"); live.setAttribute("role", "status"); live.setAttribute("aria-live", "polite"); S.live = live;
-    const pop = el("div", null, "dv-pop ui-popover"); pop.hidden = true; pop.setAttribute("role", "dialog"); S.pop = pop;
+    // Where a chip's popover (K.popover) goes; togglePop puts each one in its place.
+    const pop = el("div", null, "dv-pop"); pop.hidden = true; S.pop = pop;
     root.append(head, body, live, pop);
     area.append(root);
     bindStage(); bindKeys(); bindList();
