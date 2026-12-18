@@ -2644,7 +2644,7 @@ globalThis.WaffleSI = (() => {
     }
     return globalThis.WaffleShell.openTool({
       id: "si",
-      title: "Signal Integrity",
+      title: "Signal integrity",
       scope: "pcb",
       defaultHost: "float",
       preferredDockArea: "right",
@@ -2667,30 +2667,33 @@ globalThis.WaffleSI = (() => {
         const fmt = mm => mm == null ? "—" : U ? U.format(mm, unit, unit === "mil" ? 1 : 3) : r4(mm) + " mm";
 
         const statusBadge = el("span", "Analysing…", "ui-badge");
-        const summary = el("span", null, "si-summary", {role: "status", "aria-live": "polite"});
+        const status = WaffleUIKit.statusLine("");
+        status.setAttribute("aria-live", "polite");
+        const summary = status.querySelector(".ui-status-text");
         sctx.setBadge(statusBadge);
 
-        // Top strip: SI physics (3 aligned .ui-prop-row > .ui-field-measure) + Layer Stack targets + Overlays chips.
+        // Three toolbar bands: the SI physics, the impedance targets (and their fallback), the canvas overlays.
         const inputs = {};
         const makeField = (k, label, u, dv) => {
           const inp = el("input", null, "ui-field", {type: "number", step: "any", min: "0", "aria-label": label + " (" + u + ")"});
           inp.dataset.numericUnit = u; inp.value = String(prefs[k] ?? dv); inputs[k] = inp;
           inp.onchange = () => { prefs[k] = inp.value === "" ? null : +inp.value; savePrefs(prefs); refreshTargetBadges(); run(); };
           const wrap = el("span", null, "ui-field-measure"); wrap.append(inp, el("span", u, "ui-field-unit"));
-          const r = el("label", null, "ui-prop-row"); r.append(el("span", label), wrap);
-          return r;
+          return WaffleUIKit.toolbarField(label, wrap);
         };
-        const physics = el("div", null, "si-physics");
+        // A band's caption beside what is not a field (text, badges, chips): the toolbar field's face, not a label.
+        const captioned = (caption, ...content) => { const c = el("div", null, "ui-toolbar-field"); c.append(el("span", caption), ...content); return c; };
+        const band = label => el("div", null, "ui-sheet-toolbar", {role: "toolbar", "aria-label": label});
+        const physics = band("Analysis settings");
         physics.append(
           makeField("rise", "Rise time", "ns", .5),
           makeField("returnRadius", "Return via max", "mm", 1),
           makeField("maxCrosstalk", "Crosstalk limit", "%", 5)
         );
 
-        const targetsBar = el("div", null, "si-targets-bar");
-        const targetsInfo = el("div", null, "si-targets-info");
-        const targetsActions = el("div", null, "si-targets-actions");
-        const fallbackRow = el("div", null, "si-fallback"); fallbackRow.hidden = true;
+        const targetsBar = band("Impedance targets");
+        const targetsInfo = el("span", null, "si-targets-info");
+        const fallbackRow = band("Fallback impedance targets"); fallbackRow.hidden = true;
         fallbackRow.append(
           makeField("target", "Z target", "Ω", 50),
           makeField("diffTarget", "Zdiff target", "Ω", 100),
@@ -2702,13 +2705,12 @@ globalThis.WaffleSI = (() => {
           fallbackBtn.setAttribute("aria-expanded", String(openRow));
         }, "ui-button", "Default impedance targets for nets without a Layer Stack profile");
         fallbackBtn.dataset.variant = "quiet"; fallbackBtn.dataset.size = "sm"; fallbackBtn.setAttribute("aria-expanded", "false");
-        const editStackBtn = button("Edit in Layer Stack…", () => { H.act?.("stackup"); }, "ui-button", "Configure impedance profiles in Layer Stack Manager");
+        const editStackBtn = button("Edit in layer stack manager…", () => { H.act?.("stackup"); }, "ui-button", "Configure impedance profiles in the layer stack manager");
         editStackBtn.dataset.variant = "quiet"; editStackBtn.dataset.size = "sm";
-        targetsActions.append(fallbackBtn, editStackBtn);
-        targetsBar.append(targetsInfo, targetsActions);
+        targetsBar.append(captioned("Impedance targets", targetsInfo), el("span", null, "ui-toolbar-spacer"), fallbackBtn, editStackBtn);
 
         function refreshTargetBadges() {
-          targetsInfo.replaceChildren(el("span", "Impedance targets", "si-bar-label"));
+          targetsInfo.replaceChildren();
           let profs = [];
           try { profs = globalThis.WaffleStackup?.impedanceProfiles?.(H.doc(), H.defs()) || []; } catch { profs = []; }
           if (profs.length) {
@@ -2720,13 +2722,12 @@ globalThis.WaffleSI = (() => {
             if (profs.length > 6) targetsInfo.append(el("span", "+" + (profs.length - 6) + " more", "ui-badge"));
           } else {
             const z = inputs.target.value || "50", zd = inputs.diffTarget.value || "100", tol = inputs.tolerance.value || "10";
-            targetsInfo.append(el("span", "No Layer Stack profiles — using fallback", "si-targets-muted"), el("span", z + " / " + zd + " Ω ±" + tol + " %", "ui-badge"));
+            targetsInfo.append("No layer stack profiles, using fallback ", el("span", z + " / " + zd + " Ω ±" + tol + "\u00a0%", "ui-badge"));
           }
         }
         refreshTargetBadges();
 
-        const overlaysBar = el("div", null, "si-overlays-bar");
-        overlaysBar.append(el("span", "Overlays", "si-bar-label"));
+        const overlaysBar = band("Overlays");
         const chips = el("div", null, "ui-chips", {role: "group", "aria-label": "Canvas overlays"});
         for (const [k, label] of [["impedance", "Impedance"], ["reference", "Reference"], ["return", "Return vias"], ["crosstalk", "Crosstalk"], ["diff", "Diff pairs"]]) {
           const b = el("button", label, "ui-chip", {type: "button", "aria-pressed": String(modes.has(k))});
@@ -2737,9 +2738,7 @@ globalThis.WaffleSI = (() => {
           };
           chips.append(b);
         }
-        overlaysBar.append(chips);
-        const topStrip = el("div", null, "si-top");
-        topStrip.append(physics, targetsBar, fallbackRow, overlaysBar);
+        overlaysBar.append(captioned("Overlays", chips));
 
         // Tab strip with live counts + keyboard roving tabindex.
         const tabs = el("div", null, "si-tabs ui-tabs", {"data-strip": "", role: "tablist", "aria-label": "Analysis results"});
@@ -2766,13 +2765,14 @@ globalThis.WaffleSI = (() => {
         // 2-pane Master-Detail workspace.
         const mainPane = el("div", null, "si-main", {role: "tabpanel", id: "si-tab-panel"});
         const detailPane = el("aside", null, "si-detail", {"aria-label": "Selected net impedance profile"});
-        const workspace = el("div", null, "si-workspace");
+        // A list-detail split: its panes keep their own insets (the table is flush in its pane, not in the tool).
+        const workspace = el("div", null, "ui-split si-workspace");
         workspace.append(mainPane, detailPane);
 
-        // Footer: Send to Messages + Analyse selected net + summary on left; Analyse board on right.
+        // Footer: Send to messages + Analyse selected net + summary on left; Analyse board on right.
         const footStart = el("div", null, "ui-split-foot-start");
-        const footEnd = el("div", null, "ui-split-foot-end work-actions");
-        const toMessages = button("Send to Messages", () => {
+        const footEnd = el("div", null, "ui-split-foot-end");
+        const toMessages = button("Send to messages", () => {
           const M = globalThis.WaffleMessages;
           if (!M || !last) { H.info("Messages are not available."); return; }
           M.set("SI", last.violations.map(v => ({class: v.severity, source: "SI", text: v.title + ": " + v.detail, document: H.project().documents.find(x => x.id === last.document_id)?.name || "", objectId: v.id, point: v.at})));
@@ -2783,9 +2783,8 @@ globalThis.WaffleSI = (() => {
         analyseSelBtn.dataset.variant = "secondary";
         const analyseBtn = button("Analyse board", () => run(), "ui-button is-primary");
         analyseBtn.dataset.variant = "primary";
-        footStart.append(toMessages, analyseSelBtn, summary);
+        footStart.append(toMessages, analyseSelBtn, status);
         footEnd.append(analyseBtn);
-        globalThis.WaffleUI?.orderActions?.(footEnd);
 
         let sliceTimer = null;
         const offDoc = H?.on?.("document", () => {
@@ -2806,7 +2805,7 @@ globalThis.WaffleSI = (() => {
           const c = R.violations.length;
           statusBadge.textContent = c ? c + " finding" + (c === 1 ? "" : "s") : "No findings";
           statusBadge.dataset.tone = c ? (R.violations.some(v => v.severity === "Error") ? "danger" : "warning") : "success";
-          summary.textContent = R.stats.nets + " net" + (R.stats.nets === 1 ? "" : "s") + " · " + R.stats.segments + " segments · " + r2(ms) + " ms" + (R.notes.length ? " · " + R.notes.join(" ") : "");
+          summary.textContent = R.stats.nets + " net" + (R.stats.nets === 1 ? "" : "s") + " · " + R.stats.segments + " segments" + (R.notes.length ? " · " + R.notes.join(" ") : "");
         }
         function quick(net) {
           try {
@@ -2871,7 +2870,7 @@ globalThis.WaffleSI = (() => {
           return wrap;
         }
         const pct = v => v == null ? "—" : (v > 0 ? "+" : "") + v + " %";
-        const numTd = v => el("td", v == null ? "—" : String(v), "si-num is-number");
+        const numTd = v => el("td", v == null ? "—" : String(v), "is-number");
         function worstFindingFor(n, R) {
           const v = R.violations.find(x => x.net === n.net);
           if (v) return v;
@@ -2886,21 +2885,21 @@ globalThis.WaffleSI = (() => {
             eb.append(el("p", "No net selected", "ui-empty-title"), el("p", "Select a net row to inspect its impedance profile along the routed trace."));
             detailPane.append(eb); return;
           }
-          const dHead = el("div", null, "si-detail-head"), dName = el("div", null, "si-detail-name");
-          dName.append(el("h3", n.net));
-          if (n.pair) { const pb = el("span", n.pair.name + " " + n.pair.role, "ui-badge"); pb.dataset.tone = "accent"; dName.append(pb); }
+          // The net's name heads the detail with its badges; its profile is a section, its facts property rows.
+          const badges = [];
+          if (n.pair) { const pb = el("span", n.pair.name + " " + n.pair.role, "ui-badge"); pb.dataset.tone = "accent"; badges.push(pb); }
           const sb = el("span", ({ok: "OK", warn: "Check", fail: "Fail"})[n.status] || n.status, "ui-badge");
           sb.dataset.tone = n.status === "fail" ? "danger" : n.status === "warn" ? "warning" : "success";
-          dHead.append(dName, sb);
-
-          const plotWrap = el("div", null, "si-plot-wrap");
-          plotWrap.append(el("span", "Impedance Profile" + (n.pair ? " (Zdiff)" : ""), "si-plot-label"), plot(n, tDoc()));
+          badges.push(sb);
+          const modelled = n.profile.some(p => p.z != null);
+          const profile = WaffleUIKit.section("Impedance profile" + (n.pair ? " (Zdiff)" : ""), {quiet: true},
+            modelled ? plot(n, tDoc()) : WaffleUIKit.empty({text: "No impedance model along this net."}));
 
           const metrics = el("div", null, "si-metrics");
           const mRow = (label, value, tone) => {
-            const r = el("div", null, "ui-prop-row"), v = el("span", value, "si-metric-val");
-            if (tone) v.dataset.tone = tone;
-            r.append(el("span", label), v); return r;
+            const r = WaffleUIKit.propRow(label, value);
+            if (tone) r.querySelector(".ui-prop-value").dataset.tone = tone;
+            return r;
           };
           metrics.append(
             mRow("Impedance", n.zMin != null ? n.zMin + "–" + n.zMax + " Ω" : "No model"),
@@ -2911,7 +2910,7 @@ globalThis.WaffleSI = (() => {
           );
           if (n.supply) metrics.append(mRow("Supply", n.supply.voltage + " V (" + n.supply.rule + ")"));
 
-          detailPane.append(dHead, plotWrap, metrics);
+          detailPane.append(WaffleUIKit.section(n.net, {actions: badges}), profile, metrics);
 
           const wf = worstFindingFor(n, R);
           if (wf?.detail) {
@@ -2956,10 +2955,10 @@ globalThis.WaffleSI = (() => {
           setCount("crosstalk", xtIssues || R.crosstalk.length, xtIssues ? "warning" : "");
           setCount("pairs", R.pairs.length, pairFails ? "danger" : "");
 
-          if (tab === "nets") mainPane.append(table(["Net", ["Length", "num"], ["Z min–max (Ω)", "num"], ["Target", "num"], ["Worst Δ", "num"], ["Ref", "num"], ["Ret", "num"], "Status"],
+          if (tab === "nets") mainPane.append(table(["Net", ["Length", "num"], ["Z min–max", "num"], ["Target", "num"], ["Worst Δ", "num"], ["Ref", "num"], ["Ret", "num"], "Status"],
             sortedNets(R).map(n => ({status: n.status, selected: n.net === focusNet, n,
-              cells: [n.net + (n.pair ? " (" + n.pair.role + ")" : ""), numTd(fmt(n.length)), numTd(n.zMin != null ? n.zMin + "–" + n.zMax : "—"),
-                numTd(n.target ? n.target + " ±" + n.tolerance + " %" + (n.source === "default" ? " *" : "") : "—"),
+              cells: [n.net + (n.pair ? " (" + n.pair.role + ")" : ""), numTd(fmt(n.length)), numTd(n.zMin != null ? n.zMin + "–" + n.zMax + "\u00a0Ω" : "—"),
+                numTd(n.target ? n.target + "\u00a0Ω ±" + n.tolerance + "\u00a0%" + (n.source === "default" ? "*" : "") : "—"),
                 numTd(pct(n.worstDev)), numTd(n.events.length), numTd(n.counts.ret), statusPill(n.status)]})),
             r => { locate(r.n.results.keys().next().value?.id, null, r.n.net); paint(); }, "No signal nets routed"));
           if (tab === "reference") mainPane.append(table(["Net", "Kind", "Layer", "Reference", ["Length", "num"], "Detail"], R.events.map(e => ({status: e.kind === "partial" ? "warn" : "fail", selected: e.net === focusNet, e,
@@ -2975,7 +2974,7 @@ globalThis.WaffleSI = (() => {
             cells: [p.name, numTd(fmt(p.lengthP)), numTd(fmt(p.lengthN)), numTd(fmt(p.skew)), numTd(p.delaySkew + " ps"), numTd(fmt(p.uncoupled)), statusPill(p.status)]})),
             r => { locate(null, r.p.runs[0]?.a, r.p.positive); paint(); }, "No differential pairs defined"));
           if (tab === "crosstalk") mainPane.append(el("p", "Crosstalk estimate: Kb = (Cm/C + Lm/L)/4, NEXT = Kb·min(1, 2Lc/(v·Tr)), FEXT = Lc/(2v·Tr)·|Cm/C − Lm/L|. Broadside ±50 %.", "si-hint"));
-          if (tab === "nets") mainPane.append(el("p", "* Fallback target (no Layer Stack impedance profile assigned to this net's rule).", "si-hint"));
+          if (tab === "nets") mainPane.append(el("p", "* Fallback target (no layer stack impedance profile assigned to this net's rule).", "si-hint"));
           paintDetail(R);
         }
 
@@ -3007,7 +3006,7 @@ globalThis.WaffleSI = (() => {
         const sel = selectedNet();
         if (sel) quick(sel); else run();
         const content = tDoc().createDocumentFragment();
-        content.append(topStrip, tabs, workspace);
+        content.append(physics, targetsBar, fallbackRow, overlaysBar, tabs, workspace);
         const footer = tDoc().createDocumentFragment();
         footer.append(footStart, footEnd);
         return {content, footer};

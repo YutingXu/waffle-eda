@@ -13,7 +13,7 @@ const TOOLS = [
   ["component-classes", "component-classes", "Component Classes"],
   ["panelize", "panelize", "Panelize"],
   ["eco", "eco", "Update PCB from Schematics"],
-  ["si-analysis", "si", "Signal Integrity"],
+  ["si-analysis", "si", "Signal integrity"],
   ["pdn-analysis", "pdn", "PDN analyser"],
   ["thermal-map", "thermal", "Thermal analysis"],
 ];
