@@ -2316,55 +2316,62 @@ globalThis.WaffleBusRoute = (() => {
     if (members.length < 2) { host.info("Fewer than two of these nets have copper near there."); return; }
     try { startSession(d, members, {at, opts: {order: pick.order}}); } catch (e) { host.info(e.message); }
   }
-  // Picker: groups, a query, and the member order with reordering.
-  function chooseBus(d) {
-    return new Promise(resolve => {
-      if (typeof document === "undefined") { resolve(null); return; }
-      const defs = host.defs(), list = groups(d, defs, host.project());
-      const dlg = document.createElement("dialog"); dlg.className = "ui-dialog work-dialog bus-route-dialog"; dlg.setAttribute("aria-label", "Interactive bus routing");
-      const h = document.createElement("h2"); h.textContent = "Interactive Bus Routing"; h.className = "ui-dialog-title";
-      const sel = document.createElement("select"); sel.className = "ui-field"; sel.setAttribute("aria-label", "Group");
-      for (const g of list) { const op = document.createElement("option"); op.value = g.kind + ":" + g.name; op.textContent = g.name + " (" + g.nets.length + " nets, " + (g.kind === "class" ? "net class" : g.kind === "xsignal" ? "xSignal class" : "length group") + ")"; sel.append(op); }
-      const q = document.createElement("input"); q.type = "text"; q.className = "ui-field"; q.placeholder = "Or a query, e.g. InNetClass('DDR_BYTE0')"; q.setAttribute("aria-label", "Query");
-      const ol = document.createElement("ol"); ol.className = "bus-route-order ui-dialog-body";
-      const msg = document.createElement("p"); msg.className = "bus-route-msg";
-      let nets = [];
-      const render = () => {
-        const ordPairs = pairsOf(d, nets, {project: host.project()});
-        ol.replaceChildren(...nets.map((n, i) => {
-          const li = document.createElement("li"); li.textContent = n;
-          const upOrder = moveInOrder(nets, i, -1, ordPairs);
-          const up = uiBtn("↑", () => { if (!upOrder) return; nets = upOrder; render(); }, {size: "sm", title: "Move up", disabled: !upOrder});
-          const dnOrder = moveInOrder(nets, i, 1, ordPairs);
-          const dn = uiBtn("↓", () => { if (!dnOrder) return; nets = dnOrder; render(); }, {size: "sm", title: "Move down", disabled: !dnOrder});
-          li.append(up, dn); return li;
-        }));
-      };
-      const refresh = () => {
-        try {
-          nets = q.value.trim() ? busNets(d, defs, {query: q.value}, host.project()) : list.find(g => g.kind + ":" + g.name === sel.value)?.nets.slice() || [];
-          msg.textContent = nets.length + " nets. The order is set from the pin geometry when you start; reorder here to override.";
-          manual = false;
-        } catch (e) { nets = []; msg.textContent = e.message; }
-        if (!nets.length && !q.value.trim() && !list.length) msg.textContent = "No net classes or length groups yet: type a query, or select tracks or vias of the bus first.";
-        sel.hidden = !list.length; ol.hidden = !nets.length; go.disabled = nets.length < 2;
-        render();
-      };
-      let manual = false;
-      ol.addEventListener("click", () => { manual = true; });
-      sel.onchange = refresh; q.oninput = refresh;
-      const row = document.createElement("div"); row.className = "dialog-actions work-actions ui-dialog-actions";
-      const done = v => { dlg.close(); dlg.remove(); resolve(v); };
-      const go = uiBtn("Start", () => nets.length >= 2 ? done({nets: nets.slice(), order: manual ? nets.slice() : null}) : (msg.textContent = "Choose two or more nets."), {variant: "primary"});
-      const cancel = uiBtn("Cancel", () => done(null));
-      dlg.addEventListener("cancel", e => { e.preventDefault(); done(null); });
-      row.append(cancel, go);
-      dlg.append(h, sel, q, ol, msg, row);
-      document.body.append(dlg);
-      refresh();
-      globalThis.WaffleShell?.adoptDialog?.(dlg, {initialFocus: list.length ? sel : q});
-      dlg.showModal();
-    });
+  // The order after moving member from to the place of member to, one pair-aware step at a time; null when refused.
+  function moveTo(order, from, to, pairs) {
+    const net = order[from], step = Math.sign(to - from);
+    let next = order;
+    while (next && next.indexOf(net) !== to && step) {
+      const at = next.indexOf(net), moved = moveInOrder(next, at, step, pairs);
+      if (!moved || (moved.indexOf(net) - to) * step > 0) return null;
+      next = moved;
+    }
+    return next;
+  }
+  // Picker: groups, a query, and the member order as a reorderable list.
+  async function chooseBus(d) {
+    if (typeof document === "undefined") return null;
+    const K = await WaffleLazy.need("WaffleUIKit");
+    const defs = host.defs(), list = groups(d, defs, host.project());
+    const sel = K.select(list.map(g => [g.kind + ":" + g.name, g.name + " (" + g.nets.length + " nets, " + (g.kind === "class" ? "net class" : g.kind === "xsignal" ? "xSignal class" : "length group") + ")"]), {label: "Group"});
+    const q = K.field({label: "Query", placeholder: "Optional"});
+    const groupRow = K.propRow("Group", sel), order = K.reorderable(K.list([], {label: "Member order", fixed: true}), {
+      canMove: (from, to) => !!moveTo(nets, from, to, pairs()),
+      onMove: (from, to) => { const net = nets[from]; nets = moveTo(nets, from, to, pairs()); manual = true; render(); return nets.indexOf(net); }});
+    const note = K.el("p", null, "The order is set from the pin geometry when you start; reorder here to override.");
+    let nets = [], manual = false, dlg = null;
+    const pairs = () => pairsOf(d, nets, {project: host.project()});
+    const say = text => dlg?.update({status: text});
+    const render = () => {
+      const ordPairs = pairs();
+      order.replaceChildren(...nets.map((n, i) => {
+        const up = moveInOrder(nets, i, -1, ordPairs), down = moveInOrder(nets, i, 1, ordPairs);
+        const move = next => () => { nets = next; manual = true; render(); };
+        const menu = () => [{label: "Move up", enabled: !!up, run: move(up)}, {label: "Move down", enabled: !!down, run: move(down)}];
+        const more = K.iconButton("more", "Move " + n, {size: "sm"});
+        more.onclick = () => WaffleLazy.need("WaffleContextMenu").then(m => m.dropdown(more, menu()));
+        return K.row({title: n, icon: K.el("span", null, String(i + 1)), actions: [more], menu});
+      }));
+    };
+    const refresh = () => {
+      let status;
+      try {
+        nets = q.value.trim() ? busNets(d, defs, {query: q.value}, host.project()) : list.find(g => g.kind + ":" + g.name === sel.value)?.nets.slice() || [];
+        status = nets.length + " nets";
+        manual = false;
+      } catch (e) { nets = []; status = e.message; }
+      if (!nets.length && !q.value.trim() && !list.length) status = "No net classes or length groups yet: type a query, or select tracks or vias of the bus first.";
+      groupRow.hidden = !list.length; order.hidden = note.hidden = !nets.length;
+      if (start.button) start.button.disabled = nets.length < 2;
+      render();
+      say(status);
+    };
+    sel.onchange = refresh; q.oninput = refresh;
+    const start = {label: "Start", role: "primary", value: "start"};
+    dlg = WaffleShell.dialog({title: "Interactive bus routing", labelWidth: 120, initialFocus: list.length ? sel : q,
+      body: [groupRow, K.propRow("Query", q, {help: "e.g. InNetClass('DDR_BYTE0')"}), order, note],
+      actions: [{label: "Cancel", role: "dismiss"}, start]});
+    refresh();
+    return await dlg.done === "start" ? {nets: nets.slice(), order: manual ? nets.slice() : null} : null;
   }
   // A click with the bus tool and no session: start the last bus again from its copper nearest the click.
   function restart(p) {

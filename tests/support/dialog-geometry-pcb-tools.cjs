@@ -61,7 +61,7 @@ function cases(page) {
         });
         const target = dialog("Interactive bus routing");
         await target.getByRole("combobox",{name:"Group",exact:true}).selectOption("class:Timing data");
-        assert.equal(await target.locator("ol > li").count(),2);
+        assert.equal(await target.getByRole("listbox",{name:"Member order",exact:true}).locator(".ui-row").count(),2);
         assert.ok(await target.getByRole("button",{name:"Start",exact:true}).isEnabled());
       },
     },

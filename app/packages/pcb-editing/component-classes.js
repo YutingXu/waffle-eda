@@ -419,8 +419,8 @@ globalThis.WaffleComponentClasses = (() => {
         };
         const body = cel("div", null, "ui-split-manager");
         const side = cel("div", null, "ui-manager-side");
-        const sideList = cel("div", null, "ui-list ui-manager-side-list");
-        sideList.setAttribute("role", "listbox"); sideList.setAttribute("aria-label", "Component classes"); sideList.dataset.columns = "";
+        const sideList = K.list([], {label: "Component classes"});
+        sideList.classList.add("ui-manager-side-list");
         const main = cel("div", null, "ui-manager-main");
         body.append(side, main);
 
