@@ -91,6 +91,12 @@ globalThis.WaffleUIGallery = (() => {
           signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); });
         })}]});
     };
+    // form:true: one Enter after typing the number applies the dialog, as a hand-built <form> dialog did.
+    const formDialog = () => {
+      const width = k.field({type: "number", value: "0.25", unit: "mm", label: "Width"});
+      globalThis.WaffleShell.dialog({title: "Track Width", form: true, body: [k.propRow("Width", width)], initialFocus: width,
+        actions: [{label: "Cancel", role: "dismiss"}, {label: "Apply", role: "primary"}]});
+    };
     const table = () => {
       const t = k.el("table", "ui-table"), head = k.el("thead"), body = k.el("tbody"), tr = k.el("tr");
       for (const [h, n] of [["Designator"], ["Value"], ["Qty", true]]) { const th = k.el("th", n ? "is-number" : null, h); tr.append(th); }
@@ -244,7 +250,7 @@ globalThis.WaffleUIGallery = (() => {
       family("button", "Buttons", "One face per variant: soft-fill secondary, primary, quiet and danger. Sizes sm, md (default) and lg.",
         specimen("Variants", b("Secondary"), b("Primary", {variant: "primary"}), b("Quiet", {variant: "quiet"}), b("Delete", {variant: "danger"})),
         specimen("Sizes", b("Small", {size: "sm"}), b("Medium"), b("Large", {size: "lg"})),
-        specimen("Quiet toggle", b("Pin", {variant: "quiet", pressed: true}), b("Pin", {variant: "quiet"})),
+        specimen("Quiet toggle (in a toolbar)", k.toolbar([b("Pin", {variant: "quiet", pressed: true}), b("Pin", {variant: "quiet"})], {label: "View"})),
         specimen("States", b("Pressed", {pressed: true}), b("Disabled", {disabled: true}), b("Primary disabled", {variant: "primary", disabled: true}), focusDemo(b("Keyboard focus"))),
         specimen("With an icon", iconLabel("Show history", "history", "sm"), iconLabel("Locate", "locate"), k.menuButton("Export", menuEntries))),
       family("icon-button", "Icon buttons", "A square button around one icon; its label is the tooltip and accessible name.",
@@ -382,15 +388,15 @@ globalThis.WaffleUIGallery = (() => {
           k.settingRow("Include previews", k.switchRow("Include previews", {hideLabel: true}), {depends: true}),
           k.settingRow("Update server", [k.field({value: "https://updates.example", label: "Update server"}), b("Test", {size: "sm"})], {stack: true})))),
       family("row", "List and tree rows", "One row shape for lists and trees: icon, title, detail, meta, actions on hover.",
-        specimen("Leading checkbox and dot", (() => { const check = k.el("input", "ui-checkbox"); check.type = "checkbox"; check.checked = true; check.setAttribute("aria-label", "Fitted");
-          const list = k.list([k.row({title: "R12", lead: check, meta: "0402"}), k.row({title: "Stale footprint", icon: k.dot("warning", {label: "Stale"}), meta: "U3"})], {label: "Parts"}); list.style.inlineSize = "280px"; return list; })()),
-        specimen("Picker (Up, Down, Enter)", (() => { const box = k.el("div"); box.style.inlineSize = "280px"; const search = k.search({label: "Find a variant"});
-          box.append(search, k.list(["Base design", "Low cost", "Evaluation kit"].map((title, i) => k.row({title, selected: i === 1})), {label: "Variants", onSelect: () => {}, search: search.input})); return box; })()),
         specimen("List", k.list([
           k.row({title: "Sensor board", icon: "board", detail: "PCB · Saved 2 min ago", meta: "v12"}),
           k.row({title: "Power", icon: "schematic", detail: "Sheet 2", selected: true, actions: [k.iconButton("delete", "Remove", {size: "sm"})], reveal: false}),
           k.row({title: "Removed view", icon: "dview", state: "broken", detail: "Target deleted"}),
           k.row({title: "Loading revision…", icon: "open", state: "pending", meta: k.spinner({size: "sm", label: "Loading"})})], {label: "Documents"})),
+        specimen("Leading checkbox and dot", (() => { const check = k.el("input", "ui-checkbox"); check.type = "checkbox"; check.checked = true; check.setAttribute("aria-label", "Fitted");
+          const list = k.list([k.row({title: "R12", lead: check, meta: "0402"}), k.row({title: "Stale footprint", lead: k.dot("warning", {label: "Stale"}), meta: "U3"}), k.row({title: "C4", icon: "part", meta: "0603"})], {label: "Parts"}); list.style.inlineSize = "280px"; return list; })()),
+        specimen("Picker (Up, Down, Enter)", (() => { const box = k.el("div"); box.style.inlineSize = "280px"; const search = k.search({label: "Find a variant"});
+          box.append(search, k.list(["Base design", "Low cost", "Evaluation kit"].map((title, i) => k.row({title, selected: i === 1})), {label: "Variants", onSelect: () => {}, search: search.input})); return box; })()),
         specimen("Context menu", k.list([k.row({title: "Low cost", meta: "5 fitted", menu: () => [{label: "Rename…", run: () => {}}, {label: "Duplicate", run: () => {}}, "-", {label: "Delete", run: () => {}}]}),
           k.row({title: "Evaluation kit", meta: "12 fitted"})], {label: "Variants"})),
         specimen("Pressable rows", k.list([k.row({title: "Open the board", icon: "board", press: true, run: () => {}}), k.row({title: "Board.PcbDoc", detail: "Opened 2 min ago", icon: "board"})], {label: "Start"})),
@@ -449,9 +455,12 @@ globalThis.WaffleUIGallery = (() => {
         specimen("With its head", k.popover({title: "Snap", onClose: () => {}, body: [k.checkbox("Snap to grid", {checked: true}), k.checkbox("Snap to objects")]})),
         specimen("That commits", (() => { const p = k.popover({title: "Rename net", onClose: () => {}, body: [k.field({value: "VREF", label: "Name"})], status: "Used on 3 sheets",
           actions: [b("Rename", {variant: "primary"})]}); p.style.inlineSize = "300px"; return p; })()),
-        specimen("Table", k.popover({title: "Clearances", table: true, onClose: () => {}, body: [table()]}))),
+        specimen("Table", k.popover({title: "Clearances", table: true, onClose: () => {}, body: [table()]})),
+        specimen("Caption column (labelWidth 160)", k.popover({title: "Copper pour", labelWidth: 160, onClose: () => {},
+          body: [k.propRow("Clearance to other nets", k.field({type: "number", value: "0.3", unit: "mm", label: "Clearance to other nets"})), k.propRow("Thermal spokes", "4")]}))),
       family("dialog", "Dialogs and sheets", "WaffleShell.dialog: compact, title, body, one action row; centred in the window's safe area.",
-        specimen("Dialog", staticDialog()), specimen("Busy", staticDialog(true)), specimen("Open one", b("Open Dialog…", {run: liveDialog}))),
+        specimen("Dialog", staticDialog()), specimen("Busy", staticDialog(true)), specimen("Open one", b("Open Dialog…", {run: liveDialog})),
+        specimen("A form (Enter after a number applies)", b("Open Form Dialog…", {run: formDialog}))),
       family("edges", "Edges", "Text starts on one edge; what ends a row ends on the other: a filled control's box, a quiet control's ink.",
         specimen("In a popover", (() => { const p = k.popover({title: "Edge probe", table: true, onClose: () => {}, body: edgeParts(), status: "3 pads", actions: [b("Apply", {variant: "primary"})]}); p.classList.add("ui-gallery-static"); p.style.inlineSize = "480px"; return p; })()),
         specimen("Side list", variantsSide())),
@@ -533,7 +542,7 @@ globalThis.WaffleUIGallery = (() => {
           side.append(k.section("Variants", {quiet: true, actions: [k.iconButton("plus", "New variant", {size: "sm"})]}, sideList(["Base design", "Low cost"])),
             k.section("Shared", {quiet: true, note: "Variants other boards use."}, sideList(["Evaluation kit"])));
           const bar = k.el("div", "ui-manager-bar"); bar.append(k.el("span", null, "Low cost"), b("Duplicate", {size: "sm"}));
-          const detail = k.el("div"); detail.append(k.section("Fitted", {}, k.propRow("Parts", "54 of 62")));
+          const detail = k.section("Fitted", {}, k.propRow("Parts", "54 of 62"));
           main.append(bar, detail); split.append(side, main); split.style.blockSize = "300px"; return split; })()),
         specimen("Master-detail manager", (() => {
           const split = k.el("div", "ui-split-manager ui-gallery-split-demo");
@@ -611,7 +620,10 @@ globalThis.WaffleUIGallery = (() => {
           return [
             specimen("Floating", makeTool("float", "float", ["Via Fencing"], false)),
             specimen("Docked narrow", makeTool("docked", "right", ["Properties", "Via Fencing"], true)),
-            specimen("Torn-off window", makeTool("window", "window", null, false))
+            specimen("Torn-off window", makeTool("window", "window", null, false)),
+            specimen("Caption column (labelWidth 160)", (() => { const frame = k.el("div", "ui-gallery-tool"), body = k.el("div");
+              body.append(k.propRow("Clearance to other nets", k.field({type: "number", value: "0.3", unit: "mm", label: "Clearance to other nets"})), k.propRow("Thermal spokes", "4"));
+              frame.append(T.specimen({id: "gallery-label-width", title: "Copper pour", host: "window", labelWidth: 160, content: body})); return frame; })())
           ];
         })()),
     ];

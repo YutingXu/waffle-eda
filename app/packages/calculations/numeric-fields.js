@@ -925,9 +925,7 @@ globalThis.WaffleNumericFields = (() => {
       }
       if (e.key==="Enter" && state.dirty && !plainPreference()) {
         e.preventDefault();e.stopImmediatePropagation();
-        // After the commit, Enter submits as a form would: the form's submit, or the dialog's default action
-        // (dialog.js listens for waffle-submit on a builder dialog, which has no form).
-        commit().then(ok=>{if(!ok || !input.isConnected) return; if(input.form) input.form.requestSubmit?.(); else input.dispatchEvent(new CustomEvent("waffle-submit",{bubbles:true}));});
+        commit().then(ok=>{if(ok && input.form && input.isConnected) input.form.requestSubmit?.();});
       }
     },true);
     input.addEventListener("blur",()=>{if (!state.dirty && originalType==="number") {input.type="number";input.value=state.saved;}});

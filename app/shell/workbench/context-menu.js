@@ -508,8 +508,8 @@ globalThis.WaffleContextMenu = (() => {
       b.disabled = !e.enabled;
       b.append(NC().elementIn(targetDoc, "span", e.label));
       // An entry's title explains it: the one tooltip owner (tooltip.js) shows it on hover and on keyboard focus, and
-      // it is the entry's description.
-      if (e.title) { b.dataset.tooltip = e.title; b.dataset.tooltipDescribe = ""; b.setAttribute("aria-description", e.title); }
+      // it is the entry's description. A title that only repeats the label adds nothing and is not shown.
+      if (e.title && e.title.trim() !== String(e.label).trim()) { b.dataset.tooltip = e.title; b.dataset.tooltipDescribe = ""; b.setAttribute("aria-description", e.title); }
       // The key comes only from the keymap: a command shows its `action`'s binding (tests/maintenance/shortcut_lint.py).
       NC().shortcutBadge(b, e.action && K?.hintKey(e.action, kind));
       b.onclick = () => {
@@ -545,7 +545,8 @@ globalThis.WaffleContextMenu = (() => {
     wrap.classList.add("open"); wrap.firstChild.setAttribute("aria-expanded", "true");
     const inner = wrap.lastChild;
     fitMenu(inner, wrap.firstChild); // menu-fit: replaces the right-edge flip and bottom nudge
-    if (focus) items(inner)[0]?.focus();
+    // As a top menu does: a submenu with no enabled item takes the focus itself, so Escape closes only the submenu.
+    if (focus) { const first = items(inner)[0]; if (first) first.focus(); else { inner.tabIndex = -1; inner.focus(); } }
   }
   function closeSub(wrap) {wrap.classList.remove("open"); wrap.firstChild.setAttribute("aria-expanded", "false"); for (const s of wrap.querySelectorAll(".nav-sub.open")) closeSub(s);}
   function keys(ev) {

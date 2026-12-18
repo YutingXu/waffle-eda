@@ -127,26 +127,16 @@ globalThis.WaffleUI = (() => {
     }
     for (const section of [].concat(body || [])) section?.classList?.add("ui-dialog-body");
     if (actions) adoptActions(actions, {order});
-    // Enter in a field (a text or number field, a select) runs the dialog's default action, as a form's submit did: one
-    // rule for a keydown that reaches the dialog and for a field that consumed its Enter to commit a value first
-    // (numeric-fields.js dispatches "waffle-submit" after the commit). Not when the dialog has no default action
-    // (defaultAction:false), the action says default:false or is unavailable, or a real form will submit instead.
-    if (!dialogOptions.has(d)) {
-      const runDefault = (input, event) => {
-        const options = dialogOptions.get(d);
-        if (!options.defaultAction || !input.matches?.(FIELD) || input.closest("dialog") !== d || input.closest("[role=combobox]") || input.matches?.('[data-query-filter]')) return;
-        if (input.form?.querySelector("button[type=submit],input[type=submit],button:not([type])")) return;
-        const primary = defaultButton(buttonsOf(options.actions));
-        if (!available(primary)) return;
-        event?.preventDefault();
-        primary.click();
-      };
-      d.addEventListener("keydown", event => {
-        if (event.key !== "Enter" || event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
-        runDefault(event.target, event);
-      });
-      d.addEventListener("waffle-submit", event => runDefault(event.target));
-    }
+    if (!dialogOptions.has(d)) d.addEventListener("keydown", event => {
+      if (event.key !== "Enter" || event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+      const input = event.target, options = dialogOptions.get(d);
+      if (!options.defaultAction || !input.matches?.(FIELD) || input.closest("dialog") !== d || input.closest("[role=combobox]") || input.matches?.('[data-query-filter]')) return;
+      if (input.form?.querySelector("button[type=submit],input[type=submit],button:not([type])")) return;
+      const primary = defaultButton(buttonsOf(options.actions));
+      if (!available(primary)) return;
+      event.preventDefault();
+      primary.click();
+    });
     dialogOptions.set(d, {actions, initialFocus, defaultAction});
     return d;
   }
@@ -214,7 +204,7 @@ globalThis.WaffleUI = (() => {
   // scope:"project" closes the dialog (resolving null) when the project it was opened for is replaced or closed.
   function dialog({title, body = [], actions = [{label:"Close", role:"primary"}], status, footStart = [], initialFocus, className = "",
     label, onClose, sheet = false, size = sheet ? "small" : "medium", frame, badges = [], meta, headActions = [], close, tabs, toolbar,
-    labelWidth, height, scope = "app", doc: targetDoc = doc} = {}) {
+    labelWidth, height, form = false, scope = "app", doc: targetDoc = doc} = {}) {
     const fail = why => { throw Error(`Dialog "${title}": ${why}.`); };
     const el = (tag, cls, text) => make(targetDoc, tag, cls, text);
     frame ??= tabs || toolbar || size === "large" || size === "workspace" || (body.length === 1 && body[0]?.matches?.(SPLIT)) ? "banded" : "plain";
@@ -241,6 +231,24 @@ globalThis.WaffleUI = (() => {
     // A height is a custom property, not an inline block-size, so a docked dialog's own height wins (components.css).
     if (height) { d.dataset.height = ""; d.style.setProperty("--ui-dialog-height", height + "px"); }
     if (label) d.setAttribute("aria-label", label);
+    // form:true gives the dialog what a hand-built form dialog had on main: its fields belong to a form, so a text
+    // field's Enter and a number field's Enter (numeric-fields.js submits the field's form after its value commits)
+    // submit it, and the submit runs the default action as a click on it would (its busy hold; not with default:false
+    // or while it is unavailable). The form lives outside the frame, tied to the fields by their form attribute, so the
+    // frame keeps its structure; fields added later are tied as they come.
+    if (form) {
+      const owner = el("form");
+      owner.id = "ui-dialog-form-" + ++id; owner.hidden = true; owner.noValidate = true;
+      owner.addEventListener("submit", event => {
+        event.preventDefault();
+        const options = dialogOptions.get(d), primary = options?.defaultAction === false ? null : defaultButton(buttonsOf(options?.actions));
+        if (available(primary)) primary.click();
+      });
+      const tie = root => { for (const n of [root, ...root.querySelectorAll("input,select,textarea")]) if (n.matches("input,select,textarea") && !n.hasAttribute("form")) n.setAttribute("form", owner.id); };
+      new MutationObserver(records => { for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1) tie(n); }).observe(d, {childList:true, subtree:true});
+      targetDoc.body.append(owner);
+      d.addEventListener("close", () => owner.remove(), {once:true});
+    }
     const heading = el("h2", null, title || "");
     const toMarks = list => list.map(mark => Array.isArray(mark) ? badge(mark[0], mark[1], targetDoc) : mark);
     let marks = toMarks(badges);
@@ -385,8 +393,9 @@ globalThis.WaffleUI = (() => {
     // The head: the title and its badges; banded, the meta, head actions and ×; plain, a head row only for badges or ×.
     // The × is there when the dialog has no action buttons (close:false makes that a blocking hold).
     const wantsCloser = () => close ?? !actions.length;
+    // The head keeps its × while it still wants one, so an update of meta or badges leaves a focused × focused.
     const renderHead = () => {
-      closer = wantsCloser() ? closeButton(() => d.close(), "Close", targetDoc) : null;
+      closer = wantsCloser() ? closer || closeButton(() => d.close(), "Close", targetDoc) : null;
       const after = head.parentNode === d ? head.nextSibling : undefined;
       let next = heading;
       if (banded || marks.length || closer) {
@@ -591,11 +600,8 @@ globalThis.WaffleUI = (() => {
           : event.key === "Home" ? 0 : event.key === "End" ? choices.length - 1 : -1;
         if (next < 0) return;
         event.preventDefault();
-        if (picker) {
-          for (const n of choices) n.tabIndex = n === choices[next] ? 0 : -1;
-          choices[next].focus();
-          return;
-        }
+        // A picker list keeps its own tab stop (K.list's settle, on focusin): moving the focus is all it needs.
+        if (picker) { choices[next].focus(); return; }
         choices[next].click();
         const state = radio ? "aria-checked" : "aria-selected";
         const live = items(), target = live.find(n => n.getAttribute(state) === "true") || live[next];
