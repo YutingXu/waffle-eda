@@ -286,14 +286,14 @@ async function extensionPackages(browser){
       await panel.getByRole("textbox",{name:"Input voltage",exact:true}).fill("9");
       await panel.getByRole("textbox",{name:"Upper resistor",exact:true}).fill("2000");
       await panel.getByRole("textbox",{name:"Lower resistor",exact:true}).fill("1000");
-      await panel.locator(".calc-out .calc-hero-val").getByText("3 V",{exact:true}).waitFor();
-      assert.deepEqual(await panel.locator(".calc-out .calc-hero-val, .calc-out .calc-results .calc-kv-v").allTextContents(),["3 V","3 mA"]);
+      await panel.locator(".calc-out .ui-prop-value[data-headline]").getByText("3 V",{exact:true}).waitFor();
+      assert.deepEqual(await panel.locator(".calc-out .ui-prop-value").allTextContents(),["3 V","3 mA"]);
       await picker.selectOption({label:"LED series resistor"});
       await panel.getByRole("textbox",{name:"Supply voltage",exact:true}).fill("12");
       await panel.getByRole("textbox",{name:"Forward voltage",exact:true}).fill("2");
       await panel.getByRole("textbox",{name:"LED current",exact:true}).fill("20");
-      await panel.locator(".calc-out .calc-hero-val").getByText("500 Ω",{exact:true}).waitFor();
-      assert.deepEqual(await panel.locator(".calc-out .calc-hero-val, .calc-out .calc-results .calc-kv-v").allTextContents(),["500 Ω","200 mW"]);
+      await panel.locator(".calc-out .ui-prop-value[data-headline]").getByText("500 Ω",{exact:true}).waitFor();
+      assert.deepEqual(await panel.locator(".calc-out .ui-prop-value").allTextContents(),["500 Ω","200 mW"]);
       assert.deepEqual(sources,[],"opening the view never activates a script worker");
       assert.equal(await page.evaluate(()=>WaffleExtensions.workers.length),0,"opening and using native forms starts no extension worker");
       const amps=await page.evaluate(async()=>(await WaffleExtensions.execute("calculators.compute","via",{drill:.3,plating:25,rise:10})).current);
