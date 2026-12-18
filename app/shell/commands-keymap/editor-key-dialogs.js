@@ -40,7 +40,7 @@ globalThis.WaffleEditorKeyDialogs = (() => {
     custom.oninput=()=>{typed=true;note.textContent="";};
     step.onchange=mode;
     step.onkeydown=e=>{if(e.key.toLowerCase()==="g"&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();step.value="custom";mode();}};
-    WaffleShell.dialog({title:name,size:"small",className:"keys-grid",body:[step,custom,note],initialFocus:step,
+    WaffleShell.dialog({title:name,size:"small",form:true,className:"keys-grid",body:[step,custom,note],initialFocus:step,
       actions:[{label:"Cancel",role:"dismiss"},{label:"Apply",role:"primary",run:set}]});
     mode();
   }

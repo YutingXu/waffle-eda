@@ -2665,7 +2665,8 @@ globalThis.WaffleExtensions = (() => {
       {label: "Install from package…", run: () => fileInput.click()},
       {label: "Install folder…", run: () => folderInput.click()},
       ...(developerMode() ? [{label: "Load unpacked…", run: () => devUI("load")}] : [])]);
-    const list = K.list([], {label: "Extensions", role: "group"}), detail = el("div", null, "ext-detail");
+    // A picker list: one tab stop; the arrows move the focus, Enter, Space or a click shows that extension.
+    const list = K.list([], {label: "Extensions", onSelect: r => { selected = r.dataset.extension; render(); }}), detail = el("div", null, "ext-detail");
     list.classList.add("ui-manager-side-list");
     const side = el("div", null, "ui-manager-side"), main = el("div", null, "ui-manager-main"), split = el("div", null, "ui-split-manager");
     side.append(K.section("Extensions", {quiet: true}, list));
@@ -2700,7 +2701,7 @@ globalThis.WaffleExtensions = (() => {
       meta.append(state);
       const r = K.row({title: e.manifest.name, icon: K.avatar(initials, {hue: 0}), meta, selected: selected === e.id,
         detail: (e.manifest.publisher || e.id.split(".")[0]) + " · " + e.manifest.version + (e.origin === "builtin" ? " · Built-in" : ""),
-        run: () => { selected = e.id; render(); }, menu: () => actionsOf(e).map(([label, run]) => ({label, run}))});
+        menu: () => actionsOf(e).map(([label, run]) => ({label, run}))});
       r.dataset.extension = e.id;
       if (e.origin === "dev") r.title = "Loaded unpacked in developer mode · " + e.hash;
       return r;
@@ -2716,11 +2717,11 @@ globalThis.WaffleExtensions = (() => {
       // The bar shows the actions that apply to the state (an extension that is only installed shows Activate, not
       // Disable beside it); its More menu holds every action, as the row's context menu does, so none needs a right-click.
       const shown = actionsOf(e).filter(([label]) => !(label === "Disable" && e.status === "inactive"));
-      const bar = el("div", null, "ui-manager-bar"), name = el("h3", m.name, "ui-section-title"), acts = el("div", null, "ui-section-actions");
+      const bar = el("div", null, "ui-manager-bar"), name = el("h3", m.name, "ui-section-title");
       const more = K.iconButton("more", "More actions", {size: "sm"});
       more.dataset.menuIndicator = "custom";
       WaffleNavCommon.actionMenu(more, () => actionsOf(e).map(([label, run]) => ({label, run})));
-      acts.append(...shown.map(([label, run, primary]) => K.button(label, {size: "sm", variant: primary ? "primary" : "secondary", run})), more);
+      const acts = K.toolbar([...shown.map(([label, run, primary]) => K.button(label, {size: "sm", variant: primary ? "primary" : "secondary", run})), more], {label: m.name});
       bar.append(name, acts);
       detail.replaceChildren(el("p", m.id + " · " + m.version + (m.publisher ? " · " + m.publisher : "") + " · API " + m.apiVersion, "ui-section-note"));
       if (m.description) detail.append(el("p", m.description));

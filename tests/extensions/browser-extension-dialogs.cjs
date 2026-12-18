@@ -41,11 +41,7 @@ async function choose(page, trigger, file) {
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), trigger.click()]);
   await chooser.setFiles(file);
 }
-// A menu that closed as its item opened the file chooser fades out (inert) and can still be in the document when the
-// next menu opens; wait for it to leave so the item is the open menu's.
-const menusSettled = page => page.waitForFunction(() => !document.querySelector(".nav-menu[inert]"));
 async function consent(page, m) {
-  await menusSettled(page);
   await button(m, "Install").click();
   await choose(page, page.getByRole("menuitem", {name:"Install from package…", exact:true}),
     {name:"silk-labels.waffle-extension", mimeType:"application/json", buffer:samplePackage});
@@ -102,11 +98,10 @@ async function installConsent(browser) {
 async function reachable(page, m) {
   const bar = m.locator(".ui-manager-bar"), shown = await bar.locator(".ui-section-actions > button.ui-button").allTextContents();
   await bar.getByRole("button", {name:"More actions", exact:true}).click();
-  const open = page.locator('.nav-menu[role=menu]:not([inert])');
+  const open = page.getByRole("menu");
   await open.getByRole("menuitem").first().waitFor();
   const menu = (await open.getByRole("menuitem").allTextContents()).map(t => t.trim());
   await page.keyboard.press("Escape");
-  await menusSettled(page);
   return {shown, all:[...new Set([...shown, ...menu])].sort()};
 }
 async function extensionsManager(browser) {
@@ -116,6 +111,14 @@ async function extensionsManager(browser) {
     const row = m.locator('.ui-manager-side [data-extension="waffle.ai-assistant"]');
     await row.click();
     const bar = m.locator(".ui-manager-bar");
+    // The side list is one tab stop: the arrows move the focus, Enter shows the focused extension and keeps the focus.
+    const side = m.getByRole("listbox", {name:"Extensions"});
+    assert.equal(await side.locator('[tabindex="0"]').count(), 1, "the side list is one tab stop");
+    await row.focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.matches?.('[role=option][aria-selected="true"]') && document.activeElement.dataset.extension !== "waffle.ai-assistant");
+    await row.click();
     let state = await reachable(page, m);
     assert.deepEqual(state.shown, ["Activate"], "Installed: the bar shows Activate, not Disable beside it");
     assert.deepEqual(state.all, ["Activate", "Disable"], "Installed (built-in): Disable and Activate are both reachable");
@@ -271,6 +274,17 @@ async function snapGridAndKeys(browser) {
     await search.waitFor();
     await search.press("Enter");
     assert.equal(await keys.isVisible(), true);
+    // The category rail is one tab stop and the arrows, Home and End choose, as on main.
+    const rail = keys.getByRole("radiogroup", {name:"Command categories"}), checked = () => rail.locator('[aria-checked="true"]').textContent();
+    assert.equal(await rail.locator('[tabindex="0"]').count(), 1, "the rail is one tab stop");
+    await rail.locator('[aria-checked="true"]').focus();
+    assert.match(await checked(), /^All categories/);
+    await page.keyboard.press("ArrowDown");
+    assert.match(await checked(), /^Conflicts/);
+    await page.keyboard.press("End");
+    assert.doesNotMatch(await checked(), /^(All categories|Conflicts)/);
+    await page.keyboard.press("Home");
+    assert.match(await checked(), /^All categories/);
     const restore = button(keys, "Restore defaults…");
     assert.equal(await restore.isDisabled(), true, "nothing to restore without a binding of yours");
     await page.evaluate(() => WaffleKeymap.setBindings("save", ["F7"]));
@@ -335,7 +349,6 @@ async function panelReopen(browser) {
       manifest.contributes.panels[0].location = "dialog";
       return {manifest, files:{"main.js":out["main.js"]}};
     });
-    await menusSettled(page);
     await button(m, "Install").click();
     await choose(page, page.getByRole("menuitem", {name:"Install from package…", exact:true}), {name:"inspect.waffle-extension", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(files))});
     await button(dialog(page, "Install Inspect Parts?"), "Install").click();

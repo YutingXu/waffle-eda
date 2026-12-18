@@ -115,7 +115,7 @@ globalThis.WaffleExtensionDev = (() => {
     const input = K.field({value: "yourname.my-extension", label: "Extension id"}), help = "publisher.name, for example yourname.my-extension";
     input.spellcheck = false;
     const row = K.propRow("Extension id", input, {help}), line = row.querySelector(".ui-prop-help");
-    const d = WaffleShell.dialog({title: "New extension", size: "small", labelWidth: 120, className: "ext-dev-dialog",
+    const d = WaffleShell.dialog({title: "New extension", size: "small", labelWidth: 120, form: true, className: "ext-dev-dialog",
       body: [el("p", "Waffle makes a folder with waffle-extension.json, main.js, a sandbox test and a README, and saves it as a .zip."), row],
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Save scaffold…", role: "primary", run: () => {
         try { names(input.value.trim()); }

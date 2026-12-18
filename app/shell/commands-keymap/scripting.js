@@ -216,8 +216,9 @@ return parts.length + " rows";`}
     const output = el("div", null, "script-output"); output.setAttribute("role", "log"); output.setAttribute("aria-label", "Script output"); output.setAttribute("aria-live", "polite");
     const nothing = K.empty({title: "No output yet", text: "Run a script to see its output here."});
     const clearB = K.button("Clear", {variant: "quiet", size: "sm", title: "Clear output", run: () => clearOutput()});
-    const clearOutput = () => { output.replaceChildren(nothing); clearB.disabled = true; };
-    const outputSection = K.section("Output", {actions: [clearB]}, output);
+    // The empty state stands in the section beside the log (on the section's text edge) while the log is empty.
+    const clearOutput = () => { output.replaceChildren(); nothing.hidden = false; output.hidden = true; clearB.disabled = true; };
+    const outputSection = K.section("Output", {actions: [clearB]}, nothing, output);
     outputSection.classList.add("script-output-section");
     clearOutput();
     body.append(editor, outputSection);
@@ -275,7 +276,7 @@ return parts.length + " rows";`}
     function write(level, text) {
       const line = el("div", null, "script-line is-" + level);
       line.textContent = text;
-      nothing.remove(); clearB.disabled = false;
+      nothing.hidden = true; output.hidden = false; clearB.disabled = false;
       output.append(line);
       while (output.childElementCount > 1000) output.firstChild.remove();
       output.scrollTop = output.scrollHeight;
@@ -310,7 +311,7 @@ return parts.length + " rows";`}
         } catch (e) { write("error", e.message); }
         fillScripts();
       };
-      WaffleShell.dialog({title: "Save script", size: "small", labelWidth: 120, body: [K.propRow("Name", name), K.propRow("Location", where)],
+      WaffleShell.dialog({title: "Save script", size: "small", labelWidth: 120, form: true, body: [K.propRow("Name", name), K.propRow("Location", where)],
         actions: [{label: "Cancel", role: "dismiss"}, {label: "Save", role: "primary", run: save}]});
       name.select();
     }

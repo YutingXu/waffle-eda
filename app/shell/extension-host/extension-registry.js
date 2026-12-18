@@ -240,7 +240,7 @@ globalThis.WaffleExtensionRegistry = (() => {
       const rec = await install(entry, {bytes: new Uint8Array(await f.arrayBuffer())});
       installed(entry); opts.onInstalled?.(rec.id);
     });
-    const list = K.list([], {label: "Extensions", role: "group"}), side = el("div", null, "ui-manager-side"), main = el("div", null, "ui-manager-main");
+    const list = K.list([], {label: "Extensions", onSelect: r => { selected = r.dataset.package; render(); }}), side = el("div", null, "ui-manager-side"), main = el("div", null, "ui-manager-main");
     list.classList.add("ui-manager-side-list");
     const note = "Off until you set a registry. Waffle then contacts only that address, when this view opens or you press Refresh, and the package addresses of extensions you install. Every package is checked against the SHA-256 in the index, and installing shows the permissions again.";
     const split = el("div", null, "ui-split-manager");
@@ -294,7 +294,7 @@ globalThis.WaffleExtensionRegistry = (() => {
       const chosen = entries.find(e => e.id === selected);
       const focused = list.contains(doc.activeElement) ? /** @type {HTMLElement} */ (doc.activeElement).dataset.package : null;
       list.replaceChildren(...entries.map(e => {
-        const r = K.row({title: e.name, detail: e.version + (e.license ? " · " + e.license : ""), selected: e.id === selected, run: () => { selected = e.id; render(); }});
+        const r = K.row({title: e.name, detail: e.version + (e.license ? " · " + e.license : ""), selected: e.id === selected});
         r.dataset.package = e.id;
         return r;
       }));

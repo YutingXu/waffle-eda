@@ -33,22 +33,8 @@ globalThis.WaffleKeymapEditor = (() => {
 
     const scope=K.select([["all","All editors"],["schematic","Schematic"],["pcb","PCB layout"]],{value:"all",label:"Context"});
 
-    const rail=el("div",null,"ui-list km-rail");rail.setAttribute("role","listbox");rail.setAttribute("aria-label","Command categories");
-    rail.addEventListener("keydown",e=>{
-      const opts=[...rail.querySelectorAll(".km-cat")];
-      const i=opts.indexOf(doc.activeElement);
-      if(i<0)return;
-      let next=-1;
-      if(e.key==="ArrowDown")next=(i+1)%opts.length;
-      else if(e.key==="ArrowUp")next=(i-1+opts.length)%opts.length;
-      else if(e.key==="Home")next=0;
-      else if(e.key==="End")next=opts.length-1;
-      if(next<0)return;
-      e.preventDefault();
-      const id=opts[next].dataset.cat;
-      if(id&&id!==activeCat){activeCat=id;render();}
-      rail.querySelector('.km-cat[aria-selected="true"]')?.focus();
-    });
+    // The categories are a radio group: one tab stop, and the arrows, Home and End choose a category (the library's keys).
+    const rail=K.list([],{label:"Command categories",role:"radiogroup"});rail.classList.add("km-rail");
     const splitter=el("div",null,"ui-splitter km-splitter");
     splitter.setAttribute("role","separator");splitter.setAttribute("aria-orientation","vertical");
     splitter.setAttribute("aria-label","Resize category list");splitter.tabIndex=0;
@@ -113,20 +99,10 @@ globalThis.WaffleKeymapEditor = (() => {
     function buildRail(allCount,conflictTotal,catCounts){
       rail.replaceChildren();
       const addItem=(id,label,n,opts={})=>{
-        const selected=activeCat===id;
-        const b=button(null,()=>{if(activeCat===id)return;activeCat=id;render();rail.querySelector('.km-cat[aria-selected="true"]')?.focus({preventScroll:true});},"ui-row km-cat");
-        b.dataset.cat=id;
-        b.setAttribute("role","option");
-        b.setAttribute("aria-selected",String(selected));
-        b.tabIndex=selected?0:-1;
-        const text=el("span",null,"ui-row-text");
-        text.append(el("span",label,"ui-row-title"));
-        const meta=el("span",null,"ui-row-meta");
-        const cnt=el("span",String(n),"ui-count");
-        if(opts.danger&&n>0){cnt.dataset.tone="danger";cnt.dataset.strong="";}
-        meta.append(cnt);
-        b.append(text,meta);
-        rail.append(b);
+        const r=K.row({title:label,meta:K.count(n,opts.danger&&n>0?{tone:"danger",strong:true}:{}),checked:activeCat===id,
+          run:()=>{if(activeCat===id)return;activeCat=id;render();rail.querySelector('.km-cat[aria-checked="true"]')?.focus({preventScroll:true});}});
+        r.classList.add("km-cat");r.dataset.cat=id;
+        rail.append(r);
       };
       addItem("__all__","All categories",allCount);
       addItem("__conflicts__","Conflicts",conflictTotal,{danger:true});
