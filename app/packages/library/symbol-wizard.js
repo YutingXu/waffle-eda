@@ -929,7 +929,7 @@ globalThis.WaffleSymbolWizard = (() => {
       }
     }
     const issueOf = new Map();
-    const typeOptions = el("select", null, "ui-compact-field"), sideOptions = el("select", null, "ui-compact-field");
+    const typeOptions = el("select"), sideOptions = el("select");
     for (const [i, type] of E.entries()) typeOptions.add(new Option(type, String(i)));
     typeOptions.add(new Option("No connect", "nc"));
     for (const [value, label] of [["auto", "Auto"], ["left", "Left"], ["right", "Right"], ["top", "Top"], ["bottom", "Bottom"]])

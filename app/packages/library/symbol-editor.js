@@ -1052,7 +1052,7 @@ globalThis.WaffleSymbolEditor = (() => {
       const thead = el("thead"); thead.append(head); table.append(thead);
       const tbody = el("tbody");
       const selectCell = (opts, val, label, onChange) => {
-        const sel = el("select", null, "ui-compact-field");
+        const sel = el("select");
         for (const [v, t] of opts) sel.add(new Option(t, v));
         sel.value = val; sel.setAttribute("aria-label", label);
         sel.onchange = () => change(() => onChange(sel.value));
