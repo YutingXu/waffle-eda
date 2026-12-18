@@ -157,7 +157,7 @@ globalThis.WaffleLazy = (() => {
     WaffleReleasePreview: {scripts: ["shell/project-io-staging/release-preview.js"]},
     WaffleLibraryImportDbLib: {scripts: ["packages/library/library-import-dblib.js"], deps: ["WaffleLibrary", "WaffleImport", "WaffleImportFormats", "WaffleReleasePreview", "WaffleXML", "WaffleUIKit"]},
     WaffleLibrarySourcesUI: {scripts: ["packages/library/library-sources.js", "packages/library/library-sources-ui.js"], deps: ["WaffleLibrary", "WaffleImportFormats", "WaffleCatalogue", "WaffleWorkerPool"]},
-    WaffleSymbols: {scripts: ["packages/library/symbols.js"]},
+    WaffleSymbols: {scripts: ["packages/library/symbols.js"], css: ["packages/library/symbols.css"]},
     WaffleBlocks: {scripts: ["packages/schematic-authoring/blocks.js"], deps:["WafflePlacement"]},
     WaffleStackupMaterials: {scripts: ["packages/pcb-stackup/stackup-materials.js"]},
     WaffleImpedance: {scripts: ["packages/impedance/impedance.js"], deps: ["WaffleStackupMaterials"]},
@@ -460,7 +460,7 @@ globalThis.WaffleLazy = (() => {
   // Design Insights; prefetched when idle (below).
   register("WaffleInsights", {scripts: ["packages/insights/insights.js", "packages/insights/insights-pcb.js", "packages/insights/insights-sch.js", "packages/insights/insights-intent.js"], deps: ["WaffleLandContours", "WaffleNetIntent", "WaffleEditSummary"]});
   register("WaffleInsightsUI", {scripts: ["packages/insights/insights-ui.js"], css: ["packages/insights/insights.css"], deps: ["WaffleInsights", "WaffleChecks", "WaffleDesignWorker"]}, ["insights-next", "insights-prev", "insights-panel", "insights-markers"]);
-  register("WaffleRelated", {scripts: ["packages/library/related-parts.js"], css: ["packages/library/related-parts.css"], deps: []}, ["related-components"]);
+  register("WaffleRelated", {scripts: ["packages/library/related-parts.js"], deps: []}, ["related-components"]);
   register("WaffleFieldSolver", {scripts: ["packages/impedance/field-solver.js"], deps: ["WaffleWorkerPool", "WaffleImpedance"]});
   register("WaffleStress", {scripts: ["packages/stress/stress.js"], css: ["shell/ui/analysis-panels.css", "packages/stress/stress.css"], deps: ["WaffleNetIntent", "WaffleVariants", "WaffleUIKit", "WaffleElectricalMaterial"]}, ["component-stress"]);
   // PDN Analyzer & Thermal (copper-solver.js shared base + independent pdn / thermal packages).

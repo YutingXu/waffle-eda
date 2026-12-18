@@ -370,44 +370,47 @@ globalThis.WaffleSwap = (() => {
     if(action==="swap-variant-pick"){
       const list=variants(doc,defs,part.id);
       if(list.length<2){ctx.info("No compatible footprints for "+part.ref+".");return false;}
-      return pick("Footprint for "+part.ref,list.map(v=>({id:v.id,label:v.footprint,detail:v.family?(v.synthetic?"new size":v.name):"same pads · "+v.name,current:v.current})),
-        id=>commit(planVariant(doc,defs,part.id,id,{project,ids:same})));
+      return pick("Choose footprint · "+part.ref,list.map(v=>({id:v.id,label:v.footprint,detail:v.family?(v.synthetic?"new size":v.name):"same pads · "+v.name,current:v.current})),
+        id=>commit(planVariant(doc,defs,part.id,id,{project,ids:same})),{verb:"Use footprint"});
     }
     if(action==="swap-library"){
       const list=libraryCandidates(doc,defs,part.id);
       if(!list.length){ctx.info("No library parts with "+terminals(defs.get(part.def),doc.kind).length+" pins.");return false;}
-      return pick("Replace "+part.ref+" with",list.map(v=>({id:v.id,label:v.name,detail:v.footprint||v.category})),
-        id=>commit(planLibrary(doc,defs,part.id,id,{project})));
+      return pick("Replace "+part.ref,list.map(v=>({id:v.id,label:v.name,detail:v.footprint||v.category})),
+        id=>commit(planLibrary(doc,defs,part.id,id,{project})),{verb:"Replace",icon:"chip"});
     }
     return false;
   }
-  // A small searchable list. Enter takes the first match; arrows move; Esc closes.
-  function pick(title,items,choose){
-    const doc=globalThis.document,el=(t,x,c)=>WaffleNavCommon.elementIn(doc, t, x, c);
-    const d=el("dialog",null,"work-dialog swap-pick");d.setAttribute("aria-label",title);
-    const search=el("input");search.type="search";search.placeholder="Filter";search.setAttribute("aria-label","Filter");
-    const list=el("div",null,"ui-list swap-list");list.setAttribute("role","listbox");
-    const foot=el("div",null,"work-actions"),cancel=el("button","Cancel");cancel.type="button";cancel.onclick=()=>d.close();foot.append(cancel);
-    const find=WaffleUI.searchField(search,{cls:"swap-find",type:true});d.append(el("h2",title),find,list,foot);
+  // A picker: a filter over a list of choices, the current one shown but not chosen. A press selects a row; the verb, a
+  // double-click or Enter on the row chooses it; Enter in the filter takes the first match.
+  async function pick(title,items,choose,{verb,icon}={}){
+    const K=globalThis.WaffleUIKit||await WaffleLazy.need("WaffleUIKit");
+    let chosen=items.find(it=>!it.current)||null;
+    const use={label:verb,role:"primary",disabled:!chosen,run:()=>{choose(chosen.id);}};
+    const search=K.search({placeholder:"Filter",label:"Filter"});
+    const list=K.list([],{label:title,fixed:true,search:search.input,onSelect:row=>{chosen=items[Number(row.dataset.key)];use.button.disabled=false;}});
     function render(){
-      const q=search.value.trim().toLowerCase();list.replaceChildren();
-      for(const it of items){
-        if(q&&!(it.label+" "+(it.detail||"")).toLowerCase().includes(q))continue;
-        // A library list row: the part, and its detail as the row's meta.
-        const b=el("button",null,"ui-row"+(it.current?" swap-current":""));b.type="button";b.setAttribute("role","option");
-        const text=el("span",null,"ui-row-text");text.append(el("span",it.label+(it.current?" (current)":""),"ui-row-title"));
-        b.append(text,el("small",it.detail||"","ui-row-meta"));
-        b.onclick=()=>{d.close();if(!it.current)choose(it.id);};list.append(b);
-      }
+      const q=search.input.value.trim().toLowerCase();
+      const shown=items.filter(it=>!q||(it.label+" "+(it.detail||"")).toLowerCase().includes(q));
+      if(!shown.includes(chosen))chosen=shown.find(it=>!it.current)||null;
+      use.button.disabled=!chosen;
+      list.replaceChildren(...shown.map(it=>{
+        const row=K.row({title:it.label+(it.current?" (current)":""),detail:it.detail||"",icon,current:it.current,selected:it===chosen});
+        row.dataset.key=String(items.indexOf(it));
+        if(it.current)row.setAttribute("aria-disabled","true");
+        else row.addEventListener("dblclick",()=>use.button.click());
+        return row;
+      }));
     }
-    search.oninput=render;
-    d.addEventListener("keydown",e=>{
-      const buttons=[...list.querySelectorAll("button")],i=buttons.indexOf(doc.activeElement);
-      if(e.key==="Enter"&&doc.activeElement===search){e.preventDefault();(buttons.find(b=>!b.classList.contains("swap-current"))||buttons[0])?.click();}
-      else if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();if(i<=0&&e.key==="ArrowUp")search.focus();else buttons[Math.min(buttons.length-1,i+(e.key==="ArrowDown"?1:-1))]?.focus();}
+    search.input.addEventListener("input",render);
+    search.input.addEventListener("keydown",e=>{
+      if(e.key!=="Enter"||e.isComposing)return;
+      e.preventDefault();
+      const first=list.querySelector("[role=option]:not([aria-disabled=true])");
+      if(first){chosen=items[Number(first.dataset.key)];use.button.click();}
     });
-    globalThis.WaffleShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[find,list], actions:foot, initialFocus:search});
-    d.onclose=()=>d.remove();render();doc.body.append(d);d.showModal();search.focus();
+    WaffleShell.dialog({title,body:[search,list],actions:[{label:"Cancel",role:"dismiss"},use],initialFocus:search.input});
+    render();
     return true;
   }
   return {planSwap,planVariant,planFootprint,planLibrary,variants,nextVariant,libraryCandidates,apply,run,pick,setOptions,options:()=>({...prefs}),synthesize,family:familyOf,sizeCode:codeOf};
