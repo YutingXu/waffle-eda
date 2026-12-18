@@ -114,7 +114,7 @@ async function nativeTrackCopy(page, original) {
     await (await chooser).setFiles({name:"Invalid.RUL",mimeType:"application/octet-stream",buffer:Buffer.from("NAME=Missing rule kind")});
     await rules.getByText("Invalid Altium rule records.",{exact:true}).waitFor();
     assert.deepEqual(await reopened.evaluate(()=>[WaffleNavHost.revision(),WaffleNavHost.project().rules]),beforeRuleImport);
-    await rules.getByRole("button",{name:"Close",exact:true}).click();
+    await reopened.evaluate(()=>WaffleDocViews.close("rules")); // the tab's ×, without saving
     console.log("PASS edited source-backed copper survives first Save, verified Format 2 reopen and a second native source export");
   } finally { await reopened.close(); }
 
