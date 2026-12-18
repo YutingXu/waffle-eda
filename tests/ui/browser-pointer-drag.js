@@ -218,8 +218,13 @@ async function pointerDrag(browser) {
     await page.evaluate(() => document.querySelector("dialog.bom-dialog[open]").close());
 
     // The Constraint Manager: a column grip and the panel's height grip.
+    // The closed BOM (a modal) leaves first: until then the page under it is inert.
+    await page.waitForFunction(() => !document.querySelector("dialog.bom-dialog"));
     await page.evaluate(() => WaffleNavHost.act("constraints"));
-    await page.waitForFunction(() => !!document.querySelector(".cm-tool thead .ui-sheet-resize")?.getClientRects().length);
+    // A tool: wait until the dock has placed it in the bottom area, where its grip stays.
+    await page.waitForFunction(() => document.querySelector(".cm-tool")?.closest(".ui-tool-surface")?.dataset.dockHost === "bottom" &&
+      !!document.querySelector(".cm-tool thead .ui-sheet-resize")?.getClientRects().length);
+    await frames(page);
     done(await stolen(page, "Constraint manager column grip", ".cm-tool thead .ui-sheet-resize", [40, 0]));
     // Its height is the bottom dock's: the dock sash (above) resizes it.
     await page.evaluate(() => document.querySelector(".cm-tool").close());

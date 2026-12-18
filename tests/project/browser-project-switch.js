@@ -216,7 +216,7 @@ async function edits(browser) {
     await manager.waitFor();
     await cell.dblclick();
     await page.keyboard.type("abc");
-    await manager.evaluate(d => { globalThis.__writes = 0; new MutationObserver(r => { __writes += r.length; }).observe(d.querySelector(".cm-status"), {childList: true, characterData: true, subtree: true, attributes: true}); });
+    await manager.evaluate(d => { globalThis.__writes = 0; new MutationObserver(r => { __writes += r.length; }).observe(d.closest(".ui-tool-surface").querySelector(".cm-status"), {childList: true, characterData: true, subtree: true, attributes: true}); });
     await tab("Alpha");
     await manager.waitFor({state: "detached"});
     assert.equal(await page.evaluate(() => __writes), 0, "leaving drops an unreadable cell with no error on the closing card");

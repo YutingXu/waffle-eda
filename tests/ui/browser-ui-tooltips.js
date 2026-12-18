@@ -360,7 +360,8 @@ module.exports = async function tooltips(browser) {
     assert.deepEqual({cut: cell.cut, under: cell.under}, {cut: true, under: true}, "the Constraint Manager cell is cut and under the finger " + JSON.stringify(cell));
     await siteHold.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:cell.x,y:cell.y}]});
     await siteTip.waitFor({state:"visible"});
-    assert.equal(await siteTip.textContent(), cell.text, "a hold on a cut Constraint Manager cell shows it in full");
+    // The tooltip writes the cell's non-breaking space before its unit as a space.
+    assert.equal(await siteTip.textContent(), cell.text.replace(/\u00a0/g, " "), "a hold on a cut Constraint manager cell shows it in full");
     await siteHold.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
     await site.close();
   } finally { await context.close(); }

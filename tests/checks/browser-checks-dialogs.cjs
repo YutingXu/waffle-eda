@@ -42,15 +42,15 @@ const focused = (page, locator) => locator.evaluate(n => n === n.ownerDocument.a
 // remove or clear more than `most` of what measure() counts (main's single-row action); each walk is undone.
 async function walks(page, open, measure, most, name, {forward = 4, back: backward = 4} = {}) {
   for (const back of [false, true]) for (let n = back ? 1 : 0; n <= (back ? backward : forward); n++) for (const key of ["Enter", "Space"]) {
-    await page.waitForFunction(() => !document.querySelector("dialog.shell-dialog, .drc-fix-pop"));
+    await page.waitForFunction(() => !document.querySelector("dialog.shell-dialog, .drc-fix-pop, .cm-tool"));
     await open();
     const before = await measure();
     for (let i = 0; i < n; i++) await page.keyboard.press(back ? "Shift+Tab" : "Tab");
     await page.keyboard.press(key);
     await page.waitForTimeout(120);
     // What the walk left once its dialog is gone (a name being typed in place commits as the dialog closes).
-    await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); document.querySelector(".drc-fix-pop .ui-close")?.click(); });
-    await page.waitForFunction(() => !document.querySelector("dialog.shell-dialog, .drc-fix-pop"));
+    await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); document.querySelector(".drc-fix-pop .ui-close")?.click(); document.querySelector(".cm-tool")?.close(); });
+    await page.waitForFunction(() => !document.querySelector("dialog.shell-dialog, .drc-fix-pop, .cm-tool"));
     const after = await measure();
     assert.ok(before - after <= most, name + ": " + (back ? "Shift+Tab" : "Tab") + "×" + n + " " + key + " took " + before + " to " + after);
     if (after !== before) await page.evaluate(() => WaffleNavHost.act("undo"));
@@ -400,8 +400,34 @@ async function orderAndUnits(browser) {
   } finally { await page.close(); }
 }
 
+// Constraint manager: a tool in the bottom dock, the dock tab its title with the failing count as its badge; units in
+// the cells; Escape closes it, as on main; no key walk from the opening focus removes a rule.
+async function constraintManager(browser) {
+  const page = await openDemo(browser);
+  try {
+    const tool = page.locator(".ui-tool-surface:has(.cm-tool)");
+    const open = () => page.waitForFunction(() => document.querySelector(".cm-tool .cm-search") || void WaffleNavHost.act("constraints"), null, {polling: 100});
+    await page.evaluate(async () => { await WaffleLazy.need(WaffleLazy.forAction("constraints", "pcb") || []); });
+    await open();
+    await tool.waitFor();
+    assert.ok(await page.getByRole("tab", {name: /^Constraint manager/}).first().isVisible(), "the dock tab names the tool");
+    assert.match(await page.locator(".ui-tool-strip-lead .ui-badge, .ui-tool-head .ui-badge").first().textContent(), /^\d+ failing$/, "the failing count is the tab's badge");
+    for (const name of ["Net classes", "Differential pairs", "Matched groups", "Return path"]) assert.ok(await tool.getByRole("tab", {name, exact: true}).isVisible(), name);
+    assert.equal(await tool.locator('.ui-sheet-sort[data-key="widthMin"]').textContent(), "Width min", "the header carries no unit");
+    assert.match(await tool.locator('tbody td[data-c="widthMin"]').first().textContent(), /^\d+(\.\d+)?\u00a0mm$/, "the cell does");
+    assert.match(await tool.locator(".ui-tool-foot .ui-status-line:not(.cm-status) .ui-status-text").textContent(), /^Sensor board · Nets: \d+ rows · /);
+    assert.ok(await focused(page, tool.locator(".cm-search")), "focus starts on Filter rows");
+    await page.keyboard.press("Escape");
+    await tool.waitFor({state: "detached"});
+    const rules = () => page.evaluate(() => WaffleRules.effective(WaffleNavHost.doc(), WaffleNavHost.project()).list.length);
+    await walks(page, async () => { await open(); await tool.waitFor(); }, rules, 0, "Constraint manager");
+    assert.deepEqual(page.errors, []);
+    console.log("PASS constraint manager: dock tab and badge, sentence-case sheets, units in cells, Escape, key walks");
+  } finally { await page.close(); }
+}
+
 const run = async browser => {
-  for (const suite of [fixes, waiving, testpoints, ruleSets, projectOptions, rulesEditor, orderAndUnits, calculation]) await suite(browser);
+  for (const suite of [fixes, waiving, testpoints, ruleSets, projectOptions, rulesEditor, orderAndUnits, constraintManager, calculation]) await suite(browser);
 };
 module.exports = run;
 if (require.main === module) {
