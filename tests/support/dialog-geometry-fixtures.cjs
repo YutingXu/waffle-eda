@@ -302,7 +302,7 @@ function cases(page) {
           extensions.setSafeMode(true);
           WaffleNavHost.act("simulate");
         });
-        await dialog("Simulate").getByRole("button", {name:"Resume Extensions", exact:true}).waitFor();
+        await dialog("Resume extensions to simulate?").getByRole("button", {name:"Resume extensions", exact:true}).waitFor();
       },
     },
     {
