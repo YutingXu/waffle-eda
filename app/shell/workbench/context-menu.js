@@ -506,6 +506,9 @@ globalThis.WaffleContextMenu = (() => {
       if (e.checked != null) b.setAttribute("aria-checked", String(e.checked));
       b.disabled = !e.enabled;
       b.append(NC().elementIn(targetDoc, "span", e.label));
+      // An entry's title explains it: the one tooltip owner (tooltip.js) shows it on hover and on keyboard focus, and
+      // it is the entry's description. A title that only repeats the label adds nothing and is not shown.
+      if (e.title && e.title.trim() !== String(e.label).trim()) { b.dataset.tooltip = e.title; b.dataset.tooltipDescribe = ""; b.setAttribute("aria-description", e.title); }
       // The key comes only from the keymap: a command shows its `action`'s binding (tests/maintenance/shortcut_lint.py).
       NC().shortcutBadge(b, e.action && K?.hintKey(e.action, kind));
       b.onclick = () => {
@@ -541,7 +544,8 @@ globalThis.WaffleContextMenu = (() => {
     wrap.classList.add("open"); wrap.firstChild.setAttribute("aria-expanded", "true");
     const inner = wrap.lastChild;
     fitMenu(inner, wrap.firstChild); // menu-fit: replaces the right-edge flip and bottom nudge
-    if (focus) items(inner)[0]?.focus();
+    // As a top menu does: a submenu with no enabled item takes the focus itself, so Escape closes only the submenu.
+    if (focus) { const first = items(inner)[0]; if (first) first.focus(); else { inner.tabIndex = -1; inner.focus(); } }
   }
   function closeSub(wrap) {wrap.classList.remove("open"); wrap.firstChild.setAttribute("aria-expanded", "false"); for (const s of wrap.querySelectorAll(".nav-sub.open")) closeSub(s);}
   function keys(ev) {
@@ -892,7 +896,10 @@ globalThis.WaffleContextMenu = (() => {
     if (ctx?.project) ctx.held = globalThis.WaffleProjectSession.hold(ctx.host, ctx.projectId);
     const menu = root;
     if (anchor?.nodeType === 1) globalThis.WaffleLayer?.watch?.(menu, anchor, () => { if (root === menu) close(false, true); });
-    items(root)[0]?.focus();
+    // The focus moves into the menu even when no item is enabled: the menu itself takes it, so Escape closes the menu
+    // and only the menu, never the dialog behind it.
+    const first = items(root)[0];
+    if (first) first.focus(); else { root.tabIndex = -1; root.focus(); }
     globalThis.WaffleSurfaceMotion?.popover(root, true, {instant:switching});
     return root;
   }
@@ -1092,7 +1099,7 @@ globalThis.WaffleContextMenu = (() => {
   }
   // A caller's entry for dropdown() and the exported popup(): a command object is enabled unless it says
   // enabled:false (as callers that normalised it themselves did); a button runs its click.
-  const command = entry => isEl(entry) ? {label:entry.textContent, enabled:!entry.disabled, run:() => entry.click()}
+  const command = entry => isEl(entry) ? {label:entry.textContent, title:entry.getAttribute("data-tooltip") || entry.title || undefined, enabled:!entry.disabled, run:() => entry.click()}
     : !entry || typeof entry !== "object" ? entry // the "-" separator: a string, whose legacy String.prototype.sub is truthy
     : entry.sub ? {...entry, items:entry.items.map(command)} : {...entry, enabled:entry.enabled ?? true};
   // heading names a menu whose button is named by its value. A menu above a button in a bar (the status bar's

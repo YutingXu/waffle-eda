@@ -110,7 +110,7 @@ globalThis.WaffleToolbarsPage = (() => {
 
     function draw() {
       const eff = S().effective(), ids = eff[statusSide];
-      for (const [value] of sides) seg.querySelector('[value="' + value + '"]')?.setAttribute("aria-pressed", String(value === statusSide));
+      seg.select(statusSide);
       const shown = ids.filter(id => !eff.hidden.has(id)).length;
       count.textContent = t("toolbars.of", {count: shown, total: ids.length});
       count.setAttribute("aria-label", t("toolbars.status_shown", {shown, total: ids.length}));
@@ -171,7 +171,7 @@ globalThis.WaffleToolbarsPage = (() => {
     function draw() {
       const items = B().effective(kind), rows = [];
       meta = [];
-      for (const [b, label] of kinds()) seg.querySelector('[value="' + b + '"]')?.setAttribute("aria-pressed", String(b === kind));
+      seg.select(kind);
       count.textContent = t("toolbars.of", {count:items.length, total:B().LIMITS.bar});
       count.setAttribute("aria-label", t("toolbars.count", {count:items.length, limit:B().LIMITS.bar}));
       reset.disabled = !B().listFor(kind) && !Object.keys(B().faces(kind)).length;
