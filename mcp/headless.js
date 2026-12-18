@@ -388,13 +388,13 @@ globalThis.WaffleHeadless = (() => {
   function viaStubs(a) {
     const VS = need("WaffleViaStubs", "packages/pcb-stackup/via-stubs.js"), p = project(), doc = board(p, a.document_id);
     const rep = VS.report(doc, defsOf(p), {project: p, max: a.max_stub, defaultMax: a.max_stub});
-    let rows = rep.rows;
-    if (a.only_flagged) rows = rows.filter(r => r.status === "over" || r.status === "severed");
-    if (a.nets) { const s = new Set(a.nets); rows = rows.filter(r => s.has(r.net)); }
+    // counts is the whole board; with nets, matching_counts is those nets alone (both before only_flagged).
+    const nets = a.nets && new Set(a.nets), matching = nets ? rep.rows.filter(r => nets.has(r.net)) : rep.rows;
+    const rows = a.only_flagged ? matching.filter(r => r.status === "over" || r.status === "severed") : matching;
     const items = rows.map(r => ({id: r.id, net: r.net, at: point(r.at), span: r.span, used_layers: r.used, depth: round(r.depth), stub_top: round(r.stubTop),
       stub_bottom: round(r.stubBottom), residual: round(r.residual), backdrill: r.backdrill, status: r.status,
       ...(r.recommend ? {recommend_backdrill: r.recommend} : {}), ...(r.max != null ? {rule_max: r.max} : {}), ...(r.note ? {note: r.note} : {})}));
-    return {document_id: doc.id, units: "mm", board_thickness: rep.total, estimated_stack: rep.estimated, layers: rep.layers, counts: rep.counts, ...page(items, a)};
+    return {document_id: doc.id, units: "mm", board_thickness: rep.total, estimated_stack: rep.estimated, layers: rep.layers, counts: rep.counts, ...(nets ? {matching_counts: VS.counts(matching)} : {}), ...page(items, a)};
   }
   function ruleSets(a) {
     const RS = need("WaffleRuleSets", "packages/drc/rule-sets.js"), p = project(), doc = board(p, a.document_id), act = RS.active(p, doc);

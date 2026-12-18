@@ -21,6 +21,8 @@ assert.equal(parts.length,7);assert.deepEqual(Object.keys(parts[0]),["ref"],"fie
 assert.equal(api.items.list({doc:sheet.id,kind:"wire"}).length,7);
 assert.equal(api.items.count({kinds:["track","via"]}),21);
 assert.equal(api.items.list({kind:"part",limit:2,offset:1}).length,2);
+// parts.list is items.list with the kind fixed: the same rows, whatever kind the filter names.
+assert.deepEqual(api.parts.list({fields:["ref"]}),parts);assert.deepEqual(api.parts.list({kinds:["track"],limit:2,offset:1}),api.items.list({kind:"part",limit:2,offset:1}));
 const track=board.items.find(i=>i.kind==="track");
 assert.equal(api.items.get(track.id).document,board.id);
 assert.equal(api.items.list({where:{net:"VIN"},kind:"track"}).length,board.items.filter(i=>i.kind==="track"&&i.net==="VIN").length);

@@ -131,6 +131,16 @@ STEP_TOOLS = STEP_TOOLS + ("si_analysis", "si_simulate", "pdn_analyze", "thermal
 # The checks a pipeline reports under verification, each with the count of its blocking findings (errors).
 CHECK_ERRORS = {"run_drc": lambda r: sum(r["by_check"].values()), "run_erc": lambda r: r["counts"]["Fatal"] + r["counts"]["Error"],
                 "dfm_check": lambda r: r["errors"], "check": lambda r: r["counts"]["fatal"] + r["counts"]["error"]}
+# Steps whose own result says the step did not do its work, with the reason. A pipeline runs no step after one:
+# no later step checks or exports a design the step was meant to change. The step's result is the direct call's.
+STEP_FAILURES = {
+    "run_script": lambda a, r: r["error"] and "The script threw; its result has the error and the log.",
+    "update_pcb": lambda a, r: not a.get("dry_run") and not r["valid"] and "The update was not applied in full; its result has the error, the rows and component_review.",
+    "import_netlist": lambda a, r: r["eco"] is not None and not r["eco"]["valid"] and "The board update after the import was not applied in full; its eco result has the counts and issues.",
+    "edit_generic_part": lambda a, r: r.get("refused") and "The edit was refused; its result says why.",
+    "pour_polygons": lambda a, r: r.get("failed") and "Some polygons were not poured; its result lists them under failed.",
+    "create_footprint": lambda a, r: "batch" in r and r["failed"] and "Some footprints of the batch were not created; its result has each row.",
+}
 SHEET = {"type": "string", "maxLength": 256, "description": "Schematic sheet ID or name. Defaults to the first sheet."}
 PIN = {"type": ["string", "integer"], "maxLength": 64, "description": "Pin number (or pin name)."}
 PIN_REF = {"type": "object", "additionalProperties": False, "required": ["designator", "pin"], "properties": {
@@ -520,7 +530,8 @@ class Automation:
              "marked waived and leaves them out of total and the rule counts.",
              dict(document_id=DOC, **page))
         tool("via_stub_report", "Via stubs from the layer stack: per via, the copper layers it connects to, the unused barrel above and below them in mm, "
-             "back-drill settings and whether a back-drill is recommended (Max Via Stub Length rule, else max_stub, default 0.25 mm)." + UNTRUSTED_NOTE,
+             "back-drill settings and whether a back-drill is recommended (Max Via Stub Length rule, else max_stub, default 0.25 mm). "
+             "counts covers the whole board; with nets, matching_counts covers those nets alone." + UNTRUSTED_NOTE,
              dict(document_id=DOC, max_stub={"type": "number", "minimum": 0, "maximum": 10}, only_flagged=BOOL, nets=NAMES, **page))
         tool("pdn_analyze", "PDN Analyzer (Tools > PDN Analyzer): DC voltage drop and current density of power nets. A 2D sheet model: each copper layer is R = rho(T)/t from the stack-up, an adaptive quadtree grid of bilinear elements, tracks under three cells wide as exact 1D resistors, via barrels rho*dz/(pi*(d+t)*t); source pins held at the net voltage, loads draw their current, the return net solved the same way. Per load: supply and return voltage and the drop against max_drop_pct; peak current density per layer with its location; via currents against via_current or IPC-2221. Uses the setups saved with the board (doc.pdn) unless setups is given; net alone guesses a setup (source connector or regulator, other ICs 0.1 A). Read-only.",
              dict(document_id=DOC, net=STRING, setups={"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "object", "additionalProperties": False, "required": ["net"], "properties": {
@@ -1341,6 +1352,9 @@ class Automation:
                                "id": {"type": "string", "maxLength": 32, "description": "A name later steps can use in {\"$ref\": \"<id>.result.path\"}."}}}
         tool("pipeline", "Run several tools in one engine session on one copy of the project, e.g. annotate, pour_polygons, run_drc, generate_fabrication. "
              "Later steps see earlier edits. All edits finish as one proposal (or one write). Stops at the first step that raises an error without changing anything. "
+             "A step that reports its own failure (a script that throws, an update_pcb or import_netlist board update not applied in full, a refused edit_generic_part, "
+             "failed pours or batch footprints) ends the pipeline too: it keeps its result and is named in failed_step {step, tool, reason, skipped}, "
+             "executed is false and nothing was changed. A pipeline of that one step ends as the direct call does. "
              "A check that finds problems is no error: verification {ran, passed, errors, by_check} gives the last run_drc, run_erc, dfm_check and check, "
              "with run_drc's introduced and resolved findings against the saved project (or a comparison note why there are none); "
              "passed null means no check ran, or (stale true) an edit followed the last check. "
@@ -3316,7 +3330,7 @@ class Automation:
         self.check_source(a)
         self.pipeline = []
         results = []
-        extra_content, last_edit = [], -1
+        extra_content, last_edit, failed = [], -1, None
         started = time.perf_counter()
         try:
             for i, step in enumerate(steps):
@@ -3347,10 +3361,17 @@ class Automation:
                 if self.pipeline and isinstance(out, dict) and "file_revision" in out:
                     out["working_copy"] = True  # read from the edited copy of the saved file that file_revision names
                 results.append({"tool": step["tool"], "ms": round((time.perf_counter() - begin) * 1000), "result": out, **({"id": step["id"]} if "id" in step else {})})
+                reason = STEP_FAILURES.get(step["tool"], lambda a, r: None)(args, out)
+                if reason:
+                    failed = {"step": i + 1, "tool": step["tool"], "reason": reason, "skipped": len(steps) - i - 1}
+                    break
             edits = list(self.pipeline)
             self.pipeline = None
-            final = self.finish("pipeline", a, {"steps": [r["tool"] for r in results], "edits": edits}) if edits else {"changes": 0}
-            out_dict = dict(final, executed=True, verification=verification(results, last_edit), steps=results, ms=round((time.perf_counter() - started) * 1000))
+            # A failed step abandons the pipeline: nothing is changed. Alone, the step ends as its direct call does.
+            stopped = bool(failed) and len(steps) > 1
+            final = self.finish("pipeline", a, {"steps": [r["tool"] for r in results], "edits": edits}) if edits and not stopped else {"changes": 0}
+            out_dict = dict(final, executed=not stopped, **({"failed_step": failed} if failed else {}),
+                            verification=verification(() if stopped else results, last_edit), steps=results, ms=round((time.perf_counter() - started) * 1000))
             if extra_content:
                 out_dict["_mcp_content"] = extra_content
             return out_dict
