@@ -357,7 +357,7 @@ globalThis.WaffleFindReplace = (() => {
         const edit = prepareChanges(project,result.changes);
         writing = true;
         let committed;
-        try {committed = H.edit(edit.apply,all ? "Replace all text" : "Replace text",edit.touched,{documents:edit.documents,items:edit.items});}
+        try {committed = H.edit(edit.apply,all ? "Replace All Text" : "Replace Text",edit.touched,{documents:edit.documents,items:edit.items});}
         finally {writing = false;}
         if (!committed) return;
         shown = undefined;
@@ -374,6 +374,12 @@ globalThis.WaffleFindReplace = (() => {
     bAll.onclick = () => replaceMatches(true);
     find.addEventListener("keydown", e => {if (e.key === "Enter" && !e.isComposing) {e.preventDefault(); bFind.click();}});
     repl.addEventListener("keydown", e => {if (e.key === "Enter" && !e.isComposing) {e.preventDefault(); bOne.click();}});
+    // One Escape anywhere in the tool closes it and hands the keyboard back to the canvas, as the dialog did.
+    const escape = e => {
+      if (e.key !== "Escape" || e.isComposing) return;
+      e.preventDefault(); e.stopPropagation(); cancelSearch(); ctx.close(); H.canvas?.()?.focus?.();
+    };
+    for (const part of [...content.children, start, end]) part.addEventListener("keydown", escape);
     const subscriptions = [
       H.on("change", detail => { if (!writing && detail?.source !== "pours") searchSoon({invalidate:true}); }),
       H.on("replace", () => { cancelHydration(); searchSoon({invalidate:true}); }),

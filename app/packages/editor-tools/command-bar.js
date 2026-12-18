@@ -151,7 +151,10 @@ globalThis.WaffleCommandBar = (() => {
     }
     input.addEventListener("input", () => { stop(); if (input.value.trim() && G.WaffleNumericFields?.presentationEnabled()) timer = setTimeout(() => interpret(false), 60); else say(""); });
     input.addEventListener("keydown", e => {
-      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); interpret(true); }
+      if (e.isComposing) return;
+      if (e.key === "Enter") { e.preventDefault(); interpret(true); }
+      // One Escape from the field closes the tool and hands the keyboard back to the canvas, as the bar did.
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); ctx.close(); host()?.canvas?.()?.focus?.(); }
       else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         e.preventDefault(); at = Math.max(0, Math.min(history.length, at + (e.key === "ArrowUp" ? -1 : 1))); input.value = history[at] || "";
       }

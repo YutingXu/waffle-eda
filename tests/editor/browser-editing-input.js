@@ -117,10 +117,9 @@ async function findReplaceReopening(page) {
   await dialog.waitFor();
   await page.waitForFunction(() => document.activeElement?.matches(".fr-find"));
   assert.ok(await findFocused(), "the warm shortcut reopens the tool and focuses Find");
-  // The first Escape leaves the field and keeps the keyboard in the tool; the second closes it.
+  // One Escape from the field closes the tool, as the dialog did.
   await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
-  await surfaces.first().waitFor({state:"detached"});
+  await surfaces.first().waitFor({state:"detached", timeout:2000});
   assert.ok(await canvas.evaluate(node => node === document.activeElement), "Escape restores editor focus");
 
   await clickEdit("find-text");
@@ -482,8 +481,6 @@ async function escape(page) {
         assert.ok(await search.evaluate(n => n === document.activeElement), "The first Escape keeps focus in the Library");
       }
       await target.and(page.locator(":focus-within")).waitFor();
-      // A floating tool: the first Escape leaves its Find field and keeps the keyboard in the tool.
-      if (a === "find-replace") await page.keyboard.press("Escape");
       await page.keyboard.press("Escape");
       const s = await (await page.waitForFunction(closed)).jsonValue();
       assert.deepEqual(s, {dialogs: [], floats: 0, library: false, focus: true}, `${kind} ${a}: Escape dismisses it and focuses the canvas`);

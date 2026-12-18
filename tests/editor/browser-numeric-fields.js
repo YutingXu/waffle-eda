@@ -550,7 +550,10 @@ async function run() {
       await command.fill("ix 1 V");await command.press("Enter");
       await page.waitForFunction(()=>document.querySelector(".cmdbar-input")?.getAttribute("aria-invalid")==="true");
       assert.equal(await command.inputValue(),"ix 1 V");
+      // One Escape from the field closes Coordinate entry and gives the keyboard back to the canvas.
       await command.press("Escape");
+      await page.locator('[data-tool-surface="coordinate-entry"]').waitFor({state:"detached",timeout:2000});
+      assert.ok(await page.evaluate(()=>document.activeElement===WaffleNavHost.canvas()),"Escape from the Command field returns focus to the canvas");
       assert.equal(await page.evaluate(()=>!!globalThis.WaffleDesignQuery),false);
       await x.fill("count(part) * 0.1 mm");await x.press("Enter");
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").x===.2);
