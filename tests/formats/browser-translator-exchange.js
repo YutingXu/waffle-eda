@@ -26,10 +26,10 @@ module.exports = async function exchange(browser, {url = pathToFileURL(path.join
     // loads its constructor once. The DXF adapter must load it independently in its worker.
     await page.evaluate(() => WaffleNavHost.act("board-dimensions"));
     const outlineDialog = page.locator('[data-tool-surface="board-shape"]');
-    await outlineDialog.getByRole("tab",{name:"Dimensions & Corners"}).waitFor();
+    await outlineDialog.getByRole("tab",{name:"Dimensions and corners"}).waitFor();
     assert.equal(await page.evaluate(()=>!!globalThis.WaffleBoardShapeSources),false);
-    await outlineDialog.getByRole("tab",{name:"Define from Selection"}).click();
-    await outlineDialog.getByRole("button",{name:"Define Board Shape"}).waitFor();
+    await outlineDialog.getByRole("tab",{name:"Define from selection"}).click();
+    await outlineDialog.getByRole("button",{name:"Define board shape"}).waitFor();
     assert.equal(await page.evaluate(()=>typeof WaffleBoardShapeSources.fromSegments),"function");
     await closeTab(page,"board-shape");
     const area=await page.evaluate(async()=>{
@@ -108,7 +108,7 @@ module.exports = async function exchange(browser, {url = pathToFileURL(path.join
     const before = await layerGraphics();
     await action("file", "import", "import-dxf");
     const shape = page.locator('[data-tool-surface="board-shape"]');
-    const [drawing] = await Promise.all([page.waitForEvent("filechooser"), shape.getByRole("button", {name: "Choose DXF file…"}).click()]);
+    const [drawing] = await Promise.all([page.waitForEvent("filechooser"), shape.getByRole("button", {name: "Open file…"}).click()]);
     const line = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nOUTLINE\n10\n0\n20\n0\n11\n20\n21\n8\n0\nENDSEC\n0\nEOF\n";
     await drawing.setFiles({name: "Bracket.dxf", mimeType: "application/dxf", buffer: Buffer.from(line)});
     await shape.getByLabel("Import as", {exact: true}).selectOption("graphics");

@@ -356,6 +356,8 @@ globalThis.WaffleComponentClasses = (() => {
     }, {values, allowEmpty:true});
     sel.setAttribute("aria-label", "Component class filter");
     sel.dataset.selectionKind = "component-class";
+    // The caption sits over a full-width select, so "Any component class" shows whole in a docked column.
+    const row = sel.closest(".ui-prop-row"); if (row) row.dataset.stacked = "";
     return sel;
   }
 
@@ -379,16 +381,17 @@ globalThis.WaffleComponentClasses = (() => {
   }
   const SOURCE = {user: "User", sheet: "Sheet", room: "Room", parameter: "Param"};
   const SOURCE_DESC = {user: "User class", sheet: "Generated from schematic sheet", room: "Generated from PCB room", parameter: "Generated from ComponentClass parameter"};
-  function open(host) {
+  async function open(host) {
     H = H || host; ensureCss();
     const doc0 = host.doc();
     if (doc0?.kind !== "pcb") { host.info("Open a board layout to edit its component classes."); return null; }
+    const K = await WaffleLazy.need("WaffleUIKit");
 
     let closed = false, offs = [], paintFn = null, paintMapFn = null, disposeSearchQF = null, winFn = () => globalThis.window;
 
     return globalThis.WaffleShell.openTool({
       id: "component-classes",
-      title: "Component Classes",
+      title: "Component classes",
       scope: "pcb",
       defaultHost: "float",
       preferredDockArea: "right",
@@ -414,101 +417,77 @@ globalThis.WaffleComponentClasses = (() => {
           b.onclick = click;
           return b;
         };
-        const cicon = name => {
-          const ns = "http://www.w3.org/2000/svg", svg = tDoc().createElementNS(ns, "svg"), use = tDoc().createElementNS(ns, "use");
-          svg.setAttribute("class", "icon"); svg.setAttribute("aria-hidden", "true");
-          use.setAttribute("href", "#i-" + name); svg.append(use);
-          return svg;
-        };
-
-        const headMeta = cel("span", "", "ui-badge");
-        sctx.setBadge(headMeta);
-
         const body = cel("div", null, "ui-split-manager");
         const side = cel("div", null, "ui-manager-side");
-        const sideList = cel("div", null, "ui-list ui-manager-side-list");
-        sideList.setAttribute("role", "listbox"); sideList.setAttribute("aria-label", "Component classes");
-        const sideFoot = cel("div", null, "ui-manager-side-foot");
-        const input = cel("input", null, "ui-field"); input.placeholder = "New class name…"; input.setAttribute("aria-label", "New class name");
+        const sideList = K.list([], {label: "Component classes"});
+        sideList.classList.add("ui-manager-side-list");
         const main = cel("div", null, "ui-manager-main");
         body.append(side, main);
 
-        const status = cel("span", "", "cc-status"); status.setAttribute("role", "status");
-        const selectBtn = cbtn("Select on PCB", () => {
-          if (!activeClass) return;
-          const refs = new Set(activeClass.members);
-          const ids = parts(host.doc()).filter(p => refs.has(p.ref)).map(p => p.id);
-          host.select(ids);
-          say(ids.length + " component" + (ids.length === 1 ? "" : "s") + " selected on PCB.");
-        });
-        const rulesBtn = cbtn("Design Rules…", () => { sctx.close(); host.act?.("rules"); });
+        const status = K.statusLine(""), statusText = status.querySelector(".ui-status-text");
+        const rulesBtn = cbtn("Design rules…", () => { sctx.close(); host.act?.("rules"); });
         const footFrag = tDoc().createDocumentFragment ? tDoc().createDocumentFragment() : cel("div");
-        const footStart = cel("div", null, "ui-split-foot-start"); footStart.append(selectBtn, rulesBtn, status);
+        const footStart = cel("div", null, "ui-split-foot-start"); footStart.append(rulesBtn, status);
         footFrag.append(footStart);
 
         let current = null, activeClass = null, selectedRef = null, filterQuery = "", pickerOpen = false;
         let mapCanvas = null;
-        const say = t => { status.textContent = t || ""; };
+        const say = t => { statusText.textContent = t || ""; };
         const safe = fn => (...a) => { try { say(""); fn(...a); } catch (e) { say(e.message); } };
+        const rowOf = c => [...sideList.children].find(r => r._class === c);
+        // Why a user class cannot take a name: only another user class blocks it, as rename() itself decides (a class
+        // generated from a sheet, room or parameter may share it); a new class may not share any class's name.
+        const refusal = (name, from) => !validName(name) ? "Give a class name of 1 to " + MAX_NAME + " characters, without quotes."
+          : name === from ? "" : (from == null ? names(host.doc(), host.project()).includes(name) : Object.hasOwn(store(host.doc()), name)) ? "A class named " + name + " already exists." : "";
 
-        const create = safe(() => {
-          const name = input.value.trim();
-          if (!name) throw Error("Enter a class name.");
-          if (names(host.doc(), host.project()).includes(name)) throw Error("A class named " + name + " already exists.");
-          const sel = new Set(host.selection()), refs = parts(host.doc()).filter(p => sel.has(p.id)).map(p => p.ref);
-          host.edit(() => set(host.doc(), name, refs), undefined, classFields(host.doc())); input.value = "";
-          current = {name, source: "user"}; pickerOpen = !refs.length; paint();
-          say(refs.length ? "Created " + name + " with " + refs.length + " selected components." : "Created " + name + ". Add components below.");
-        });
-        input.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); create(); } };
-        sideFoot.append(input, cbtn("New", create));
-        side.append(sideList, sideFoot);
-
-        function openRenameDialog(currentName, onCommit) {
-          const Shell = globalThis.WaffleShell;
-          if (!Shell?.dialog) {
-            const to = tWin()?.prompt?.("Rename component class", currentName) ?? globalThis.prompt?.("Rename component class", currentName);
-            if (to != null && to !== currentName) onCommit(to.trim());
-            return;
-          }
-          const field = cel("input", null, "ui-field");
-          field.type = "text";
-          field.value = currentName;
-          field.setAttribute("aria-label", "Class name");
-          // The library's property row carries its own error line (.ui-prop-error).
-          const row = cel("label", null, "ui-prop-row");
-          const err = cel("span", "", "ui-prop-error");
-          err.setAttribute("role", "status");
-          err.hidden = true;
-          row.append(cel("span", "Class name"), field, err);
-          Shell.dialog({
-            title: "Rename component class",
-            body: [row],
-            doc: tDoc(),
-            actions: [
-              {label: "Cancel"},
-              {label: "Rename", primary: true, run: () => {
-                const value = field.value.trim();
-                if (!validName(value)) {
-                  err.textContent = "Give a class name of 1 to " + MAX_NAME + " characters, without quotes.";
-                  err.hidden = false;
-                  field.setAttribute("aria-invalid", "true");
-                  field.focus();
-                  return false;
-                }
-                try {
-                  onCommit(value);
-                } catch (e) {
-                  err.textContent = e.message;
-                  err.hidden = false;
-                  field.setAttribute("aria-invalid", "true");
-                  field.focus();
-                  return false;
-                }
-              }}
-            ]
-          });
+        // The + names a new user class in place; it holds the components selected on the board.
+        async function create() {
+          const taken = new Set(names(host.doc(), host.project()));
+          let n = 1; while (taken.has("Class " + n)) n++;
+          const row = K.row({title: ""});
+          sideList.append(row);
+          const name = await K.nameRow(row, {value: "Class " + n, label: "New class name", validate: v => refusal(v)});
+          row.remove();
+          if (!name) { plus.focus(); return; }
+          safe(() => {
+            const sel = new Set(host.selection()), refs = parts(host.doc()).filter(p => sel.has(p.id)).map(p => p.ref);
+            host.edit(() => set(host.doc(), name, refs), undefined, classFields(host.doc()));
+            current = {name, source: "user"}; pickerOpen = !refs.length; paint(true);
+            say(refs.length ? "Created " + name + " with " + refs.length + " selected components." : "Created " + name + ". Add components below.");
+          })();
         }
+        const plus = K.iconButton("plus", "New class", {size: "sm", run: create});
+        side.append(K.section("Classes", {quiet: true, actions: [plus]}, sideList));
+
+        // Rename a user class in place, on its row.
+        async function renameClass(c) {
+          const row = rowOf(c);
+          if (!row) return;
+          const value = await K.nameRow(row, {label: "Class name", validate: v => refusal(v, c.name)});
+          if (!value || value === c.name) return;
+          const doc = host.doc(), project = host.project();
+          const commit = safe(() => {
+            if (closed || host.doc() !== doc || host.project() !== project) return;
+            host.edit(() => rename(doc, c.name, value, project), undefined, classFields(host.doc()));
+            current = {name: value, source: "user"};
+            paint(true);
+          });
+          if (hasClassScopes(project) && (!globalThis.WaffleProjectRules || !globalThis.WaffleDesignQuery) && globalThis.WaffleLazy)
+            globalThis.WaffleLazy.need("WaffleRules").then(commit).catch(e => say(e.message));
+          else commit();
+        }
+        const deleteClass = c => safe(() => { host.edit(() => remove(host.doc(), c.name), undefined, classFields(host.doc())); current = null; paint(); })();
+        const copyClass = c => safe(() => {
+          let name = c.name + " copy", n = 2; const taken = new Set(names(host.doc(), host.project()));
+          while (taken.has(name)) name = c.name + " copy " + n++;
+          host.edit(() => set(host.doc(), name, c.members), undefined, classFields(host.doc())); current = {name, source: "user"}; paint();
+        })();
+        const selectOnPcb = c => {
+          const refs = new Set(c.members);
+          const ids = parts(host.doc()).filter(p => refs.has(p.ref)).map(p => p.id);
+          host.select(ids);
+          say(ids.length + " component" + (ids.length === 1 ? "" : "s") + " selected on PCB.");
+        };
 
         const partInfoMap = () => memberInfo(host.doc(), host.defs?.());
 
@@ -605,29 +584,28 @@ globalThis.WaffleComponentClasses = (() => {
         }
         paintMapFn = paintMap;
 
-        function paint() {
+        // focusRow: the class's row takes the focus (after it was created or renamed).
+        function paint(focusRow) {
           if (closed) return;
           const board = host.doc();
           if (!board || board.kind !== "pcb") return;
           const rows = list(board, host.project()), boardParts = parts(board);
-          headMeta.textContent = rows.length + " class" + (rows.length === 1 ? "" : "es") + " · " + boardParts.length + " part" + (boardParts.length === 1 ? "" : "s");
-          const hadSideFocus = sideList.contains(tDoc().activeElement);
-          sideList.replaceChildren();
+          say(rows.length + " class" + (rows.length === 1 ? "" : "es") + " · " + boardParts.length + " part" + (boardParts.length === 1 ? "" : "s"));
+          const hadSideFocus = focusRow || sideList.contains(tDoc().activeElement);
           if (current && !rows.some(r => r.name === current.name && r.source === current.source)) current = null;
           current = current || rows[0] || null;
           activeClass = rows.find(r => r.name === current?.name && r.source === current?.source) || null;
-          for (const c of rows) {
-            const b = cel("button", null, "ui-row cc-row"); b.type = "button";
-            b.setAttribute("role", "option");
-            const isSel = activeClass === c;
-            b.setAttribute("aria-selected", String(isSel));
-            b.tabIndex = isSel ? 0 : -1;
-            b.onclick = () => { current = c; selectedRef = null; pickerOpen = false; paint(); };
-            const badge = cel("span", SOURCE[c.source] || c.source, "ui-badge");
-            if (c.source === "user") badge.dataset.tone = "accent";
-            b.append(cel("span", c.name, "cc-row-name"), badge, cel("span", String(c.members.length), "ui-row-meta"));
-            sideList.append(b);
-          }
+          sideList.replaceChildren(...rows.map(c => {
+            const user = c.source === "user", meta = cel("span", null, "ui-row-meta");
+            meta.append(K.badge(SOURCE[c.source] || c.source, user ? "accent" : undefined), " " + c.members.length);
+            const row = K.row({title: c.name, meta, selected: activeClass === c,
+              menu: () => user ? [{label: "Rename…", run: () => renameClass(c)}, "-", {label: "Delete", run: () => deleteClass(c)}] : [{label: "Copy as user class", run: () => copyClass(c)}]});
+            row._class = c;
+            row.addEventListener("click", () => { if ("editing" in row.dataset) return; current = c; selectedRef = null; pickerOpen = false; paint(); });
+            return row;
+          }));
+          // The list's tab stop and Enter are the library's; ↑/↓, Home and End choose the class itself (selection follows
+          // the focus, as on main), so they are handled here and the library leaves them.
           sideList.onkeydown = e => {
             const step = {ArrowDown: 1, ArrowUp: -1}[e.key];
             const edge = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : -1;
@@ -635,16 +613,10 @@ globalThis.WaffleComponentClasses = (() => {
             e.preventDefault();
             const idx = rows.indexOf(activeClass);
             const next = edge >= 0 ? edge : Math.max(0, Math.min(rows.length - 1, idx + step));
-            if (rows[next]) { current = rows[next]; selectedRef = null; pickerOpen = false; paint(); sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true}); }
+            if (rows[next]) { current = rows[next]; selectedRef = null; pickerOpen = false; paint(true); }
           };
           if (hadSideFocus) sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true});
-          if (!rows.length) {
-            const emp = cel("div", null, "ui-empty"); emp.dataset.centred = "";
-            emp.append(cel("p", "No classes yet", "ui-empty-title"), cel("p", "Create a user class below."));
-            sideList.append(emp);
-          }
-          selectBtn.disabled = !activeClass?.members?.length;
-          selectBtn.textContent = activeClass?.members?.length ? "Select " + activeClass.members.length + " on PCB" : "Select on PCB";
+          if (!rows.length) sideList.append(K.empty({text: "No classes yet. Press + to create a user class."}));
           paintMain(activeClass);
         }
         paintFn = paint;
@@ -654,50 +626,21 @@ globalThis.WaffleComponentClasses = (() => {
           main.replaceChildren();
           mapCanvas = null;
           if (!c) {
-            const emp = cel("div", null, "ui-empty"); emp.dataset.centred = "";
-            emp.append(cel("p", "No component class selected", "ui-empty-title"), cel("p", "Select a class on the left or create a new user class."));
-            main.append(emp);
+            main.append(K.empty({title: "No component class selected", text: "Select a class on the left or create a new user class.", centred: true}));
             return;
           }
           const user = c.source === "user", infoMap = partInfoMap(), memberSet = new Set(c.members);
 
-          // Detail header bar
+          // Detail bar: the class's name over its query identifier, and the commands on it.
           const bar = cel("div", null, "ui-manager-bar");
-          const barLeft = cel("div", null, "cc-bar-left");
-          const srcBadge = cel("span", SOURCE[c.source] || c.source, "ui-badge");
-          if (user) srcBadge.dataset.tone = "accent";
-          barLeft.append(cel("span", c.name, "cc-detail-title"), srcBadge, cel("code", "InComponentClass('" + c.name + "')", "ui-code"));
-          const barActs = cel("div", null, "cc-bar-acts");
-          if (user) {
-            barActs.append(
-              cbtn("Rename…", safe(() => {
-                openRenameDialog(c.name, value => {
-                  if (value === c.name) return;
-                  const doc = host.doc(), project = host.project();
-                  // Only another user class blocks the name, as rename() itself decides: a class
-                  // generated from a sheet, room or parameter may share it.
-                  if (Object.hasOwn(store(doc), value)) throw Error("A class named " + value + " already exists.");
-                  const commit = () => {
-                    if (closed || host.doc() !== doc || host.project() !== project) return;
-                    host.edit(() => rename(doc, c.name, value, project), undefined, classFields(host.doc()));
-                    current = {name: value, source: "user"};
-                    paint();
-                  };
-                  if (hasClassScopes(project) && (!globalThis.WaffleProjectRules || !globalThis.WaffleDesignQuery) && globalThis.WaffleLazy)
-                    globalThis.WaffleLazy.need("WaffleRules").then(commit).catch(e => say(e.message));
-                  else commit();
-                });
-              }), "quiet", "sm"),
-              cbtn("Delete", safe(() => { host.edit(() => remove(host.doc(), c.name), undefined, classFields(host.doc())); current = null; paint(); }), "quiet", "sm")
-            );
-          } else {
-            barActs.append(cbtn("Copy as user class", safe(() => {
-              let name = c.name + " copy", n = 2; const taken = new Set(names(host.doc(), host.project()));
-              while (taken.has(name)) name = c.name + " copy " + n++;
-              host.edit(() => set(host.doc(), name, c.members), undefined, classFields(host.doc())); current = {name, source: "user"}; paint();
-            }), "secondary", "sm"));
-          }
-          bar.append(barLeft, barActs);
+          const name = cel("div", null, "cc-bar-title");
+          name.append(cel("h3", c.name, "ui-section-title"), cel("code", "InComponentClass('" + c.name + "')", "ui-code"));
+          const selectBtn = cbtn(c.members.length ? "Select " + c.members.length + " on PCB" : "Select on PCB", () => selectOnPcb(c), "quiet", "sm");
+          selectBtn.disabled = !c.members.length;
+          const barActs = cel("div", null, "ui-section-actions");
+          barActs.append(selectBtn, ...(user ? [cbtn("Rename…", () => renameClass(c), "quiet", "sm"), cbtn("Delete", () => deleteClass(c), "quiet", "sm")]
+            : [cbtn("Copy as user class", () => copyClass(c), "quiet", "sm")]));
+          bar.append(name, barActs);
 
           // Live PCB mini-map band
           const mapBand = cel("div", null, "cc-map-band");
@@ -707,35 +650,33 @@ globalThis.WaffleComponentClasses = (() => {
           mapCanvas.setAttribute("aria-label", c.members.length + " highlighted components on PCB");
           cadWell.append(mapCanvas); mapBand.append(cadWell);
 
-          // Filter & add toolbar
+          // Filter and add toolbar
           const toolBar = cel("div", null, "ui-manager-bar cc-filter-bar");
           const searchIn = cel("input", null, "ui-field");
           searchIn.type = "search"; searchIn.value = filterQuery;
-          searchIn.placeholder = "Filter components…";
+          searchIn.placeholder = "Filter components";
           searchIn.setAttribute("aria-label", "Filter class members");
           const searchWrap = globalThis.WaffleUI?.searchField ? WaffleUI.searchField(searchIn, {cls: "cc-search"}) : searchIn;
           toolBar.append(searchWrap);
           if (user) {
-            const addBtn = cbtn(pickerOpen ? "Done adding" : "+ Add components…", () => { pickerOpen = !pickerOpen; paintMain(c); });
-            if (pickerOpen) addBtn.setAttribute("aria-pressed", "true");
+            // Adding is a mode: Add components… opens the board's other components, Stop adding ends it.
+            const addBtn = cbtn(pickerOpen ? "Stop adding" : "Add components…", () => { pickerOpen = !pickerOpen; paintMain(c); });
             const addSelBtn = cbtn("Add selected", safe(() => {
               const sel = new Set(host.selection()), refs = parts(host.doc()).filter(p => sel.has(p.id)).map(p => p.ref);
               if (!refs.length) throw Error("Select components on the board first.");
               host.edit(() => add(host.doc(), c.name, refs), undefined, classFields(host.doc())); paint();
-            }));
-            toolBar.append(addBtn, addSelBtn);
+            }), pickerOpen ? "primary" : "secondary");
+            const acts = cel("div", null, "cc-add"); acts.append(addBtn, addSelBtn);
+            toolBar.append(acts);
           } else {
-            toolBar.append(cel("span", (SOURCE_DESC[c.source] || "Generated class") + " · read-only", "cc-ro-note"));
+            toolBar.append(cel("span", (SOURCE_DESC[c.source] || "Generated class") + " · read-only", "ui-split-meta"));
           }
 
-          // Optional inline component picker (for user classes)
+          // The board's other components, while adding (user classes)
           let picker = null;
           if (user && pickerOpen) {
-            picker = cel("div", null, "cc-picker");
             const nonMembers = [...infoMap.keys()].filter(ref => !memberSet.has(ref)).sort(natural);
-            const phd = cel("div", null, "cc-picker-hd");
-            phd.append(cel("span", "ADD COMPONENTS FROM BOARD (" + nonMembers.length + " AVAILABLE)"));
-            const plist = cel("div", null, "cc-picker-list");
+            const plist = K.chips([], "Components on the board");
             const fillPicker = () => {
               plist.replaceChildren();
               const rawQ = filterQuery.trim(), q = rawQ.toLowerCase();
@@ -748,19 +689,22 @@ globalThis.WaffleComponentClasses = (() => {
                 return (ref + " " + (info?.val || "") + " " + (info?.fp || "")).toLowerCase().includes(q);
               });
               if (!shown.length) {
-                plist.append(cel("span", nonMembers.length ? "No non-member components match the filter." : "Every board component is already in this class.", "cc-ro-note"));
+                plist.append(K.empty({text: nonMembers.length ? "No non-member components match the filter." : "Every board component is already in this class."}));
                 return;
               }
               for (const ref of shown.slice(0, 60)) {
                 const info = infoMap.get(ref);
-                const chip = cbtn("+ " + ref + (info?.val && info.val !== "—" ? " · " + info.val : ""), safe(() => {
+                const chip = cbtn(ref + (info?.val && info.val !== "—" ? " · " + info.val : ""), safe(() => {
                   host.edit(() => add(host.doc(), c.name, [ref]), undefined, classFields(host.doc())); selectedRef = ref; paint();
                 }), "secondary", "sm");
+                chip.title = "Add " + ref;
                 plist.append(chip);
               }
             };
             fillPicker();
-            picker.append(phd, plist);
+            // A section after the manager bar: the library puts it on the bar's 16 px edge, 12 px under the band above.
+            picker = K.section("Add components from board", {actions: [cel("span", nonMembers.length + " available", "ui-split-meta")]}, plist);
+            picker.classList.add("cc-picker");
             searchIn._fillPicker = fillPicker;
           }
 
@@ -778,13 +722,11 @@ globalThis.WaffleComponentClasses = (() => {
               return (ref + " " + (info?.val || "") + " " + (info?.fp || "") + " " + (info?.layer || "")).toLowerCase().includes(q);
             });
             if (!shown.length) {
-              const emp = cel("div", null, "ui-empty"); emp.dataset.centred = "";
-              emp.append(cel("p", c.members.length ? "No matching components" : "No components in this class", "ui-empty-title"),
-                cel("p", c.members.length ? "Try clearing the filter." : (user ? "Use + Add components… or select parts on the PCB and click Add selected." : "No members generated for this class.")));
-              wrap.append(emp);
+              wrap.append(K.empty({title: c.members.length ? "No matching components" : "No components in this class",
+                text: c.members.length ? "Try clearing the filter." : (user ? "Use Add components… or select parts on the PCB and click Add selected." : "No members generated for this class.")}));
               return;
             }
-            const tbl = cel("table", null, "ui-table cc-table"); tbl.dataset.flush = "";
+            const tbl = cel("table", null, "ui-table"); tbl.dataset.flush = "";
             const thead = cel("thead"), htr = cel("tr");
             const cols = user ? ["Designator", "Value", "Footprint", "Layer", ""] : ["Designator", "Value", "Footprint", "Layer"];
             for (const h of cols) htr.append(cel("th", h));
@@ -801,15 +743,11 @@ globalThis.WaffleComponentClasses = (() => {
                 if (info.part) { host.select([info.part.id]); host.redraw?.(); }
                 paintMap();
               };
-              const refTd = cel("td", null, "cc-mono"); refTd.append(cel("strong", ref));
-              tr.append(refTd, cel("td", info.val), cel("td", info.fp, "cc-mono cc-muted"), cel("td", info.layer));
+              tr.append(cel("td", ref), cel("td", info.val), cel("td", info.fp), cel("td", info.layer));
               if (user) {
-                const actTd = cel("td");
-                const rm = cel("button", null, "ui-icon-button"); rm.type = "button"; rm.dataset.size = "sm";
-                rm.setAttribute("aria-label", "Remove " + ref); rm.title = "Remove from class";
-                rm.append(cicon("delete"));
-                rm.onclick = safe(() => { host.edit(() => removeMembers(host.doc(), c.name, [ref]), undefined, classFields(host.doc())); if (selectedRef === ref) selectedRef = null; paint(); });
-                actTd.append(rm);
+                const actTd = cel("td"), acts = cel("span", null, "ui-row-actions"); acts.dataset.reveal = "";
+                acts.append(K.iconButton("delete", "Remove " + ref + " from the class", {size: "sm", run: safe(() => { host.edit(() => removeMembers(host.doc(), c.name, [ref]), undefined, classFields(host.doc())); if (selectedRef === ref) selectedRef = null; paint(); })}));
+                actTd.append(acts);
                 tr.append(actTd);
               }
               tbody.append(tr);

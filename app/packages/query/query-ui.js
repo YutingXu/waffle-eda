@@ -325,8 +325,8 @@ globalThis.WaffleQueryUI = (() => {
     if (count) { count.setAttribute("aria-live", "polite"); out.push(count); }
     paintRows();
     if (s.kind === "empty") {
-      out.push(K.empty({text:"Type a query, such as an object kind and a condition. Results update as you type.",
-        actions:EXAMPLES.map(e => K.button(e, {variant:"quiet", size:"sm", run:() => { input.value = e; syncBuilder(); run(); input.focus(); }}))}));
+      out.push(K.empty({text:"Type a query, such as an object kind and a condition. Results update as you type."}),
+        K.section("Examples", {quiet:true}, K.list(EXAMPLES.map(e => K.row({title:e, icon:"search", run:() => { input.value = e; syncBuilder(); run(); input.focus(); }})), {label:"Examples"})));
       return out;
     }
     if (s.kind === "denied") out.push(K.notice({tone:"danger", title:"Not allowed.", text:"This query reads a scope you cannot open."}));
@@ -358,7 +358,7 @@ globalThis.WaffleQueryUI = (() => {
     if (!result.complete) return [...out, K.notice({tone:"danger", title:"Unavailable.", text:result.diagnostic?.message})];
     const records = result.records;
     if (!records.length) return [...out, K.empty({title:"No saved groups", text:"Save a query from Search to reuse it in views, tables and macros.",
-      actions:[K.button("Search…", {size:"sm", run:() => setTab("search")})], centred:true})];
+      actions:[K.button("Search…", {size:"sm", run:() => setTab("search")})]})];
     const rowsOut = [];
     for (const r of records) {
       const code = r.diagnostic?.code;
@@ -379,28 +379,29 @@ globalThis.WaffleQueryUI = (() => {
   function openSaved(record) {
     return open({source:record.query.source,scope:record.scope,savedRecord:record});
   }
+  // Save a query, or rename a saved group. Renaming asks for one name: the title names the field, which has no caption.
   async function saveDialog(existing) {
     const h = host(), name = K.field({value:existing?.name ?? "", label:"Name", placeholder:"Low-value resistors"});
     const where = K.segmented([["project", "Project"], ["document", h.doc().name]], {value:existing ? (existing.scope.documentId ? "document" : "project") : scope, label:"Scope"});
-    const message = K.el("span", "ui-prop-error");
+    const message = existing ? K.statusLine("", {tone:"danger"}) : K.el("span", "ui-prop-error");
     message.setAttribute("role", "alert");
     message.hidden = true;
-    const nameRow = K.propRow("Name", name);
+    const nameRow = existing ? K.el("div", "ui-field-row") : K.propRow("Name", name);
+    if (existing) nameRow.append(name);
     nameRow.append(message);
     const showError = text => {
-      message.textContent = text;
+      (message.querySelector(".ui-status-text") || message).textContent = text;
       message.hidden = false;
       name.setAttribute("aria-invalid", "true");
       name.focus();
     };
     name.addEventListener("input", () => {
       name.removeAttribute("aria-invalid");
-      message.textContent = "";
       message.hidden = true;
     });
-    const body = [nameRow, ...(existing ? [] : [K.propRow("Scope", where), K.propRow("Query", K.el("code", "ui-code", input.value.trim()))])];
-    const d = G.WaffleShell.dialog({title:existing ? "Rename saved group" : "Save query", body, actions:[{label:"Cancel"},
-      {label:existing ? "Rename" : "Save", primary:true, run:async () => {
+    const body = [nameRow, ...(existing ? [] : [K.propRow("Scope", where), K.propRow("Query", input.value.trim(), {code:true})])];
+    const d = G.WaffleShell.dialog({title:existing ? "Rename saved group" : "Save query", size:"small", labelWidth:120, body, actions:[{label:"Cancel", role:"dismiss"},
+      {label:existing ? "Rename" : "Save", role:"primary", run:async () => {
         const value = name.value.trim();
         if (!value) { showError("Enter a name."); return false; }
         const chosenScope = where.querySelector("[aria-checked=true]")?.value === "document" ? {documentId:h.currentId()} : {};
@@ -417,7 +418,7 @@ globalThis.WaffleQueryUI = (() => {
   async function deleteSaved(record) {
     const d = G.WaffleShell.dialog({title:"Delete " + record.name + "?", body:[K.el("p", null,
       "Views, tables and macros that use this group keep their reference and show it as missing. Undo restores it.")],
-    actions:[{label:"Cancel", focus:true}, {label:"Delete", variant:"danger", default:false, run:async () => {
+    actions:[{label:"Cancel", role:"dismiss"}, {label:"Delete", role:"primary", variant:"danger", run:async () => {
       await G.WaffleButterEditor.apply("butter.query.delete-saved", {id:record.id});
     }}]});
     if (await d.done === "Delete") render();
@@ -605,7 +606,7 @@ globalThis.WaffleQueryUI = (() => {
         builderCtrl.syncFromText(input.value.trim());
       }
     }
-    builderButton = K.button("Builder", {size:"sm", variant:"secondary", pressed:false, run:toggleBuilder});
+    builderButton = K.button("Builder", {size:"sm", variant:"quiet", pressed:false, run:toggleBuilder});
     actions = K.el("div", "intel-query-actions");
     actions.append(scopeControl, builderButton, selectButton, saveButton);
     const h = host();

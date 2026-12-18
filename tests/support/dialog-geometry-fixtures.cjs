@@ -161,8 +161,8 @@ function cases(page) {
         await run("board-shape");
         const target = page.locator('[data-tool-surface="board-shape"]');
         await target.waitFor();
-        await target.getByRole("tab", {name:"Dimensions & Corners", exact:true}).click();
-        await target.locator(".bsh-num:visible").first().waitFor();
+        await target.getByRole("tab", {name:"Dimensions and corners", exact:true}).click();
+        await target.getByRole("textbox",{name:"Width (mm)",exact:true}).waitFor();
         await assertMeasures(target);
       },
     },
@@ -432,20 +432,6 @@ function cases(page) {
       async open() {
         const target = await openFor("pcb", null, "input-diagnostics", "Input Diagnostics");
         await target.getByRole("textbox", {name:"Input events", exact:true}).waitFor();
-      },
-    },
-    {
-      name:"Rename component class dialog from Component Classes",
-      async open() {
-        await select("pcb");
-        await run("component-classes");
-        const tool = page.locator('[data-tool-surface="component-classes"]');
-        await tool.waitFor();
-        await tool.getByRole("textbox", {name:"New class name", exact:true}).fill("RenameProbe");
-        await button(tool, "New").click();
-        await button(tool, "Rename…").click();
-        const target = dialog("Rename component class");
-        await target.getByRole("textbox", {name:"Class name", exact:true}).waitFor();
       },
     },
     {
