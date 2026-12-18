@@ -146,7 +146,7 @@ async function ruleRecords(browser) {
     await page.locator(erc).waitFor();
     await step(page, "ERC options: change a check's level", async () => {
       await page.evaluate(erc => { const b = [...document.querySelectorAll(erc + " button")].find(b => b.textContent.trim() === "Fatal" && b.getAttribute("aria-pressed") !== "true" && b.getAttribute("aria-checked") !== "true"); b.click(); }, erc);
-      await page.evaluate(erc => { [...document.querySelectorAll(erc + " button")].find(b => b.textContent.trim() === "OK").click(); }, erc);
+      await page.evaluate(erc => { [...document.querySelectorAll(erc + " button")].find(b => b.textContent.trim() === "Save").click(); }, erc);
     });
   } finally { await page.close(); }
 }

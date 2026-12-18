@@ -452,7 +452,7 @@ async function run(){
     const pcb=all.documents.find(d=>d.kind==="pcb");
     await host.selectDocument(pcb.id);await host.folderProject().ensureImportReports();
     const designScope=WaffleImportReports.recent(pcb.id).scopeId;
-    await stageRule();button(".rules-window .work-actions button","OK");
+    await stageRule();button(".rules-window .rules-footer button[data-variant=primary]","Save");
     await until(()=>!document.querySelector("dialog.rules-window[open]"),"apply rules to imported board");
     await save();await folders.reopen();await host.selectDocument(pcb.id);await host.folderProject().ensureImportReports();
     assert.equal(WaffleImportReports.recent(pcb.id).scopeId,designScope,"a standalone rule file preserves the PCB's design report");
