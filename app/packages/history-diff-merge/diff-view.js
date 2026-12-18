@@ -289,7 +289,7 @@ globalThis.WaffleDiffView = (() => {
       if (a) pickBy(sides.a, s => s.type === a.type && (!a.rev || s.rev === a.rev)); else pickBy(sides.a, s => s.type === "working");
     };
     fill(sides.b); fill(sides.a); preset();
-    const swap = K.button("Swap", {variant: "quiet", title: "Swap sides", run: () => { const sb = specs.get(sides.b.value), sa = specs.get(sides.a.value);
+    const swap = K.iconButton("swap", "Swap sides", {run: () => { const sb = specs.get(sides.b.value), sa = specs.get(sides.a.value);
       pickBy(sides.b, s => s === sa || JSON.stringify(s) === JSON.stringify(sa)); pickBy(sides.a, s => s === sb || JSON.stringify(s) === JSON.stringify(sb)); }});
     const docSel = K.select([["", "First document with changes"], ...host.project().documents.map(x => [x.id, x.name])], {value: o.doc || "", label: "Open on"});
     const rows = [K.propRow("Before", sides.b),

@@ -145,7 +145,7 @@ globalThis.WaffleMergeUI = (() => {
     };
     const d = G.WaffleShell.dialog({title: (conflictCount ? "Resolve merge conflicts" : "Merge result") + " · " + (o.merging || labels.theirs + " into " + labels.ours),
       size: "large", height: 560, className: "mg-dialog", meta: conflictCount + (conflictCount === 1 ? " conflict" : " conflicts") + " · " + result.stats.changes + " merged by themselves",
-      body: [split], status: " ", actions: [{label: "Compare result with ours", role: "utility", run: compareResult}, {label: "Cancel", role: "dismiss"}, apply],
+      body: [split], actions: [{label: "Compare result with ours", role: "utility", run: compareResult}, {label: "Cancel", role: "dismiss"}, apply],
       initialFocus: d => conflictCount ? conflictList : d.querySelector(".ui-split-foot-end button")});
     d.addEventListener("close", () => { clearTimeout(checkTimer); checkTicket++; }, {once: true});
     const status = text => d.update({status: text});

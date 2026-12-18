@@ -108,7 +108,7 @@ globalThis.WaffleRevisionsUI = (() => {
     const line = () => message ? K.statusLine(message, {tone: bad ? "danger" : null}) : stats || null;
     const say = (m, error) => { message = m || ""; bad = !!error; d.update({status: line()}); };
     const run = (fn, label, done, touched) => { try { const r = c.edit(fn, label, touched); say(done ? done(r) : ""); } catch (e) { say(e.message, true); } paint(); };
-    const d = G.WaffleShell.dialog({title: "Board revisions", size: "large", frame: "banded", labelWidth: 120, meta: " ", className: "revisions-dialog"});
+    const d = G.WaffleShell.dialog({title: "Board revisions", size: "large", frame: "banded", labelWidth: 120, className: "revisions-dialog"});
     d.dataset.noCutTooltip = "";
     // Escape in the release flow goes back to the overview.
     d.addEventListener("keydown", e => {
@@ -118,11 +118,11 @@ globalThis.WaffleRevisionsUI = (() => {
     function paint() {
       const p = c.live(), w = R.working(p), revs = R.list(p), st = R.storeStats(p);
       if (shown !== view) { shown = view; message = ""; } // a message belongs to its view
-      d.querySelector(".ui-split-meta").textContent = w ? "Working: Rev " + w.letter + " · " + R.statusLabel(w.status) + (w.from ? " · from Rev " + w.from : "") + " · " + plural(revs.length, "frozen revision")
+      const meta = w ? "Working: Rev " + w.letter + " · " + R.statusLabel(w.status) + (w.from ? " · from Rev " + w.from : "") + " · " + plural(revs.length, "frozen revision")
         : "Revision tracking is off for this project";
       stats = view === "overview" && revs.length ? plural(revs.length, "revision") + " stored in " + size(st.bytes) + ": each revision keeps only the parts of the design that changed." : "";
       const [body, actions] = view === "release" ? releaseView(p) : w ? overview(p, w, revs) : start(p);
-      d.update({body, actions, status: line()});
+      d.update({body, actions, meta, status: line()});
     }
     const frozen = (...content) => K.section("Frozen revisions", {}, ...content);
 

@@ -107,7 +107,7 @@ async function mergeSides(page) {
       return base.documents.find(d => d.kind === "pcb").items.find(i => i.kind === "track").width;
     });
     const dialog = page.getByRole("dialog", {name: /^Resolve merge conflicts · /});
-    await dialog.getByRole("button", {name: take, exact: true}).click();
+    await dialog.getByRole("radiogroup", {name: "Resolution"}).getByRole("radio", {name: take, exact: true}).click();
     await dialog.getByRole("button", {name: "Apply to editor", exact: true}).click();
     await dialog.waitFor({state: "detached"});
     await page.waitForFunction(({width, factor}) => {
