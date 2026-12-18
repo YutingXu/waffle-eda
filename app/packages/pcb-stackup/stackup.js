@@ -1486,7 +1486,7 @@ globalThis.WaffleStackup = (() => {
     });
 
     // Substack and layer commands (the toolbar band), and a substack's own name, flex and delete when there are substacks.
-    const subSelect = K.select([]);
+    const subSelect = K.select([], {label:"Substack"});
     const newFlexBtn = button("New flex…", () => newSub(), "", "Add a two-layer flex substack sharing the outer copper layers", {variant:"quiet", size:"sm"});
     const addMenuItems = () => [
       {label:"Signal layer", run:() => insert(1, "Signal")},

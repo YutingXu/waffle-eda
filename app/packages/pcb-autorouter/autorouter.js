@@ -2030,7 +2030,7 @@ globalThis.WaffleAutorouter = (() => {
     const passes = el("ol", null, "ar-passes");
     // Engine: v1 (classic) or v2 (fanout v2, global + detailed routing, via minimisation, a
     // proposal previewed on the board until Accept). The choice is remembered.
-    const engineSel = K.select([["v1", "Engine v1 (classic)"], ["v2", "Engine v2 (proposal, fewer vias)"]], {value: engineDefault()});
+    const engineSel = K.select([["v1", "Engine v1 (classic)"], ["v2", "Engine v2 (proposal, fewer vias)"]], {value: engineDefault(), label: "Engine"});
     engineSel.title = "v2: fanout v2, criticality order, fine-grid rip-up and retry with hole-to-hole aware vias, via minimisation, 45° pad entries, retries, push-and-shove completion, gloss and length tuning. The result is previewed on the board until you accept it (one undo step).";
     const list = K.list(STRATEGIES.map(st => {
       const row = K.row({title: st.name, detail: st.description, checked: st.id === strategy, run: () => { strategy = st.id; showStrategy(); }});

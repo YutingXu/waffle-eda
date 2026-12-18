@@ -140,7 +140,7 @@ globalThis.WaffleHDI = (() => {
       return [box, input];
     };
     const checkbox = (label, checked) => { const row = K.checkbox(label, {checked}); return [row, row.querySelector("input")]; };
-    const preset = K.select(PRESETS, {value:presetOf(H().config(doc, defs, keys))});
+    const preset = K.select(PRESETS, {value:presetOf(H().config(doc, defs, keys)), label:"Construction"});
     const [topBox, top] = number(state.top || 0, "ea"), [bottomBox, bottom] = number(state.bottom || 0, "ea");
     for (const x of [top, bottom]) x.max = String(Math.max(0, n - 2));
     const [skipRow, skip] = checkbox("Laser vias over two dielectrics", state.skip !== false);

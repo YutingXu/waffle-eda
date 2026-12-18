@@ -8,7 +8,7 @@
 .ar-progress {flex:0 0 180px}
 .ar-warn {color:var(--accent-text)}
 /* The message log: timestamped lines under the results. */
-.ar-log {max-height:140px;overflow:auto;font:var(--fs-11)/1.5 var(--mono);color:var(--muted)}
+.ar-log {flex:none;max-height:140px;overflow:auto;font:var(--fs-11)/1.5 var(--mono);color:var(--muted)}
 .ar-log:empty {display:none}
 .ar-log p {margin:6px 0;font:var(--fs-12)/1.5 inherit;color:var(--ink)}
 .ar-msg time {color:var(--faint);margin-inline-end:8px}
