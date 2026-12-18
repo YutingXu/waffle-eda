@@ -18,7 +18,7 @@ async function walk(browser, profile, shots) {
     const dialog = page.locator("dialog[open]");
     await dialog.getByRole("searchbox").fill(text);
     await dialog.locator(".ui-row").first().click();
-    await dialog.getByRole("button", {name:"Choose"}).click();
+    await dialog.getByRole("button", {name:/^(Link|Rebind)$/}).click();
   };
   try {
     const ids = await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "track").slice(0, 6).map(i => i.id));
@@ -32,7 +32,7 @@ async function walk(browser, profile, shots) {
 
     // Add a link through the picker; one Undo removes it.
     await links.getByRole("button", {name:"Add link from this object…"}).click();
-    await page.locator("dialog[open] .intel-picker").waitFor();
+    await page.getByRole("dialog", {name:"Link to", exact:true}).waitFor();
     await page.locator("dialog[open]").getByRole("searchbox").fill("VDD");
     await shot(page, "2-picker", "dialog[open]");
     await page.locator("dialog[open]").getByRole("searchbox").fill("");
@@ -57,7 +57,7 @@ async function walk(browser, profile, shots) {
     await page.locator("dialog[open]").getByText("The target was deleted").waitFor();
     await shot(page, "4-broken-dialog", "dialog[open]");
     await page.locator("dialog[open]").getByRole("button", {name:"Choose replacement…"}).click();
-    await page.locator("dialog[open] .intel-picker").waitFor();
+    await page.getByRole("dialog", {name:"Rebind link to", exact:true}).waitFor();
     await pickFirst(await page.evaluate(id => "Track · " + WaffleNavHost.doc().items.find(x => x.id === id).net, ids[3]));
     await links.locator(".ui-row[data-state=broken]").waitFor({state:"detached"});
     await page.evaluate(() => WaffleNavHost.act("undo"));
@@ -92,7 +92,7 @@ async function walk(browser, profile, shots) {
 
     // Nothing selected: every stored link with its health, including a missing source.
     await page.evaluate(id => { const h = WaffleNavHost; h.edit(() => { const d = h.doc(); d.items.splice(d.items.findIndex(i => i.id === id), 1); }, "Delete source"); h.select([]); }, ids[4]);
-    await links.locator(".ui-section", {hasText:"Links in this project"}).waitFor();
+    await links.locator("summary .ui-count").waitFor();
     await links.locator(".ui-row[data-state=broken]").first().waitFor();
     await shot(page, "7-project");
 
@@ -102,7 +102,7 @@ async function walk(browser, profile, shots) {
     const net = await page.evaluate(() => WaffleNavHost.doc().items.find(i => i.kind === "track" && i.net).net);
     await page.locator("dialog[open]").getByRole("searchbox").fill(net);
     await page.locator("dialog[open] .ui-row", {hasText:"Creates anchor"}).first().click();
-    await page.locator("dialog[open]").getByRole("button", {name:"Choose"}).click();
+    await page.locator("dialog[open]").getByRole("button", {name:"Link", exact:true}).click();
     await page.waitForFunction(() => Object.keys(WaffleNavHost.project().linkAnchors ?? {}).length === 1);
 
     // Open link: not a link, a missing object, and a found object.

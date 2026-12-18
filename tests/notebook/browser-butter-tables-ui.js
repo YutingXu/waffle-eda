@@ -24,18 +24,32 @@ async function open(browser, touch) {
 module.exports = async function tablesUI(browser) {
   const {page, dialog} = await open(browser, false);
   try {
-    // Library faces.
-    assert.equal(await dialog.locator(".table-tools.ui-toolbar[role=toolbar]").count(), 1);
-    assert.equal(await dialog.getByRole("button", {name:"Done", exact:true}).getAttribute("data-variant"), "primary");
+    // The builder's banded frame: the cell toolbar in the band, a lone Close in the footer that Enter never presses.
+    assert.equal(await dialog.locator(".ui-sheet-toolbar[role=toolbar]").count(), 1);
+    const close = dialog.getByRole("button", {name:"Close", exact:true});
+    assert.equal(await close.getAttribute("data-variant"), "primary");
+    assert.equal(await close.getAttribute("data-ui-default"), "false");
+    assert.equal(await close.evaluate(n => !!n.closest(".ui-split-foot")), true);
+    assert.equal(await dialog.getByRole("button", {name:"Done", exact:true}).count(), 0);
     assert.equal(await dialog.getByRole("button", {name:"Merge", exact:true}).getAttribute("data-variant"), "quiet");
     assert.ok(await dialog.getByRole("combobox", {name:"Cell type"}).evaluate(n => n.classList.contains("ui-field")));
-    assert.equal(await dialog.locator(".table-status").evaluate(n => n.classList.contains("ui-status-line") && n.getAttribute("role")), "status");
+    assert.equal(await dialog.locator(".ui-dialog-status").evaluate(n => n.classList.contains("ui-status-line") && n.getAttribute("role")), "status");
 
-    // Options open as titled groups; add rows there.
-    await dialog.locator("summary").click();
-    assert.deepEqual(await dialog.locator(".table-group-title").allTextContents(), ["Rows and columns", "Cell", "Borders", "Column and row", "Insert", "Live data"]);
-    for (let i = 0; i < 3; i++) await dialog.getByRole("button", {name:"Add row", exact:true}).click();
-    await dialog.locator("summary").click();
+    // The inspector beside the grid: its sections, with Rows and columns as a menu in the toolbar; add rows there.
+    assert.deepEqual(await dialog.locator(".ui-workspace-controls .ui-section-title").allTextContents(), ["Cell", "Borders", "Column and row", "Insert", "Live data"]);
+    for (let i = 0; i < 3; i++) {
+      await dialog.getByRole("button", {name:"Rows and columns"}).click();
+      const add = page.getByRole("menuitem", {name:"Add row", exact:true});
+      await add.click();
+      await add.waitFor({state:"detached"});
+    }
+    assert.equal(await dialog.getByRole("grid").getAttribute("aria-rowcount"), "4");
+    // Enter in an inspector field keeps the table open; the field applies when it is left.
+    const width = dialog.getByRole("spinbutton", {name:"Column width", exact:true});
+    await width.fill("20"); await width.press("Enter"); await width.press("Tab");
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.find(i => i.widget?.state?.tableVersion === 1).widget.state.columns[0].widthNm), 20e6);
+    assert.equal(await dialog.isVisible(), true, "Enter in a field never closes the table");
+    await dialog.getByRole("grid").focus();
 
     // Keyboard entry: Enter commits and moves down.
     const entry = dialog.getByRole("textbox", {name:"Cell contents or formula"});
@@ -53,11 +67,11 @@ module.exports = async function tablesUI(browser) {
     const failed = dialog.locator(".table-cell[data-state=error]");
     await failed.waitFor();
     await failed.click();
-    await page.waitForFunction(() => /^Formula: Circular/.test(document.querySelector(".table-editor .table-status").textContent));
-    assert.equal(await dialog.locator(".table-status").getAttribute("data-tone"), "danger");
+    await page.waitForFunction(() => /^Formula: Circular/.test(document.querySelector(".table-editor .ui-dialog-status").textContent));
+    assert.equal(await dialog.locator(".ui-dialog-status").getAttribute("data-tone"), "danger");
     assert.equal(await entry.inputValue(), "=B4+1");
     await dialog.getByRole("gridcell", {name:"24.4", exact:true}).click();
-    await page.waitForFunction(() => document.querySelector(".table-editor .table-status").dataset.tone === undefined);
+    await page.waitForFunction(() => document.querySelector(".table-editor .ui-dialog-status").dataset.tone === undefined);
 
     const columnB = row => grid.locator(`[role=gridcell][aria-colindex="2"][aria-rowindex="${row}"]`);
     const values = async () => Promise.all([1,2,3].map(row => columnB(row).textContent()));
@@ -101,7 +115,8 @@ module.exports = async function tablesUI(browser) {
     assert.equal(await page.evaluate(() => WaffleNavHost.revision()), revision, "text and other modal shortcuts leave project history alone");
     await other.getByRole("button", {name:"Close", exact:true}).click();
     assert.deepEqual(await values(), ["7","1","15"]);
-    await dialog.getByRole("button", {name:"Done", exact:true}).click();
+    await dialog.getByRole("grid").press("Escape");
+    await dialog.waitFor({state:"detached"});
     assert.deepEqual(page.errors, []);
   } finally { await page.close(); }
 

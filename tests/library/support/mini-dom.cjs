@@ -73,6 +73,7 @@ function createMiniDOM({syncRaf = false} = {}) {
     set textContent(v) { this._text = String(v ?? ""); for (const c of this.children) c.parentElement = c.parentNode = null; this.children.length = 0; }
     get isConnected() { for (let n = this; n; n = n.parentElement) if (n === doc.body) return true; return false; }
     get options() { return this.children.filter(c => c.tagName === "OPTION"); }
+    get childNodes() { return this.children; }
     get childElementCount() { return this.children.filter(c => c.nodeType === 1).length; }
     get firstChild() { return this.children[0] || null; }
     get firstElementChild() { return this.children.find(c => c.nodeType === 1) || null; }
@@ -98,6 +99,16 @@ function createMiniDOM({syncRaf = false} = {}) {
       if (i < 0) this.children.push(n); else this.children.splice(i, 0, n);
       return n;
     }
+    // Inserted after this node, or first in it (the dialog builder places its head, body and footer so).
+    after(...nodes) {
+      const p = this.parentElement;
+      if (!p) return;
+      let i = p.children.indexOf(this) + 1;
+      for (const n of nodes) { if (n == null || typeof n !== "object") continue; n.parentElement?.removeChild(n); n.parentElement = n.parentNode = p; p.children.splice(i++, 0, n); }
+    }
+    prepend(...nodes) { const first = this.children[0] || null; for (const n of nodes) if (n != null && typeof n === "object") this.insertBefore(n, first); }
+    toggleAttribute(k, force) { const on = force === undefined ? !this.hasAttribute(k) : !!force; if (on) this.setAttribute(k, ""); else this.removeAttribute(k); return on; }
+    contains(n) { for (; n; n = n.parentElement) if (n === this) return true; return false; }
     removeChild(n) { const i = this.children.indexOf(n); if (i >= 0) { this.children.splice(i, 1); n.parentElement = n.parentNode = null; } return n; }
     replaceWith(n) {
       const p = this.parentElement, i = p ? p.children.indexOf(this) : -1;

@@ -145,9 +145,9 @@ function cases(page, profile = "light") {
       });
       try {
         await action("review-changes");
-        const target = dialog("Could not open comparison");
-        await button(target, "Cancel").waitFor();
-        await button(target, "Retry").waitFor();
+        const target = dialog("Comparison could not open");
+        await button(target, "Close").waitFor();
+        await button(target, "Try again").waitFor();
         // The body says what failed, as History could not open does.
         assert.match(await target.getByRole("alert").textContent(), /diff-view\.js/);
       } finally {
@@ -158,7 +158,7 @@ function cases(page, profile = "light") {
     {name:"Open Board Revisions and start the first draft",async open() {
       await sheet("pcb");
       await action("revisions");
-      const target = dialog("Board Revisions");
+      const target = dialog("Board revisions");
       await target.getByRole("textbox",{name:"First revision"}).waitFor();
       await button(target,"Start Rev A").waitFor();
     }},

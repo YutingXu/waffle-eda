@@ -693,8 +693,11 @@ globalThis.WaffleUIKit = (() => {
     const stop = () => items().find(r => r.getAttribute(state) === "true") || items()[0];
     const own = () => l.hasAttribute("tabindex") || "reorder" in l.dataset;
     // The tab stop, and its row's own actions: Tab goes from the row to its actions and then out of the list.
-    const settle = (at = stop()) => { if (own()) return; for (const r of items()) { r.tabIndex = r === at ? 0 : -1;
-      for (const c of r.querySelectorAll(".ui-row-actions :is(button,a,input,select)")) /** @type {HTMLElement} */ (c).tabIndex = r === at ? 0 : -1; } };
+    // Written only when it changes: settle() runs from the list's own mutation observer, and a DOM that reports an
+    // attribute write there (the node suites' one does) would otherwise call it again without end.
+    const tab = (n, v) => { if (n.getAttribute("tabindex") !== String(v)) /** @type {HTMLElement} */ (n).tabIndex = v; };
+    const settle = (at = stop()) => { if (own()) return; for (const r of items()) { tab(r, r === at ? 0 : -1);
+      for (const c of r.querySelectorAll(".ui-row-actions :is(button,a,input,select)")) tab(c, r === at ? 0 : -1); } };
     let anchor = null;
     const selected = () => items().filter(r => r.getAttribute("aria-selected") === "true");
     // Multi: set the selection to rows, keep the anchor, tell the caller.

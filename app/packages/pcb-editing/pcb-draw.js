@@ -1977,12 +1977,12 @@ globalThis.WafflePCBDraw = (() => {
     dl._filled = new WeakRef(T); dl._version = T.version;
   }
   // One field row. f: {label, value, set, type:"length"|"number"|"text"|"select"|"check"|"net", values:[[v,label]]}
-  // In Properties a row is a property row: a check is a switch and a unit sits inside its field. The tool's
-  // properties dialog (.pcbdraw-fields) keeps its own rows.
+  // A row is a property row and a unit sits inside its field. A check is a switch in Properties and a checkbox with
+  // its label in the value column in the tool's properties dialog (.pcbdraw-fields).
   function field(parent, f) {
     const prop = !parent.matches?.(".pcbdraw-fields"), check = f.type === "check";
     if (f.type === "segmented") {
-      const row = el("div", null, prop ? "ui-prop-row" : "field-row");
+      const row = el("div", null, "ui-prop-row");
       const group = el("div", null, "ui-segmented");
       group.setAttribute("role", "group");
       group.setAttribute("aria-label", f.label);
@@ -2011,7 +2011,7 @@ globalThis.WafflePCBDraw = (() => {
       parent.append(row);
       return first;
     }
-    const l = el("label", null, prop ? (check ? "ui-switch-row" : "ui-prop-row") : "field-row" + (check ? " pcbdraw-check" : "")), U = A().units, u = displayUnits();
+    const l = el("label", null, check ? (prop ? "ui-switch-row" : "ui-checkbox-row") : "ui-prop-row"), U = A().units, u = displayUnits();
     let inp;
     if (f.type === "select") { inp = el("select"); for (const [v, t] of f.values) inp.add(new Option(t, v)); inp.value = f.value ?? ""; }
     else if (check) { inp = el("input"); inp.type = "checkbox"; inp.checked = !!f.value; if (prop) inp.setAttribute("role", "switch"); }
@@ -2040,11 +2040,10 @@ globalThis.WafflePCBDraw = (() => {
       if (f.type === "percent") { v = +inp.value; if (!inp.value.trim() || !Number.isFinite(v) || v<0 || v>100) { H.info("Enter a percentage from 0 to 100."); inp.value=f.value; return; } }
       f.value = v; f.set(v); H.redraw();
     };
-    if (!prop) { if (check) l.append(inp, el("span", label)); else l.append(el("span", label), inp); parent.append(l); return inp; }
     // A property row: the caption drops a unit suffix such as "(°)" and the unit shows inside the field.
     const m = / \(([^()]{1,4})\)$/.exec(f.label), unit = f.type === "length" ? u : f.type === "select" ? "" : m?.[1], caption = m ? f.label.slice(0, m.index) : f.label;
-    const name = WaffleNavCommon.elWithAttributes("span", caption, null, {title: caption}); // a narrow dock ellipsizes it
-    if (check) { const row = el("div", null, "ui-prop-row"); l.append(inp); row.append(name, l); parent.append(row); return inp; }
+    const name = WaffleNavCommon.elWithAttributes("span", prop || !check ? caption : "", null, {title: caption}); // a narrow dock ellipsizes it
+    if (check) { const row = el("div", null, "ui-prop-row"); l.append(inp); if (!prop) l.append(el("span", f.label)); row.append(name, l); parent.append(row); return inp; }
     l.append(name, unit ? WaffleNavCommon.measure(inp, unit) : inp);
     parent.append(l);
     return inp;
@@ -2147,9 +2146,7 @@ globalThis.WafflePCBDraw = (() => {
   function openProperties() {
     const s = active(); if (!s || typeof document === "undefined") return;
     dialog?.close?.();
-    const dlg = el("dialog", null, "ui-dialog message-dialog pcbdraw-props"); dlg.setAttribute("aria-label", s.def.title + " properties");
-    dlg.append(el("h2", s.def.title, "ui-dialog-title"));
-    const body = el("div", null, "pcbdraw-fields ui-dialog-body"); dlg.append(body);
+    const body = el("div", null, "pcbdraw-fields");
     const fillBody = () => {
       body.replaceChildren();
       const list = toolFields(s); let first = null;
@@ -2167,11 +2164,12 @@ globalThis.WafflePCBDraw = (() => {
       return first;
     };
     const first = fillBody();
+    // Every edit applies as it is made, so the one way out is Resume (and Escape). Enter in a field commits that
+    // field and leaves the dialog open, as on main.
+    const dlg = dialog = WaffleShell.dialog({title: s.def.title, label: s.def.title + " properties", size: "small", labelWidth: 120, className: "pcbdraw-props",
+      body: [body], initialFocus: first, actions: [{label: "Resume", role: "primary dismiss", default: false}],
+      onClose: () => { if (dialog === dlg) dialog = null; try { H.canvas().focus(); } catch {} H.redraw(); }});
     dlg._refresh = fillBody;
-    const ok = el("button", "Resume", "ui-button"); ok.dataset.variant = "primary"; ok.type = "button"; ok.onclick = () => dlg.close();
-    const row = el("div", null, "pcbdraw-actions ui-dialog-actions"); row.append(ok); dlg.append(row);
-    dlg.addEventListener("close", () => { dlg.remove(); if (dialog === dlg) dialog = null; try { H.canvas().focus(); } catch {} H.redraw(); }, {once: true});
-    document.body.append(dlg); dialog = dlg; globalThis.WaffleShell?.adoptDialog?.(dlg, {initialFocus: first || ok, defaultAction: false}); dlg.showModal(); (first || ok).focus();
   }
   /** Extra Properties rows for a selected board object (editor inspect() hook). */
   function inspectItem(sec, item) {
