@@ -26,6 +26,7 @@ globalThis.WaffleGenericPartsUI = (() => {
 
   // ------------------------------------------------------------------ DOM helpers
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
+  const K = () => globalThis.WaffleUIKit;
   const button = (text, fn, cls) => { const b = el("button", text, cls); b.type = "button"; if (fn) b.onclick = fn; return b; };
   function select(options, value, label) {
     const s = el("select"); s.setAttribute("aria-label", label);
@@ -33,19 +34,24 @@ globalThis.WaffleGenericPartsUI = (() => {
     if (value != null) s.value = value;
     return s;
   }
-  // Tile radio groups: one tab stop (the checked tile), arrow keys pick the next one, and focus stays on
-  // the chosen tile when choosing rebuilds the tiles (WAI-ARIA radio group).
+  // Radio groups: one tab stop (the checked option), arrow keys pick the next one, and focus stays on the chosen
+  // option when choosing rebuilds the options (WAI-ARIA radio group).
   function radios(group) {
     const all = root => [...root.querySelectorAll('[role="radio"]')], again = t => { const d = group.closest("dialog") || document, x = all(d).find(r => r.textContent === t || globalThis.WaffleI18nDOM?.translate(r.textContent, ["generic"]) === t); x?.focus(); };
     for (const r of all(group)) r.tabIndex = r.getAttribute("aria-checked") === "true" ? 0 : -1;
     group.onclick = e => { const r = e.target.closest?.('[role="radio"]'); if (r && e.detail === 0) again(r.textContent); };
     group.onkeydown = e => {
-      const k = {ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1}[e.key], list = all(group), i = list.indexOf(e.target);
+      const k = {ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1}[e.key], list = all(group), i = list.indexOf(e.target.closest?.('[role="radio"]'));
       if (!k || i < 0) return;
       e.preventDefault(); const n = list[(i + k + list.length) % list.length], t = n.textContent; n.click(); again(t);
     };
   }
-  function field(parent, label, control, cls = "gp-field") { const l = el("label", null, cls); l.append(el("span", label), control); if (!control.getAttribute("aria-label")) control.setAttribute("aria-label", label); parent.append(l); return control; }
+  // A caption and its control: a property row in the dialogs; the Properties panel passes its own row class.
+  function field(parent, label, control, cls) {
+    if (!control.getAttribute("aria-label")) control.setAttribute("aria-label", label);
+    if (!cls) { parent.append(K().propRow(label, control)); return control; }
+    const l = el("label", null, cls); l.append(el("span", label), control); parent.append(l); return control;
+  }
   function ensureCss() {
     if (typeof document === "undefined" || document.querySelector('link[href="packages/library/generic-parts.css"]')) return;
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "packages/library/generic-parts.css"; document.head.append(l);
@@ -56,44 +62,73 @@ globalThis.WaffleGenericPartsUI = (() => {
     if (!M?.animate || !node || M.level?.() === "off") return;
     M.animate({duration: "fast", ease: "decelerate", step: t => { node.style.opacity = String(.55 + .45 * t); }, done: () => { node.style.opacity = ""; }});
   }
+  // The footer status of a dialog: one line, in the danger tone for an error.
+  const statusOf = (text, error) => text ? K().statusLine(text, {tone: error ? "danger" : undefined}) : null;
+  // A failure about the whole action: the footer status says why and the dialog stays open.
+  const fail = (d, e) => { d.update({status: statusOf(e.message, true)}); return false; };
 
   // ------------------------------------------------------------------ the value field (shared)
-  // An input that reads engineering notation and shows what it understood plus E-series neighbours.
+  // An input that reads engineering notation and shows what it understood plus E-series neighbours. In a dialog the
+  // value is a property row with that reading as its help line, the E-series choice in the row under it; the
+  // Properties panel (o.cls) keeps its own rows.
   function valueInput(parent, family, get, o = {}) {
-    const wrap = el("div", null, "gp-value"), input = el("input"), note = el("p", null, "gp-hint"), snaps = el("div", null, "gp-snaps");
+    // The E-series neighbours as small buttons: a row of the library's in a dialog, the panel's own row in Properties.
+    const input = el("input"), snaps = o.cls ? el("div", null, "gp-snaps") : K().toolbar([], {label: "E-series values"});
     input.type = "text"; input.autocomplete = "off"; input.spellcheck = false; input.value = get(); input.setAttribute("aria-label", "Value");
-    note.setAttribute("role", "status"); note.setAttribute("aria-live", "polite");
     const F = GP().FAMILIES[family];
     if (F?.colours) {
-      const s = field(parent, "Colour", select(F.colours.includes(get()) ? F.colours : [get(), ...F.colours], get(), "Colour"));
+      const s = field(parent, "Colour", select(F.colours.includes(get()) ? F.colours : [get(), ...F.colours], get(), "Colour"), o.cls);
       s.onchange = () => o.apply?.(s.value);
       return {input: s, refresh() { s.value = get(); }};
     }
     const seriesSel = select([["auto", "E-series: by tolerance"], ["E6", "E6 (20 %)"], ["E12", "E12 (10 %)"], ["E24", "E24 (5 %)"], ["E48", "E48 (2 %)"], ["E96", "E96 (1 %)"], ["none", "No E-series hint"]], seriesPref(), "E-series");
+    const series = GP().UNIT[family] && !["crystal", "fuse", "ferrite"].includes(family);
+    let note, snapsRow;
+    if (o.cls) {
+      const wrap = el("div", null, "gp-value"), row = el("div", null, "gp-value-row"), label = el("div", null, "gp-field gp-field-value");
+      note = el("p", null, "gp-hint"); row.append(input); wrap.append(row, note, snaps);
+      if (series) wrap.append(seriesSel);
+      label.append(el("span", "Value"), wrap); parent.append(label);
+    } else {
+      input.classList.add("ui-field");
+      const row = K().propRow("Value", input, {help: " "});
+      note = row.lastChild; snapsRow = K().propRow("", snaps);
+      parent.append(row, snapsRow);
+      if (series) parent.append(K().propRow("", seriesSel));
+    }
+    note.setAttribute("role", "status"); note.setAttribute("aria-live", "polite");
     function show() {
       const h = GP().hint(input.value, family, {tolerance: o.tolerance?.(), series: seriesSel.value === "auto" ? null : seriesSel.value});
-      note.textContent = h.message; note.classList.toggle("is-error", !h.ok); note.classList.toggle("is-warning", !!h.offSeries);
-      snaps.replaceChildren(...(h.snap || []).map(s => button("Use " + s.text, () => { input.value = s.text; show(); o.apply?.(s.text); }, "gp-snap")));
+      note.textContent = h.message;
+      if (o.cls) { note.classList.toggle("is-error", !h.ok); note.classList.toggle("is-warning", !!h.offSeries); }
+      else note.className = h.ok ? "ui-prop-help" : "ui-prop-error";
+      snaps.replaceChildren(...(h.snap || []).map(s => o.cls ? button("Use " + s.text, use(s), "gp-snap") : K().button("Use " + s.text, {size: "sm", run: use(s)})));
+      if (snapsRow) snapsRow.hidden = !snaps.childElementCount;
       return h;
     }
+    const use = s => () => { input.value = s.text; show(); o.apply?.(s.text); };
     input.addEventListener("input", show);
     input.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); input.dispatchEvent(new Event("change")); } });
     input.addEventListener("change", () => { const h = show(); if (h.ok) { input.value = GP().UNIT[family] ? (family === "ferrite" ? h.text + " @ 100 MHz" : h.text) : input.value.trim(); o.apply?.(input.value); } });
     seriesSel.onchange = () => { remember({series: seriesSel.value}); show(); };
-    const row = el("div", null, "gp-value-row"); row.append(input);
-    wrap.append(row, note, snaps);
-    if (GP().UNIT[family] && !["crystal", "fuse", "ferrite"].includes(family)) wrap.append(seriesSel);
-    const label = el("div", null, "gp-field gp-field-value"); label.append(el("span", "Value"), wrap); parent.append(label);
     show();
     return {input, refresh() { input.value = get(); show(); }, show};
   }
 
   // ------------------------------------------------------------------ previews
-  function stages(box, def) {
-    const ui = L().ui, sym = el("canvas", null, "gp-canvas"), foot = el("canvas", null, "gp-canvas");
+  // The symbol on the paper face and the footprint on the CAD face, each named by an overlay label, or (heads) by a
+  // section head whose actions symbolActions fills.
+  function stages(box, def, {heads = false, symbolActions = []} = {}) {
+    const ui = L().ui, sym = el("canvas"), foot = el("canvas");
     sym.setAttribute("aria-label", "Symbol preview"); foot.setAttribute("aria-label", "Footprint preview");
-    const cap = (t, c) => { const f = el("figure", null, "gp-figure"); f.append(c, el("figcaption", t)); return f; };
-    box.append(cap("Symbol", sym), cap("Footprint", foot));
+    const well = (title, canvas, actions) => {
+      const w = K().el("div", "ui-cad-well gp-well");
+      if (canvas === sym) w.dataset.face = "paper";
+      w.append(canvas);
+      if (!heads) { w.append(K().overlayLabel(title)); return w; }
+      return K().section(title, {actions}, w);
+    };
+    box.append(well("Symbol", sym, symbolActions), well("Footprint", foot));
     let gate = 1;
     const s1 = ui.stage(sym, {kind: "schematic", def: () => { const d = def(); return d ? {...d, symbol: globalThis.Waffle.gate(d.symbol, {part: gate})} : null; }, item: () => ({part: gate})});
     // The footprint preview leaves out ".Designator"-style placeholders: fitted to a small part they covered the pads.
@@ -141,19 +176,26 @@ globalThis.WaffleGenericPartsUI = (() => {
     try { ctx.edit(() => { r = fn(host.project()); }, label, () => touched(r === true || !!r && !r.regenerated, r?.library)); } catch (e) { ctx.info?.(e.message); }
     return r;
   }
-  function createPickerDialog(title, {groupLabel, primaryLabel = "Place", onPlace, cls = "gp-dialog", shortcutLabel} = {}) {
+  // Place Generic Component and Place Placeholder: the families as radio rows in the side list, the chosen family's
+  // form beside its symbol and footprint, the status line in the footer. One size whichever family is chosen.
+  function createPickerDialog(title, {groupLabel, onPlace, shortcutLabel, utilities = []} = {}) {
     ensureCss();
-    const ui = L().ui, d = ui.dialog(title, cls);
-    const body = el("div", null, "gp-body"), list = el("div", null, "gp-families"), form = el("div", null, "gp-form"), preview = el("div", null, "gp-preview");
-    list.setAttribute("role", "radiogroup"); list.setAttribute("aria-label", groupLabel);
-    const status = el("p", null, "gp-status"); status.setAttribute("role", "status");
-    const foot = el("div", null, "lib-actions");
-    const go = button(primaryLabel, onPlace, "is-primary");
-    if (shortcutLabel) globalThis.WaffleNavCommon?.shortcutTitle(go, globalThis.WaffleI18n?.text(shortcutLabel, "generic") || shortcutLabel, "Enter");
-    foot.append(status, button("Cancel", () => d.close()), go);
-    body.append(list, form, preview);
-    d.append(body, foot);
-    return {ui, d, body, list, form, preview, status, go};
+    const list = K().list([], {label: groupLabel, role: "radiogroup"}), form = el("div", null, "gp-form"), preview = el("div", null, "gp-preview");
+    list.classList.add("ui-manager-side-list");
+    const side = el("div", null, "ui-manager-side"), main = el("div", null, "ui-manager-main gp-main"), split = el("div", null, "ui-split-manager");
+    side.append(list); main.append(form, preview); split.append(side, main);
+    const place = {label: "Place", role: "primary", run: onPlace};
+    const d = WaffleShell.dialog({title, size: "large", height: 470, labelWidth: 120, body: [split],
+      actions: [...utilities.map(([label, run]) => ({label, role: "utility", run})), {label: "Cancel", role: "dismiss"}, place]});
+    if (shortcutLabel) globalThis.WaffleNavCommon?.shortcutTitle(place.button, globalThis.WaffleI18n?.text(shortcutLabel, "generic") || shortcutLabel, "Enter");
+    // Enter places from anywhere in the dialog but a button or a list; with Command or Ctrl, from a button too.
+    d.addEventListener("keydown", e => { if (e.key === "Enter" && !e.defaultPrevented && (e.metaKey || e.ctrlKey || e.target?.tagName !== "BUTTON") && e.target?.tagName !== "SELECT") { e.preventDefault(); place.button.click(); } });
+    return {d, list, form, preview, status: (text, error) => d.update({status: statusOf(text, error)})};
+  }
+  // The families as radio rows; choosing one rebuilds them and the form.
+  function familyRows(list, order, title, current, pick) {
+    list.replaceChildren(...order.map(f => K().row({title: title(f), checked: f === current, run: () => pick(f)})));
+    radios(list);
   }
 
   // ------------------------------------------------------------------ Generic Part dialog
@@ -161,49 +203,43 @@ globalThis.WaffleGenericPartsUI = (() => {
     let family = family0 || memory().lastFamily || "resistor";
     if (!GP().FAMILIES[family]) family = "resistor"; // the last placement was a placeholder or connector
     let spec = lastSpec(family), def = null, views = null;
-    const {ui, d, list, form, preview, status, go} = createPickerDialog("Place Generic Component", {
+    const {d, list, form, preview, status} = createPickerDialog("Place generic component", {
       groupLabel: "Part family", shortcutLabel: "Place on the schematic",
-      onPlace: () => { if (!def) return; d.close(); startPlace(host, spec); }
+      onPlace: dialog => { if (!def) return false; dialog.close(); startPlace(host, spec); },
+      utilities: [["Connector / header…", () => { d.close(); connectorDialog(host); }],
+        ...globalThis.WafflePlaceholderUI ? [["Placeholder…", () => { d.close(); WafflePlaceholderUI.placeDialog(host); }]] : []]
     });
-    function make() { try { def = GP().make(spec, host.project()); status.textContent = def.footprint.name + " · " + def.footprint.pads.length + " pad" + (def.footprint.pads.length === 1 ? "" : "s") + (def.footprint.height ? " · " + def.footprint.height + " mm tall" : ""); status.classList.remove("is-error"); }
-      catch (e) { def = null; status.textContent = e.message; status.classList.add("is-error"); } }
-    function tiles() {
-      list.replaceChildren();
-      for (const f of GP().ORDER) {
-        const b = button(GP().FAMILIES[f].title, () => { family = f; spec = lastSpec(f); tiles(); build(); }, "gp-tile");
-        b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(f === family));
-        list.append(b);
-      }
-      list.append(el("hr"), button("Connector / header…", () => { d.close(); connectorDialog(host); }, "gp-tile gp-tile-link"));
-      if (globalThis.WafflePlaceholderUI) list.append(button("Placeholder (op-amp, LDO, memory…)…", () => { d.close(); WafflePlaceholderUI.placeDialog(host); }, "gp-tile gp-tile-link"));
-      radios(list);
+    function make() {
+      try { def = GP().make(spec, host.project()); status(def.footprint.name + " · " + def.footprint.pads.length + " pad" + (def.footprint.pads.length === 1 ? "" : "s") + (def.footprint.height ? " · " + def.footprint.height + " mm tall" : "")); }
+      catch (e) { def = null; status(e.message, true); }
     }
+    const tiles = () => familyRows(list, GP().ORDER, f => GP().FAMILIES[f].title, family, f => { family = f; spec = lastSpec(f); tiles(); build(); });
     function build() {
       const F = GP().FAMILIES[family];
-      form.replaceChildren(el("h3", F.title));
-      const pkg = field(form, "Package", select(groupedPackages(F), spec.package, "Package"));
+      const rows = K().section(F.title, {quiet: true});
+      form.replaceChildren(rows);
+      const pkg = field(rows, "Package", select(groupedPackages(F), spec.package, "Package"));
       pkg.onchange = () => { const was = GP().defaults({family, package: spec.package}); spec.package = pkg.value;
         const now = GP().defaults({family, package: spec.package}); spec.parameters = {...(spec.parameters || {})};
         for (const k of Object.keys(now)) if (!spec.parameters[k] || spec.parameters[k] === was[k]) spec.parameters[k] = now[k];
         build(); };
-      if (F.subtypes) { const st = field(form, "Type", select(F.subtypes, spec.subtype || F.subtypes[0][0], "Diode type")); st.onchange = () => { spec.subtype = st.value; refresh(); }; }
+      if (F.subtypes) { const st = field(rows, "Type", select(F.subtypes, spec.subtype || F.subtypes[0][0], "Diode type")); st.onchange = () => { spec.subtype = st.value; refresh(); }; }
       if (F.styled) {
-        const style = field(form, "Symbol style", select([["iec", "IEC (rectangle)"], ["ansi", "ANSI (zigzag / curved)"]], spec.style || (host.project().symbolPreferences?.resistor === "ansi" ? "ansi" : "iec"), "Symbol style"));
+        const style = field(rows, "Symbol style", select([["iec", "IEC (rectangle)"], ["ansi", "ANSI (zigzag / curved)"]], spec.style || (host.project().symbolPreferences?.resistor === "ansi" ? "ansi" : "iec"), "Symbol style"));
         style.onchange = () => { spec.style = style.value; refresh(); };
       }
       const params = {...GP().defaults({family, package: spec.package}), ...(spec.parameters || {})};
       spec.parameters = params;
-      valueInput(form, family, () => spec.value ?? F.value, {tolerance: () => params.Tolerance, apply: v => { spec.value = v; }});
+      valueInput(rows, family, () => spec.value ?? F.value, {tolerance: () => params.Tolerance, apply: v => { spec.value = v; }});
       for (const [k, label, options] of F.fields) {
         const c = options ? select(["", ...options].map(o => [o, o || "—"]), params[k] || "", label) : Object.assign(el("input"), {type: "text", value: params[k] || ""});
-        field(form, label, c).onchange = () => { params[k] = c.value; };
+        field(rows, label, c).onchange = () => { params[k] = c.value; };
         if (!options) c.oninput = () => { params[k] = c.value; };
       }
       refresh();
     }
     function refresh() { make(); if (!views) views = stages(preview, () => def); views.refresh(); fade(preview); }
-    d.addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey || e.target?.tagName !== "BUTTON") && e.target?.tagName !== "SELECT") { e.preventDefault(); go.click(); } });
-    tiles(); ui.show(d); build();
+    tiles(); build();
     list.querySelector('[aria-checked="true"]')?.focus();
     return d;
   }
@@ -212,93 +248,81 @@ globalThis.WaffleGenericPartsUI = (() => {
   }
 
   // ------------------------------------------------------------------ Connector / Header dialog
-  // mode: place (a new connector) or edit (the selected generic connector: Apply regenerates it).
+  // mode: place (a new connector) or edit (the selected generic connector: Apply regenerates it). The parameters on
+  // the rail, the symbol and footprint on the stage, the part's summary (and what an edit would lose) in the footer.
   function connectorDialog(host, o = {}) {
     ensureCss();
-    const C = CG(), ui = L().ui;
-    const editing = o.part && GP().isGeneric(o.def);
-    const d = ui.dialog(editing ? "Edit Connector " + o.part.ref : "Connector / Header Generator", "gp-dialog gp-connector");
+    const C = CG(), editing = o.part && GP().isGeneric(o.def);
     let spec = editing ? {...o.def.generic} : {...C.defaults(memory().connector?.type || "header"), ...(memory().connector || {})};
     for (const k of ["digest", "fields", "v"]) delete spec[k];
-    const body = el("div", null, "gp-body gp-body-conn"), form = el("div", null, "gp-form"), preview = el("div", null, "gp-preview");
-    const status = el("p", null, "gp-status"); status.setAttribute("role", "status");
-    const warn = el("div", null, "gp-warnings"); warn.setAttribute("role", "alert");
-    const gates = el("div", null, "gp-gates");
-    let def = null, views = null, gate = 1;
+    const form = el("div", null, "ui-workspace-controls"), preview = el("div", null, "ui-workspace-stage gp-preview"), gates = el("span");
+    const body = el("div", null, "ui-split-workspace"); body.append(form, preview);
+    let def = null, views = null, gate = 1, d = null;
     function make() {
       try { spec = C.normalise(spec); def = GP().make(spec, host.project()); }
-      catch (e) { def = null; status.textContent = e.message; status.classList.add("is-error"); return; }
-      status.classList.remove("is-error");
+      catch (e) { def = null; d.update({status: statusOf(e.message, true)}); return; }
       const fp = def.footprint, n = def.symbol.pins.length;
-      status.textContent = fp.name + " · " + n + " pin" + (n === 1 ? "" : "s") + " · " + fp.pads.length + " pads · " + (fp.height > .1 ? fp.height + " mm tall" : "board edge") + (def.symbol.parts > 1 ? " · " + def.symbol.parts + " parts" : "");
-      warn.replaceChildren();
+      const notes = [fp.name + " · " + n + " pin" + (n === 1 ? "" : "s") + " · " + fp.pads.length + " pads · " + (fp.height > .1 ? fp.height + " mm tall" : "board edge") + (def.symbol.parts > 1 ? " · " + def.symbol.parts + " parts" : "")];
+      let tone;
       if (editing) {
         const loss = GP().losses(host.project(), o.part, def);
-        if (loss.lost.length) warn.append(el("p", "Removes pin" + (loss.lost.length === 1 ? " " : "s ") + compact(loss.lost) + (loss.connected.length ? ". Connected and would be disconnected: " + compact(loss.connected) + "." : ". None of them is connected."), loss.connected.length ? "gp-warn is-danger" : "gp-warn"));
-        if (loss.gates.length) warn.append(el("p", "Removes part" + (loss.gates.length === 1 ? " " : "s ") + loss.gates.join(", ") + " from the schematic.", "gp-warn is-danger"));
-        if (!loss.lost.length && !loss.gates.length) warn.append(el("p", "Every pin keeps its connections (matched by pin number).", "gp-note"));
+        if (loss.lost.length) { notes.push("Removes pin" + (loss.lost.length === 1 ? " " : "s ") + compact(loss.lost) + (loss.connected.length ? ". Connected and would be disconnected: " + compact(loss.connected) + "." : ". None of them is connected.")); tone = loss.connected.length ? "danger" : "warning"; }
+        if (loss.gates.length) { notes.push("Removes part" + (loss.gates.length === 1 ? " " : "s ") + loss.gates.join(", ") + " from the schematic."); tone = "danger"; }
+        if (!loss.lost.length && !loss.gates.length) notes.push("Every pin keeps its connections (matched by pin number).");
       }
-      gates.replaceChildren();
+      d.update({status: K().statusLine(notes.join(" · "), {tone})});
       const parts = def.symbol.parts || 1;
       if (gate > parts) gate = 1;
-      if (parts > 1) for (let k = 1; k <= parts; k++) { const b = button("Part " + String.fromCharCode(64 + k), () => { gate = k; views?.setGate(k); make(); }, "ui-chip"); b.setAttribute("aria-pressed", String(k === gate)); gates.append(b); }
+      gates.replaceChildren(...parts > 1 ? [K().segmented([...Array(parts)].map((_, i) => [String(i + 1), "Part " + String.fromCharCode(65 + i)]),
+        {value: String(gate), label: "Symbol part", size: "sm", onChange: v => { gate = Number(v); views?.setGate(gate); make(); }})] : []);
     }
-    function refresh() { make(); if (!views) views = stages(preview, () => def); views.setGate(gate); views.refresh(); fade(preview); }
+    function refresh() { make(); if (!views) views = stages(preview, () => def, {heads: true, symbolActions: [gates]}); views.setGate(gate); views.refresh(); fade(preview); }
     const set = (k, v) => { spec[k] = v; if (k === "type") { spec = {...C.defaults(v), cols: spec.cols}; build(); return; } refresh(); };
     function build() {
-      form.replaceChildren();
-      const types = el("div", null, "gp-types"); types.setAttribute("role", "radiogroup"); types.setAttribute("aria-label", "Connector type");
-      for (const [k, t] of Object.entries(C.TYPES)) { const b = button(t.title, () => set("type", k), "gp-tile"); b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(k === spec.type)); types.append(b); }
-      radios(types); form.append(types);
-      const grid = el("div", null, "gp-grid2");
-      const pitchSel = select([...C.PITCHES.map(p => [String(p), p + " mm"]), ["custom", "Custom…"]], C.PITCHES.includes(Number(spec.pitch)) ? String(spec.pitch) : "custom", "Pitch");
-      const custom = Object.assign(el("input"), {type: "text", inputMode: "decimal", value: String(spec.pitch)}); custom.dataset.unit = "mm"; custom.setAttribute("aria-label", "Custom pitch in mm"); custom.hidden = pitchSel.value !== "custom";
-      pitchSel.onchange = () => { custom.hidden = pitchSel.value !== "custom"; if (pitchSel.value !== "custom") set("pitch", Number(pitchSel.value)); else custom.focus(); };
-      custom.onchange = () => { const v = globalThis.Waffle.units.parse(custom.value, "mm"); if (Number.isFinite(v)) set("pitch", v); };
-      const pitchWrap = el("div", null, "gp-inline"); pitchWrap.append(pitchSel, custom);
-      field(grid, "Pitch", pitchWrap);
       const t = C.TYPES[spec.type];
-      const rows = field(grid, "Rows", Object.assign(el("input"), {type: "number", min: t.rows[0], max: t.rows[1], value: spec.rows}));
-      rows.disabled = t.rows[0] === t.rows[1]; rows.onchange = () => set("rows", Number(rows.value));
-      const cols = field(grid, "Pins per row", Object.assign(el("input"), {type: "number", min: 1, max: 100, value: spec.cols}));
-      cols.oninput = () => { if (cols.value) set("cols", Number(cols.value)); };
-      field(grid, "Numbering", select(C.NUMBERING, spec.numbering, "Numbering")).onchange = e => set("numbering", e.target.value);
-      field(grid, "Gender", select([["male", "Male (pins)"], ["female", "Female (socket)"]], spec.gender, "Gender")).onchange = e => set("gender", e.target.value);
-      field(grid, "Orientation", select([["vertical", "Vertical"], ["right-angle", "Right-angle"]], spec.orientation, "Orientation")).onchange = e => set("orientation", e.target.value);
-      field(grid, "Mount", select([["tht", "Through-hole"], ["smd", "SMD"]], spec.mount, "Mount")).onchange = e => set("mount", e.target.value);
-      field(grid, "Split symbol", select([["0", "One part"], ["10", "Parts of 10 pins"], ["16", "Parts of 16 pins"], ["20", "Parts of 20 pins"], ["32", "Parts of 32 pins"], ["40", "Parts of 40 pins"], ["50", "Parts of 50 pins"]], String(spec.split || 0), "Split symbol")).onchange = e => set("split", Number(e.target.value));
-      form.append(grid);
-      const flags = el("div", null, "gp-flags");
-      for (const [k, label] of [["shrouded", "Shrouded"], ["key", "Polarisation key"], ["pegs", "Mounting pegs"]]) {
-        const l = el("label", null, "gp-check"), c = el("input"); c.type = "checkbox"; c.checked = !!spec[k]; c.onchange = () => set(k, c.checked);
-        l.append(c, document.createTextNode(" " + label)); flags.append(l);
-      }
-      form.append(flags, warn);
+      const connector = K().section("Connector"), symbol = K().section("Symbol"), options = K().section("Options");
+      field(connector, "Type", select(Object.entries(C.TYPES).map(([k, x]) => [k, x.title]), spec.type, "Connector type")).onchange = e => set("type", e.target.value);
+      const pitchSel = select([...C.PITCHES.map(p => [String(p), p + " mm"]), ["custom", "Custom…"]], C.PITCHES.includes(Number(spec.pitch)) ? String(spec.pitch) : "custom", "Pitch");
+      const custom = K().field({type: "text", value: String(spec.pitch), unit: "mm", label: "Custom pitch in mm"}), customRow = K().propRow("", custom);
+      const customInput = custom.querySelector("input");
+      customInput.inputMode = "decimal"; customRow.hidden = pitchSel.value !== "custom";
+      pitchSel.onchange = () => { customRow.hidden = pitchSel.value !== "custom"; if (pitchSel.value !== "custom") set("pitch", Number(pitchSel.value)); else customInput.focus(); };
+      customInput.onchange = () => { const v = globalThis.Waffle.units.parse(customInput.value, "mm"); if (Number.isFinite(v)) set("pitch", v); };
+      field(connector, "Pitch", pitchSel); connector.append(customRow);
+      // The counts are steppers, their numbers end-aligned: a column of their own beside the selects' text.
+      const counts = [K().propRow("Rows", K().stepper({value: spec.rows, min: t.rows[0], max: t.rows[1], label: "Rows", disabled: t.rows[0] === t.rows[1], onChange: v => set("rows", Number(v))})),
+        K().propRow("Pins per row", K().stepper({value: spec.cols, min: 1, max: 100, label: "Pins per row", onInput: v => { if (v) set("cols", Number(v)); }}))];
+      for (const row of counts) row.dataset.uiFieldColumn = "connector counts";
+      connector.append(...counts);
+      field(connector, "Numbering", select(C.NUMBERING, spec.numbering, "Numbering")).onchange = e => set("numbering", e.target.value);
+      field(connector, "Gender", select([["male", "Male (pins)"], ["female", "Female (socket)"]], spec.gender, "Gender")).onchange = e => set("gender", e.target.value);
+      field(connector, "Orientation", select([["vertical", "Vertical"], ["right-angle", "Right-angle"]], spec.orientation, "Orientation")).onchange = e => set("orientation", e.target.value);
+      field(connector, "Mount", select([["tht", "Through-hole"], ["smd", "SMD"]], spec.mount, "Mount")).onchange = e => set("mount", e.target.value);
+      field(symbol, "Split symbol", select([["0", "One part"], ["10", "Parts of 10 pins"], ["16", "Parts of 16 pins"], ["20", "Parts of 20 pins"], ["32", "Parts of 32 pins"], ["40", "Parts of 40 pins"], ["50", "Parts of 50 pins"]], String(spec.split || 0), "Split symbol")).onchange = e => set("split", Number(e.target.value));
+      for (const [k, label] of [["shrouded", "Shrouded"], ["key", "Polarisation key"], ["pegs", "Mounting pegs"]])
+        options.append(K().propRow("", K().checkbox(label, {checked: !!spec[k], onChange: on => set(k, on)})));
+      form.replaceChildren(connector, symbol, options);
       refresh();
     }
-    const foot = el("div", null, "lib-actions");
-    const go = button(editing ? "Apply" : "Place", () => {
-      if (!def) return;
+    const go = dialog => {
+      if (!def) return false;
       if (editing) {
         const loss = GP().losses(host.project(), o.part, def);
-        if ((loss.connected.length || loss.gates.length) && !globalThis.confirm?.("Pins " + compact(loss.connected) + " of " + o.part.ref + " are connected and will be removed" + (loss.gates.length ? ", with parts " + loss.gates.join(", ") : "") + ". Apply?")) return;
+        if ((loss.connected.length || loss.gates.length) && !globalThis.confirm?.("Pins " + compact(loss.connected) + " of " + o.part.ref + " are connected and will be removed" + (loss.gates.length ? ", with parts " + loss.gates.join(", ") : "") + ". Apply?")) return false;
         let r = null;
         const touched = GP().touching(host.project(), o.part);
-        try { host.edit(() => { r = GP().edit(host.project(), o.part, {...spec, force: true}); }, "Edit connector", () => touched(r && !r.regenerated, r?.library)); } catch (e) { status.textContent = e.message; return; }
-        d.close();
+        try { host.edit(() => { r = GP().edit(host.project(), o.part, {...spec, force: true}); }, "Edit connector", () => touched(r && !r.regenerated, r?.library)); } catch (e) { return fail(dialog, e); }
         host.select([o.part.id], o.part.id);
         host.info(o.part.ref + " regenerated" + (r?.rewired ? ", " + r.rewired + " wire end(s) followed" : "") + (r?.disconnected_pins?.length ? " · disconnected: " + compact(r.disconnected_pins) : "") + ".");
         return;
       }
       remember({connector: spec});
-      d.close();
+      dialog.close();
       startPlace(host, {...spec, value: def.value});
-    }, "is-primary");
-    foot.append(status, button("Cancel", () => d.close()), go);
-    body.append(form, preview);
-    const right = preview; right.append(gates);
-    d.append(body, foot);
-    ui.show(d); build();
+    };
+    d = WaffleShell.dialog({title: editing ? "Edit connector " + o.part.ref : "Connector and header generator", size: "large", labelWidth: 120, body: [body],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: editing ? "Apply" : "Place", role: "primary", run: go}]});
+    build();
     return d;
   }
   function compact(list) {
@@ -342,7 +366,7 @@ globalThis.WaffleGenericPartsUI = (() => {
       };
       box.append(WaffleNavCommon.actionButton("Edit Connector…", () => connectorDialog(host, {part, def})));
     } else {
-      if (!F.colours) valueInput(box, g.family, () => part.value, {tolerance: () => part.parameters?.Tolerance, apply: v => { if (v !== part.value) apply({value: v}); }});
+      if (!F.colours) valueInput(box, g.family, () => part.value, {cls: "gp-field", tolerance: () => part.parameters?.Tolerance, apply: v => { if (v !== part.value) apply({value: v}); }});
       else field(box, "Colour", select(F.colours.includes(part.value) ? F.colours : [part.value, ...F.colours], part.value, "Colour"), "field-row").onchange = e => apply({value: e.target.value});
       field(box, "Package", select(groupedPackages(F), g.package, "Package"), "field-row").onchange = e => apply({package: e.target.value});
       if (F.subtypes) field(box, "Type", select(F.subtypes, g.subtype, "Diode type"), "field-row").onchange = e => apply({subtype: e.target.value});
@@ -375,31 +399,29 @@ globalThis.WaffleGenericPartsUI = (() => {
     part ||= selectedGeneric(host);
     if (!part) { host.info("Select a generic component (placed from Place › Generic component) first."); return null; }
     ensureCss();
-    const ui = L().ui, d = ui.dialog("Bind " + part.ref + " to a Manufacturer Part", "lib-small gp-bind");
     let list = [];
     try { list = GP().candidates(host.project(), part); } catch (e) { host.info(e.message); return null; }
-    const box = el("div", null, "gp-bind-body");
-    box.append(el("p", "Parts from the project library and your library sources with a manufacturer part number, the same package" + (GP().UNIT[GP().make && host.project().library.find(x => x.id === part.def)?.generic?.family] ? " and value (" + part.value + ")" : "") + ". The part stays generic; its Manufacturer and MPN fields are copied from the part you choose.", "gp-note"));
-    if (!list.length) box.append(el("p", "No library part matches. Add one with an MPN (Library panel or a library source), or assign part numbers from Reports › Bill of materials › Optimise › Suppliers.", "ui-empty"));
-    const table = el("div", null, "ui-list gp-candidates"); table.setAttribute("role", "listbox"); table.setAttribute("aria-label", "Matching parts");
-    for (const c of list) {
-      const b = button(null, () => {
-        let r = null;
-        const touched = GP().touching(host.project(), part);
-        try { host.edit(() => { r = GP().bind(host.project(), part, c.def_id); }, "Bind manufacturer part", () => touched(true)); } catch (e) { host.info(e.message); return; }
-        d.close(); host.select([part.id], part.id); host.info(part.ref + " bound to " + r.mpn + (r.manufacturer ? " (" + r.manufacturer + ")" : "") + ".");
-      }, "ui-row gp-candidate");
-      // A library list row: the part number and maker, its value as the meta, the source as the detail.
-      b.setAttribute("role", "option");
-      const text = el("span", null, "ui-row-text");
-      text.append(el("span", c.mpn + " · " + (c.manufacturer || "—"), "ui-row-title"), el("span", c.source + " · " + c.name, "ui-row-detail"));
-      b.append(text, el("span", c.value || "", "ui-row-meta"));
-      table.append(b);
-    }
-    box.append(table);
-    const foot = el("div", null, "lib-actions"); foot.append(button("Cancel", () => d.close()));
-    d.append(box, foot); ui.show(d);
-    return d;
+    let chosen = list[0] || null;
+    const bind = {label: "Bind", role: "primary", disabled: !chosen, run: () => {
+      let r = null;
+      const touched = GP().touching(host.project(), part);
+      try { host.edit(() => { r = GP().bind(host.project(), part, chosen.def_id); }, "Bind manufacturer part", () => touched(true)); } catch (e) { host.info(e.message); return false; }
+      host.select([part.id], part.id); host.info(part.ref + " bound to " + r.mpn + (r.manufacturer ? " (" + r.manufacturer + ")" : "") + ".");
+    }};
+    // A press, Enter or Space picks a part; Bind or a double-click binds it.
+    const rows = list.map((c, i) => {
+      const row = K().row({title: c.mpn + " · " + (c.manufacturer || "—"), detail: c.source + " · " + c.name, meta: c.value || "", icon: "chip", selected: c === chosen});
+      row.dataset.key = String(i);
+      row.addEventListener("dblclick", () => bind.button.click());
+      return row;
+    });
+    const candidates = K().list(rows, {label: "Matching parts", fixed: true, onSelect: row => { chosen = list[Number(row.dataset.key)]; bind.button.disabled = false; }});
+    const family = GP().UNIT[host.project().library.find(x => x.id === part.def)?.generic?.family];
+    return WaffleShell.dialog({title: "Bind " + part.ref + " to a manufacturer part", labelWidth: 120,
+      body: [el("p", "Parts from the project library and your library sources with a manufacturer part number, the same package" + (family ? " and value (" + part.value + ")" : "") + "."),
+        list.length ? candidates : K().empty({text: "No library part matches. Add one with an MPN (Library panel or a library source), or assign part numbers from Reports › Bill of materials › Optimise › Suppliers."}),
+        el("p", part.ref + " stays generic; its Manufacturer and MPN fields are copied from the part you choose.")],
+      actions: [{label: "Cancel", role: "dismiss"}, bind]});
   }
 
   // ------------------------------------------------------------------ dynamic connector: Finalise, Add Part
@@ -412,30 +434,23 @@ globalThis.WaffleGenericPartsUI = (() => {
     const part = selectedDynamic(host);
     if (!part) { host.info("Select a dynamic connector on the schematic first."); return null; }
     ensureCss();
-    const DS = globalThis.WaffleDynamicSymbol, ui = L().ui, def = host.project().library.find(x => x.id === part.def);
-    const d = ui.dialog("Finalise " + part.ref, "lib-small gp-finalise");
-    const box = el("div", null, "gp-bind-body");
-    const n = def.dynamic.pins.length;
-    box.append(el("p", "Freezes the " + n + "-pin dynamic connector into a normal component. Wires stay connected; new wires no longer add pins.", "gp-note"));
-    const name = field(box, "Name", Object.assign(el("input"), {type: "text", value: def.name === "Dynamic Connector" ? "Connector " + n + " pins" : def.name}));
-    const libs = L().sourceStore?.list?.() || [];
-    const save = el("input"); save.type = "checkbox";
-    const lab = el("label", null, "gp-check"); lab.append(save, document.createTextNode(" Also save it to a library"));
-    const which = select([...libs.map(l => [l.id, l.name + " (" + l.defs.length + ")"]), ["@new", "New library…"]], libs[0]?.id || "@new", "Library");
-    const libName = Object.assign(el("input"), {type: "text", value: "My parts"}); libName.setAttribute("aria-label", "New library name");
-    const libRow = el("div", null, "gp-inline"); libRow.append(which, libName); libRow.hidden = true;
-    const sync = () => { libRow.hidden = !save.checked; libName.hidden = which.value !== "@new"; };
-    save.onchange = sync; which.onchange = sync; sync();
-    box.append(lab, libRow);
-    const status = el("p", null, "gp-status"); status.setAttribute("role", "status");
-    const foot = el("div", null, "lib-actions");
-    const go = button("Finalise", () => {
-      if (!n) { status.textContent = "Wire at least one pin before finalising the connector."; return; }
+    const DS = globalThis.WaffleDynamicSymbol, def = host.project().library.find(x => x.id === part.def);
+    const n = def.dynamic.pins.length, libs = L().sourceStore?.list?.() || [];
+    const name = K().field({value: def.name === "Dynamic Connector" ? "Connector " + n + " pins" : def.name, label: "Name"});
+    const save = K().checkbox("Also save it to a library"), saving = save.querySelector("input");
+    const which = select([...libs.map(l => [l.id, l.name + " (" + l.defs.length + ")"]), ["@new", "New library"]], libs[0]?.id || "@new", "Library");
+    const libName = K().field({value: "My parts", label: "Library name"});
+    // The library rows show while the component is also saved; its name only for a new library.
+    const library = K().propRow("Library", which), named = K().propRow("Library name", libName);
+    const sync = () => { library.hidden = !saving.checked; named.hidden = !saving.checked || which.value !== "@new"; };
+    saving.addEventListener("change", sync); which.onchange = sync; sync();
+    const go = dialog => {
+      if (!n) return fail(dialog, Error("Wire at least one pin before finalising the connector."));
       let frozen = null;
       const touched = [];
-      try { host.edit(() => { frozen = DS.freeze(host.project(), part.def, {name: name.value.trim() || undefined, touched}); }, "Finalise dynamic connector", () => touched); } catch (e) { status.textContent = e.message; return; }
+      try { host.edit(() => { frozen = DS.freeze(host.project(), part.def, {name: name.value.trim() || undefined, touched}); }, "Finalise dynamic connector", () => touched); } catch (e) { return fail(dialog, e); }
       let saved = "";
-      if (save.checked) {
+      if (saving.checked) {
         const all = L().sourceStore.list();
         let lib = all.find(l => l.id === which.value);
         if (!lib) { lib = {id: globalThis.Waffle.id(), name: libName.value.trim() || "My parts", description: "", defs: [], path: "", added: new Date().toISOString()}; all.push(lib); }
@@ -443,38 +458,34 @@ globalThis.WaffleGenericPartsUI = (() => {
         host.edit(() => { const project = host.project(); savedDef = project.library.find(x => x.id === frozen.id); L().saveToLibrary(lib, savedDef, project); }, "Save to library", () => [{library: [savedDef]}]);
         saved = L().sourceStore.save(all) ? " and saved to " + lib.name : " (the library could not be saved in this browser)";
       }
-      d.close();
       host.select([part.id], part.id);
       host.info(frozen.name + " is now a normal component" + saved + ".");
-    }, "is-primary");
-    foot.append(status, button("Cancel", () => d.close()), go);
-    d.append(box, foot); ui.show(d);
-    return d;
+    };
+    return WaffleShell.dialog({title: "Finalise " + part.ref, labelWidth: 120,
+      body: [el("p", "Freezes the " + n + "-pin dynamic connector into a normal component. Wires stay connected; new wires no longer add pins."),
+        K().propRow("Name", name), K().propRow("", save), library, named],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Finalise", role: "primary", run: go}]});
   }
   function addPartDialog(host) {
     const part = selectedDynamic(host);
     if (!part) { host.info("Select a dynamic connector on the schematic first."); return null; }
     ensureCss();
-    const DS = globalThis.WaffleDynamicSymbol, ui = L().ui, sheets = host.project().documents.filter(x => x.kind === "schematic");
-    const d = ui.dialog("Add a Part of " + part.ref, "lib-small gp-addpart");
-    const box = el("div", null, "gp-bind-body");
-    box.append(el("p", "Adds part " + String.fromCharCode(65 + Math.max(1, host.project().library.find(x => x.id === part.def).dynamic.parts || 1)) + " of " + part.ref + " to a sheet. Wire to its edge there to add pins; they are numbered on from the other parts.", "gp-note"));
-    const sheet = field(box, "Sheet", select(sheets.map(s => [s.id, s.name]), sheets.find(s => s.id !== host.doc().id)?.id || host.doc().id, "Sheet"));
-    const status = el("p", null, "gp-status"); status.setAttribute("role", "status");
-    const foot = el("div", null, "lib-actions");
-    const go = button("Add Part", () => {
+    const DS = globalThis.WaffleDynamicSymbol, sheets = host.project().documents.filter(x => x.kind === "schematic");
+    const sheet = select(sheets.map(s => [s.id, s.name]), sheets.find(s => s.id !== host.doc().id)?.id || host.doc().id, "Sheet");
+    const go = dialog => {
       let made = null;
       const target = host.project().documents.find(x => x.id === sheet.value);
       const touched = [];
-      try { host.edit(() => { made = DS.addPart(host.project(), part.def, target, [part.x, part.y], touched); }, "Add dynamic connector part", () => touched); } catch (e) { status.textContent = e.message; return; }
-      d.close();
+      try { host.edit(() => { made = DS.addPart(host.project(), part.def, target, [part.x, part.y], touched); }, "Add dynamic connector part", () => touched); } catch (e) { return fail(dialog, e); }
+      dialog.close();
       if (target.id !== host.doc().id) host.selectDocument(target.id);
       host.select([made.id], made.id);
       host.info("Added " + made.ref + String.fromCharCode(64 + made.unit) + " on " + target.name + ". Draw wires to its edge to add pins.");
-    }, "is-primary");
-    foot.append(status, button("Cancel", () => d.close()), go);
-    d.append(box, foot); ui.show(d);
-    return d;
+    };
+    return WaffleShell.dialog({title: "Add a part of " + part.ref, labelWidth: 120,
+      body: [el("p", "Adds part " + String.fromCharCode(65 + Math.max(1, host.project().library.find(x => x.id === part.def).dynamic.parts || 1)) + " of " + part.ref + " to a sheet. Wire to its edge there to add pins; they are numbered on from the other parts."),
+        K().propRow("Sheet", sheet)],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Add part", role: "primary", run: go}]});
   }
 
   // ------------------------------------------------------------------ install
@@ -497,5 +508,5 @@ globalThis.WaffleGenericPartsUI = (() => {
   }
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});
-  return Object.freeze({install, inspect, partDialog, connectorDialog, bindDialog, finaliseDialog, addPartDialog, quickPlace, startPlace, valueInput, stages, FAMILY_ACTIONS, _ui: Object.freeze({el, button, select, field, radios, editPart, createPickerDialog})});
+  return Object.freeze({install, inspect, partDialog, connectorDialog, bindDialog, finaliseDialog, addPartDialog, quickPlace, startPlace, valueInput, stages, FAMILY_ACTIONS, _ui: Object.freeze({el, button, select, field, familyRows, editPart, createPickerDialog})});
 })();

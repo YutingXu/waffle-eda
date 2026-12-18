@@ -63,7 +63,6 @@
 .hv-tile.hv-after .hv-changed {stroke:var(--success)}
 .hv-group {margin-block-start:var(--s-4)}
 .hv-object .ui-row-detail {display:block}
-.hv-dialog-status {min-block-size:1lh;margin:0;color:var(--muted);font-size:var(--fs-11)}
 .hv-offscreen {position:fixed;inset-inline-start:-9999px;inset-block-start:var(--window-safe-top)}
 
 /* Narrow panes (a split editor, a portrait tablet): details below the list, author column folded. */

@@ -124,9 +124,9 @@ async function surfaces(page, sample, profile) {
     {control:"Search the library",mode:"standalone"},{control:"Library source",mode:"standalone"},
   ],"library");
   for (const [editor, trigger, fields] of [
-    ["Symbol Editor","New symbol…",["Name","Prefix"]],
+    ["Symbol editor","New symbol…",["Name","Prefix"]],
     // #322 moved the footprint's height into its 3D bodies section as "Default height".
-    ["Footprint Editor","New footprint…",["Name",{control:"Drawing layer",mode:"stacked"},{control:"Default height",mode:"compound"}]],
+    ["Footprint editor","New footprint…",["Name",{control:"Drawing layer",mode:"stacked"},{control:"Default height",mode:"compound"}]],
   ]) {
     // New symbol… and New footprint… are in the Library's "Library commands" menu.
     await click(library.getByRole("button",{name:"Library commands",exact:true}));
@@ -404,7 +404,7 @@ async function run(browser) {
           const control = scope.locator('output[aria-labelledby="vc-opacity-track"]');
           probes.push(...await geometry.assertFieldTextPerturbations(control,() => row("Tracks"),{move:"field"}));
         }
-        if (name === "light" && title === "Footprint Editor · Properties and toolbar") {
+        if (name === "light" && title === "Footprint editor · Properties and toolbar") {
           const caption = scope.getByLabel("Drawing layer",{exact:true}).locator("xpath=../span[1]");
           probes.push(await geometry.assertStackedCaptionPerturbation(caption,() => row("Drawing layer")));
         }

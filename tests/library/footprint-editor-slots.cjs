@@ -16,7 +16,7 @@ globalThis.WaffleCamera = {stopWheel() {}};
 for (const m of [
   "model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text",
   "board-shape", "board-shape-editing", "connectivity", "rules", "router", "autorouter",
-  "nav-common", "keymap", "shortcut", "library-store", "library-panel", "footprint-wizard", "footprint-editor",
+  "nav-common", "keymap", "shortcut", "dialog", "kit", "leave-project", "library-store", "library-panel", "footprint-wizard", "footprint-editor",
   "pcb-edit", "pcb-selection-inspector", "pcb-draw"
 ]) require(appFile(m));
 
@@ -30,6 +30,15 @@ L.ui.stage = (canvas, opts) => ({
   scale: () => 20, toLocal: p => p, toScreen: p => p, view: {}
 });
 L.ui.paletteSurface = () => {};
+// The builder's workspace dialog, as far as the editor uses it: a <dialog> its body mounts into, a button per action.
+globalThis.WaffleShell = {dialog: ({title, actions}) => {
+  const d = doc.createElement("dialog"), h = doc.createElement("h2");
+  h.className = "ui-dialog-title"; h.textContent = title; d.append(h);
+  for (const a of actions) a.button = doc.createElement("button");
+  d.update = ({body}) => { d.append(...body); return d; };
+  doc.body.append(d); d.open = true;
+  return d;
+}};
 
 const setVal = (el, val) => { assert.ok(el, "missing input"); el.value = String(val); el.dispatchEvent({type: "change"}); };
 const setCheck = (el, checked) => { assert.ok(el, "missing checkbox"); el.checked = checked; el.dispatchEvent({type: "change"}); };
@@ -81,7 +90,7 @@ const setCheck = (el, checked) => { assert.ok(el, "missing checkbox"); el.checke
   };
   const ed = F.open({def, library: [def]});
   const dlg = ed.dialog;
-  const props = () => dlg.querySelector(".fe-props");
+  const props = () => dlg.querySelector(".ed-props");
   const byLabel = name => props().querySelector('[aria-label="' + name + '"]');
   const holeBtn = val => props().querySelector('[aria-label="Hole shape"] button[value="' + val + '"]');
 

@@ -162,7 +162,7 @@ function cases(page) {
           const diff = await WaffleLazy.need("WaffleDiffView");
           diff.open({fallback:true});
         });
-        await (await waitDialog("Compare")).getByRole("combobox",{name:"Before",exact:true}).waitFor();
+        await (await waitDialog("Compare Sensor interface")).getByRole("combobox",{name:"Before",exact:true}).waitFor();
       },
     },
     {
@@ -177,7 +177,7 @@ function cases(page) {
       name:"Comparison routing changes per net",
       async open() {
         await page.locator(".dv-routing").click();
-        await (await waitDialog("Routing delta")).getByRole("table").waitFor();
+        await (await waitDialog("Routing delta per net")).getByRole("table").waitFor();
       },
     },
     {

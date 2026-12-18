@@ -170,7 +170,10 @@ async function generics(page) {
   await select(page, ["GR"]);
   await step(page, "bind a manufacturer part", async () => {
     await page.locator(box).getByRole("button", {name: "Bind to Manufacturer Part…"}).click();
-    await page.locator("dialog[open] .gp-candidate").first().click();
+    // A press selects a matching part; Bind binds it.
+    const d = page.locator("dialog[open]").last();
+    await d.getByRole("option").first().click();
+    await d.getByRole("button", {name: "Bind", exact: true}).click();
   });
   await select(page, ["GR"]);
   await step(page, "unbind a manufacturer part", () => page.locator(box).getByRole("button", {name: "Unbind"}).click());
@@ -199,7 +202,7 @@ async function placeholders(page) {
   await step(page, "resolve a placeholder", async () => {
     await page.locator(box).getByRole("button", {name: "Resolve…"}).click();
     const d = page.locator("dialog[open]").last();
-    await d.locator(".ph-row").first().click();
+    await d.getByRole("option").first().click();
     await d.getByRole("button", {name: "Apply"}).click();
   });
   await select(page, ["GO"]);
@@ -227,7 +230,7 @@ async function dynamic(page) {
   await step(page, "dynamic connector part on another sheet", async () => {
     await pins.getByRole("button", {name: "Add Part on Another Sheet…"}).click();
     const add = page.locator("dialog[open]").last();
-    await add.getByRole("button", {name: "Add Part"}).click();
+    await add.getByRole("button", {name: "Add part", exact: true}).click();
     await page.waitForFunction(() => WaffleNavHost.doc().id === "second");
   });
   await page.evaluate(() => { const h = WaffleNavHost, DS = WaffleDynamicSymbol; h.selectDocument("sheet"); h.select([h.doc().items.find(i => i.kind === "part" && DS.isDynamic(h.project().library.find(x => x.id === i.def))).id]); });
@@ -235,7 +238,7 @@ async function dynamic(page) {
   await step(page, "finalise a dynamic connector", async () => {
     await act(page, "dynamic-connector-finalise");
     const d = page.locator("dialog[open]").last();
-    await d.locator(".gp-check input").check();
+    await d.getByRole("checkbox", {name: "Also save it to a library"}).check();
     await d.getByRole("button", {name: "Finalise"}).click();
   }, {steps: 2});
 }
@@ -266,7 +269,7 @@ async function sources(page) {
     await dock.locator(".lib-row").filter({hasText: "Source cap"}).first().click();
     await dock.getByRole("button", {name: /^Review/}).first().click();
     const d = page.locator("dialog[open]").last();
-    if (button === "Update selected designators") { const boxes = d.locator(".ld-body input[type=checkbox]"); for (let i = 1; i < await boxes.count(); i++) await boxes.nth(i).uncheck(); }
+    if (button === "Update selected designators") { const boxes = d.locator(".ld-refs input[type=checkbox]"); for (let i = 1; i < await boxes.count(); i++) await boxes.nth(i).uncheck(); }
     await d.getByRole("button", {name: button}).click();
   };
   await change(2, 2.54);
@@ -286,14 +289,14 @@ async function dockDialogs(page) {
   await step(page, "save a component family", async () => {
     await more(page, DOCK, /^Group component/);
     await top().getByLabel("Family name").fill("Passives");
-    await top().getByLabel("Component to add").selectOption({index: 1});
-    await top().getByRole("button", {name: "Add component"}).click();
+    await top().getByLabel("Component", {exact: true}).selectOption({index: 1});
+    await top().getByRole("button", {name: "Add", exact: true}).click();
     await top().getByRole("button", {name: "Save family"}).click();
   });
   await choose(page, DOCK, "Capacitor");
   await step(page, "add a package to a component", async () => {
     await more(page, DOCK, /^Add package/);
-    await top().getByLabel("Footprint to use").selectOption({index: 1});
+    await top().getByRole("listbox", {name: "Footprints"}).getByRole("option").first().click();
     await top().getByLabel("Component name").fill("Capacitor large");
     await top().getByRole("button", {name: "Add package"}).click();
   });
