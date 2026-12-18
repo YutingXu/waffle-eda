@@ -66,7 +66,7 @@ function cases(page) {
       window.geometryClosing = tabs.run(host,multi ? "all" : "close",{id:docs[0].id,pane:null});
     },multi);
     const target = modal(multi ? "Save changes to 2 documents before closing?" : /^Save changes to “.+” before closing\?$/);
-    await button(target,multi ? "Save All" : "Save").waitFor();
+    await button(target,multi ? "Save all" : "Save").waitFor();
     if (multi) assert.equal(await target.getByRole("checkbox").count(),2);
   };
   const setGit = exact => page.evaluate(exact => {

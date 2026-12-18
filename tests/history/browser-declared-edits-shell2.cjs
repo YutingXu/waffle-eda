@@ -205,7 +205,7 @@ async function dontSave(browser) {
     await page.evaluate(() => { WaffleDocTabs.capture(); const h = WaffleNavHost, via = h.doc().items.find(i => i.id === "viaA1"); h.edit(() => { via.drill = .4; h.doc().grid = .5; }, "Edit", [{doc: h.doc(), items: [via], fields: ["grid"]}]); });
     await step(page, "close a tab without saving", async () => {
       const closed = page.evaluate(() => WaffleDocTabs.run(WaffleNavHost, "close", {id: "board"}));
-      await page.locator("dialog.doc-tabs-dialog[open]").getByRole("button", {name: "Don’t Save"}).click();
+      await page.locator("dialog.doc-tabs-dialog[open]").getByRole("button", {name: "Don’t save"}).click();
       await closed;
     });
   } finally { await page.close(); }
