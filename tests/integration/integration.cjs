@@ -415,7 +415,7 @@ async function run(){
     assert.equal(count(board(snapshot)),count(board(baseline))+1,kind+" was added");
   }
   action("new");node("dialog[open] input").value="Fresh board";
-  node("dialog[open] form").onsubmit({preventDefault(){}});
+  node("dialog[open] button.is-primary").click();
   await until(()=>node("#project-name").textContent==="Fresh board","new project");
   await openPanel("components");
   await until(()=>document.querySelector("#parts .side-note")?.textContent==="No components placed","empty component list");

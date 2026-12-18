@@ -113,7 +113,9 @@ function collect(root, {selector, source}) {
     const ids = node.getAttribute("aria-labelledby")?.trim().split(/\s+/) || [];
     explicit.push(...ids.map(id => [doc.getElementById(id), "ARIA label"]));
     const row = node.closest(".prf-row,.field-row,.ui-field-row,.ui-prop-row,.thp-field,.fw-row");
-    if (row) explicit.push([row.querySelector(".prf-label,label,.field-label,.thp-label,.fw-label") || row.firstElementChild, "field row caption"]);
+    // A value that stacks several controls (data-top) is captioned on its first control; the rest name themselves.
+    if (row && !(row.matches("[data-top]") && row.querySelector(selector) !== node))
+      explicit.push([row.querySelector(".prf-label,label,.field-label,.thp-label,.fw-label") || row.firstElementChild, "field row caption"]);
     // A generic-part row that is not a label (its Value row stacks hints under the field): the caption names the
     // row's first control.
     const part = node.closest(".gp-field");

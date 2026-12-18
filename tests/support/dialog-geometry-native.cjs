@@ -382,6 +382,23 @@ function cases(page) {
       });
       await button(modal("Save changes in the other project files?"),"Save all").waitFor();
     }},
+    // The two hand-built dialogs left in these files: the launch recovery prompt and the import details sheet.
+    {name:"Recover unsaved work at launch",async open() {
+      await restoreDemo();
+      await page.evaluate(async () => {
+        await WaffleAutosave.flush();
+        const snapshots = (await WaffleAutosave.list()).sort((a,b) => b.ts - a.ts);
+        if (!snapshots.length) throw Error("The demo project left no recovery snapshot.");
+        WaffleAutosave.openRecovery({action:"prompt",unclean:true,slot:snapshots[0].slot,snapshots});
+      });
+      await button(modal("Recover unsaved work"),"Restore").waitFor();
+    }},
+    {name:"Import details of an older import",async open() {
+      await page.evaluate(async () => {
+        (await WaffleLazy.need("WaffleEditorFiles")).report(["Imported 12 tracks and 3 pads."],"Import details");
+      });
+      await button(modal("Import details"),"Done").waitFor();
+    }},
   ];
 }
 

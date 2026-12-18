@@ -91,7 +91,7 @@ async function main(){
     const menu=get('[data-menu="project"]');menu.querySelector("summary").click();menu.querySelector('[data-action="'+name+'"]').click();
   };
   const cancel=()=>[...get('dialog[open]').querySelectorAll("button")].find(n=>n.textContent==="Cancel").click();
-  const acceptName=(value)=>{const form=get('dialog[open] form');form.querySelector("input").value=value;form.dispatchEvent(new window.Event("submit",{bubbles:true,cancelable:true}));};
+  const acceptName=(value)=>{const prompt=get('dialog[open]');prompt.querySelector("input").value=value;prompt.querySelector("button.is-primary").click();};
   const act=name=>get('[data-action="'+name+'"]').click();
   const activeName=()=>get("#doc-name").textContent;
   projectCommand("add-schematic");assert.equal(get('dialog[open] input').value,"Schematic 1");cancel();

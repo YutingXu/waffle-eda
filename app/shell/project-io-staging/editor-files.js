@@ -108,19 +108,19 @@ globalThis.WaffleEditorFiles = (() => {
     d.addEventListener("close",() => d.remove(),{once:true}); d.showModal();
   }
   // One name or value: the title names the field, its text selected; confirm is the verb that takes it. An empty
-  // value keeps the dialog open. The dialog closes before submit runs.
+  // value keeps the dialog open. The dialog closes before submit runs. The field sits in a form: a numeric field
+  // commits its expression on Enter and then submits its form, which presses the verb.
   function promptValue(label, initial, submit, confirm = "Apply", numeric) {
-    const input = element("input");
+    const input = element("input"), value = element("form"), take = {label:confirm, role:"primary", run() {
+      const text = input.value.trim();
+      if (!text) return false;
+      d.close(); submit(text);
+    }};
     input.className = "ui-field"; input.value = initial; input.setAttribute("aria-label",label);
     if(numeric){input.inputMode="decimal";globalThis.WaffleLazy?.numericField?.(input,numeric);}
-    const value = element("div"); value.className = "ui-field-row"; value.append(input);
-    const d = WaffleShell.dialog({title:label, size:"small", body:[value], initialFocus:input, actions:[
-      {label:"Cancel", role:"dismiss"},
-      {label:confirm, role:"primary", run() {
-        const text = input.value.trim();
-        if (!text) return false;
-        d.close(); submit(text);
-      }}]});
+    value.className = "ui-field-row"; value.append(input);
+    value.onsubmit = event => { event.preventDefault(); take.button.click(); };
+    const d = WaffleShell.dialog({title:label, size:"small", body:[value], initialFocus:input, actions:[{label:"Cancel", role:"dismiss"}, take]});
     input.select();
   }
   function confirmReplace({name, dirty, save, isDirty}) {
