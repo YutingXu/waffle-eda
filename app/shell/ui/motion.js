@@ -52,6 +52,9 @@ globalThis.WaffleMotionUI = (() => {
           track.animation.effect.setKeyframes(track.frames.map(({opacity}) => ({opacity})));
         }
       }
+      // An exit that cannot run (its document hidden) ends now: what it hides leaves the document at once, instead of
+      // waiting, faded and inert, for the window to be shown again. An entrance only pauses.
+      if (track.live && track.leaving && !tShown) { finish(track, true); continue; }
       if (!track.live || track.paused === !tShown) continue;
       track.paused = !tShown;
       if (tShown) track.animation.play();
@@ -134,7 +137,7 @@ globalThis.WaffleMotionUI = (() => {
     }
     return [from, to];
   }
-  function transition(element, start, target, {curve = "decelerate", duration = "base", delay = 0, intent, done} = {}) {
+  function transition(element, start, target, {curve = "decelerate", duration = "base", delay = 0, intent, done, leaving = false} = {}) {
     const old = active.get(element);
     const getStyle = winOf(element)?.getComputedStyle || G.getComputedStyle;
     if (!enabled(intent, element) || typeof element?.animate !== "function" || typeof getStyle !== "function") {
@@ -166,10 +169,12 @@ globalThis.WaffleMotionUI = (() => {
     }
     let resolve;
     const finished = new Promise(end => { resolve = end; });
-    const track = {element,animation,frames,keys,done,resolve,live:true,paused:false};
+    const track = {element,animation,frames,keys,done,resolve,live:true,paused:false,leaving};
     active.set(element,track);
     watch();
-    animation.finished.then(() => finish(track,true), () => finish(track,false))
+    // An exit cancelled from outside (not replaced by a new effect on the element, which finishes it first) still
+    // completes: its done removes or hides what it closed.
+    animation.finished.then(() => finish(track,true), () => finish(track,leaving))
       .catch(error => G.console?.error?.(error));
     return {get running() { return track.live; }, finished,
       cancel({finish:complete = false} = {}) { finish(track,complete); }};
@@ -178,7 +183,7 @@ globalThis.WaffleMotionUI = (() => {
     return transition(element, from, to, options);
   }
   function exit(element, {from = {}, to = hidden, ...options} = {}) {
-    return transition(element, from, to, options);
+    return transition(element, from, to, {...options, leaving:true});
   }
   function swap(outgoing, incoming, options = {}) {
     return {exit:outgoing && outgoing !== incoming ? exit(outgoing,options.exit) : null,

@@ -144,12 +144,12 @@ async function walk(browser, profile, shots) {
     assert.ok(probed.uniqueIds && probed.rowId && probed.activeId === probed.rowId, JSON.stringify(probed));
     await page.waitForFunction(({want,doc}) => WaffleNavHost.currentId() === doc &&
       WaffleNavHost.selection().length === 1 && WaffleNavHost.selection()[0] === want, probed);
-    const documentScope = panel.getByRole("button", {name:"Document"});
+    const documentScope = panel.getByRole("radio", {name:"Document"});
     await documentScope.press("Enter");
     await panel.locator(".ui-status-line", {hasText:"2 matches"}).waitFor();
     assert.equal(await documentScope.evaluate(button => document.activeElement === button), true,
       "Updating results keeps focus on the scope control.");
-    await panel.getByRole("button", {name:"Project"}).click();
+    await panel.getByRole("radio", {name:"Project"}).click();
 
     // A named net is a query result with a synthetic row ID. Activating it uses
     // the net's model members on the scoped board.
@@ -157,14 +157,14 @@ async function walk(browser, profile, shots) {
       const h=WaffleNavHost;
       h.selectDocument(h.project().documents.find(d=>d.kind==="pcb").id);
     });
-    await panel.getByRole("button",{name:"Document"}).click();
+    await panel.getByRole("radio",{name:"Document"}).click();
     await input.fill('net where name = "GND"');
     await panel.getByRole("option",{name:/GND/}).click();
     await page.waitForFunction(()=>WaffleNavHost.highlight()==="GND" && WaffleNavHost.selection().length>0);
     await page.evaluate(() => WaffleNavHost.select([]));
     await panel.getByRole("button",{name:"Select",exact:true}).click();
     await page.waitForFunction(() => WaffleNavHost.selection().length>0);
-    await panel.getByRole("button",{name:"Project"}).click();
+    await panel.getByRole("radio",{name:"Project"}).click();
 
     // Exact zero is its own state.
     await input.fill("resistor where value > 1 GΩ");
@@ -258,9 +258,9 @@ async function walk(browser, profile, shots) {
       await page.waitForFunction(source => WaffleQueryUI.state().source === source && WaffleQueryUI.state().hydrating, source);
     }
     assert.equal(await page.evaluate(() => window.heldFolderReads), 1, "Typing reuses the open folder's owner read.");
-    await panel.getByRole("button", {name:"Document", exact:true}).click();
+    await panel.getByRole("radio", {name:"Document", exact:true}).click();
     assert.equal(await page.evaluate(() => window.heldQuerySignal.aborted), true, "Document scope cancels the folder read.");
-    await panel.getByRole("button", {name:"Project", exact:true}).click();
+    await panel.getByRole("radio", {name:"Project", exact:true}).click();
     await page.waitForFunction(() => window.heldFolderReads === 2 && !window.heldQuerySignal.aborted);
     await page.evaluate(() => WaffleDock.toggle("design-query"));
     await panel.waitFor({state:"hidden"});
