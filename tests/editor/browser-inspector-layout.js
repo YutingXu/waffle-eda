@@ -37,8 +37,9 @@ async function inspectorControls(page, {touch = false} = {}) {
     return {board:board.name, included:included.id, excluded:excluded.id};
   });
   assert.equal(fixture.board, "Sensor board");
+  await classes.getByRole("button", {name:"New class", exact:true}).click();
   await classes.getByLabel("New class name").fill("Fixture members");
-  await classes.getByRole("button", {name:"New", exact:true}).click();
+  await classes.getByLabel("New class name").press("Enter");
   assert.match(await classes.getByRole("status").textContent(), /1 selected components/);
   await closeTab(page, "component-classes", {touch}); // a tool closes from its dock tab
   await page.evaluate(({included, excluded}) => WaffleNavHost.select([included, excluded]), fixture);
@@ -124,9 +125,8 @@ async function inspectorControls(page, {touch = false} = {}) {
   }
 
   await page.evaluate(() => WaffleNavHost.act("component-classes"));
-  // The dialog's footer holds an ordinary secondary Button. "New" beside the class-name field is
-  // not one: the library sizes a manager side-foot Button to the field height.
-  const reference = classes.getByRole("button", {name:"Design Rules…", exact:true});
+  // The tool's footer holds an ordinary secondary Button.
+  const reference = classes.getByRole("button", {name:"Design rules…", exact:true});
   await reference.waitFor();
   // Compare settled faces: the float host's opening transition scales it for a moment.
   await classes.evaluate(panel => Promise.allSettled((panel.closest(".dock-float") || panel).getAnimations({subtree:true}).map(animation => animation.finished)));

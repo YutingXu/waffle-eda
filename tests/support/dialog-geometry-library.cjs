@@ -125,7 +125,7 @@ function cases(page) {
     await library();
     await addLibrary("Group library…");
     const target = dialog("Group library");
-    await target.getByLabel("Your display name", {exact:true}).fill("Geometry reviewer");
+    await target.getByLabel("Display name", {exact:true}).fill("Geometry reviewer");
     await button(target, "Propose revision…").waitFor();
     return target;
   }
@@ -133,22 +133,22 @@ function cases(page) {
   add("Place Generic Component with resistor fields", async () => {
     await schematic();
     await action("generic-part");
-    await dialog("Place Generic Component").getByRole("combobox", {name:"Package", exact:true}).waitFor();
+    await dialog("Place generic component").getByRole("combobox", {name:"Package", exact:true}).waitFor();
   });
   add("Connector Generator for a new header", async () => {
     await schematic();
     await action("generic-connector");
-    await button(dialog("Connector / Header Generator"), "Place").waitFor();
+    await button(dialog("Connector and header generator"), "Place").waitFor();
   });
   add("Connector Generator for a placed header", async () => {
     const ref = await placeFixture("connector");
     await button(page.locator("#inspector"), "Edit Connector…").click();
-    await dialog("Edit Connector " + ref).getByText("Every pin keeps its connections", {exact:false}).waitFor();
+    await dialog("Edit connector " + ref).getByText("Every pin keeps its connections", {exact:false}).waitFor();
   });
   add("Bind a placed resistor to a manufacturer part", async () => {
     const ref = await placeFixture("resistor");
     await action("generic-bind");
-    const list = dialog("Bind " + ref + " to a Manufacturer Part").getByRole("listbox", {name:"Matching parts"});
+    const list = dialog("Bind " + ref + " to a manufacturer part").getByRole("listbox", {name:"Matching parts"});
     await list.getByRole("option", {name:/GEOMETRY-R/}).waitFor();
   });
   add("Finalise a dynamic connector with library destination", async () => {
@@ -161,7 +161,7 @@ function cases(page) {
   add("Add another part of a dynamic connector", async () => {
     const ref = await placeFixture("dynamic");
     await action("dynamic-connector-add-part");
-    await dialog("Add a Part of " + ref).getByRole("combobox", {name:"Sheet", exact:true}).waitFor();
+    await dialog("Add a part of " + ref).getByRole("combobox", {name:"Sheet", exact:true}).waitFor();
   });
 
   add("Group library with a signed revision history", group);
@@ -171,15 +171,19 @@ function cases(page) {
   });
   add("Propose project naming conventions to a group", async () => {
     await button(await group(), "Propose naming conventions…").click();
-    await dialog("Propose naming conventions…").getByText("GEOMETRY_RAIL", {exact:true}).waitFor();
+    await dialog("Propose naming conventions").getByText("GEOMETRY_RAIL", {exact:true}).waitFor();
   });
+  // A row's actions show on hover, focus and selection (the library row rule).
+  async function rowAction(row, name) {
+    await row.hover();
+    await button(row, name).click();
+  }
   add("Review a pending group revision", async () => {
-    await button(await group(), "Review…").click();
+    await rowAction((await group()).getByRole("listitem").filter({hasText:"Resistor value revision"}).first(), "Review…");
     await dialog(/^Review proposal · /).locator("svg.ld-svg").first().waitFor();
   });
   add("Review a group component revision from history", async () => {
-    const row = (await group()).locator(".group-history").filter({hasText:/Approved by/}).first();
-    await button(row, "View…").click();
+    await rowAction((await group()).getByRole("listitem").filter({hasText:/Approved by/}).first(), "View…");
     await dialog(/^Component history · /).locator("svg.ld-svg").first().waitFor();
   });
 
@@ -211,7 +215,7 @@ function cases(page) {
     await panel.getByLabel("Search the library", {exact:true}).fill(name);
     await panel.locator('.lib-row[data-def="geometry-source-resistor"]').click();
     await componentCommand(/^Update project \(/);
-    await dialog(/^Update Geometry linked resistor from Geometry library /).locator("svg.ld-svg").first().waitFor();
+    await dialog("Update Geometry linked resistor").locator("svg.ld-svg").first().waitFor();
   });
   add("Update placed parts with a linked older library copy", async () => {
     const {id, name} = await linkedComponent();
@@ -258,9 +262,9 @@ function cases(page) {
     await selectDefinition("std-r", "Resistor");
     await componentCommand("Group component…");
     const target = dialog("Component families");
-    await target.getByRole("combobox", {name:"Component to add", exact:true}).selectOption("std-c");
-    await button(target, "Add component").click();
-    await target.locator(".lib-family-member input").nth(1).waitFor();
+    await target.getByRole("combobox", {name:"Component", exact:true}).selectOption("std-c");
+    await button(target, "Add").click();
+    await target.getByRole("textbox", {name:/^Chip model for /}).nth(1).waitFor();
   });
   add("Attach a real footprint to an unpaired symbol", async () => {
     const {id, name} = await page.evaluate(() => {
@@ -274,13 +278,13 @@ function cases(page) {
     await selectDefinition(id, name);
     await componentCommand("Attach footprint…");
     const target = dialog("Attach footprint to " + name);
-    await target.getByRole("combobox", {name:"Footprint to use", exact:true}).selectOption("std-r");
+    await target.getByRole("listbox", {name:"Footprints", exact:true}).locator('[data-key="std-r"]').click();
     await target.getByRole("button", {name:"Attach footprint", exact:true}).waitFor();
   });
   add("Add a package to a library component", async () => {
     await selectDefinition("std-r", "Resistor");
     await componentCommand("Add package…");
-    await dialog("Add package to Resistor").getByRole("combobox").first().waitFor();
+    await dialog("Add package to Resistor").getByRole("listbox", {name:"Footprints", exact:true}).waitFor();
   });
   add("Add an alternate footprint to a library component", async () => {
     await selectDefinition("std-r", "Resistor");
@@ -325,7 +329,7 @@ function cases(page) {
   add("Place an op-amp placeholder", async () => {
     await schematic();
     await action("generic-placeholder");
-    const target = dialog("Place Placeholder");
+    const target = dialog("Place placeholder");
     await target.getByRole("combobox", {name:"Footprint", exact:true}).waitFor();
     // A yes/no parameter is a library checkbox at the start of the value column, not a field stretched across it.
     for (const family of ["LDO regulator", "Op-amp"]) {
@@ -341,12 +345,12 @@ function cases(page) {
   add("Resolve Placeholder before any placeholders are placed", async () => {
     await schematic();
     await action("placeholder-resolve");
-    await dialog("Resolve Placeholder").getByText(/no unresolved placeholders/).waitFor();
+    await dialog("Resolve placeholder").getByText(/No unresolved placeholders/).waitFor();
   });
   add("Review replacement for a placed placeholder", async () => {
     const ref = await placeFixture("placeholder");
     await action("placeholder-resolve");
-    await dialog(new RegExp("^Resolve " + ref + " \\(")).getByRole("listbox", {name:"Candidates"}).waitFor();
+    await dialog(new RegExp("^Resolve " + ref + " · ")).getByRole("option").first().waitFor();
   });
   add("New component in the pin-mapped library editor", async () => {
     await schematic();
@@ -357,14 +361,14 @@ function cases(page) {
     });
     const target = dialog("New component");
     await target.getByRole("combobox", {name:"Start from", exact:true}).selectOption("std-r");
-    await target.getByRole("button", {name:"Save component", exact:true}).waitFor();
+    await target.getByRole("button", {name:"Add to library", exact:true}).waitFor();
   });
-  add("Symbol Wizard with a parsed pin table", async () => {
+  add("Symbol wizard with a parsed pin table", async () => {
     await schematic();
     await action("symbol-wizard");
-    const target = dialog("Symbol Wizard");
+    const target = dialog("Symbol wizard");
     await target.getByRole("textbox", {name:"Pin table", exact:true}).fill("1 VDD power\n2 OUT output\n3 GND power");
-    await target.locator(".sw-grid tbody tr").first().waitFor();
+    await target.locator(".sw-pins tbody tr").first().waitFor();
   });
   // The parameter filters popover, from the docked panel's Filters chip and from a facet chip in the Library tab.
   add("Filter the Library panel by parameter", async () => {
@@ -386,30 +390,49 @@ function cases(page) {
   }, finish:closeLibraryTab});
   // The New menu of the Library tab opens each drawing editor in its own editor tab, not as a modal dialog.
   // "New symbol…" also names its shortcut.
-  for (const [command, title] of [[/^New symbol…/, "Symbol Editor"], [/^New footprint…/, "Footprint Editor"]]) {
+  for (const [command, title] of [[/^New symbol…/, "Symbol editor"], [/^New footprint…/, "Footprint editor"]]) {
     outcomes.push({name:`${title} in a Library editor tab`, async open() {
       await menu(button(await libraryTab(), "New"), command);
       const target = page.locator(`.lib-editor-surface[open][aria-label="${title}"]`);
       await target.waitFor();
       assert.equal(await target.evaluate(node => node.matches(":modal")), false, `The ${title} tab is not modal.`);
       await assertLauncher(target);
-      // The tab adopts its action row as the modal editor's dialog does: Save is the primary button, the
-      // others secondary, and the primary comes last.
-      const row = await target.locator(":scope > .lib-actions").evaluate(actions => ({
-        adopted:actions.classList.contains("ui-dialog-actions"),
-        buttons:[...actions.children].filter(node => node.tagName === "BUTTON").map(node => ({label:node.firstChild?.textContent.trim(), variant:node.dataset.variant}))}));
-      assert.ok(row.adopted, `The ${title} tab's action row is adopted.`);
-      const primary = row.buttons.filter(item => item.variant === "primary");
-      assert.deepEqual(primary.map(item => item.label), ["Save"], `The ${title} tab's Save is its one primary action.`);
-      assert.ok(row.buttons.every(item => item.variant === "primary" || item.variant === "secondary"), `The ${title} tab's other actions are secondary.`);
-      assert.equal(row.buttons.indexOf(primary[0]), row.buttons.length - 1, `The ${title} tab's Save ends the row.`);
-      if (title !== "Symbol Editor") return;
-      // The pin table's fields and selects only exist once the symbol has a pin.
-      await target.getByRole("tab", {name:"Pin table", exact:true}).click();
-      await button(target, "Add pin").click();
-      await target.getByRole("combobox", {name:"Type of pin 1", exact:true}).waitFor();
-    }, finish:closeLibraryTab});
+      // The tab's footer has the dialog's groups and no Cancel (the tab's × closes it): Save and place, then Save,
+      // the one primary, at the end; the tab names the editor, so the surface has no head of its own.
+      const row = await target.evaluate(node => ({
+        head:!!node.querySelector(":scope > header"),
+        buttons:[...node.querySelectorAll(":scope > .ui-split-foot > .ui-split-foot-end > button")].map(b => ({label:b.textContent.trim(), variant:b.dataset.variant}))}));
+      assert.equal(row.head, false, `The ${title} tab has no head row.`);
+      assert.deepEqual(row.buttons, [{label:"Save and place", variant:"secondary"}, {label:"Save", variant:"primary"}], `The ${title} tab ends Save and place · Save.`);
+      if (title === "Symbol editor") {
+        // The pin table's fields and selects only exist once the symbol has a pin.
+        await target.getByRole("tab", {name:"Pins", exact:true}).click();
+        await button(target, "Add pin").click();
+        await target.getByRole("combobox", {name:"Type of pin 1", exact:true}).waitFor();
+      }
+      // Closing a changed editor tab asks the app's save question; Cancel keeps the tab and its change.
+      await target.evaluate(node => { const e = node.editor; e.change(() => { (e.meta || e.draft).value = "Changed"; }); node.requestClose(); });
+      const question = dialog(/^Save changes to “.+” before closing\?$/);
+      assert.deepEqual(await question.locator(".ui-split-foot-end button, .work-actions button").allTextContents(), ["Don’t save", "Cancel", "Save"]);
+      await button(question, "Cancel").click();
+      await question.waitFor({state:"detached"});
+      assert.equal(await target.evaluate(node => node.open && node.unsaved()), true, `Cancel keeps the changed ${title} tab.`);
+    }, async finish() {
+      await page.evaluate(() => document.querySelector(".lib-editor-surface[open]")?.close()); // drops the change
+      await closeLibraryTab();
+    }});
   }
+  // Without the document view host (WaffleDocViews) an editor asked for as a tab opens as the Library's modal dialog.
+  outcomes.push({name:"Footprint editor tab without a document view host", async open() {
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleLibrary");
+      const views = globalThis.WaffleDocViews;
+      globalThis.WaffleDocViews = undefined;
+      try { WaffleFootprintEditor.open({asTab:true, library:WaffleNavHost.project().library, commit:() => {}}); }
+      finally { globalThis.WaffleDocViews = views; }
+    });
+    await page.locator("dialog.fe-dialog[open]").waitFor();
+  }});
   return outcomes;
 }
 

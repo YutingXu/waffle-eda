@@ -76,7 +76,7 @@ async function surfaces(page, sample, profile) {
 
   const inspector = page.locator("#inspector");
   await inspector.getByRole("combobox",{name:"Component class filter"}).waitFor();
-  await sample("PCB · document Properties",inspector,["Component class filter"],"properties");
+  await sample("PCB · document Properties",inspector,[{control:"Component class filter",mode:"stacked"}],"properties");
   await changeDocument(page,"pcb",["part"]);
   // Side is a segmented control (no text field); Height keeps its name "3D height (mm)".
   await inspector.getByRole("group",{name:"Side",exact:true}).waitFor();
@@ -124,9 +124,9 @@ async function surfaces(page, sample, profile) {
     {control:"Search the library",mode:"standalone"},{control:"Library source",mode:"standalone"},
   ],"library");
   for (const [editor, trigger, fields] of [
-    ["Symbol Editor","New symbol…",["Name","Prefix"]],
+    ["Symbol editor","New symbol…",["Name","Prefix"]],
     // #322 moved the footprint's height into its 3D bodies section as "Default height".
-    ["Footprint Editor","New footprint…",["Name",{control:"Drawing layer",mode:"stacked"},{control:"Default height",mode:"compound"}]],
+    ["Footprint editor","New footprint…",["Name",{control:"Drawing layer",mode:"stacked"},{control:"Default height",mode:"compound"}]],
   ]) {
     // New symbol… and New footprint… are in the Library's "Library commands" menu.
     await click(library.getByRole("button",{name:"Library commands",exact:true}));
@@ -158,7 +158,7 @@ async function surfaces(page, sample, profile) {
     {id:"messages", action:"messages", selector:".msg-panel", fields:[{control:"Filter messages",mode:"standalone"}]},
     {id:"pcb-list", action:"pcb-list", selector:".pl-panel", fields:[{control:"Object kind",mode:"standalone"}]},
     {id:"navigator", action:"navigator-panel", selector:".panel-navp", fields:[{control:"Filter objects",mode:"standalone"}]},
-    {id:"filter", action:"query-panel", selector:".panel-query", fields:[{control:"Query expression",mode:"standalone"}]},
+    {id:"filter", action:"query-panel", selector:".panel-query", fields:[{control:"Query expression",mode:"stacked"}]},
     {id:"comments", action:"comments-panel", selector:'.ui-dock-panel[data-dock="comments"]', fields:[{control:"Show comments",mode:"standalone"}]},
     {id:"calculators", action:"calculators", selector:".panel-calc", fields:[{control:"Calculator",mode:"standalone"}]},
     {id:"clipboard", action:"clipboard-panel", selector:'.ui-dock-panel[data-dock="clipboard"]'},
@@ -355,14 +355,14 @@ async function run(browser) {
         failures.push(...geometry.failures([...geometry.fieldTextResults(results), ...metrics]).map(item => ({surface:title, ...item})));
         report.push({title,results,panel,census});
         const row = async expected => (await read(scope)).find(item => item.control === expected || item.label === expected);
-        if (title === "PCB · document Properties") {
+        if (title === "PCB · placed component") {
           // Properties rows are library .ui-prop-row grids that centre their cells, so the caption sits on the
-          // select's centre. Move the caption's painted text, then the select, to prove the checker rejects
+          // field's centre. Move the caption's painted text, then the field, to prove the checker rejects
           // a 1px drift either way, in every profile.
-          const control = scope.getByRole("combobox",{name:"Component class filter"});
+          const control = scope.getByRole("textbox",{name:"Designator",exact:true});
           const caption = control.locator("xpath=preceding-sibling::*[1]");
-          probes.push(...await geometry.assertFieldTextPerturbations(caption,() => row("Component class filter"),{move:"caption"}));
-          probes.push(...await geometry.assertFieldTextPerturbations(control,() => row("Component class filter"),{move:"field"}));
+          probes.push(...await geometry.assertFieldTextPerturbations(caption,() => row("Designator"),{move:"caption"}));
+          probes.push(...await geometry.assertFieldTextPerturbations(control,() => row("Designator"),{move:"field"}));
         }
         if (name === "light" && title === "PCB · copper track") {
           // A number with its unit inside the field's box: the caption centres on the box, and the unit shares
@@ -404,7 +404,7 @@ async function run(browser) {
           const control = scope.locator('output[aria-labelledby="vc-opacity-track"]');
           probes.push(...await geometry.assertFieldTextPerturbations(control,() => row("Tracks"),{move:"field"}));
         }
-        if (name === "light" && title === "Footprint Editor · Properties and toolbar") {
+        if (name === "light" && title === "Footprint editor · Properties and toolbar") {
           const caption = scope.getByLabel("Drawing layer",{exact:true}).locator("xpath=../span[1]");
           probes.push(await geometry.assertStackedCaptionPerturbation(caption,() => row("Drawing layer")));
         }

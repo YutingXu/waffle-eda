@@ -675,13 +675,13 @@ async function auditDialogs(page, session, report, action, context, original) {
           report.controls.push(...await G.assertFieldTextPerturbations(caption,readComment,{move:"caption"}));
         } finally { await field.fill(originalValue); }
       }
-      if (surface.name === "Edit table" && !report.controls.some(probe => probe.label.startsWith("Column width (mm) "))) {
-        // An 11 px caption beside a 12 px field: centred on the field's box, so a 1px move of either must fail.
-        const readWidth = async () => (await G.measureFieldText(page,session,locator)).find(item => item.label === "Column width (mm)");
-        const caption = locator.locator("label.table-field > span", {hasText:/^Column width \(mm\)$/});
+      if (surface.name === "Edit table" && await locator.locator(".ui-workspace-controls").count() && !report.controls.some(probe => probe.label.startsWith("Column width "))) {
+        // The inspector's caption beside a number with its unit inside: centred on the field's box, so a 1px move of either must fail.
+        const readWidth = async () => (await G.measureFieldText(page,session,locator)).find(item => item.label === "Column width");
+        const caption = locator.locator(".ui-prop-row > span", {hasText:/^Column width$/});
         assert.deepEqual(G.failures(G.fieldTextResults([await readWidth()])),[]);
         report.controls.push(...await G.assertFieldTextPerturbations(caption,readWidth,{move:"caption"}));
-        report.controls.push(...await G.assertFieldTextPerturbations(caption.locator("xpath=following-sibling::input[1]"),readWidth,{move:"field"}));
+        report.controls.push(...await G.assertFieldTextPerturbations(caption.locator("xpath=following-sibling::*[1]"),readWidth,{move:"field"}));
       }
       if (surface.name === "Auto Place (Proposal)" && report.profile === "touch") {
         // The draft opens before the proposal arrives. Check the enlarged, settled form as well.

@@ -936,6 +936,7 @@ async function main(){
     await require("./library/browser-library-families.js")(browser);
     await require("./library/browser-library-preview.js")(browser);
     await require("./library/browser-symbol-wizard.js")(browser);
+    await require("./library/browser-library-editors.js")(browser);
     await require("./library/browser-library-demand.js")(browser);
     await require("./library/browser-group-library.js")(browser);
     await require("./library/browser-component-match.js")(browser);
@@ -967,6 +968,7 @@ async function main(){
     await require("./history/browser-history-refs.js")(browser);
     await require("./history/browser-butter-history.cjs")(browser);
     await require("./history/browser-compare-release.js")(browser);
+    await require("./history/browser-history-dialogs.cjs")(browser);
     await require("./editor/browser-inspector-layout.js")(browser);
     await require("./checks/browser-class-filter.js")(browser);
     await require("./formats/browser-bom-ui.js")(browser);

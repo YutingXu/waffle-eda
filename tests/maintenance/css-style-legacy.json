@@ -111,7 +111,6 @@
     [":root[data-focus-nav=keys] .fe-canvas:focus-visible", "box-shadow", "inset 0 0 0 2px var(--accent)"]
   ],
   "app/packages/notebook-authoring/math-editor.css": [
-    [".math-source-area, .math-live-preview", "border-radius", "6px"],
     [".math-source-mark mark", "border-radius", "1px"]
   ],
   "app/shell/problems-diagnostics/messages.js": [
@@ -125,10 +124,6 @@
   ],
   "app/shell/project-io-staging/output-jobs.js": [
     ["<style> / th,td", "border-bottom", "1px solid #8884"]
-  ],
-  "app/packages/history-diff-merge/revisions.css": [
-    [":root[data-focus-nav=keys] .revisions-pick-list:focus-visible", "box-shadow", "0 0 0 2px var(--focus)"],
-    [":root[data-focus-nav=keys] .revisions-table tbody tr:focus-visible", "box-shadow", "inset 2px 0 0 var(--focus)"]
   ],
   "app/packages/notebook-authoring/rich-text-editor.css": [
     [".rn-editor", "border-radius", "2px"]
@@ -151,9 +146,6 @@
   ],
   "app/style.css": [
     [".layer-dot", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"]
-  ],
-  "app/packages/library/symbol-wizard.css": [
-    [".sw-grid tr.sw-error td:first-child", "box-shadow", "inset 3px 0 0 var(--error)"]
   ],
   "app/shell/prefs-theme-i18n/theme-ui.css": [
     [".the-pairs i", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"],

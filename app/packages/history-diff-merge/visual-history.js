@@ -116,22 +116,12 @@ globalThis.WaffleVisualHistory = (() => {
       const message=r.applied?(keepLine?"Forked":"Restored")+" “"+selected.label+"”":"No remaining fields to restore";
       if(r.applied)clear();host.info(message+(r.preserved?" · "+r.preserved+" newer or peer changes kept":""));
     }
+    // A changed selection creates nothing; the History view shares the dialog.
     function branchDialog(){
       if(!chosen?.commit||!source)return;
       const selection=chosen,owner=source;
-      const field=el("input","ui-field");field.placeholder="Branch name";field.setAttribute("aria-label","Branch name");field.autocomplete="off";
-      const note=el("p",null,"Create a local branch at "+selection.commit.revision.slice(0,8)+". Your current checkout stays open.");
-      const error=el("p");error.setAttribute("role","status");
-      // An empty name or a changed selection does nothing; a failure stays open with the error (or, once the
-      // dialog has closed, goes to the status line through the shared dialog).
-      const create=dialog=>!field.value.trim()||selection!==chosen||owner!==source||!owner.current()?false:(async()=>{
-        try{const r=await owner.query("createBranch",{name:field.value.trim(),revision:selection.commit.revision,confirm:true});host.info("Created branch "+r.branch);dialog.close();gitDone=false;loadGit();}
-        catch(e){if(!dialog.open)throw e;error.textContent=e.message;return false;}
-      })();
-      // The field keeps its own width: the shell dialog stretches an input that is a direct child.
-      const row=el("div");row.append(field);
-      const actions=[{label:"Cancel",size:"sm"},{label:"Create branch",primary:true,size:"sm",run:create}];
-      G.WaffleShell.dialog({title:"Create Git branch",body:[note,row,error],initialFocus:field,actions});
+      G.WaffleLazy.need("WaffleGitPicker").then(P=>P.createBranch(selection.commit,{query:owner.query,active:()=>selection===chosen&&owner===source&&owner.current(),
+        done:()=>{gitDone=false;loadGit();}})).catch(e=>host.info(e.message));
     }
     function display(model){
       if(!chosen)return;

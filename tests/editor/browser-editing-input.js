@@ -521,14 +521,12 @@ async function propertiesChrome(page) {
     assert.equal((await chip.boundingBox()).width,width,"filter state does not resize its chip");
     assert.ok(await chip.evaluate(element => element === document.activeElement),"filter retains focus after pruning the selection");
     assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()),[]);
-    const all = header.getByRole("link", {name:"Select all",exact:true});
-    await all.hover();
-    assert.equal(await all.evaluate(element => getComputedStyle(element).textDecorationLine),"underline");
+    const all = header.getByRole("button", {name:"Select all",exact:true});
     await all.focus();
     await page.keyboard.press("Enter");
     assert.equal(await filters.getByRole("button", {pressed:false}).count(),0);
-    assert.ok(await all.evaluate(element => element === document.activeElement),"restoring every kind retains link focus");
-    const disclosure = header.getByRole("button", {name:"Selection Filter",exact:true});
+    assert.ok(await all.evaluate(element => element === document.activeElement),"restoring every kind retains the button's focus");
+    const disclosure = header.getByRole("button", {name:"Selection filter",exact:true});
     assert.equal(await disclosure.getAttribute("aria-expanded"),"true","Select all leaves the disclosure open");
     await disclosure.focus();
     await page.keyboard.press("Space");

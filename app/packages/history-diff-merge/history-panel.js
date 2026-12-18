@@ -401,8 +401,8 @@ globalThis.WaffleHistoryPanel = (() => {
   }
   // A small modal confirmation (no hover pop-ups; Escape or Cancel keeps things as they are).
   function confirmDialog(title, text, action, run) {
-    const d = G.WaffleShell.dialog({title, label: title, body: [paragraph(text)],
-      actions: [{label: "Cancel", focus: true}, {label: action, primary: true, default: false, run: d => { d.close(); run(); }}]});
+    const d = G.WaffleShell.dialog({title, body: [paragraph(text)],
+      actions: [{label: "Cancel", role: "dismiss", focus: true}, {label: action, role: "primary", default: false, run: d => { d.close(); run(); }}]});
     d.dataset.noCutTooltip = "";
     return d;
   }
@@ -410,7 +410,7 @@ globalThis.WaffleHistoryPanel = (() => {
   // An alternate branch is a private whole-project state: leave the live session first, after asking.
   function openPrivately(tip, label) {
     return confirmDialog("Leave the live session?", "Opening " + label + " privately leaves the live session in this window. Others keep editing the shared project, and your copy stops receiving their changes.",
-      "Leave and Open", () => { G.WaffleCollabLive?.leave(); host.historyGo(0, tip); });
+      "Leave and open", () => { G.WaffleCollabLive?.leave(); host.historyGo(0, tip); });
   }
   // Explicit checkpoints (Timeline, and the host's shared restore). They wait for an autosave in
   // flight, pin "before shared restore" for 14 days, and fail rather than record a different state.
@@ -459,9 +459,8 @@ globalThis.WaffleHistoryPanel = (() => {
         return false;
       }
     };
-    const actions = [{label: "Cancel", focus: true}, {label: "Restore for everyone", variant: "danger", default: false, run: restore}];
-    const heading = "Restore for everyone?";
-    G.WaffleShell.dialog({title: heading, label: heading, body: [body], actions});
+    const actions = [{label: "Cancel", role: "dismiss", focus: true}, {label: "Restore for everyone", role: "primary", variant: "danger", default: false, run: restore}];
+    G.WaffleShell.dialog({title: "Restore for everyone?", body: [body], actions});
     const [{button: cancel}, {button: confirm}] = actions;
   }
   // Git tab: WaffleFileHistory.mount (lazy) with Compare with Previous / Working and Restore as Copy per commit.

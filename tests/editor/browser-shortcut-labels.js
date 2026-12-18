@@ -322,13 +322,16 @@ module.exports = async function shortcutLabels(browser) {
       await page.locator('[data-action="snap-options"]').click();
       const snap = page.locator(".pcb-edit-snap-pop").getByRole("checkbox", {name: "Snap to objects", exact: true});
       await assertTitle(snap, "Snap to objects", "snap-object");
-      const snapKey = snap.locator("..").locator(".ui-shortcut-visual");
-      assert.equal(await snapKey.textContent(), await hintFor("snap-object"));
+      // The hint draws the rebound key as inline keycaps, one cap per key.
+      const snapKey = snap.locator("..").locator(".ui-shortcut");
+      assert.equal((await snapKey.locator(".ui-shortcut-visual").allTextContents()).join(""), await page.evaluate(() =>
+        [...WaffleShortcut.render(WaffleKeymap.hintKey("snap-object", "pcb"), {variant: "inline-keycap"}).querySelectorAll(".ui-shortcut-visual")].map(n => n.textContent).join("")));
+      assert.match(await snapKey.textContent(), /F8/, "the hint follows the rebinding");
       await snap.press("Escape");
 
       await page.evaluate(() => WaffleNavHost.act("query-panel"));
       const filter = page.locator(".panel-query:visible"), clear = filter.getByRole("button", {name:"Clear", exact:true});
-      assert.equal(await filter.locator('.query-apply').getAttribute("aria-description"), platform === "MacIntel" ? "Return" : "Enter");
+      assert.equal(await filter.getByRole("button", {name:"Apply", exact:true}).getAttribute("aria-description"), platform === "MacIntel" ? "Return" : "Enter");
       await assertTitle(clear, "Clear the filter", "query-clear");
       await page.evaluate(() => WaffleKeymap.setBindings("query-clear", []));
       await assertTitle(clear, "Clear the filter", "query-clear");

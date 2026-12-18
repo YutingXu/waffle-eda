@@ -204,7 +204,7 @@ async function notebookInputs(page, cdp, measure) {
   assert.ok(await grid.evaluate(e => e.scrollTop > 400 && e.scrollLeft > 0));
   const rendered = await grid.getByRole("gridcell").count();
   assert.ok(rendered > 0 && rendered < 1000, "a window of table cells is mounted");
-  await measure("notebook-table-close", () => dialog.getByRole("button", {name:"Done", exact:true}).click());
+  await measure("notebook-table-close", () => dialog.getByRole("button", {name:"Close", exact:true}).click());
 
   const noteId = await page.evaluate(async () => {
     const h = WaffleNavHost, rich = await WaffleLazy.need("WaffleRichText");

@@ -388,6 +388,19 @@ globalThis.WaffleDrawingTemplates = (() => {
     }
   ]);
 
+  // On-screen names of the built-in templates, in Waffle's sentence case. The stored names stay as they are: a new
+  // drawing takes its template's name, and a template exported as JSON carries its name and description.
+  const BUILTIN_LABELS = Object.freeze({
+    "iso-a4-land": ["ISO A4 landscape"], "iso-a4-port": ["ISO A4 portrait"], "iso-a3-land": ["ISO A3 landscape"],
+    "ansi-a-land": ["ANSI A landscape"], "ansi-b-land": ["ANSI B landscape"], "ansi-c-land": ["ANSI C landscape"],
+    "fabrication": ["Fabrication drawing"],
+    "assembly": ["Assembly drawing", "PCB assembly sheet: top and bottom assembly views, bill of materials, and 3D isometric view."]
+  });
+  const labelOf = tpl => {
+    const [name, description] = (tpl.builtin && BUILTIN_LABELS[tpl.id]) || [];
+    return {name: name || tpl.name, description: description || tpl.description || ""};
+  };
+
   // ------------------------------------------------------------------ custom template storage & CRUD
   function validSize(s) {
     const sizes = globalThis.WaffleDrawingViews?.SIZES;
@@ -580,6 +593,6 @@ globalThis.WaffleDrawingTemplates = (() => {
     TEMPLATE_VERSION, STORAGE_KEY, MAX_TEMPLATE_BYTES, TOKENS, TITLE_BLOCK_STYLES, FIELD_KEYS, BUILTIN_TEMPLATES, FAB_NOTES,
     resolveTokens, buildTokenMap, normalizeTitleBlock, resolveTitleBlock, titleBlockRows,
     normalizeTemplate, validateTemplate, listTemplates, getTemplate, saveTemplate, deleteTemplate,
-    captureTemplate, exportTemplateJSON, importTemplateJSON
+    captureTemplate, exportTemplateJSON, importTemplateJSON, labelOf
   });
 })();

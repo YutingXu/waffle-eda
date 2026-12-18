@@ -480,7 +480,7 @@ globalThis.__uiProbes = (() => {
     const typed = input.value;
     await key("Enter");
     const applied = await until(2000, () => Q?.applied?.());
-    const count = p.querySelector(".query-count")?.textContent || "";
+    const count = p.querySelector(".ui-status-text")?.textContent || "";
     await shot("filter-panel");
     const r = rect(p);
     log(typed === "IsVia" && !!applied && onScreen(r), "Filter panel: typing IsVia and Enter applies the filter", {typed, count, applied: !!applied, err: p.querySelector(".query-error")?.textContent});
