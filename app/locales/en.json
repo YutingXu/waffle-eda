@@ -4815,7 +4815,7 @@
   "thermal.analyse_temperatures": "Analyse temperatures",
   "thermal.assembling": "Assembling",
   "thermal.board": "Board",
-  "thermal.board_changed_since_the_analysis_analyse_again": "Board changed since the analysis — analyse again ·",
+  "thermal.board_changed_since_the_analysis_analyse_again": "Board changed since the analysis; analyse again ·",
   "thermal.board_edges": "Board edges",
   "thermal.board_thermal_preview": "Board thermal preview",
   "thermal.bottom": "Bottom",
