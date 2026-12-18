@@ -59,12 +59,13 @@ globalThis.WaffleMerge3 = (() => {
   }
   // Documents and other objects that hold id-keyed lists merge entry by entry, never as one object.
   const container = o => Object.values(o).some(v => Array.isArray(v) && v.length && keyed(v));
-  function label(obj, path) {
-    if (!isObj(obj)) return path.map(p => typeof p === "object" ? p.id : p).join(" › ");
-    const kind = obj.kind ? String(obj.kind) : path.length && typeof path[path.length - 2] === "string" ? String(path[path.length - 2]).replace(/s$/, "") : "object";
-    const name = obj.ref || obj.name || obj.text || obj.net || obj.id;
-    return kind + " " + String(name).slice(0, 80);
+  // What an object is called: its kind (or its collection, "library") and its name.
+  function naming(obj, path) {
+    if (!isObj(obj)) return {noun: "", name: path.map(p => typeof p === "object" ? p.id : p).join(" › ")};
+    const noun = obj.kind ? String(obj.kind) : path.length && typeof path[path.length - 2] === "string" ? String(path[path.length - 2]).replace(/s$/, "") : "object";
+    return {noun, name: String(obj.ref || obj.name || obj.text || obj.net || obj.id).slice(0, 80)};
   }
+  function label(obj, path) { const {noun, name} = naming(obj, path); return noun ? noun + " " + name : name; }
   // An item's document while it merges as one object (never a real field name: JSON keys from files are not NUL).
   const DOC = "\u0000document";
   // id -> {doc, item, index} for every document item of one side.
@@ -320,7 +321,7 @@ globalThis.WaffleMerge3 = (() => {
     }
     function conflict(path, b, o, t, fields, oursValue, theirsValue) {
       const obj = isObj(o) ? o : isObj(t) ? t : isObj(b) ? b : null;
-      conflicts.push({id: "c" + (conflicts.length + 1), path, fields, label: label(obj, path), ...owner(path),
+      conflicts.push({id: "c" + (conflicts.length + 1), path, fields, label: label(obj, path), ...naming(obj, path), ...owner(path),
         objectId: isObj(path[path.length - 1]) ? path[path.length - 1].id : null, kind: obj?.kind || null,
         base: clone(b), ours: clone(oursValue !== undefined ? oursValue : o), theirs: clone(theirsValue !== undefined ? theirsValue : t),
         // As each side wrote it (ours/theirs above also carry the other side's non-conflicting fields).

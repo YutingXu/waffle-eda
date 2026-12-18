@@ -236,7 +236,7 @@ function cases(page) {
     }},
     {name:"Browser guidance for reviewing Git conflicts",async open() {
       await run("merge-conflicts");
-      await button(modal("Resolve merge conflicts"),"Merge Three Files…").waitFor();
+      await button(modal("Resolve merge conflicts"),"Merge three files…").waitFor();
     }},
     {name:"Review conflicting edits from three saved project ZIPs",async open() {
       await restoreDemo();
@@ -288,10 +288,10 @@ function cases(page) {
             await handle.waitForElementState("hidden");
           }
         }
-        const target = modal("Resolve merge conflicts");
+        const target = modal(/^Resolve merge conflicts · /);
         await target.waitFor();
         await target.getByRole("listbox",{name:"Conflicts",exact:true}).getByRole("option").first().waitFor();
-        await target.getByText("Changed on both sides",{exact:false}).first().waitFor();
+        await target.getByText("Each was changed on both sides.",{exact:true}).waitFor();
       } catch (error) {
         const state = await page.evaluate(() => ({status:document.getElementById("status").textContent,
           picks:window.geometryMergePicks, visible:[...document.querySelectorAll("dialog[open]")].map(dialog =>
@@ -303,7 +303,7 @@ function cases(page) {
     }},
     {name:"Git history branch comparison with refs",async open() {
       await setGit(); await run("compare-branches");
-      await modal("Compare branches").getByRole("searchbox",{name:"Search revisions"}).waitFor();
+      await modal("Compare branches").getByRole("searchbox",{name:"Filter commits"}).waitFor();
     }},
     {name:"Create a branch from Git history",async open() {
       await page.evaluate(async () => {
@@ -349,8 +349,8 @@ function cases(page) {
       await setGit(versions);
       await run("merge-conflicts");
       const target = modal("Resolve merge conflicts");
-      await button(target,"Export Ours").waitFor();
-      await button(target,"Export Theirs").waitFor();
+      await button(target,"Export ours").waitFor();
+      await button(target,"Export theirs").waitFor();
       await page.evaluate(() => { delete window.WaffleHost; });
     }},
     {name:"Open a saved transaction with an external conflict",async open() {

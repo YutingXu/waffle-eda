@@ -29,7 +29,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/drc/constraints.js | modeless | 1 | Constraint Manager |
 | app/packages/datasheets/datasheet-reader.js | popover | 1 | Datasheet snip preview |
 | app/packages/review/design-review.js | modal | 1 | Export Design |
-| app/packages/history-diff-merge/diff-view.js | popover | 1 | Comparison display options |
 | app/packages/drawings/drawing.js | modal | 1 | New drawing, drawing view or table, and place or edit drawing text |
 | app/packages/drc/drc-fixes.js | popover | 1 | Suggested fixes |
 | app/packages/schematic-authoring/dynamic-symbol.js | modal | 1 | Dynamic Connector Pins |
@@ -48,7 +47,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/pcb-autorouter/fanout.js | modal | 1 | Fanout |
 | app/packages/editor-tools/find-replace.js | modeless | 1 | Find and Replace Text |
 | app/shell/project-io-staging/foreign-draft-ui.js | modal | 1 | Close or restore a foreign project draft |
-| app/packages/history-diff-merge/git-picker.js | modal | 1 | Choose a revision |
 | app/packages/pcb-stackup/hdi.js | modal | 1 | HDI Via Setup |
 | app/packages/translator-worker/import-worker-client.js | modal | 1 | Choose design files |
 | app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input Diagnostics (Help › Troubleshooting) |
@@ -64,7 +62,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/editor-tools/logo-creator.js | modal | 1 | Logo Creator |
 | app/packages/notebook-authoring/math-editor.js | modal | 1 | Insert or edit an equation |
 | app/packages/mcad-dxf/mcad-panel.js | modal | 1 | Mechanical collaboration prompts |
-| app/packages/history-diff-merge/merge-ui.js | modal | 1 | Resolve merge conflicts |
 | app/packages/schematic-authoring/multichannel.js | modal | 1 | Multichannel Manager and Copy Room Formats |
 | app/packages/notebook-authoring/notebook-image-ui.js | modal | 1 | Image or PDF region selection and Edit image |
 | app/packages/editor-tools/paste-special.js | modal | 1 | Paste Special and Paste Array |
@@ -83,7 +80,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/shell/project-io-staging/release-ui.js | modal | 1 | Release |
 | app/packages/review/review-annotate.js | popover | 1 | Add comment on canvas |
 | app/packages/review/revision-panel.js | modal | 1 | Change table |
-| app/packages/history-diff-merge/revisions-ui.js | modal | 1 | Project Revisions |
 | app/packages/drc/rule-sets.js | modal | 1 | Design rule sets |
 | app/packages/drc/rules.js | modal | 1 | Rules and Constraints Editor |
 | app/packages/schematic-authoring/sch-object-forms.js | modal | 1 | Place sheet symbol and Add sheet entry |
@@ -155,9 +151,8 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/packages/drc/drc-waivers.js | shell | 2 | Waive Violation and DRC Waivers |
 | app/packages/editor-tools/drop-ui.js | shell | 1 | Approve drop (butter.drop): large files and STEP models that change a shared footprint |
 | app/shell/project-io-staging/folder-project-ui.js | shell | 2 | Private draft recovery, missing or externally changed files, dependent saves and saved conflict review |
-| app/packages/history-diff-merge/git-picker.js | shell | 3 | Commit staged project files, retry a comparison and set up the Waffle merge driver |
+| app/packages/history-diff-merge/git-picker.js | shell | 6 | Choose a revision, commit staged project files, retry a comparison, set up the Waffle merge driver (desktop and browser) and Create Git branch |
 | app/packages/history-diff-merge/history-entry.js | shell | 1 | Retry opening History |
-| app/packages/history-diff-merge/history-view.js | shell | 1 | Create Git branch at a commit |
 | app/shell/project-io-staging/import-save-view.js | shell | 1 | First Save for imported Altium, KiCad, EAGLE and EasyEDA designs |
 | app/shell/project-io-staging/native-member-ui.js | shell | 1 | Standalone library component details and editing |
 | app/shell/prefs-theme-i18n/prefs-controls.js | shell | 2 | Confirm Restore Defaults and enable selected settings from imports |
@@ -175,10 +170,9 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/packages/review/design-review.js | shell | 1 | Board connectivity |
 | app/packages/history-diff-merge/diff-view.js | shell | 2 | Compare picker and stale comparison review |
 | app/packages/history-diff-merge/history-panel.js | shell | 2 | Leave the live session and Restore for everyone |
-| app/packages/history-diff-merge/merge-ui.js | shell | 1 | Merge conflict guidance and exact saved versions |
-| app/packages/history-diff-merge/revisions-ui.js | shell | 1 | Revision picker |
+| app/packages/history-diff-merge/merge-ui.js | shell | 2 | Resolve merge conflicts, merge conflict guidance and exact saved versions |
+| app/packages/history-diff-merge/revisions-ui.js | shell | 2 | Board revisions and the revision pickers |
 | app/packages/review/review-comments.js | shell | 1 | Add Comment to a review |
-| app/packages/history-diff-merge/visual-history.js | shell | 1 | Create Git branch from a selected commit |
 | app/packages/library/generic-parts-ui.js | shell | 5 | Place generic component and Place placeholder (one picker), Connector and header generator or Edit connector, Bind to a manufacturer part, Finalise and Add a part of a dynamic connector |
 | app/packages/group-library/group-library-ui.js | shell | 5 | Group library, Propose a component revision, Propose naming conventions, Review proposal and Component history |
 | app/packages/library/library-diff.js | shell | 1 | Update a component from its library |

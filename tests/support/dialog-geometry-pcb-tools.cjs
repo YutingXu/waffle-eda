@@ -157,8 +157,8 @@ function cases(page) {
     {
       name:"Compare picker labels keep their descenders",
       async open() {
-        const target = await open("diff-compare-with", "Compare Sensor board with…");
-        const labels = await clippedText(target, ".gp-slot-value,.gp-side-label");
+        const target = await open("diff-compare-with", "Compare Sensor board");
+        const labels = await clippedText(target, ".gp-slot,.gp-side .ui-row-title,.gp-side .ui-row-detail");
         assert.ok(labels.some(item => item.label === "Working design"));
         for (const {label, cut} of labels) assert.ok(cut <= 0.5, `${label} is cut by ${cut} px`);
       },
