@@ -57,7 +57,7 @@ module.exports = async function test(browser) {
       const steps = h.undoSteps().history.length;
       const closed = T.run(h, "close", {id: board.id});
       await new Promise(r => setTimeout(r, 50));
-      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t Save").click();
+      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t save").click();
       const ok = await closed;
       return {ok, back: json(board) === __t.saved, modified: T.modified(board.id), oneStep: h.undoSteps().history.length === steps + 1, missed: __t.U.stats().missed};
     });
@@ -74,7 +74,7 @@ module.exports = async function test(browser) {
       await WaffleVSKeys?.show?.(board.id);
       const closed = T.run(h, "close", {id: board.id});
       await new Promise(r => setTimeout(r, 50));
-      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t Save").click();
+      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t save").click();
       const ok = await closed;
       return {undone, branched, ok, back: json(board) === __t.saved, missed: __t.U.stats().missed};
     });
@@ -87,12 +87,26 @@ module.exports = async function test(browser) {
       h.edit(() => { board.items.splice(board.items.indexOf(gone), 1); board.items.unshift(fresh); }, "Swap", [gone, fresh]);
       const closed = T.run(h, "close", {id: board.id});
       await new Promise(r => setTimeout(r, 50));
-      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t Save").click();
+      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t save").click();
       const ok = await closed;
       const restored = board.items.find(i => i.id === gone.id);
       return {ok, back: json(board) === __t.saved, freshGone: !board.items.includes(fresh), oldBack: !!restored, missed: __t.U.stats().missed};
     });
     assert.deepEqual(items, {ok: true, back: true, freshGone: true, oldBack: true, missed: 0}, "Don't Save after items came and went");
+    // One changed document: the question guards unsaved work, so it keeps main's keys: it starts on Cancel and Enter
+    // keeps the tab and the change (nothing is saved). The project's save is stubbed: only a request would be recorded.
+    await page.evaluate(async () => {
+      const {h, T, board} = __t, asked = [], via = board.items.find(i => i.kind === "via");
+      await WaffleVSKeys?.show?.(board.id); await h.selectDocument(board.id);
+      h.edit(() => { via.x += 1; }, "Move", [via]);
+      const save = h.saveProject; h.saveProject = async o => { asked.push(o.only); return true; };
+      const closed = T.run(h, "close", {id: board.id});
+      await new Promise(r => setTimeout(r, 50));
+      const focused = document.activeElement?.closest("dialog.doc-tabs-dialog") ? document.activeElement.textContent : null;
+      __t.finish = async () => { const ok = await closed; h.saveProject = save; return {focused, asked, closed: ok, modified: T.modified(board.id)}; };
+    });
+    await page.keyboard.press("Enter");
+    assert.deepEqual(await page.evaluate(() => __t.finish()), {focused: "Cancel", asked: [], closed: false, modified: true}, "Enter on the save question keeps the tab and its change");
     assert.deepEqual(errors, []);
     console.log("PASS doc tabs: changed documents from the journal; Don't Save from the log, a redo state and a branch");
   } finally { await page.close(); }

@@ -58,7 +58,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/shell/commands-keymap/keymap-editor.js | modal | 1 | Keyboard shortcuts editor |
 | app/packages/pcb-editing/layer-sets.js | modal | 1 | Layer sets |
 | app/packages/pcb-routing/length-tuning.js | modal | 2 | Length properties and Length tuning |
-| app/packages/library/library-editor.js | modal | 1 | New component |
+| app/packages/library/library-editor.js | shell | 1 | New component |
 | app/packages/library/library-panel.js | factory | 2 | Editors, wizards, library sources and component management listed below, and the Symbol and Footprint Editor tabs (a non-modal dialog in a document view) |
 | app/packages/library/library-ui.js | popover | 1 | Library parameter filters (the Library panel and the Library tab) |
 | app/packages/editor-tools/logo-creator.js | modal | 1 | Logo Creator |
@@ -189,10 +189,11 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
-| app/packages/library/footprint-wizard.js | library | 2 | IPC-7351B Footprint Wizard and Batch Footprints |
+| app/packages/library/footprint-editor.js | shell | 1 | Footprint editor and Symbol editor (as dialogs; as document tabs they are Library editor surfaces) |
+| app/packages/library/footprint-wizard.js | shell | 2 | IPC-7351B footprint wizard and Batch footprints |
 | app/packages/library/library-panel.js | library | 8 | Symbol Editor and Footprint Editor (as dialogs, through editorSurface), update placed parts, check a library file or project, manage family memberships, Save to a library, Library sources and Add alternate footprint |
 | app/packages/library/library-sources-ui.js | library | 4 | Save to folder, KiCad 3D model folders, Import library components and Get KiCad libraries |
-| app/packages/library/symbol-wizard.js | library | 1 | Symbol Wizard |
+| app/packages/library/symbol-wizard.js | shell | 1 | Symbol wizard |
 
 ## System-owned prompts and pickers
 
