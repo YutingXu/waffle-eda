@@ -22,10 +22,10 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
     e.value=value ?? "";e.onchange=()=>fn(e.value,e);return e;
   }
   const find=(h,docId,itemId)=>h.project().documents.find(d=>d.id===docId)?.items.find(i=>i.id===itemId);
-  // The widget editors (docs/ui-library.md › Dialogs): the to-do list is a side list beside the selected item (large, so a
-  // linked object's name fits beside the library's 240 px side list), the simple
+  // The widget editors (docs/ui-library.md › Dialogs): the to-do list is a side list beside the selected item, the simple
   // table one table with its commands in the toolbar, the other widgets their rows. Edits apply as they are made, so the
   // footer holds a lone Close, which Enter never presses; focus starts on it, as Done's did.
+  let opening=0;
   async function open(itemId,h=G.WaffleNavHost) {
     let project=h.project(),doc=h.doc();const found=find(h,doc.id,itemId);
     if (!W.isWidget(found)) return false;
@@ -36,16 +36,19 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
       if(G.WaffleTableEditor)enter(G.WaffleTableEditor);else G.WaffleLazy.need("WaffleTableEditor").then(enter);
       return true;
     }
-    const K=await G.WaffleLazy.need("WaffleUIKit");
-    if(h.project()!==project || !find(h,doc.id,itemId))return false;
+    // A second open while the kit loads wins; this one stops, so two editors never stack.
+    const ticket=++opening,K=await G.WaffleLazy.need("WaffleUIKit");
+    if(ticket!==opening || h.project()!==project || !find(h,doc.id,itemId))return false;
     const widgetType=found.widget.type,status=K.statusLine("");
     const say=text=>{status.querySelector(".ui-status-text").textContent=text||"";};
-    // The dialog's one body node: the to-do split, the table's wrapper or the rows of any other widget.
+    // The dialog's one body node: the to-do split, the simple table (the body's only content, so it is flush) or the
+    // rows of any other widget.
     const side=el("div",null,"ui-manager-side"),detail=el("div",null,"ui-manager-main sw-detail");
-    const content=widgetType==="todo"?el("div",null,"ui-split-manager"):el("div",null,widgetType==="table"?null:"sw-body");
+    const content=widgetType==="todo"?el("div",null,"ui-split-manager"):widgetType==="table"?el("table",null,"ui-table sw-table"):el("div",null,"sw-body");
     if(widgetType==="todo")content.append(side,detail);
     const get=()=>h.project()===project && find(h,doc.id,itemId);
-    let detached=false, frame=0, authored=false, selfWriting=0, mentionCleanups=[], selectedRow=null, dlg=null;
+    // focusAfter names what takes the focus once the to-do list is drawn again: a row's id, or "add" for its + button.
+    let detached=false, frame=0, authored=false, selfWriting=0, mentionCleanups=[], selectedRow=null, focusAfter=null, dlg=null;
     const clearMentions=()=>{while(mentionCleanups.length)try{mentionCleanups.pop()();}catch{}};
     const schedule=(force=false)=>{
       if(selfWriting && force!==true)return;
@@ -108,7 +111,12 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
     let items=null;
     const dueText=due=>{const d=due&&new Date(due+"T00:00:00Z");return d&&!isNaN(d)?d.toLocaleDateString(undefined,{timeZone:"UTC"}):"";};
     const rowDetail=r=>[r.assignee || "No assignee",dueText(r.due)].filter(Boolean).join(" · ");
-    const removeRow=r=>write("Remove checklist row",n=>{n.rows=n.rows.filter(x=>x.id!==r.id);},true);
+    // Removing an item selects and focuses the next one, else the one before it, else the + of the empty list.
+    const removeRow=r=>{
+      const rows=get()?.widget.state.rows||[],at=rows.findIndex(x=>x.id===r.id),next=rows[at+1]||rows[at-1];
+      selectedRow=next?.id ?? null;focusAfter=next?.id ?? "add";
+      write("Remove checklist row",n=>{n.rows=n.rows.filter(x=>x.id!==r.id);},true);
+    };
     function choose(rowId,focus=false){selectedRow=rowId;render();if(focus)items?.querySelector(`[data-row-id="${rowId}"]`)?.focus();}
     function addItem(add){
       // A new item is named in place: Enter adds it, Escape or an empty name drops it.
@@ -116,7 +124,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
       K.nameRow(row,{value:"New item",label:"Item"}).then(name=>{
         row.remove();
         if(!name){add.focus();return;}
-        const rowId=id();selectedRow=rowId;
+        const rowId=id();selectedRow=focusAfter=rowId;
         write("Add checklist row",n=>n.rows.push({id:rowId,text:name,done:false}),true);
       });
     }
@@ -126,7 +134,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
       items=K.list(s.rows.map((r,idx)=>{
         const check=el("input",null,"ui-checkbox");check.type="checkbox";check.checked=W.checked(project,r)===true;check.disabled=W.checked(project,r)===null;
         check.setAttribute("aria-label",r.text);check.onclick=e=>e.stopPropagation();
-        check.onchange=()=>{const live=get();try{h.edit(()=>W.setDone(project,live,r.id,check.checked),"Check to-do",r.threadId?[{fields:["review"]}]:[live]);}catch(e){say(e.message);}};
+        check.onchange=()=>{const live=get();focusAfter=r.id;try{h.edit(()=>W.setDone(project,live,r.id,check.checked),"Check to-do",r.threadId?[{fields:["review"]}]:[live]);}catch(e){say(e.message);}};
         const row=K.row({icon:check,title:r.text,detail:rowDetail(r),selected:r.id===selectedRow,menu:[{label:"Remove item",run:()=>removeRow(r)}]});
         row.dataset.rowId=r.id;row.tabIndex=r.id===selectedRow?0:-1;
         row.addEventListener("click",()=>{if(r.id!==selectedRow)choose(r.id);});
@@ -139,6 +147,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
         return row;
       }),{label:"Items"});
       side.replaceChildren(K.section("Items",{quiet:true,actions:[add]},items));
+      if(focusAfter){(focusAfter==="add"?add:items.querySelector(`[data-row-id="${focusAfter}"]`))?.focus();focusAfter=null;}
       const r=s.rows.find(x=>x.id===selectedRow);
       if(!r){detail.replaceChildren();return;}
       const title=()=>[items.querySelector(`[data-row-id="${r.id}"] .ui-row-title`),section.querySelector(".ui-section-title")];
@@ -164,8 +173,8 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
       if(detachItem)mentionCleanups.push(detachItem);
       const detachAssignee=G.WaffleMentions?.attachInput?.(assigneeInput,{host:h,project:()=>project,doc:()=>doc,kinds:["person"],onPick:()=>prop("assignee",assigneeInput.value)});
       if(detachAssignee)mentionCleanups.push(detachAssignee);
-      // The Review thread row comes from the review package; its Open in Comments (or Create Review thread) button
-      // moves to the item's heading with the other item commands.
+      // The Review thread row comes from the review package; its one button moves to the item's heading with the other
+      // item commands: Open in Comments, as an icon, when the item has its thread, else Create Review thread.
       const thread=el("div"),actions=[];
       G.WaffleReviewNotes?.links(thread,{project,doc,item,row:r,closeDialog:close,refresh:schedule,
         input:(parent,label,value,fn,options)=>{const c=control(label,value,fn,options);parent.append(K.propRow(label,c));return c;},
@@ -175,9 +184,10 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
           // The row takes or drops its thread; a thread made here is a new record of project.review.
           h.edit(()=>fn(target),"Link Review thread",[{doc,items:[live]},{fields:["review"]}]);
         }});
+      const linked=!!(r.threadId && G.WaffleReviewComments?.thread(project,r.threadId));
       for(const b of thread.querySelectorAll("button")){
         b.remove();
-        actions.push(b.textContent==="Open in Comments"?K.iconButton("comment","Open in Comments",{size:"sm",run:()=>b.click()}):K.button(b.textContent,{variant:"quiet",size:"sm",run:()=>b.click()}));
+        actions.push(linked?K.iconButton("comment",b.textContent,{size:"sm",run:()=>b.click()}):K.button(b.textContent,{variant:"quiet",size:"sm",run:()=>b.click()}));
       }
       if(r.link){
         const target=find(h,r.link.docId,r.link.itemId);
@@ -188,9 +198,10 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
       const section=K.section(r.text,{actions},...rows,...thread.childNodes);
       detail.replaceChildren(section);
     }
-    // The simple table: the column titles head the columns; a row's remove glyph shows on hover, focus and touch.
+    // The simple table: the column titles head the columns; a row's remove glyph shows on hover, focus and touch. Its
+    // preview (the widget's text, with fields and calculations resolved) is the table's foot row.
     function table(s) {
-      const t=el("table",null,"ui-table sw-table"),head=el("tr"),body=el("tbody"),thead=el("thead");
+      const t=content,head=el("tr"),body=el("tbody"),thead=el("thead");
       for(const c of s.columns){const th=el("th");th.append(control("Column title",c.title,v=>write("Rename table column",n=>{n.columns.find(x=>x.id===c.id).title=v;})));head.append(th);}
       head.append(el("th"));thead.append(head);
       for(const [idx,r] of s.rows.entries()) {
@@ -200,7 +211,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
         reveal.append(K.iconButton("delete","Remove row "+(idx+1),{size:"sm",run:()=>write("Remove table row",n=>{n.rows=n.rows.filter(x=>x.id!==r.id);},true)}));
         td.append(reveal);tr.append(td);body.append(tr);
       }
-      t.append(thead,body);content.append(t);
+      t.append(thead,body);
     }
     function budget(s) {
       content.append(el("p","Parts with Power rail and Supply current or Output current rating parameters contribute automatically."));
@@ -236,7 +247,9 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
         input(content,"Caption",s.caption,v=>put("caption",v));input(content,"Datasheet or URL",s.url,v=>put("url",v,true),{type:"url"});
         const go=button("Open link",async()=>{try{await W.openURL(get().widget.state.url);}catch(e){say(e.message);}});go.disabled=!W.safeURL(s.url);content.append(go);
       }
-      const result=el("div",null,"sw-result");result.setAttribute("aria-live","polite");content.append(result);
+      const result=el("div",null,"sw-result");result.setAttribute("aria-live","polite");
+      if(type==="table"){const foot=el("tfoot"),tr=el("tr"),td=el("td");td.colSpan=s.columns.length+1;td.append(result);tr.append(td);foot.append(tr);content.append(foot);}
+      else content.append(result);
       const revision=h.revision(),ctx={host:h,revision,defs:h.defs(),dark:document.documentElement.dataset.theme==="dark"},runtime=G.WaffleSheetWidgetRuntime;
       const prepared=type.startsWith("ext.") && runtime.preparedView(project,doc,item,revision);
       Promise.resolve(prepared || runtime.prepare(project,doc,item,ctx)).then(view=>{
@@ -276,7 +289,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
           await G.WaffleButterEditor.apply("butter.tables.upgrade",{documentId:doc.id,itemId});
         }catch(error){say(error.message);}
       }})]:[])]:undefined;
-    dlg=G.WaffleShell.dialog({title:isTable?"Edit table":W.types[widgetType] || found.text,className:"sw-editor",frame:grows?"banded":"plain",size:isTable || widgetType==="todo"?"large":"medium",
+    dlg=G.WaffleShell.dialog({title:isTable?"Edit table":W.types[widgetType] || found.text,className:"sw-editor",frame:grows?"banded":"plain",size:isTable?"large":"medium",
       labelWidth:widgetType==="todo"?96:undefined,toolbar,body:[content],status,onClose:cleanup,
       actions:[{label:"Close",role:"primary",default:false,focus:true,run:async()=>{const ui=G.WaffleNumericFields;if(ui?.pending(dlg) && !await ui.flush(dlg))return false;}}]});
     session={dialog:dlg,close};render();

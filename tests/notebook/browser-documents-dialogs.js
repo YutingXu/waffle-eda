@@ -1,13 +1,16 @@
 "use strict";
-// The documents dialogs on the one builder (drawings, the notebook image and page editors, the equation editor): each
-// primary does its work, Cancel and Escape drop it, a required field is kept, and Enter does what it did on main.
+// The documents dialogs on the one builder (drawings, the notebook image and page editors, the equation editor, the
+// to-do list, the datasheet download): each primary does its work, Cancel and Escape drop it, a required field is kept,
+// focus stays in the dialog, and Enter does what it did on main.
 const assert = require("node:assert/strict"), fs = require("node:fs/promises"), path = require("node:path"), {pathToFileURL} = require("node:url");
 const {fixture: datasheetPdf} = require("../support/datasheet-pdf.cjs");
 
 const root = path.join(__dirname, "../..");
-// Waiting for the builder's form option (library PR 562): on main these dialogs were forms, so Enter in a number field
-// applied and closed them. Listed, not asserted, until the option lands and the dialogs set it.
-const WAITING = ["Edit equation: Enter in Size saves the equation"];
+// Tests that wait for library PR 562. On main these dialogs were forms, so Enter in any of their fields ran the primary
+// and closed them; and the page picker's page field took one Escape to close when nothing was typed in it. Each runs
+// and reports; it is expected to fail until 562 lands and the dialogs set its form option, and then must pass.
+const WAITING = [];
+const waits = (name, run) => WAITING.push({name, run});
 
 async function openNotebook(page) {
   const directory = path.join(root, "tests/fixtures/format-2/notebook");
@@ -23,6 +26,7 @@ async function openNotebook(page) {
 
 module.exports = async function documentsDialogs(browser) {
   const page = await browser.newPage({viewport: {width: 1280, height: 800}, reducedMotion: "reduce"});
+  await page.route(/^https?:/, route => route.abort());
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   page.setDefaultTimeout(8000);
@@ -110,6 +114,35 @@ module.exports = async function documentsDialogs(browser) {
     await templates.waitFor({state: "detached"});
     assert.ok((await docs()).includes("Fabrication Drawing"), "a new drawing takes the template's stored name");
 
+    // Runs the tests that wait for PR 562 (see WAITING above); each closes what it opened.
+    const closeAll = () => page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); });
+    const runWaiting = async () => {
+      for (const {name, run} of WAITING.splice(0)) {
+        try { await run(); console.log("WAITING test passes now (PR 562 landed?): " + name); }
+        catch (error) { console.log("WAITING for PR 562, fails as expected: " + name + " (" + error.message.split("\n")[0] + ")"); }
+        finally { await closeAll(); await page.waitForTimeout(100); }
+      }
+    };
+    waits("Place text: Enter on Bold places the text", async () => {
+      await select("Probe drawing");
+      const texts = async () => (await drawing()).texts.length, before = await texts();
+      // Aim inside the first of the drawing's sheets (they sit side by side), fitted in the view.
+      const at = await page.evaluate(() => {
+        const h = WaffleNavHost, v = h.view(), c = h.canvas(), b = WaffleDrawing.fitBox(h.doc()), r = c.getBoundingClientRect();
+        v.restoreCamera(WaffleNavCommon.cameraFor(b, c.clientWidth, c.clientHeight, v.camera(), {margin: .06})); h.redraw();
+        const p = v.worldToScreen([b[0] + (b[2] - b[0]) / 4, (b[1] + b[3]) / 2]);
+        return [r.left + p[0], r.top + p[1]];
+      });
+      await act("drawing-text");
+      await page.mouse.click(...at);
+      const place = dialog("Place text");
+      await place.getByRole("textbox", {name: "Text", exact: true}).fill("Note");
+      await place.getByRole("checkbox", {name: "Bold", exact: true}).press("Enter");
+      await place.waitFor({state: "detached", timeout: 2000});
+      assert.equal(await texts(), before + 1);
+    });
+    await runWaiting();
+
     // Edit image: Cancel and Escape drop an edit, Save image keeps it; the preview has its height.
     await openNotebook(page);
     const caption = () => page.evaluate(() => WaffleNavHost.doc().items.find(i => i.id === "photo").caption);
@@ -186,8 +219,118 @@ module.exports = async function documentsDialogs(browser) {
     await button(equation, "Save equation").click();
     await equation.waitFor({state: "detached"});
     assert.equal(await size(), 3);
+
+    // Waiting for PR 562 (see WAITING above). Each test closes what it opened.
+    waits("Edit image: Enter in Rotation saves and closes", async () => {
+      const edit = await editImage();
+      await edit.getByRole("spinbutton", {name: "Rotation", exact: true}).fill("12");
+      await edit.getByRole("spinbutton", {name: "Rotation", exact: true}).press("Enter");
+      await edit.waitFor({state: "detached", timeout: 2000});
+      assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.find(i => i.id === "photo").angle), 12);
+    });
+    waits("Edit image: Enter in a crop field saves and closes", async () => {
+      const edit = await editImage();
+      await edit.getByRole("spinbutton", {name: "Right", exact: true}).fill("80");
+      await edit.getByRole("spinbutton", {name: "Right", exact: true}).press("Enter");
+      await edit.waitFor({state: "detached", timeout: 2000});
+      assert.equal((await page.evaluate(() => WaffleNavHost.doc().items.find(i => i.id === "photo").crop))[2], 800000);
+    });
+    waits("Edit equation: Enter in Size saves and closes", async () => {
+      const edit = await editEquation();
+      await edit.getByRole("spinbutton", {name: "Size", exact: true}).fill("4");
+      await edit.getByRole("spinbutton", {name: "Size", exact: true}).press("Enter");
+      await edit.waitFor({state: "detached", timeout: 2000});
+      assert.equal(await size(), 4);
+    });
+    waits("Datasheet.pdf: Enter in a region field runs Use region", async () => {
+      const picker = await pick();
+      await picker.getByRole("spinbutton", {name: "Top", exact: true}).fill("5");
+      await picker.getByRole("spinbutton", {name: "Top", exact: true}).press("Enter");
+      assert.equal((await picked()).region[1], 50000);
+    });
+    waits("Datasheet.pdf: one Escape in an untouched page field closes the picker", async () => {
+      const picker = await pick();
+      await picker.getByRole("spinbutton", {name: "Page number", exact: true}).focus();
+      await page.keyboard.press("Escape");
+      assert.equal(await picked(), null);
+    });
+    waits("Datasheet.pdf: Escape after typing a page reverts it and keeps the focus; a second Escape closes", async () => {
+      const picker = await pick(), field = picker.getByRole("spinbutton", {name: "Page number", exact: true});
+      await field.fill("3");
+      await page.keyboard.press("Escape");
+      assert.equal(await field.inputValue(), "1");
+      assert.equal(await field.evaluate(n => n === n.ownerDocument.activeElement), true, "the reverted field keeps the focus");
+      assert.ok(await picker.isVisible());
+      await page.keyboard.press("Escape");
+      assert.equal(await picked(), null);
+    });
+    await runWaiting();
+
+    // To-do list: removing an item removes it; the focus stays in the list after naming, toggling and removing.
+    const todo = () => page.evaluate(() => WaffleNavHost.doc().items.find(i => i.id === "review-todo").widget.state.rows.map(r => [r.text, !!r.done]));
+    const focusedRow = () => page.evaluate(() => document.activeElement?.closest?.(".ui-row")?.querySelector(".ui-row-title")?.textContent ?? document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
+    await page.evaluate(() => WaffleNavHost.select(["review-todo"], "review-todo"));
+    await page.getByRole("button", {name: "Edit checklist", exact: true}).click();
+    const list = dialog("To-do list");
+    await list.getByRole("button", {name: "Add item", exact: true}).click();
+    await list.locator(".ui-row[data-editing] input").press("Enter");
+    await page.waitForFunction(() => document.querySelectorAll("dialog.sw-editor .ui-list > .ui-row").length === 3);
+    await page.waitForFunction(() => document.activeElement?.closest?.(".ui-row")?.textContent.includes("New item"));
+    assert.equal(await focusedRow(), "New item", "the named item keeps the focus");
+    const reading = list.locator(".ui-list > .ui-row", {hasText: "Record reading"});
+    await reading.click();
+    await reading.focus();
+    await page.keyboard.press("Space");
+    await page.waitForFunction(() => !WaffleNavHost.doc().items.find(i => i.id === "review-todo").widget.state.rows.find(r => r.text === "Record reading").done);
+    await page.waitForFunction(() => document.activeElement?.closest?.(".ui-row")?.textContent.includes("Record reading"));
+    const removeSelected = async () => { await button(list, "Remove item").click(); await page.waitForTimeout(150); };
+    await list.locator(".ui-list > .ui-row", {hasText: "Confirm the rail"}).click();
+    await removeSelected();
+    assert.deepEqual((await todo()).map(([text]) => text), ["Record reading", "New item"], "Remove item removes the selected item");
+    assert.equal(await focusedRow(), "Record reading", "the next item takes the focus");
+    await list.locator(".ui-list > .ui-row", {hasText: "New item"}).click();
+    await removeSelected();
+    assert.equal(await focusedRow(), "Record reading", "the last item's removal focuses the one before it");
+    await removeSelected();
+    assert.deepEqual(await todo(), []);
+    assert.equal(await focusedRow(), "Add item", "an emptied list focuses its add button");
+    await button(list, "Close").click();
+
+    // Download a datasheet: Cancel sends nothing; Download asks the supplier (refused here, so the reader says so).
+    const reader = page.locator(".panel-datasheet");
+    await page.evaluate(async () => {
+      WafflePrefs.set("butter.datasheets", true);
+      await WaffleLazy.need("WaffleButterEditor");
+      const deadline = performance.now() + 4000;
+      while (!WaffleKeymap.command("butter.datasheets.reader") && performance.now() < deadline) await new Promise(r => setTimeout(r, 20));
+      if (!document.querySelector(".panel-datasheet")?.getClientRects().length) WaffleKeymap.command("butter.datasheets.reader").run();
+      const host = WaffleNavHost;
+      host.edit(() => { (host.project().datasheets ||= []).push({id: "018cc251-f400-7000-8000-0000000000ee", sha256: "0".repeat(63) + "1",
+        byteLength: 4096, title: "TPS7A20 regulator", version: "C", sourceURL: "https://www.ti.com/lit/ds/symlink/tps7a20.pdf"}); }, "Reference a missing datasheet");
+    });
+    await reader.waitFor();
+    if (!await reader.locator(".docs-page img").first().isVisible()) {
+      const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button(reader, "Open PDF…").first().click()]);
+      await chooser.setFiles({name: "LMV321 datasheet.pdf", mimeType: "application/pdf", buffer: datasheetPdf(4)});
+      await reader.locator(".docs-page img").first().waitFor();
+    }
+    await button(reader, "More…").click();
+    await page.getByRole("menuitem", {name: "Show all datasheets", exact: true}).click();
+    await reader.locator(".ui-row", {hasText: "TPS7A20"}).click();
+    await reader.locator(".ui-notice", {hasText: "Not on this computer"}).waitFor();
+    const confirmation = dialog("Download the datasheet from www.ti.com?");
+    await button(reader, "Download").click();
+    assert.deepEqual(await footer(confirmation), ["Cancel", "Download"]);
+    assert.equal(await confirmation.evaluate(d => d.ownerDocument.activeElement.textContent), "Cancel", "focus starts on Cancel");
+    await button(confirmation, "Cancel").click();
+    await confirmation.waitFor({state: "detached"});
+    await page.waitForTimeout(300);
+    assert.equal(await reader.locator(".ui-notice", {hasText: /Offline or refused/}).count(), 0, "Cancel sends no request");
+    await button(reader, "Download").click();
+    await button(confirmation, "Download").click();
+    await reader.locator(".ui-notice", {hasText: /Offline or refused/}).waitFor();
+
     assert.deepEqual(errors, []);
-    for (const item of WAITING) console.log("WAITING " + item);
   } finally { await page.close(); }
   console.log("PASS documents dialogs: drawings, title block, templates, image and page editors, equation");
 };

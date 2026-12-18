@@ -21,6 +21,9 @@
 .table-cell.current{outline:var(--focus-w) solid var(--accent);outline-offset:calc(-1 * var(--focus-w))}
 .table-cell[data-state=error]{color:var(--error);box-shadow:inset var(--s-2) 0 var(--error)}
 .table-col{z-index:2}
+/* The grid is flush with the stage; its first column's text starts on the dialog's text edge (docs/ui-library.md › Edges, E1),
+   as a flush .ui-table's first cells do. */
+.table-cell.first,.table-col.first{padding-inline-start:var(--s-16)}
 .table-resize{position:absolute;right:0;top:0;bottom:0;width:7px;cursor:col-resize;touch-action:none}
 @media(any-pointer:coarse){
   .table-resize{width:15px}

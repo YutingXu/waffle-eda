@@ -5,9 +5,12 @@ globalThis.WaffleTableEditor=(()=>{
   const el=(tag,text)=>WaffleNavCommon.el(tag, text);
   // Edit table (docs/ui-library.md › Dialogs): the cell toolbar in the band, the formula entry over the grid on the stage,
   // the table's options in the inspector at the end, and a lone Close (edits apply as they are made).
+  let opening=0;
   async function open(host,docId,itemId,initialCell){
     if(G.WafflePrefs?.get("butter.tables")!==true)return false;
-    const K=await G.WaffleLazy.need("WaffleUIKit");
+    // A second open while the kit loads wins; this one stops, so two editors never stack.
+    const ticket=++opening,K=await G.WaffleLazy.need("WaffleUIKit");
+    if(ticket!==opening)return false;
     active?.close();
     // project and doc follow a replace of the same project (offProj below), else the table belongs to the project it was opened on.
     let project=host.project(),doc=host.doc(),follow=false,dialog=null;
@@ -153,7 +156,7 @@ globalThis.WaffleTableEditor=(()=>{
       const headings=el("div");headings.setAttribute("role","row");headings.style.display="contents";cells.append(headings);
       const rowElements=new Map();
       for(let c=l.c0;c<l.c1;c++){
-        const col=state.columns[c],h=el("div",col.title||T.letters(c));h.className="table-col";h.setAttribute("role","columnheader");
+        const col=state.columns[c],h=el("div",col.title||T.letters(c));h.className="table-col"+(c===0?" first":"");h.setAttribute("role","columnheader");
         h.style.cssText="left:"+l.x[c]*px+"px;top:"+headerTop+"px;width:"+(l.x[c+1]-l.x[c])*px+"px;height:"+head+"px";
         const grip=el("span");grip.className="table-resize";grip.title="Resize "+col.title;grip.onpointerdown=e=>{
           e.preventDefault();const start=e.clientX,initial=l.x[c+1]-l.x[c];
@@ -167,7 +170,7 @@ globalThis.WaffleTableEditor=(()=>{
         if(!span)continue;
         const rid=span.rid,cid=span.cid,cell=T.get(state,rid,cid),st=cell?.style||{};
         const x=span.x,y=span.y,nx=span.nx,ny=span.ny;
-        const node=el("div",(visibleRows[y].removed&&x===0?"Removed · ":"")+text(rid,cid));node.className="table-cell";node.setAttribute("role","gridcell");
+        const node=el("div",(visibleRows[y].removed&&x===0?"Removed · ":"")+text(rid,cid));node.className="table-cell"+(x===0?" first":"");node.setAttribute("role","gridcell");
         node.dataset.row=rid;node.dataset.column=cid;node.setAttribute("aria-rowindex",String(y+1));node.setAttribute("aria-colindex",String(x+1));
         if(span.merge){node.setAttribute("aria-rowspan",String(ny-y));node.setAttribute("aria-colspan",String(nx-x));}
         node.style.cssText="left:"+l.x[x]*px+"px;top:"+(l.y[y]*px+head)+"px;width:"+(l.x[nx]-l.x[x])*px+"px;height:"+(l.y[ny]-l.y[y])*px+"px";

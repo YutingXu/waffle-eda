@@ -32,6 +32,7 @@ globalThis.WaffleMathEditor = (() => {
     ["∫", "Integral", "int"]
   ];
   let active = null,
+    opening = 0,
     nextId = 0;
   function preview(container, { tex, signal, display = true, size = 31 } = {}) {
     if (signal?.aborted || !container.isConnected) return;
@@ -80,8 +81,9 @@ globalThis.WaffleMathEditor = (() => {
       !project.documents.includes(original) ||
       (!!existing &&
         (!original.items.includes(existing) || existing.text !== initial || existing.size !== initialSize));
-    const K = await G.WaffleLazy.need("WaffleUIKit");
-    if (stale()) return;
+    // A second open while the kit loads wins; this one stops, so two editors never stack.
+    const ticket = ++opening, K = await G.WaffleLazy.need("WaffleUIKit");
+    if (ticket !== opening || stale()) return;
     active?.close();
     return new Promise(resolve => {
       const id = "math-source-" + ++nextId;
