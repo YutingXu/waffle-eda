@@ -43,7 +43,6 @@
   "dialog | app/packages/library/library-sources-ui.js |  | Library ui.dialog": 4,
   "dialog | app/packages/library/placeholder-ui.js |  | Library ui.dialog": 2,
   "dialog | app/packages/library/related-parts.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/library/symbol-wizard.js |  | Library ui.dialog": 1,
   "dialog | app/packages/library/symbols.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/mcad-dxf/mcad-panel.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/mcad-dxf/step-export.js |  | hand-built <dialog>": 1,

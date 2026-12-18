@@ -1,0 +1,15 @@
+/* Symbol wizard (symbol-wizard.js): only layout the library does not give. */
+/* The pasted table keeps its code face across the rail; the source selects on its head leave room for the title; the column
+   roles stand three to a line. */
+textarea.sw-paste {inline-size:100%;font-family:var(--mono);font-size:var(--fs-11)}
+.sw-pick {inline-size:148px}
+.sw-roles {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:var(--s-8)}
+/* The stage holds the pins and the preview side by side, their heads on one line; the pins scroll in their column. */
+.sw-stage {flex:1 1 auto;min-block-size:0;display:grid;grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:minmax(0,1fr);column-gap:var(--s-16)}
+.sw-stage > .ui-section {display:flex;flex-direction:column;min-block-size:0;margin:0}
+.sw-pins {flex:1 1 0;min-block-size:120px;overflow:auto}
+/* Names and alternates keep a readable width; the table scrolls sideways when the stage is narrow. */
+.sw-pins [data-field=name] {min-inline-size:96px}
+.sw-pins [data-field=alternates] {min-inline-size:120px}
+.sw-well {display:flex;flex-direction:column;block-size:300px}
+.sw-well > * {flex:1 1 0;min-block-size:0}

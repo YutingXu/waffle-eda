@@ -359,12 +359,12 @@ function cases(page) {
     await target.getByRole("combobox", {name:"Start from", exact:true}).selectOption("std-r");
     await target.getByRole("button", {name:"Save component", exact:true}).waitFor();
   });
-  add("Symbol Wizard with a parsed pin table", async () => {
+  add("Symbol wizard with a parsed pin table", async () => {
     await schematic();
     await action("symbol-wizard");
-    const target = dialog("Symbol Wizard");
+    const target = dialog("Symbol wizard");
     await target.getByRole("textbox", {name:"Pin table", exact:true}).fill("1 VDD power\n2 OUT output\n3 GND power");
-    await target.locator(".sw-grid tbody tr").first().waitFor();
+    await target.locator(".sw-pins tbody tr").first().waitFor();
   });
   // The parameter filters popover, from the docked panel's Filters chip and from a facet chip in the Library tab.
   add("Filter the Library panel by parameter", async () => {
