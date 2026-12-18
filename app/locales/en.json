@@ -1699,6 +1699,7 @@
   "generic.diode_type": "Diode type",
   "generic.e_series": "E-series",
   "generic.e_series_by_tolerance": "E-series: by tolerance",
+  "generic.e_series_values": "E-series values",
   "generic.edit_connector": "Edit connector",
   "generic.edit_connector_more": "Edit Connector…",
   "generic.edit_generic_part": "Edit generic part",
