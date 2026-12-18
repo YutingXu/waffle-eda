@@ -801,16 +801,18 @@ async function main(){
     await showPanel(page,"properties");
     assert.equal(await value.inputValue(),updatedComment);
     const before=await save();const board=p=>p.documents.find(d=>d.kind==="pcb");
+    const catalogue=page.getByRole("dialog",{name:"Component library",exact:true}),librarySearch=catalogue.getByRole("searchbox",{name:"Search component library"});
     await action("library-catalogue");
-    await page.locator("#library-search").fill("test point");
+    await librarySearch.fill("test point");
     // The library search field: Escape clears the query first, then closes the dialog.
-    await page.locator("#library-search").press("Escape");
-    assert.equal(await page.locator("#library-search").inputValue(),"","Escape clears the library search first");
-    assert.ok(await page.locator("#library-dialog").isVisible(),"the dialog stays open while the search had text");
-    await page.locator("#library-search").press("Escape");
-    await waitFor(page.locator("#library-dialog"),{state:"hidden"});
-    await action("library-catalogue");await page.locator("#library-search").fill("test point");
-    await page.locator("#library-list button").filter({hasText:/Test point/i}).first().click();
+    await librarySearch.press("Escape");
+    assert.equal(await librarySearch.inputValue(),"","Escape clears the library search first");
+    assert.ok(await catalogue.isVisible(),"the dialog stays open while the search had text");
+    await librarySearch.press("Escape");
+    await waitFor(catalogue,{state:"hidden"});
+    // A press selects a row; a double-click (or Enter, or Place) places it.
+    await action("library-catalogue");await librarySearch.fill("test point");
+    await catalogue.locator(".library-row").filter({hasText:/Test point/i}).first().dblclick();
     const canvas=page.locator("#canvas");await canvas.click({position:{x:60,y:100}});
     const [start,end]=await page.evaluate(()=>{
       const h=WaffleNavHost, part=h.doc().items.find(i=>i.kind==="part"&&i.ref==="J1");
@@ -849,10 +851,10 @@ async function main(){
       }
     }
     await action("library-catalogue");
-    await page.locator("#library-search").fill("resistor");
-    await waitFor(page.locator("#library-list button").filter({hasText:/resistor/i}).first());
-    await page.locator("#library-search").press("Escape");
-    await page.locator("#library-search").press("Escape");
+    await librarySearch.fill("resistor");
+    await waitFor(catalogue.locator(".library-row").filter({hasText:/resistor/i}).first());
+    await librarySearch.press("Escape");
+    await librarySearch.press("Escape");
     const afterStop=await page.evaluate(async()=>{
       const D=globalThis.WaffleDiagnostics, R=await WaffleLazy.need("WaffleRecover");
       return {snapshot:D.performanceSnapshot(), disabled:D.performance===null,

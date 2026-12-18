@@ -268,14 +268,14 @@ module.exports = async function libraryFamilies(browser) {
     const placeButton = place.getByRole("button", {name: "Place", exact: true});
     const heading = place.locator(".cat-family > summary"), chip = place.locator(".cat-family-chip > summary");
     assert.equal(await focused(heading), true);
-    assert.equal(await placeButton.count(), 0, "a family heading has no placement action");
+    assert.equal(await placeButton.isDisabled(), true, "a family heading has no placement action");
     await page.keyboard.press("Enter");
     assert.equal(await heading.evaluate(node => node.parentElement.open), false);
     assert.equal(await page.evaluate(() => WaffleNavHost.tool()), "select");
     await page.keyboard.press("Space");
     await page.keyboard.press("ArrowDown");
     assert.equal(await focused(chip), true);
-    assert.equal(await placeButton.count(), 0, "a chip heading has no placement action");
+    assert.equal(await placeButton.isDisabled(), true, "a chip heading has no placement action");
     await page.keyboard.press("Enter");
     assert.equal(await chip.evaluate(node => node.parentElement.open), false);
     await page.keyboard.press("Enter");
@@ -316,7 +316,9 @@ module.exports = async function libraryFamilies(browser) {
     await page.keyboard.press("Escape");
 
     await page.evaluate(() => WaffleNavHost.act("library-catalogue"));
-    await place.getByRole("button", {name: "Manage families…", exact: true}).click();
+    // Manage families… is in the head's New menu.
+    await place.getByRole("button", {name: "New", exact: true}).click();
+    await page.getByRole("menuitem", {name: "Manage families…", exact: true}).click();
     await manager.waitFor();
     await page.keyboard.press("Escape");
     await manager.waitFor({state: "hidden"});

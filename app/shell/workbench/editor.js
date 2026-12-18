@@ -13,7 +13,7 @@
   let revision=0,authoredRevision=0,pointer=null,dirty=false,history=[],future=[],frame=0,openBusy=false,libraryTarget=null;
   let schematicNetHighlight=null;
   const emptyHighlightMembers={ids:new Set(),pins:[]};
-  const dialog=$("library-dialog"), query=$("library-search");
+  let dialog=null; // the open Component library (WaffleCatalogue.open builds it)
   let selectedIds=new Set(),clipboard=null,paste=null,layerMode="all",activeMeanderId=null;
   let guideSession=null,guideResult=null,smartGuides=true,designatorFollow=false;
   let pcbEdit=null; // WafflePCBEdit controller (flip, lock, unions, multi-edit, Find Similar, snap, HUD)
@@ -1262,7 +1262,7 @@
       if(!target){info("Add a "+(kind==="pcb"?"board layout":"schematic sheet")+" first.");return false;}
       selectDocument(target.id);
     }
-    if(close&&dialog.open)dialog.close();
+    if(close&&dialog?.open)dialog.close();
     beginPlace(defs.get(def.id)||def);
     return true;
   }
@@ -1272,35 +1272,36 @@
     choose(id,true);
   }
   // New component: the symbol editor (schematic) or the IPC wizard (board); library-editor.js is the fallback.
-  function newComponent(){const L=globalThis.WaffleLazy,ready=globalThis.WaffleSymbolEditor&&globalThis.WaffleLibrary?Promise.resolve():L?.modules?.().includes("WaffleLibrary")?L.need("WaffleLibrary"):null;if(!ready)return false;const board=libraryTarget==="pcb";dialog.close();ready.then(()=>workflow(board?"footprint-wizard":"component-new"),e=>info(e.message));return true;}
+  function newComponent(){const L=globalThis.WaffleLazy,ready=globalThis.WaffleSymbolEditor&&globalThis.WaffleLibrary?Promise.resolve():L?.modules?.().includes("WaffleLibrary")?L.need("WaffleLibrary"):null;if(!ready)return false;const board=libraryTarget==="pcb";dialog?.close();ready.then(()=>workflow(board?"footprint-wizard":"component-new"),e=>info(e.message));return true;}
   function showLibrary(kind=null){
     const session=folder();
     if(session && FUI().workflow(session,"library-catalogue",()=>{if(folder()===session)showLibrary(kind);},info))return;
-    libraryTarget=kind||doc().kind;query.value="";
+    if(dialog?.open){dialog.search.focus();return;}
+    libraryTarget=kind||doc().kind;
     if(libraryTarget==="schematic")prepareSchPlacement()?.catch(()=>{});
-    $("new-library-component").onclick=()=>newComponent()||(globalThis.WaffleLibraryEditor||!globalThis.WaffleLazy?Promise.resolve(globalThis.WaffleLibraryEditor):WaffleLazy.need("WaffleLibraryEditor")).then(E=>E.open({
+    const newPart=()=>newComponent()||(globalThis.WaffleLibraryEditor||!globalThis.WaffleLazy?Promise.resolve(globalThis.WaffleLibraryEditor):WaffleLazy.need("WaffleLibraryEditor")).then(E=>E.open({
       library:project.library,target:libraryTarget,commit:(def,place)=>{
-        edit(()=>project.library.push(def),undefined,[{library:[def]}]);query.value=def.name;renderLibrary();info(def.name+" added to the project library");
+        edit(()=>project.library.push(def),undefined,[{library:[def]}]);if(dialog?.open)dialog.search.value=def.name;renderLibrary();info(def.name+" added to the project library");
         return ()=>{
-          if(place){dialog.close();if(swapFootprint)placeLinked(def);else beginPlace(def);}
-          else query.focus();
+          if(place){dialog?.close();if(swapFootprint)placeLinked(def);else beginPlace(def);}
+          else dialog?.search.focus();
         };
       }
     }),e=>info(e.message));
-    globalThis.WaffleShell?.adoptDialog?.(dialog,{title:$("library-heading"),body:[$("library-list"),query.closest("label")],initialFocus:query});
-    dialog.showModal();renderLibrary();query.focus();
+    // The New menu: the four ways to make a component; Manage families… once the catalogue has the project's families.
+    const commands=sh=>[{label:"New component…",run:newPart},{label:"Manage families…",enabled:!!sh.manage,run:()=>sh.manage()},
+      {label:"Symbol wizard…",title:"Symbol from a datasheet pin table",run:()=>act("symbol-wizard")},{label:"IPC wizard…",title:"IPC-7351B footprint wizard",run:()=>act("footprint-wizard")}];
+    WaffleLazy.need("WaffleCatalogue").then(()=>{
+      if(dialog?.open)return;
+      dialog=WaffleCatalogue.open({commands,onCancel:()=>{swapFootprint=null;},onSearch:renderLibrary});
+      renderLibrary();
+    },()=>info("The component library could not be loaded."));
   }
   function renderLibrary(){
-    const C=globalThis.WaffleCatalogue,list=$("library-list"),target=libraryTarget||doc().kind;
-    if(!C){
-      list.replaceChildren(el("p","Loading component library…","side-note"));
-      globalThis.WaffleLazy?.need("WaffleCatalogue").then(()=>{if(dialog.open)renderLibrary();},()=>{
-        if(dialog.open)list.replaceChildren(el("p","The component library could not be loaded.","side-note"));
-      });
-      return;
-    }
+    const C=globalThis.WaffleCatalogue,target=libraryTarget||doc().kind;
+    if(!C||!dialog?.open)return;
     const pool=project.library.filter(d=>!d.mirrorOf&&A.geometries(d,target));
-    C.render(list,{owner:project,pool,query:query.value,target,ids:new Set(project.library.map(d=>d.id)),footprints:target==="pcb"&&!!swapFootprint,key:"dialog",onChange:renderLibrary,manage:{currentProject:()=>project,edit,info},
+    C.render(dialog.list,{owner:project,pool,query:dialog.search.value,target,ids:new Set(project.library.map(d=>d.id)),footprints:target==="pcb"&&!!swapFootprint,key:"dialog",onChange:renderLibrary,manage:{currentProject:()=>project,edit,info},
       onPick:choice=>{const def=defs.get(choice.id);if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}if(!A.geometries(def,target)){renderLibrary();return;}dialog.close();if(swapFootprint)placeLinked(def);else beginPlace(def);}});
   }
   const fileUI=()=>WaffleLazy.need("WaffleEditorFiles");
@@ -2192,7 +2193,7 @@
       WaffleSwap.run(a,{project:()=>project,doc,defs:()=>defs,selection:()=>[...selectedIds],edit,info});break;
     case "move-object":setTool("move-object");canvas.focus();break;
     case "library-panel":case "library-sources":case "footprint-wizard":case "footprint-editor":case "symbol-editor":case "edit-footprint":case "edit-symbol":case "symbol-wizard":workflow(a);break;
-    case "library":swapFootprint=null;workflow("library-place");break;case "library-catalogue":swapFootprint=null;showLibrary();break;case "close-dialog":dialog.close();swapFootprint=null;break;
+    case "library":swapFootprint=null;workflow("library-place");break;case "library-catalogue":swapFootprint=null;showLibrary();break;case "close-dialog":dialog?.close();swapFootprint=null;break;
     case "copy":designClipboard.copy(false);break;
     case "cut":
       if(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(doc(),selectedItems(),{cut:true}))break;
@@ -2258,9 +2259,6 @@
   }}
   document.addEventListener("click",e=>{const b=e.target.closest("[data-action]");if(b&&!b.disabled&&b.dataset.action&&!e.target.closest("[data-extension]")){act(b.dataset.action);syncChecks();}});
   $("file-input").onchange=e=>{importFiles(e.target.files);e.target.value="";};
-  query.oninput=renderLibrary;
-  dialog.addEventListener("cancel",()=>{swapFootprint=null;});
-  dialog.addEventListener("click",e=>{if(e.target===dialog){dialog.close();swapFootprint=null;}});
   // Net highlight (Ctrl/⌘+click on board copper, Alt+click, context menu, Nets panel). altium-keys.js
   // (lazy) dims everything else, names the net in the status bar and owns the Altium pick tools.
   function setHighlight(n,scope=null){
@@ -3152,7 +3150,7 @@
   window.addEventListener("dragover",e=>e.preventDefault());
   window.addEventListener("drop",e=>{
     e.preventDefault();
-    if(dialog.open)return;
+    if(dialog?.open)return;
     const files=Array.from(e.dataTransfer.files);
     const receiver=globalThis.WaffleDropEditor;
     const token=e.isTrusted && receiver && e.dataTransfer.getData(receiver.type);
@@ -3338,7 +3336,7 @@
       setVia(v){const r=routeSession?.setVia?.(v);routePointer=null;draw();return r;}}:null,
     showUnrouted:()=>showUnrouted,
     connections:()=>pcb()?view.boardConnectivity(doc(),defs):null,
-    allowsHover:c=>tool==="select"&&!drag&&!space&&!in3D(panes.find(p=>p.canvas===c))&&!dialog.open,
+    allowsHover:c=>tool==="select"&&!drag&&!space&&!in3D(panes.find(p=>p.canvas===c))&&!dialog?.open,
     hit(c,x,y,all){
       const p=panes.find(q=>q.canvas===c);if(!p?.view)return null;
       const b=c.getBoundingClientRect(),pt=p.view.screenToWorld([x-b.left,y-b.top]),d=p===activePane?doc():docById(p.docId);if(!d)return null;

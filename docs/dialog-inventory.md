@@ -45,7 +45,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/pcb-stackup/hdi.js | modal | 1 | HDI Via Setup |
 | app/packages/translator-worker/import-worker-client.js | modal | 1 | Choose design files |
 | app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input Diagnostics (Help › Troubleshooting) |
-| app/index.html | modal | 2 | Command palette in palette.js and Component library in editor.js |
+| app/index.html | modal | 1 | Command palette in palette.js |
 | app/packages/insights/insights-ui.js | popover | 1 | Insight details |
 | app/packages/editor-tools/find-similar-dialog.js | modal | 1 | Find Similar Objects on boards and schematics |
 | app/shell/commands-keymap/keymap-editor.js | modal | 1 | Keyboard shortcuts editor |
@@ -171,6 +171,7 @@ Nine CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a di
 | app/packages/library/library-diff.js | shell | 1 | Update a component from its library |
 | app/packages/library/library-families-ui.js | shell | 2 | Component families, and Add package or Attach footprint or symbol |
 | app/packages/library/placeholder-ui.js | shell | 2 | Resolve a placed placeholder, and Resolve placeholder when there is none to resolve |
+| app/packages/library/catalogue.js | shell | 1 | Component library (Place › Component catalogue…) |
 | app/packages/library/component-swap.js | shell | 1 | Replace a component, and Choose footprint |
 | app/packages/library/related-parts.js | shell | 1 | Related components |
 | app/packages/library/symbols.js | shell | 1 | Symbol styles and its skipped symbols report |

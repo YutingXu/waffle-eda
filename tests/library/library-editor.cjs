@@ -71,7 +71,12 @@ async function nativeLibraryWorkflow({window,document,openPanel}){
   }
   await open(prepare.manifestPath,bytes);
   async function create(){
-    action("library-catalogue");node("#new-library-component").click();
+    // The Component library's New menu: New component….
+    action("library-catalogue");
+    await until(()=>[...document.querySelectorAll("dialog[open] .ui-split-head-actions button")].find(b=>b.textContent==="New"),"the Component library");
+    [...document.querySelectorAll("dialog[open] .ui-split-head-actions button")].find(b=>b.textContent==="New").click();
+    await until(()=>[...document.querySelectorAll("[role=menuitem]")].find(n=>n.textContent.startsWith("New component")),"the New menu");
+    [...document.querySelectorAll("[role=menuitem]")].find(n=>n.textContent.startsWith("New component")).click();
     await until(()=>document.querySelector("dialog.se-dialog[open]"),"New component opened the symbol editor");
   }
   function clickScreen(p){for(const type of ["pointerdown","pointerup"]){const e=new window.Event(type,{bubbles:true,cancelable:true});Object.assign(e,{button:0,pointerId:1,clientX:p[0],clientY:p[1]});node("#canvas").dispatchEvent(e);}}

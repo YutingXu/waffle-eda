@@ -237,7 +237,7 @@ globalThis.waffleUiProbe = async function(options = {}) {
   for (let r = 0; r < 4 * REPS; r++) {
     await sample("library-open", () => act("library"));
     await settle(30);
-    const ld = document.getElementById("library-dialog");
+    const ld = [...document.querySelectorAll("dialog[open]")].find(d => d.querySelector(".ui-dialog-title")?.textContent === "Component library");
     await sample("dialog-close", () => ld?.close());
     await settle(30);
   }

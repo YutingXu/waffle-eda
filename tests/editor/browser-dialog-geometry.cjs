@@ -87,7 +87,7 @@ async function openFixture(browser, profile) {
       ({source:`app/${name}`, line:Number(line), column:Number(column)}));
     const observe = (element, kind) => {
       const sites = (constructors.get(element) || []).concat(frames());
-      if (["palette", "library-dialog"].includes(element.id)) sites.unshift({source:"app/index.html", template:element.id});
+      if (element.id === "palette") sites.unshift({source:"app/index.html", template:element.id});
       const sources = [...new Set(sites.map(site => site.source))];
       const id = element.dataset.geometrySurface ||= String(++next);
       log[id] = {id, kind, sources, sites, ...(kind === "tool" ? {tool:element.dataset.toolSurface} : {})};

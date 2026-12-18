@@ -499,18 +499,8 @@ body > .statusbar {order:2}
 /* A vertex's X and Y rows side by side, each with a caption only as wide as "X12". */
 .vertex-row {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;--ui-prop-label:max-content}
 
-/* Component library (Altium Components panel look) */
-#library-dialog {--ui-dialog-padding:0;--ui-dialog-width:min(520px,calc(100vw - 32px));--ui-dialog-max-height:min(640px,84vh)}
-#library-dialog[open] {display:flex;flex-direction:column}
 .dialog-heading {display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;padding:0 4px 0 12px;height:calc(30px + var(--d-bar));background:var(--panel-head);border-bottom:1px solid var(--rule)}
 .dialog-heading h2 {font-size:var(--fs-12);line-height:1.4;font-weight:600}
-#library-dialog .dialog-heading {height:auto;min-height:38px;flex-wrap:wrap;justify-content:flex-start;padding:6px 8px;gap:6px}
-#library-dialog .dialog-heading h2 {margin-inline-end:auto}
-.library-search {flex:none;margin:var(--s-8)}
-#library-list {margin:0;padding:0 6px 8px;overflow-y:auto;overscroll-behavior:contain;min-height:60px}
-#library-list button {display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:4px 8px;text-align:left;color:var(--ink)}
-#library-list button small {font-size:var(--fs-11);color:var(--muted)}
-#library-list p {margin:12px;color:var(--muted)}
 .library-name {display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
 .library-name strong,.library-name small {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .library-name strong {font-weight:600;font-size:var(--fs-12)}

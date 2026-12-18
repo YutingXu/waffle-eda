@@ -2,7 +2,7 @@
  "comment": "Existing ad hoc UI sites (tests/maintenance/ui-library-lint.py). Remove an entry when its site moves to the UI library (docs/ui-library.md); never add one without the user's approval.",
  "settled": {},
  "sites": {
-  "dialog | app/index.html |  | hand-built <dialog>": 2,
+  "dialog | app/index.html |  | hand-built <dialog>": 1,
   "dialog | app/packages/ai-assistant/ai.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/annotate/annotate.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/annotate/pcb-annotate.js |  | hand-built <dialog>": 1,
