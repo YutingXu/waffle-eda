@@ -658,7 +658,8 @@ globalThis.WaffleSupportPlace = (() => {
       }});
       row.querySelector("input").setAttribute("aria-label", "Place " + m.ref);
       row.onmouseenter = row.onfocusin = () => { session.focus = m.id; H.redraw(); };
-      row.onclick = () => { session.focus = m.id; H.zoomTo?.([m.box[0] - 6, m.box[1] - 6, m.box[2] + 6, m.box[3] + 6]); H.redraw(); };
+      // As on 0.8: ticking the box itself does not move the view; a press on the row's words or distance zooms.
+      row.onclick = e => { if (e.target?.tagName === "INPUT") return; session.focus = m.id; H.zoomTo?.([m.box[0] - 6, m.box[1] - 6, m.box[2] + 6, m.box[3] + 6]); H.redraw(); };
       list.append(row);
     }
     const body = [el("p", "Each part goes next to the pin it serves. Arrows point from the part to its pin. Untick a row to leave that part where it is."), ...opts, list];
@@ -751,7 +752,7 @@ globalThis.WaffleSupportPlace = (() => {
   // (parts on the same nets share them). A part without a role has no section.
   function roleSection(panel, item) {
     const board = H.doc(), anchor = panel.lastChild;
-    let s = null, explained, reason, kindSel, pinSel, roleRow, pinRow, place, cands = [], pins = null, offered = null;
+    let s = null, explained, reason, kindSel, pinSel, roleRow, pinRow, place, cands = [], pins = null, offered = null, shownKey = null;
     const idle = () => !cands.length || !kindSel.value || kindSel.value === "none" || kindSel.value === "connector";
     // The pins on offer. A select that cannot be opened (the role is automatic, or needs no pin) holds only
     // the pin it shows, in one option of its own; it is given them all when a role that takes a pin enables it.
@@ -834,9 +835,14 @@ globalThis.WaffleSupportPlace = (() => {
       pins = v.pins;
       cands = pins.cands;
       if (kindSel.options[0].text !== auto) kindSel.options[0].text = auto;
-      kindSel.value = o?.kind || "";
+      // Shown again for the same part and the same stored role and pin (a Properties refresh owed to the selection
+      // can run on the first input of a pick), the selects keep what is being picked instead of going back.
+      const key = item.id + "\u0000" + (o?.kind || "") + "\u0000" + cur, same = key === shownKey;
+      shownKey = key;
+      if (!same) kindSel.value = o?.kind || "";
       pinSel.disabled = idle();
-      offer(cur, !cur);
+      const picking = same && !pinSel.disabled && pinSel.value;
+      offer(picking ? pinSel.value : cur, !picking && !cur);
       if (cands.length) { if (!pinRow.parentNode) roleRow.after(pinRow); } else if (pinRow.parentNode) pinRow.remove();
       if (r && r.kind !== "connector") { if (!place.parentNode) (pinRow.parentNode ? pinRow : roleRow).after(place); } else if (place.parentNode) place.remove();
     }

@@ -116,7 +116,7 @@ assert.ok(checked.length===4&&checked.every(x=>x.id==="v"&&x.mode==="tmb"));
 // ---- templates -----------------------------------------------------------------
 const doc=board([],{stackup:six.stackup});
 assert.equal(V.templates(doc).length,V.BUILTIN.length,"stock templates are always listed");
-assert.deepEqual(V.BUILTIN.map(t=>t.name),["0.3/0.15 Tented","0.45/0.2 Through","Blind 1-2 µvia 0.25/0.1","VIP 0.35/0.2 Filled+Capped"]);
+assert.deepEqual(V.BUILTIN.map(t=>t.name),["0.3/0.15 tented","0.45/0.2 through","Blind 1-2 µvia 0.25/0.1","VIP 0.35/0.2 filled+capped"]);
 const t=V.addTemplate(doc,{name:"Fat BGA",diameter:.5,drill:.25,stackMode:"tmb",padStack:{Top:{diameter:.5},Mid:{diameter:.4},Bottom:{diameter:.5}},ipc4761:"IV",ipcSides:"both",backdrill:{from:"bottom",toLayer:"Inner 2",stubMax:.15}});
 assert.equal(V.find(doc,t.id).name,"Fat BGA");
 const dup=V.duplicateTemplate(doc,t.id);assert.equal(dup.name,"Fat BGA copy");assert.notEqual(dup.id,t.id);

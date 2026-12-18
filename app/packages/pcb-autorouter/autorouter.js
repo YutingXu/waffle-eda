@@ -2134,7 +2134,8 @@ globalThis.WaffleAutorouter = (() => {
       return {};
     }
     // The footer: Stop · Close · Route <scope>. Reviewing a v2 proposal adds Compare…, Discard and Accept, which
-    // becomes the primary; Route stays as another answer. Enter in a field never routes (main had no default).
+    // becomes the primary; Route stays as another answer and Stop stays (disabled until a route runs), as on 0.8.
+    // Enter in a field never routes (main had no default).
     const routeLabel = () => "Route " + scopes.find(s => s[0] === scope)[1].toLowerCase();
     const go = {label: routeLabel(), role: "primary", default: false, run: () => { start(); return false; }};
     const stop = {label: "Stop", disabled: true, run: () => { job?.cancel(); return false; }};
@@ -2151,11 +2152,11 @@ globalThis.WaffleAutorouter = (() => {
       endReview();
       return false;
     }};
-    const working = on => { go.button.disabled = on; stop.button.disabled = !on; progress.hidden = !on; };
+    const working = on => { go.disabled = on; stop.disabled = !on; go.button.disabled = on; stop.button.disabled = !on; progress.hidden = !on; };
     function relabel() { go.label = routeLabel(); if (go.button) go.button.textContent = go.label; }
     function setActions(reviewing) {
       go.role = reviewing ? "alternative" : "primary";
-      dlg.update({actions: reviewing ? [compare, discard, go, close, accept] : [stop, close, go]});
+      dlg.update({actions: reviewing ? [compare, stop, discard, go, close, accept] : [stop, close, go]});
     }
 
     // Engine v2: route in the background with routes appearing on the board as they land, then
@@ -2226,7 +2227,7 @@ globalThis.WaffleAutorouter = (() => {
           return;
         }
       }
-      endReview();
+      // A v1 route leaves a pending v2 proposal under review, as on 0.8.
       const st = STRATEGIES.find(s => s.id === strategy);
       const used = layers.filter((_, i) => dirSel[i].value !== "off");
       if (!used.length) { message("Enable at least one layer.", "ar-warn"); return; }

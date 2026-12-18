@@ -192,10 +192,35 @@ async function test(browser) {
       await dialog.getByRole("tab", {name: tab, exact: true}).click();
       await dialog.getByText(marker, {exact: true}).first().waitFor();
     }
+    // A single-ended profile: every column of its table shows at the dialog's size, with no sideways scroll.
+    await dialog.getByRole("tab", {name: "Impedance", exact: true}).click();
+    await dialog.getByRole("button", {name: "Add profile", exact: true}).click();
+    await dialog.getByRole("table", {name: "Profile values per layer", exact: true}).getByText(/Ω$/).first().waitFor();
+    const fit = await page.evaluate(() => {
+      const d = document.querySelector("dialog[open]"), body = d.querySelector(".ui-dialog-body").getBoundingClientRect();
+      const table = d.querySelector('table[aria-label="Profile values per layer"]');
+      const heads = [...table.querySelectorAll("th")].map(th => [th.textContent, th.getBoundingClientRect().right <= body.right + 0.5]);
+      return {heads, scroll: table.scrollWidth - table.clientWidth, bodyScroll: d.querySelector(".ui-dialog-body").scrollWidth - d.querySelector(".ui-dialog-body").clientWidth};
+    });
+    assert.deepEqual(fit.heads.map(h => h[0]), ["On", "Layer", "Reference above", "Reference below", "Width", "Etch E", "Z0", "εeff", "Delay", "Loss @1 GHz", "Model"]);
+    assert.deepEqual(fit.heads.filter(h => !h[1]), [], "every column ends inside the body");
+    assert.equal(fit.scroll, 0, "the profile table needs no sideways scroll");
+    assert.equal(fit.bodyScroll, 0, "the body needs no sideways scroll");
+    await dialog.getByRole("tab", {name: "Stackup", exact: true}).click();
+    // The selected dielectric's Dk field commits on Save stackup (a press on a cell edits it inline; Escape leaves
+    // that edit with the row selected).
+    await page.evaluate(() => { globalThis.asked = false; globalThis.confirm = () => (globalThis.asked = true, false); });
+    await dialog.getByRole("cell", {name: "Dielectric 1", exact: true}).click();
+    await page.keyboard.press("Escape");
+    assert.equal(await dialog.getByLabel("Layer name", {exact: true}).count(), 0, "Escape leaves the inline edit");
+    assert.equal(await page.evaluate(() => globalThis.asked), false, "that Escape stays in the table");
+    const dk = dialog.getByLabel("Selected Dk", {exact: true});
+    await dk.fill("4.2"); await dk.press("Tab");
+    await dialog.getByRole("cell", {name: /^Top Layer/}).click();
+    await page.keyboard.press("Escape");
     const thickness = dialog.getByLabel("Selected thickness in mm", {exact: true});
     await thickness.fill("0.07"); await thickness.press("Tab");
     // Escape on a changed stack asks; answering no keeps the dialog.
-    await page.evaluate(() => { globalThis.confirm = () => (globalThis.asked = true, false); });
     // (A tooltip takes the first Escape: the pointer rests on the title, which has none, and any tooltip goes.)
     await dialog.locator("h2").hover();
     await page.evaluate(() => WaffleTooltip.dismiss());
@@ -207,6 +232,10 @@ async function test(browser) {
     await dialog.getByRole("button", {name: "Save stackup", exact: true}).click();
     await dialog.waitFor({state: "detached"});
     assert.equal(await undo(page), before + 1, "Save stackup is one undo step");
+    assert.deepEqual(await page.evaluate(() => {
+      const st = WaffleNavHost.doc().stackup;
+      return [st.layers.find(l => l.name === "Top Layer").thickness, st.layers.find(l => l.name === "Dielectric 1").dk, st.impedanceProfiles.length];
+    }), [0.07, 4.2, 1], "Save stackup stores the thickness, the Dk and the profile");
     await act(page, "stackup"); await dialog.waitFor();
     await dialog.getByLabel("Selected thickness in mm", {exact: true}).fill("0.05");
     await dialog.getByLabel("Selected thickness in mm", {exact: true}).press("Tab");
@@ -252,7 +281,25 @@ async function test(browser) {
     await tool.getByRole("button", {name: "Export", exact: true}).click();
     for (const label of ["Panel drawing (SVG)…", "Order notes (.txt)…", "3D model (STEP)…"]) await page.getByRole("menuitem", {name: label}).waitFor();
     await page.keyboard.press("Escape");
-    assert.ok(await tool.getByRole("button", {name: "Export fab ZIP…", exact: true}).isVisible());
+    // Export fab ZIP… hands the panel's fab ZIP to the file exporter: the members are the build's files.
+    await page.evaluate(() => { globalThis.WaffleIO.exportFile = async (name, data) => { globalThis.exported = {name, data}; return true; }; });
+    await tool.getByRole("button", {name: "Export fab ZIP…", exact: true}).click();
+    await page.waitForFunction(() => globalThis.exported);
+    const zip = await page.evaluate(() => {
+      const {name, data} = globalThis.exported, bytes = new Uint8Array(data), view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), members = [];
+      for (let i = 0; i + 30 <= bytes.length;) {
+        if (view.getUint32(i, true) !== 0x04034b50) break;
+        const size = view.getUint32(i + 18, true), nameLength = view.getUint16(i + 26, true), extra = view.getUint16(i + 28, true);
+        members.push(new TextDecoder().decode(bytes.subarray(i + 30, i + 30 + nameLength)));
+        i += 30 + nameLength + extra + size;
+      }
+      const built = WafflePanel.build(WaffleNavHost.project(), WaffleNavHost.doc(), {date: new Date()});
+      return {name, built: built.name, members, files: built.files.map(f => f.name)};
+    });
+    assert.equal(zip.name, zip.built, "the ZIP takes the build's name");
+    assert.ok(zip.members.length > 0, "the ZIP has members");
+    assert.deepEqual(zip.members, zip.files, "the ZIP holds the build's files");
+    assert.match(await tool.locator(".ui-status-text").textContent(), /^Exported /, "the status says it exported");
   });
 }
 

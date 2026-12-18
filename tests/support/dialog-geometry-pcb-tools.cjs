@@ -145,6 +145,22 @@ function cases(page) {
       },
     },
     {
+      // A single-ended profile's table shows every column (Z0 to Model) at the dialog's 880 px without a sideways scroll.
+      name:"Layer stack manager Impedance tab with a profile",
+      async open() {
+        const target = await open("stackup", "Layer stack manager · Sensor board");
+        await target.getByRole("tab", {name:"Impedance", exact:true}).click();
+        await target.getByRole("button", {name:"Add profile", exact:true}).click();
+        const table = target.getByRole("table", {name:"Profile values per layer", exact:true});
+        await table.getByText(/Ω$/).first().waitFor();
+        const {scroll, nodes} = await overrun(target, ".ui-dialog-body", "th, .stk-imp-values");
+        assert.ok(scroll <= 0.5, `The Impedance tab scrolls ${scroll} px sideways`);
+        assert.ok(nodes.length > 10 && nodes.every(right => right <= 0.5), `A column or the values run past the body: ${nodes}`);
+        const own = await table.evaluate(node => node.scrollWidth - node.clientWidth);
+        assert.ok(own <= 0.5, `The profile table scrolls ${own} px sideways`);
+      },
+    },
+    {
       // A library button trims its label to cap height; a label cut with an ellipsis keeps its descenders in its box.
       name:"Layer Sets names keep their descenders",
       async open() {

@@ -935,10 +935,10 @@ globalThis.WaffleViaStack = (() => {
   const copy = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
   const newId = () => globalThis.Waffle.id();
   const BUILTIN = Object.freeze([
-    {id:"stock-030-015-tented", name:"0.3/0.15 Tented", diameter:.3, drill:.15, ipc4761:"I", ipcSides:"both", tent:{top:true, bottom:true}, comment:"Small signal via, mask over both sides."},
-    {id:"stock-045-020-through", name:"0.45/0.2 Through", diameter:.45, drill:.2, comment:"General through via; mask follows the output setting."},
+    {id:"stock-030-015-tented", name:"0.3/0.15 tented", diameter:.3, drill:.15, ipc4761:"I", ipcSides:"both", tent:{top:true, bottom:true}, comment:"Small signal via, mask over both sides."},
+    {id:"stock-045-020-through", name:"0.45/0.2 through", diameter:.45, drill:.2, comment:"General through via; mask follows the output setting."},
     {id:"stock-blind-12-uvia", name:"Blind 1-2 µvia 0.25/0.1", diameter:.25, drill:.1, fromLayer:"Top", toLayer:"Inner 1", microvia:true, ipc4761:"VII", comment:"Laser microvia, Top to the first inner layer, copper filled."},
-    {id:"stock-vip-035-020", name:"VIP 0.35/0.2 Filled+Capped", diameter:.35, drill:.2, ipc4761:"VII", viaInPad:true, comment:"Via-in-pad, IPC-4761 Type VII (filled and capped)."}
+    {id:"stock-vip-035-020", name:"VIP 0.35/0.2 filled+capped", diameter:.35, drill:.2, ipc4761:"VII", viaInPad:true, comment:"Via-in-pad, IPC-4761 Type VII (filled and capped)."}
   ].map(t => Object.freeze({...t, builtin:true})));
   function cleanTemplate(raw) {
     if (!plain(raw)) throw Error("A via template must be an object.");
@@ -1594,15 +1594,15 @@ globalThis.WaffleViaStack = (() => {
       saveText(ctx, (doc.name || "board").replace(/[\\/:*?"<>|]/g, "-") + ".waffle-vias", JSON.stringify({format:"atrium-via-templates", version:1, ...cleanLibrary(lib)}, null, 2)).catch(e => ctx.info?.(e.message));
     }});
     // The template tree beside the editor; the splitter on the side list's edge resizes it.
-    const side = el("div", null, "ui-manager-side vs-nav"), tree = el("div", null, "ui-list vs-tree", {role:"tree", "aria-label":"Via templates"});
+    const side = el("div", null, "ui-manager-side vs-nav"), tree = el("div", null, "ui-list ui-manager-side-list vs-tree", {role:"tree", "aria-label":"Via templates"});
     const search = K.search({placeholder:"Filter templates", label:"Filter via templates", onInput:value => {query = value.trim().toLowerCase(); paintList();}});
     const main = el("div", null, "ui-manager-main"), body = el("div", null, "ui-split-manager vs-lib-body");
-    let navW = 180;
+    let navW = 244;
     const applyW = w => {navW = Math.round(Math.max(180, Math.min(380, w))); body.style.setProperty("--ui-manager-side", navW + "px"); splitter.setAttribute("aria-valuenow", String(navW));};
     const splitter = K.splitter({label:"Resize templates list", onResize:dx => applyW(navW + dx)});
     splitter.classList.add("vs-splitter");
     splitter.setAttribute("aria-valuemin", "180"); splitter.setAttribute("aria-valuemax", "380"); applyW(navW);
-    splitter.addEventListener("dblclick", () => applyW(180));
+    splitter.addEventListener("dblclick", () => applyW(244));
     side.append(search, tree, splitter); body.append(side, main);
     function uniqueName(base) {const names = new Set(all().map(t => t.name.toLowerCase())); let n = base, i = 2; while (names.has(n.toLowerCase())) n = base + " " + i++; return n;}
     function touch() {dirty = true; paintList(); paintDetail();}

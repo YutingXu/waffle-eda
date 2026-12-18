@@ -5,7 +5,8 @@
 .stk-main > .ui-notice {margin:var(--s-8) var(--s-16) 0;flex:none}
 .stk-subbar {padding:var(--s-8) var(--s-16);border-block-end:1px solid var(--line);flex:none}
 .stk-side {min-width:0;min-height:0;overflow:auto;padding:var(--s-12) var(--s-16)}
-.stk-table-wrap {flex:1 1 auto;min-height:0;overflow:auto}
+/* The table takes the height it needs (scrolling past the pane), so the inline-edit note sits right under it. */
+.stk-table-wrap {flex:0 1 auto;min-height:0;overflow:auto}
 .stk-main > .stk-note {margin:var(--s-8) var(--s-16)}
 .stk-table tbody tr[aria-selected="true"] :is(.stk-cell-strong,.stk-cell-val,.stk-ro) {color:var(--selection-ink)}
 .stk-table tbody tr[aria-selected="true"] :is(.stk-num-cell,.stk-key,.stk-muted,.stk-type,.stk-imp-delta) {color:var(--sel-sub-ink)}
@@ -41,14 +42,20 @@
 .stk-sep {width:1px;height:20px;align-self:center;background:var(--line);margin:0 var(--s-2)}
 .stk-imp {display:grid;grid-template-columns:200px minmax(0,1fr);gap:var(--s-12);align-items:start;min-height:100%}
 .stk-imp:has(> .stk-imp-side[hidden]) {grid-template-columns:minmax(0,1fr)}
-.stk-imp-list {min-height:120px}
+.stk-imp-side {align-self:stretch;contain:size;overflow:auto}
 .stk-imp-main {min-width:0}
+.stk-imp-wide {grid-column:1 / -1;min-width:0}
+.stk-imp-wide:empty {display:none}
+.stk-imp-table th {white-space:normal;vertical-align:bottom}
+.stk-imp-table td {white-space:normal}
 .stk-solver-bar {gap:var(--s-6) var(--s-8);padding-block-start:var(--s-6);border-block-start:1px solid var(--line)}
 .stk-solver-status {margin-inline-start:auto}
 .stk-solver-notice {margin:0 0 var(--s-8)}
 .stk-imp-delta {color:var(--muted);font-variant-numeric:tabular-nums}
 .stk-field-box {display:inline-flex;align-items:center;gap:var(--s-4)}
-.stk-imp-table {max-height:30vh;overflow:auto}
+/* The table scrolls itself (it keeps the kit's 8 px overhang; a scrolling wrapper would clip it): differential and
+   coplanar profiles add columns past 880 px. */
+.stk-imp-table {display:block;overflow:auto;max-height:30vh}
 .stk-imp-table .stk-num::placeholder {color:var(--muted);font-style:italic}
 .stk-strong {font-weight:var(--fw-semibold)}
 .stk-xsec-wrap {display:grid;grid-template-columns:minmax(0,480px) minmax(200px,1fr);gap:var(--s-12);align-items:start;margin-block-start:var(--s-8)}

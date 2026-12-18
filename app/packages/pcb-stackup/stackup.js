@@ -2463,6 +2463,8 @@ globalThis.WaffleStackup = (() => {
     const QUALITY_LABEL = {fast:"Fast", normal:"Normal", fine:"Fine"};
     const impList = el("div", null, "ui-list stk-imp-list", {role:"listbox", "aria-label":"Impedance profiles"});
     const impMain = el("div", null, "stk-imp-main");
+    // The per-layer table and the cross-section span the whole tab under the profile list and form.
+    const impWide = el("div", null, "stk-imp-wide");
     const newType = K.select(Object.entries(TYPE_LABEL), {label:"New profile type"});
     const addBtn = button("Add profile · Single-ended", () => addProfile(newType.value), "", "Add an impedance profile of the type chosen on the left", {variant:"quiet", size:"sm"});
     newType.onchange = () => {addBtn.textContent = "Add profile · " + TYPE_LABEL[newType.value];};
@@ -2470,7 +2472,7 @@ globalThis.WaffleStackup = (() => {
     tools.impedance.push(newType, addBtn, sep(), delProfile);
     const impBody = el("div", null, "stk-imp");
     const impSide = el("div", null, "stk-imp-side"); impSide.append(impList);
-    impBody.append(impSide, impMain);
+    impBody.append(impSide, impMain, impWide);
     panels.impedance.append(impBody, K.section("About the impedance models", {collapsible:true, open:false}, el("p", "Closed-form models: Hammerstad-Jensen microstrip with a filling-factor solder mask / coverlay model (±3 %), Cohn and Wheeler stripline (0.5 %), Kirschning-Jansen coupled microstrip (about 1 %), Cohn coupled stripline with a field-solver thickness correction (0.6 %), Ghione CPWG (3–5 %). Switch a profile to 2D Field Solver for a graded-mesh finite-volume Laplace solution (dual dielectrics, conformal solder mask, trapezoidal etch, RLGC matrices and frequency-dependent loss). In rigid-flex boards each region is checked against the profile solved on its own substack. Width left blank is solved from the target. Width and Differential Pairs Routing rules can use a profile.")));
 
     // Dialog-local 2D field solver caches and async worker orchestrator.
@@ -2785,7 +2787,7 @@ globalThis.WaffleStackup = (() => {
         if (p.solver === "field-solver") b.append(el("span", "2D", "ui-badge ui-row-meta", {"data-tone":"accent", title:"2D Field Solver"}));
         impList.append(b);
       }
-      impMain.replaceChildren();
+      impMain.replaceChildren(); impWide.replaceChildren();
       solverStatusNode = null;
       impSide.hidden = !profiles.length; delProfile.disabled = !profile;
       if (!profile) {impMain.append(K.empty({title:"No impedance profiles yet", text:"Add one, then point Width or Differential pairs routing rules at it.", centred:true,
@@ -2872,10 +2874,10 @@ globalThis.WaffleStackup = (() => {
         impMain.append(notice);
       }
 
-      const tw = el("div", null, "stk-table-wrap stk-imp-table"), t = el("table", null, "ui-table stk-table", {"aria-label":"Profile values per layer"}), th = el("tr"), tb = el("tbody");
+      const t = el("table", null, "ui-table stk-table stk-imp-table", {"aria-label":"Profile values per layer"}), th = el("tr"), tb = el("tbody");
       const fHeader = round(cleaned?.freq ?? p.freq ?? 1, 4);
       for (const h of ["On", "Layer", "Reference above", "Reference below", "Width", diff ? "Gap" : null, cop ? "Ground gap" : null, "Etch E", diff ? "Zdiff" : "Z0", diff ? "Zodd / Zeven" : null, "εeff", "Delay", "Loss @" + fHeader + " GHz", "Model"].filter(Boolean)) th.append(el("th", h, null, {scope:"col"}));
-      const thd = el("thead"); thd.append(th); t.append(thd, tb); tw.append(t);
+      const thd = el("thead"); thd.append(th); t.append(thd, tb);
       let shown = null, shownCmp = null;
       for (const r of subRows) {
         const key = keyOfRow(r), entry = p.layers.get(r), on = !!entry && entry.enabled !== false, tr = el("tr", null, "stk-row");
@@ -2934,7 +2936,7 @@ globalThis.WaffleStackup = (() => {
         const R = v?.result, ok = !fErr && v && !v.error && R;
         const cellState = errText && !isPending ? "error" : isPending || (isField && v?.stale) ? "stale" : null;
         const markCell = (td, state) => {if (state) td.dataset.state = state; return td;};
-        const zc = markCell(el("td", ok ? R.z.toFixed(1) + " Ω" : errText ? "—" : "", ok ? (v.within ? "stk-strong" : "stk-warn") : ""), cellState);
+        const zc = markCell(el("td", ok ? R.z.toFixed(1) + "\u00a0Ω" : errText ? "—" : "", ok ? (v.within ? "stk-strong" : "stk-warn") : ""), cellState);
         if (errText) zc.title = errText;
         tr.append(zc);
         if (diff) tr.append(markCell(el("td", ok && Number.isFinite(R.zodd) && Number.isFinite(R.zeven) ? R.zodd.toFixed(1) + " / " + R.zeven.toFixed(1) : ""), cellState));
@@ -2964,7 +2966,7 @@ globalThis.WaffleStackup = (() => {
         tr.append(mc);
         tb.append(tr);
       }
-      impMain.append(tw);
+      impWide.append(t);
       if (shown) {
         const xs = el("div", null, "stk-xsec-wrap"); xs.append(crossSection(sub, p, shown));
         const facts = el("dl", null, "stk-imp-values"), row = (k, val) => facts.append(el("dt", k), el("dd", val));
@@ -3005,7 +3007,7 @@ globalThis.WaffleStackup = (() => {
           }
         }
         if (Array.isArray(R.warnings) && R.warnings.length) row("Note", R.warnings.join(" "));
-        xs.append(facts); impMain.append(xs);
+        xs.append(facts); impWide.append(xs);
       }
 
       if (!opts.skipAutoSolve && isField && needsFieldSolve) {
