@@ -92,8 +92,21 @@ globalThis.WaffleDRCWaivers = (() => {
 
   // ------------------------------------------------------------------ UI (editor only)
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
+  const kit = () => globalThis.WaffleLazy.need("WaffleUIKit");
+  const WAIVED_FACTS = "It stays listed under Waived in Messages and DRC reports, turns stale if it gets worse or its objects are deleted, and is never removed without you.";
+  // The note of a waiver, shared by Waive violation and Waive problem (drc-inspector.js) so the twins cannot drift:
+  // a 3-row box on the caption column, "Optional" as its placeholder and the example as its help line.
+  let helps = 0;
+  function noteRow(K, help) {
+    const note = el("textarea", null, "ui-field drc-waive-note");
+    note.rows = 3; note.maxLength = NOTE; note.placeholder = "Optional";
+    // The row is the box's label and holds the help line too: the caption alone names the box, the help describes it.
+    const row = K.propRow("Note", note, {help}), line = row.querySelector(".ui-prop-help");
+    line.id = "drc-waive-help-" + ++helps; note.setAttribute("aria-label", "Note"); note.setAttribute("aria-describedby", line.id);
+    return {row, note};
+  }
   // Waive… on a marker: a note, then one undoable edit.
-  function waiveDialog(host, v, done) {
+  async function waiveDialog(host, v, done) {
     const doc = host.doc();
     if (!canWaive(v)) {host.info("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session."); return null;}
     const S = globalThis.WaffleShell, R = globalThis.WaffleRules;
@@ -105,49 +118,61 @@ globalThis.WaffleDRCWaivers = (() => {
       return true;
     };
     if (!S?.dialog || typeof document === "undefined") return commit("");
-    const label = el("label", "Note (optional)", "drc-waive-label"), note = el("textarea", null, "drc-waive-note");
-    note.rows = 3; note.maxLength = NOTE; note.placeholder = "Why this violation is acceptable, e.g. checked with the fab";
-    label.append(note);
-    return S.dialog({title:"Waive Violation", className:"drc-waive-dialog", body:[
-      el("p", rule + " · " + (v.title || "")), label,
-      el("p", "The waiver is saved with the board. The violation leaves the markers and counts and is listed under Waived in Messages and in DRC reports. It holds while the measured value is no worse; if it gets worse or its objects are deleted, the waiver turns stale and is listed for review. It is never removed without you.", "side-note")],
-      actions:[{label:"Cancel"}, {label:"Waive", primary:true, run:() => commit(note.value.trim())}]});
+    const K = await kit(), {row, note} = noteRow(K, "Why it is acceptable, for example checked with the fab.");
+    return S.dialog({title:"Waive violation", className:"drc-waive-dialog", labelWidth:120, body:[
+      el("p", rule + " · " + (v.title || "")),
+      el("p", WAIVED_FACTS), row],
+      actions:[{label:"Cancel", role:"dismiss"}, {label:"Waive", role:"primary", run:() => commit(note.value.trim())}]});
   }
-  // DRC Waivers…: every waiver on the board with its state; Keep (re-baseline) for a stale one, Remove, Remove Stale.
-  function manage(host, done) {
+  // DRC waivers…: every waiver on the board with its state; Keep (re-baseline) for a stale one, Remove; Remove stale and
+  // Remove all on the list's heading row.
+  async function manage(host, done) {
     const doc = host.doc(), S = globalThis.WaffleShell, V = globalThis.WaffleDRCView;
     if (doc.kind !== "pcb") {host.info("Open a PCB layout to see its DRC waivers."); return null;}
     const shownNow = (V?.violations?.(doc.id) || []).concat((V?.waived?.(doc.id) || []));
-    const rows = list(doc, shownNow), staleRows = rows.filter(w => w.state === "stale");
-    if (!S?.dialog || typeof document === "undefined") {host.info(rows.length + " DRC waiver" + (rows.length === 1 ? "" : "s") + " on this board" + (staleRows.length ? ", " + staleRows.length + " to review." : ".")); return null;}
-    const body = [];
-    const STATE = {holds:"holds", stale:"stale: review it", unused:"unused (the violation is gone)"};
-    if (!rows.length) body.push(el("p", "No violations are waived on this board. Right-click a DRC marker and choose Waive… to accept one."));
-    else {
-      const ul = el("ul", null, "drc-waiver-list");
-      for (const w of rows) {
-        const li = el("li", null, "drc-waiver"), text = el("span", (w.rule || globalThis.WaffleChecks?.title?.(w.check) || w.check) + " · " + (w.title || w.objects.join(", ")) + (w.note ? " · " + w.note : "") + " (" + STATE[w.state] + ")");
-        li.dataset.state = w.state;
+    const rows0 = list(doc, shownNow);
+    if (!S?.dialog || typeof document === "undefined") {const stale = rows0.filter(w => w.state === "stale").length; host.info(rows0.length + " DRC waiver" + (rows0.length === 1 ? "" : "s") + " on this board" + (stale ? ", " + stale + " to review." : ".")); return null;}
+    const K = await kit();
+    const STATE = {holds:["Holds", "success"], stale:["Stale: review it", "warning"], unused:["Unused: the violation is gone"]};
+    let rows = rows0, d = null;
+    const removeAll = ids => {host.edit(() => remove(doc, ids), undefined, touched(doc)); done?.();};
+    // The list, its heading actions and the count; a row's own Keep and Remove leave the dialog open on the next row.
+    const view = (focusAt = -1) => {
+      const staleRows = rows.filter(w => w.state === "stale");
+      if (!rows.length) return {body:[K.empty({title:"No violations are waived on this board", text:"Right-click a DRC marker and choose Waive… to waive it."})], status:null};
+      const items = rows.map((w, n) => {
+        const actions = [];
         if (w.state === "stale") {
-          const k = el("button", "Keep"); k.type = "button"; k.title = "Waive it again at today's value";
-          k.onclick = () => {
+          const keep = K.button("Keep", {size:"sm", title:"Waive it again at today's value", run:() => {
             const v = shownNow.find(x => { const u = globalThis.WaffleChecks?.fromDRC?.(x, doc.id); return !!u && (u.key === w.key || u.keys?.includes(w.key)); });
             try {host.edit(() => W().keep(scope(doc), w.id, v), undefined, touched(doc));} catch (e) {host.info(e.message); return;}
-            li.dataset.state = "holds"; k.remove(); done?.(); host.info("Waiver kept at today's value.");
-          };
-          li.append(text, k);
-        } else li.append(text);
-        const b = el("button", "Remove"); b.type = "button";
-        b.onclick = () => {host.edit(() => remove(doc, w.id), undefined, touched(doc)); li.remove(); done?.(); host.info("Waiver removed: the violation is checked again.");};
-        li.append(b); ul.append(li);
-      }
-      body.push(ul);
-    }
-    return S.dialog({title:"DRC Waivers", className:"drc-waivers-dialog", body, actions:[
-      ...(staleRows.length ? [{label:"Remove Stale (" + staleRows.length + ")", run:() => {host.edit(() => remove(doc, staleRows.map(w => w.id)), undefined, touched(doc)); done?.(); host.info("Stale waivers removed.");}}] : []),
-      ...(rows.length ? [{label:"Remove All", run:() => {host.edit(() => remove(doc, rows.map(w => w.id)), undefined, touched(doc)); done?.(); host.info("All DRC waivers removed.");}}] : []),
-      {label:"Close", primary:true}]});
+            rows = rows.map(x => x === w ? {...x, state:"holds"} : x); done?.(); host.info("Waiver kept at today's value."); render(n);
+          }});
+          actions.push(keep);
+        }
+        actions.push(K.button("Remove", {size:"sm", run:() => {
+          removeAll(w.id); rows = rows.filter(x => x !== w); host.info("Waiver removed: the violation is checked again."); render(n);
+        }}));
+        const [word, tone] = STATE[w.state];
+        const row = K.row({title:(w.rule || globalThis.WaffleChecks?.title?.(w.check) || w.check) + " · " + (w.title || w.objects.join(", ")), detail:w.note || null,
+          meta:K.badge(word, tone), actions, reveal:false});
+        row.dataset.state = w.state;
+        return row;
+      });
+      const heading = [
+        ...(staleRows.length ? [K.button("Remove stale (" + staleRows.length + ")", {variant:"quiet", size:"sm", run:() => {removeAll(staleRows.map(w => w.id)); host.info("Stale waivers removed."); d.close();}})] : []),
+        K.button("Remove all", {variant:"quiet", size:"sm", run:() => {removeAll(rows.map(w => w.id)); host.info("All DRC waivers removed."); d.close();}})];
+      const listNode = K.list(items, {label:"Waivers"});
+      if (focusAt >= 0) queueMicrotask(() => (items[Math.min(focusAt, items.length - 1)] || listNode).focus?.({preventScroll:true}));
+      return {body:[K.section("Waivers", {actions:heading}, listNode)],
+        status:rows.length + " waiver" + (rows.length === 1 ? "" : "s") + (staleRows.length ? " · " + staleRows.length + " to review" : "")};
+    };
+    const render = focusAt => { const v = view(focusAt); d.update({body:v.body, status:v.status}); if (!rows.length) d.querySelector(".ui-dialog-actions button, .ui-split-foot button")?.focus(); };
+    const first = view();
+    d = S.dialog({title:"DRC waivers", className:"drc-waivers-dialog", frame:"banded", body:first.body, status:first.status || undefined,
+      actions:[{label:"Close", role:"dismiss"}]});
+    return d;
   }
 
-  return Object.freeze({add, remove, list, split, apply, stale, prune, canWaive, reportSection, signature, touched, waiveDialog, manage});
+  return Object.freeze({add, remove, list, split, apply, stale, prune, canWaive, reportSection, signature, touched, waiveDialog, manage, noteRow, WAIVED_FACTS});
 })();

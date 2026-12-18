@@ -132,7 +132,7 @@ globalThis.WaffleDRCInspector = (() => {
   async function waiveProblem(v) {
     const L = globalThis.WaffleLazy;
     if (!globalThis.WaffleWaivers && L?.modules?.().includes("WaffleWaivers")) { try { await L.need("WaffleWaivers"); } catch (e) { host.info?.(e.message); return; } }
-    const W = globalThis.WaffleWaivers, S = /** @type {any} */ (globalThis.WaffleShell);
+    const W = globalThis.WaffleWaivers, S = /** @type {any} */ (globalThis.WaffleShell), N = L?.modules?.().includes("WaffleDRCWaivers") ? L.need(["WaffleUIKit", "WaffleDRCWaivers"]) : null;
     if (!W) { host.info?.("Waivers are unavailable in this build."); return; }
     const commit = note => {
       try { host.edit(() => W.waive(host.project(), v, {note}), undefined, W.touched(host.project())); } catch (e) { host.info?.(e.message); return false; }
@@ -140,12 +140,13 @@ globalThis.WaffleDRCInspector = (() => {
       host.info?.("Waived: " + (K()?.title?.(v.check) || v.check) + ". Saved with the project; it is listed for review if its objects change.");
       return true;
     };
-    if (!S?.dialog || typeof document === "undefined") { commit(""); return; }
-    const label = el("label", "Note (optional)", "drc-waive-label"), note = document.createElement("textarea");
-    note.className = "drc-waive-note"; note.rows = 3; note.maxLength = 500; note.placeholder = "Why this is acceptable, e.g. a test point left open on purpose";
-    label.append(note);
-    S.dialog({title: "Waive Problem", className: "drc-waive-dialog", body: [el("p", (K()?.title?.(v.check) || v.check) + " · " + v.text), label],
-      actions: [{label: "Cancel"}, {label: "Waive", primary: true, run: () => commit(note.value.trim())}]});
+    if (!S?.dialog || !N || typeof document === "undefined") { commit(""); return; }
+    // The twin of Waive violation (drc-waivers.js): its note row and, as waived problems are listed under Waived in
+    // Messages too (messages.js), its sentence word for word (OWNER-DECISIONS 3c).
+    const [UI, DW] = await N, {row, note} = DW.noteRow(UI, "Why it is acceptable, for example a test point left open on purpose.");
+    S.dialog({title: "Waive problem", className: "drc-waive-dialog", labelWidth: 120, body: [el("p", (K()?.title?.(v.check) || v.check) + " · " + v.text),
+      el("p", DW.WAIVED_FACTS), row],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Waive", role: "primary", run: () => commit(note.value.trim())}]});
   }
   function render() {
     if (!state) return;

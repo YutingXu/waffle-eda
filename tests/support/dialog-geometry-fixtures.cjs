@@ -389,7 +389,7 @@ function cases(page) {
           if (!violation) throw Error("The DRC fixture did not produce a waivable violation.");
           waiver.waiveDialog(host, violation);
         });
-        await dialog("Waive Violation").getByRole("textbox", {name:"Note (optional)"}).waitFor();
+        await dialog("Waive violation").getByRole("textbox", {name:"Note"}).waitFor();
       },
     },
     {
@@ -408,7 +408,7 @@ function cases(page) {
           inspector.open(host,problem);
         });
         await page.getByRole("button", {name:"Waive…", exact:true}).filter({visible:true}).first().click();
-        await dialog("Waive Problem").getByRole("textbox", {name:"Note (optional)"}).waitFor();
+        await dialog("Waive problem").getByRole("textbox", {name:"Note"}).waitFor();
       },
     },
     {

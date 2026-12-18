@@ -38,15 +38,15 @@ async function waivers(browser) {
     // Waive… on a violation, from the marker's dialog.
     await step(page, "waive a violation", async () => {
       await page.evaluate(pick, "clearance");
-      await page.evaluate(() => { WaffleDRCWaivers.waiveDialog(WaffleNavHost, globalThis.__v); });
+      await page.evaluate(async () => { await WaffleDRCWaivers.waiveDialog(WaffleNavHost, globalThis.__v); });
       await page.locator("dialog.drc-waive-dialog[open] textarea").fill("checked");
       await press(page, "Waive", "dialog.drc-waive-dialog[open]");
     });
     // The waivers dialog: Remove one, then (after undo brought it back) Remove All.
     await violations(page);
-    await step(page, "remove a waiver", async () => { await page.evaluate(() => { WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
+    await step(page, "remove a waiver", async () => { await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove", "dialog.drc-waivers-dialog[open] .ui-row"); await closeDialogs(page); });
     await page.evaluate(() => WaffleNavHost.act("undo"));
-    await step(page, "remove all waivers", async () => { await page.evaluate(() => { WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove All", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
+    await step(page, "remove all waivers", async () => { await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove all", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
     await page.evaluate(() => WaffleNavHost.act("undo"));
     // The violation inspector removes the waiver of a waived violation.
     await violations(page);
@@ -60,10 +60,10 @@ async function waivers(browser) {
     await violations(page);
     const stale = async () => { await violations(page); await page.waitForFunction(() => { const d = WaffleNavHost.doc(); return WaffleDRCWaivers.list(d, WaffleDRCView.violations(d.id).concat(WaffleDRCView.waived(d.id) || [])).some(w => w.state === "stale"); }); };
     await stale();
-    await step(page, "keep a stale waiver", async () => { await page.evaluate(() => { WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Keep", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
+    await step(page, "keep a stale waiver", async () => { await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Keep", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await stale();
-    await step(page, "remove stale waivers", async () => { await page.evaluate(() => { WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove Stale", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
+    await step(page, "remove stale waivers", async () => { await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove stale", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
   } finally { await page.close(); }
 }
 
