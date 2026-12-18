@@ -106,6 +106,11 @@ test("a via in a pad carries its barrel from the pad's layer to its track", () =
   const stacked = th({stackMode: "tmb", padStack: {Top: {w: 1.2, h: 1.2, shape: "round"}, Mid: {w: 1, h: 1, shape: "round"}, Bottom: {w: 1.2, h: 1.2, shape: "round"}}});
   const s = L.netLength(t, new Map([...defs, ["th1", stacked]]), "P");
   close(s.via, 0, 1e-9, "no barrel from a stacked pad's other lands"); assert.equal(s.transitions, 0);
+  // A blind via that does not reach the pad's layer joins nothing: the net stays open.
+  const blind = board([part("U1", "pad1", 0, 0, {"1": "P"}), part("U2", "pad1", 10, 0, {"1": "P"}, {layer: "Bottom"}),
+    {...via("P", 0, 0), fromLayer: "Inner 2", toLayer: "Bottom"}, track("P", "Bottom", [[0, 0], [10, 0]])]);
+  const o = L.netLength(blind, defs, "P");
+  assert.equal(o.unrouted, true); close(o.via, 0, 1e-9, "no barrel above the via's span");
 });
 
 // Altium's lengths are its routed copper: a track that enters a pad or via with a bend inside the land and

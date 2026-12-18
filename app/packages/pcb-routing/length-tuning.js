@@ -476,8 +476,8 @@ globalThis.WaffleLength = (() => {
       for (let p = 0; p < pads.length; p++) {
         const lands = pads[p].lands.filter(placed => touches(placed, via.x, via.y, 1e-6));
         // Via in pad: with no track on any of the pad's own layers, the barrel still runs from the pad's copper (its
-        // layer nearest the via's tracks) to those tracks.
-        const keys = [...byLayer.keys()], own = lands.flatMap(d => [Math.max(lo, d.lo), Math.min(hi, d.hi)].filter(l => l >= d.lo && l <= d.hi));
+        // layer nearest the via's tracks) to those tracks. A via whose span misses the pad's layers does not reach it.
+        const keys = [...byLayer.keys()], own = lands.flatMap(d => [Math.max(lo, d.lo), Math.min(hi, d.hi)].filter(l => l >= d.lo && l <= d.hi && l >= lo && l <= hi));
         if (keys.length && own.length && !keys.some(l => lands.some(d => l >= d.lo && l <= d.hi))) {
           const gap = l => Math.min(...keys.map(k => Math.abs(stack.zOf(k) - stack.zOf(l)))), l = own.reduce((a, b) => gap(b) < gap(a) ? b : a);
           byLayer.set(l, nx.length); nx.push(via.x); ny.push(via.y); nl.push(l); nk.push(2); nhw.push(0);
