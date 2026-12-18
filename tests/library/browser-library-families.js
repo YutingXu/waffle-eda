@@ -329,14 +329,16 @@ module.exports = async function libraryFamilies(browser) {
     assert.equal(await details.getByRole("button", {name: "Place", exact: true}).getAttribute("data-tooltip"), "Place symbol on sheet");
     await command("Attach footprint…");
     const attach = page.getByRole("dialog", {name: "Attach footprint to Loose symbol test", exact: true});
-    // The footprint list is one tab stop after the search; Up, Down, Home and End move and choose, Space and Enter
-    // choose, and the primary is the next stops away.
+    // The footprint list is one tab stop after the search (main: the search, then the select); Up, Down, Home and End
+    // move the focus, Space and Enter pick the row, and the primary is the next stops away.
     const active = () => page.evaluate(() => ({key: document.activeElement?.dataset?.key || null, selected: document.activeElement?.getAttribute("aria-selected"),
       label: document.activeElement?.textContent.trim()}));
-    const arrowTo = async key => {
+    const arrowTo = async (key, pick = "Space") => {
       await page.keyboard.press("Home");
       for (let i = 0; i < 40 && (await active()).key !== key; i++) await page.keyboard.press("ArrowDown");
-      assert.deepEqual(await active().then(a => [a.key, a.selected]), [key, "true"], "the arrows choose " + key);
+      assert.equal((await active()).key, key, "the arrows reach " + key);
+      await page.keyboard.press(pick);
+      assert.equal((await active()).selected, "true", pick + " picks " + key);
     };
     const tabTo = async label => {
       for (let i = 0; i < 8 && (await active()).label !== label; i++) await page.keyboard.press("Tab");
@@ -366,17 +368,11 @@ module.exports = async function libraryFamilies(browser) {
     await row("family-qfn").click();
     await command("Add package…");
     const add = page.getByRole("dialog", {name: "Add package to MX100-P", exact: true});
-    // ArrowDown from the search enters the list; Enter chooses; typing in the list goes back to the search.
+    // ArrowDown from the search hands the focus into the list without picking; Enter picks.
     await add.getByRole("searchbox").focus();
     await page.keyboard.press("ArrowDown");
-    assert.equal((await active()).selected, "true", "ArrowDown from the search enters the list on a chosen row");
-    await page.keyboard.press("x");
-    assert.equal(await add.getByRole("searchbox").inputValue(), "x", "typing in the list goes to the search");
-    await add.getByRole("searchbox").fill("");
-    await add.getByRole("searchbox").press("ArrowDown");
-    await arrowTo("family-land");
-    await page.keyboard.press("Enter");
-    assert.equal((await active()).selected, "true", "Enter chooses the row");
+    assert.ok((await active()).key, "ArrowDown from the search enters the list");
+    await arrowTo("family-land", "Enter");
     await page.keyboard.press("Tab");
     await page.keyboard.type("MX100-L");
     await tabTo("Add package");

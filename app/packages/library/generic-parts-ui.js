@@ -72,7 +72,8 @@ globalThis.WaffleGenericPartsUI = (() => {
   // value is a property row with that reading as its help line, the E-series choice in the row under it; the
   // Properties panel (o.cls) keeps its own rows.
   function valueInput(parent, family, get, o = {}) {
-    const input = el("input"), snaps = el("div", null, "gp-snaps");
+    // The E-series neighbours as small buttons: a row of the library's in a dialog, the panel's own row in Properties.
+    const input = el("input"), snaps = o.cls ? el("div", null, "gp-snaps") : K().toolbar([], {label: "E-series values"});
     input.type = "text"; input.autocomplete = "off"; input.spellcheck = false; input.value = get(); input.setAttribute("aria-label", "Value");
     const F = GP().FAMILIES[family];
     if (F?.colours) {
@@ -407,17 +408,14 @@ globalThis.WaffleGenericPartsUI = (() => {
       try { host.edit(() => { r = GP().bind(host.project(), part, chosen.def_id); }, "Bind manufacturer part", () => touched(true)); } catch (e) { host.info(e.message); return false; }
       host.select([part.id], part.id); host.info(part.ref + " bound to " + r.mpn + (r.manufacturer ? " (" + r.manufacturer + ")" : "") + ".");
     }};
-    // A press, Enter or Space selects a part; Bind or a double-click binds it.
+    // A press, Enter or Space picks a part; Bind or a double-click binds it.
     const rows = list.map((c, i) => {
       const row = K().row({title: c.mpn + " · " + (c.manufacturer || "—"), detail: c.source + " · " + c.name, meta: c.value || "", icon: "chip", selected: c === chosen});
       row.dataset.key = String(i);
-      const pick = () => { chosen = c; for (const r of rows) r.setAttribute("aria-selected", String(r === row)); bind.button.disabled = false; };
-      row.addEventListener("click", pick);
-      row.addEventListener("dblclick", () => { pick(); bind.button.click(); });
+      row.addEventListener("dblclick", () => bind.button.click());
       return row;
     });
-    const candidates = K().list(rows, {label: "Matching parts", fixed: true});
-    globalThis.WaffleLibraryFamiliesUI.listKeys(candidates);
+    const candidates = K().list(rows, {label: "Matching parts", fixed: true, onSelect: row => { chosen = list[Number(row.dataset.key)]; bind.button.disabled = false; }});
     const family = GP().UNIT[host.project().library.find(x => x.id === part.def)?.generic?.family];
     return WaffleShell.dialog({title: "Bind " + part.ref + " to a manufacturer part", labelWidth: 120,
       body: [el("p", "Parts from the project library and your library sources with a manufacturer part number, the same package" + (family ? " and value (" + part.value + ")" : "") + "."),

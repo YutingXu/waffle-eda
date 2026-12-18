@@ -307,7 +307,12 @@ globalThis.WaffleGroupLibraryUI = (() => {
     const who = () => Local.member(displayName(memberName.value));
     let d = null, chosen = initial || Local.libraries()[0]?.id, limit = 40, loading = 0;
     // The group libraries: a list under its own heading, whose + names a new one in place.
-    const libraries = K().list([], {label: "Group libraries"});
+    // A press, Enter or Space picks a library: the dialog shows it, and the chosen row keeps the focus.
+    const libraries = K().list([], {label: "Group libraries", onSelect: row => {
+      if (chosen === row.dataset.key) return;
+      chosen = row.dataset.key; limit = 40;
+      refresh().then(() => libraries.querySelector("[aria-selected=true]")?.focus());
+    }});
     const empty = K().empty({text: "No group libraries yet. Create one, or import a bundle, a Git checkout or an invitation under Share."});
     const create = K().iconButton("plus", "New group library", {size: "sm", run: async () => {
       empty.hidden = true;
@@ -319,7 +324,6 @@ globalThis.WaffleGroupLibraryUI = (() => {
       // The refresh rebuilt the rows: the new library, now chosen, takes the focus.
       libraries.querySelector("[aria-selected=true]")?.focus();
     }});
-    G.WaffleLibraryFamiliesUI.listKeys(libraries);
     const fingerprint = note("");
     const myKey = K().section("My signing key", {collapsible: true, open: false}, fingerprint);
     myKey.ontoggle = async () => {
@@ -336,13 +340,13 @@ globalThis.WaffleGroupLibraryUI = (() => {
     const none = K().empty({text: "No proposals awaiting your review."});
     const pending = K().section("Proposals", {actions: proposeActions}, proposals, none), log = K().section("Revision history", {}, history);
     // Share: the bundle and Git exchanges act on the whole section, on its heading row. The live-session commands
-    // change with the session, so each is a captioned action row under the sentence, as is each library-only session
-    // command under the invitation.
-    const sharingStatus = note(""), sessionRows = el("div"), roomRows = el("div");
-    const actionRows = (caption, buttons) => buttons.map((b, i) => K().propRow(i ? "" : caption, b));
+    // (and the groups a session offers) are rows of small buttons under the sentence, as the library-only session's
+    // are under the invitation.
+    const sharingStatus = note(""), sessionRows = K().toolbar([], {label: "Live session"}), offerRows = K().toolbar([], {label: "Groups in this session"});
+    const roomRows = K().toolbar([], {label: "Library-only session"});
     const invitation = el("textarea", "ui-field"); invitation.setAttribute("aria-label", "Group library invitation"); invitation.rows = 4; invitation.spellcheck = false;
     const room = K().section("Library-only session", {collapsible: true, open: false}, K().propRow("Group library invitation", invitation), roomRows);
-    const share = K().section("Share", {actions: [el("span")]}, sharingStatus, sessionRows), shareActions = share.querySelector(".ui-section-actions");
+    const share = K().section("Share", {actions: [el("span")]}, sharingStatus, sessionRows, offerRows), shareActions = share.querySelector(".ui-section-actions");
     const body = [K().section("Local copy", {}, K().section("Group libraries", {quiet: true, actions: [create]}, libraries, empty), K().propRow("Display name", memberName)), myKey,
       pending, log, share, room];
     // A message from an action (a result, or why it failed) in the footer status.
@@ -405,8 +409,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
         git.push(click("Export Git files…", async () => report(await saveGit(ctx, g, true))));
       }
       shareActions.replaceChildren(...exchange, K().menuButton("Git", git));
-      sessionRows.replaceChildren(...actionRows("Live session", buttons), ...actionRows("Groups in session", offers));
-      roomRows.replaceChildren(...actionRows("", roomButtons));
+      for (const [row, items] of [[sessionRows, buttons], [offerRows, offers], [roomRows, roomButtons]]) { row.replaceChildren(...items); row.hidden = !items.length; }
     }
     async function refresh() {
       if (!d?.open || document.visibilityState === "hidden") return;
@@ -415,7 +418,6 @@ globalThis.WaffleGroupLibraryUI = (() => {
       libraries.replaceChildren(...libs.map(lib => {
         const row = K().row({title: lib.name, selected: lib.id === chosen});
         row.dataset.key = lib.id;
-        row.addEventListener("click", () => { if (chosen === lib.id) return; chosen = lib.id; limit = 40; refresh().then(() => libraries.querySelector("[aria-selected=true]")?.focus()); });
         return row;
       }));
       empty.hidden = !!libs.length;

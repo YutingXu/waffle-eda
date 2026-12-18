@@ -199,8 +199,6 @@ globalThis.WaffleLibraryDiff = (() => {
     const pic = (title, side, note) => {
       const well = el("div", "ui-cad-well ld-draw"), markup = svg(before, after, side, {compare: c});
       if (side === "symbol") well.dataset.face = "paper";
-      // The drawing inks in the well's own ink: the sheet's on the paper face, the canvas's on the CAD face.
-      well.style.setProperty("--ink", side === "symbol" ? "var(--sheet-ink)" : "var(--canvas-ink)");
       well.innerHTML = markup;
       for (const [cls] of KEYS) if (markup.includes('class="' + cls)) drawn.add(cls);
       // A column each, so the second section takes no gap above it as if it followed the first.
@@ -242,9 +240,11 @@ globalThis.WaffleLibraryDiff = (() => {
         const tr = el("tr"), key = el("td", null, k), value = el("td");
         // MPN and supplier fields: the change that reaches the BOM is marked.
         if (sourcing) key.append(" ", K.badge("Sourcing", "warning"));
-        value.append(was == null ? now : change(K, String(was), String(now)));
+        value.append(was == null ? now : K.diff(String(was), String(now) || "—"));
         tr.append(key, value); list.append(tr);
       }
+      // The property is the caption column, so the changes stand on the dialog's value column.
+      t.dataset.caption = "";
       const thead = el("thead"); thead.append(head); t.append(thead, list);
       out.append(K.section("Properties", {}, t));
     }
@@ -255,14 +255,7 @@ globalThis.WaffleLibraryDiff = (() => {
     const v = k === "plated" ? p.plated !== false : k === "drill" || k === "angle" ? p[k] || 0 : p[k] ?? null;
     return v == null ? "default" : typeof v === "object" ? stable(v) : String(v);
   }
-  // A before → after pair; a value with no before shows the after value alone with its tint (and a value removed, the
-  // before alone, struck).
-  function change(K, before, after) {
-    if (before && after) return K.diff(before, after);
-    const d = K.el("span", "ui-diff");
-    d.append(after ? K.el("ins", "ui-diff-after", after) : K.el("del", "ui-diff-before", before));
-    return d;
-  }
+
 
   // ------------------------------------------------------------------ dialog
   function review(ctx, entries, o = {}) {

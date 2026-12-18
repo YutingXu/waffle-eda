@@ -9,39 +9,8 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
   // A failure about the whole action goes to the footer status; the dialog stays open.
   const fail = (d, e) => { d.update({status: K().statusLine(e.message, {tone: "danger"})}); return false; };
 
-  // Keyboard for a list of option rows (the Library's dialogs; the library will own this). The list is one tab stop:
-  // the chosen row, or the first when none is chosen. Up, Down, Home and End move and choose, Enter and Space choose
-  // the row with the focus, typing goes back to the search, and ArrowDown in the search enters the list. A row is
-  // chosen by its own click handler, which may rebuild the rows; the focus then follows the row's data-key.
-  function listKeys(list, {search} = {}) {
-    const rows = () => [...list.querySelectorAll('[role="option"]:not([aria-disabled="true"])')];
-    const stop = () => {
-      const all = rows(), on = all.find(r => r.getAttribute("aria-selected") === "true") || all[0];
-      for (const r of all) r.tabIndex = r === on ? 0 : -1;
-      return on;
-    };
-    const go = row => {
-      if (!row) return;
-      const key = row.dataset.key;
-      row.click();
-      (row.isConnected ? row : list.querySelector('[data-key="' + CSS.escape(key) + '"]'))?.focus();
-    };
-    list.addEventListener("keydown", e => {
-      if (e.altKey || e.ctrlKey || e.metaKey) return;
-      const all = rows(), i = all.indexOf(e.target.closest?.('[role="option"]'));
-      if (i < 0) return;
-      const next = {ArrowDown: all[i + 1], ArrowUp: all[i - 1], Home: all[0], End: all.at(-1)}[e.key];
-      if (next) { e.preventDefault(); go(next); }
-      else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(all[i]); }
-      else if (search && e.key.length === 1) search.focus();
-    });
-    search?.addEventListener("keydown", e => { if (e.key === "ArrowDown" && !e.altKey) { const on = stop(); if (on) { e.preventDefault(); go(on); } } });
-    if (globalThis.MutationObserver) new MutationObserver(stop).observe(list, {childList: true, subtree: true, attributeFilter: ["aria-selected"]});
-    stop();
-  }
-
-  // A search by name or package over the eligible definitions, shown as a select (choose) or as a list of rows (pick:
-  // a press, Enter or Space selects, a double-click runs onPick). At most 80 are offered; the search narrows the rest.
+  // A search by name or package over the eligible definitions, shown as a select (choose) or as a picker list of rows
+  // (a press, Enter or Space picks, a double-click runs onPick). At most 80 are offered; the search narrows the rest.
   function picker(defs, {placeholder, label, prompt, list: rows = false, onSelect, onPick}) {
     const search = K().search({placeholder});
     // Over a list, the search spans the body, apart from the captioned fields under it.
@@ -59,14 +28,13 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
       return nameCounts.get(key) > 1 ? key + " · " + id : key;
     };
     const select = rows ? null : K().select([], {label});
-    const list = rows ? K().list([], {label, fixed: true}) : null, none = rows ? K().empty({text: "No matching entries"}) : null;
+    const list = rows ? K().list([], {label, fixed: true, onSelect: row => choose(row.dataset.key), search: search.input}) : null, none = rows ? K().empty({text: "No matching entries"}) : null;
     let chosen = "";
     const selected = () => byId.get(select ? select.value : chosen);
     const matches = (def, q) => !q || (globalThis.WaffleCatalogue?.matches(def, q) ?? WaffleLibrary.search([def], q).length > 0) || def.id === q;
     let eligible = () => true;
     function choose(id) {
       chosen = id;
-      for (const row of list.children) if (row.dataset.key) row.setAttribute("aria-selected", String(row.dataset.key === id));
       onSelect(selected());
     }
     // The name (with its package where the footprint's name does not say it) as the title, the footprint as the detail,
@@ -76,7 +44,6 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
       const detail = (land || pkg || (def.symbol ? "Symbol only" : "Footprint only")) + (nameCounts.get(labels.get(def.id)) > 1 ? " · " + def.id : "");
       const r = K().row({title: def.name + (pkg && pkg !== land ? " · " + pkg : ""), detail, icon: def.footprint ? "chip" : "schematic", selected: def.id === chosen});
       r.dataset.key = def.id;
-      r.addEventListener("click", () => choose(def.id));
       r.addEventListener("dblclick", () => onPick?.());
       return r;
     }
@@ -105,7 +72,6 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
     }
     search.input.addEventListener("input", () => refresh());
     if (select) select.onchange = () => onSelect(selected());
-    else listKeys(list, {search: search.input});
     return {search, select, list, none, selected, refresh, optionLabel};
   }
 
@@ -171,7 +137,9 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
       entries.lastElementChild?.querySelector("input")?.focus();
     }});
     const addPicker = picker(defs, {placeholder: "Filter components", label: "Component", prompt: "Choose a component", onSelect: def => { add.disabled = !def; }});
+    // The component is the caption column, so the chip model fields stand on the dialog's value column.
     const table = K().el("table", "ui-table"), head = K().el("thead"), heads = K().el("tr");
+    table.dataset.caption = "";
     for (const text of ["Component", "Chip model", ""]) { const th = K().el("th", null, text); th.scope = "col"; heads.append(th); }
     head.append(heads); table.append(head, entries);
     const members = K().section("Members", {}, table);
@@ -254,5 +222,5 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
     return d;
   }
 
-  return Object.freeze({manage, attach, listKeys});
+  return Object.freeze({manage, attach});
 })();

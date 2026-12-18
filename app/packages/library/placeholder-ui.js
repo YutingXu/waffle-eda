@@ -150,16 +150,18 @@ globalThis.WafflePlaceholderUI = (() => {
         const list = K().list(rows.map(({c, chip}, i) => {
           const row = K().row({title: (chip === fam ? "" : chip + " › ") + (c.footprint || "No footprint"), selected: chosen === c,
             detail: c.source + (c.missing.length ? " · " + plural(c.missing.length, "connected pin") + " unmatched" : " · covers every connected function") + (c.unused ? " · " + c.unused + " spare" : "")});
-          row.dataset.key = fam + "\u0000" + i;
-          row.addEventListener("click", () => pick(c));
+          row.dataset.key = String(i);
           return row;
-        }), {label: fam});
+        }), {label: fam, onSelect: row => {
+          // One choice across the families' lists: the list moves its own selection, the others drop theirs.
+          for (const other of side.querySelectorAll('[role="option"][aria-selected="true"]')) if (other !== row) other.setAttribute("aria-selected", "false");
+          pick(rows[Number(row.dataset.key)].c);
+        }});
         list.classList.add("ui-manager-side-list");
-        globalThis.WaffleLibraryFamiliesUI.listKeys(list);
         return K().section(fam, {quiet: true}, list);
       }));
     }
-    function pick(c) { chosen = c; manual = {}; renderList(); renderView(); }
+    function pick(c) { chosen = c; manual = {}; renderView(); }
     function current() { return chosen ? PH().mapping(project(), part, chosen.def, {manual}) : null; }
     const apply = {label: "Apply", role: "primary", disabled: true, run: dialog => go(dialog)};
     function renderView() {
@@ -171,8 +173,6 @@ globalThis.WafflePlaceholderUI = (() => {
       }
       const m = current(), draw = el("div", null, "ui-cad-well ph-draw");
       draw.dataset.face = "paper";
-      // The diagram inks in the paper's own ink (to remove when the library gives a well's drawing its ink).
-      draw.style.setProperty("--ink", "var(--sheet-ink)");
       draw.innerHTML = mapSVG(ph, chosen.def, m);
       const parts = [el("h3", chosen.name, "ui-section-title"), draw];
       if (m.inferred.length) parts.push(el("p", "Functions of " + plural(m.inferred.length, "pin") + " were inferred from the library part's pin names (dashed lines)."));

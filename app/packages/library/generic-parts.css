@@ -4,10 +4,10 @@
 .gp-form {min-block-size:0;overflow:auto}
 .gp-preview {display:flex;flex-direction:column;gap:var(--s-8);min-block-size:0}
 .gp-preview > .ui-section {display:flex;flex-direction:column;flex:1 1 0;min-block-size:0}
-/* A well takes its share of the column and the stage sizes its canvas to it; it is the box its overlay label sits in. */
-.gp-well {position:relative;flex:1 1 0;min-block-size:160px}
+/* A well takes its share of the column and the stage sizes its canvas to it. */
+.gp-well {flex:1 1 0;min-block-size:160px}
 .gp-well > canvas {block-size:100%}
-/* The value's E-series neighbours, as small buttons. */
+/* Properties: the value's E-series neighbours, as small buttons. */
 .gp-snaps {display:flex;gap:4px;flex-wrap:wrap}
 .gp-snaps:empty {display:none}
 /* The Generic section of the Properties panel, and its value field with the reading and the E-series choice under it. */
@@ -35,7 +35,7 @@
 /* Resolve a placeholder (placeholder-ui.js): the chosen candidate's detail scrolls in the manager's main pane, and its
    pin map draws in the UI face; mapped pins are bold, idle ones muted, a connected pin left without a match in error. */
 .ph-view {overflow:auto;padding:var(--s-16)}
-.ph-draw {padding:var(--s-8);max-block-size:360px;overflow:auto}
+.ph-draw {max-block-size:360px;overflow:auto}
 .ph-map {width:100%;font:var(--fs-12) var(--font-ui)}
 .ph-map text {fill:var(--ink)}
 .ph-map text.ph-used {font-weight:var(--fw-semibold)}
