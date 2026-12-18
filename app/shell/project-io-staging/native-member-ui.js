@@ -121,17 +121,14 @@ globalThis.WaffleNativeMemberUI = (() => {
     if (readOnly) ctx.host.info(folder.standalone.notice);
     return true;
   }
+  // A component file on its own: its symbol and footprint, each under its head with its editor, then its facts as
+  // rows (WaffleCatalogue reads them) and its sourcing. Editable: Close · Save; read-only: Save original copy… · Close.
   async function showLibrary(definition,host,standalone) {
-    const catalogue = await WaffleLazy.need("WaffleCatalogue"), session = host.fileSession();
+    const [catalogue,K] = await WaffleLazy.need(["WaffleCatalogue","WaffleUIKit"]), session = host.fileSession();
     const current = () => host.project().library.find(d => d.id === definition.id);
-    const canEdit = standalone && !standalone.readOnly;
-    const body = document.createElement("div");
-    catalogue.preview(body,definition,{pins:true});
-    if (standalone?.notice) {
-      const hint = document.createElement("p");
-      hint.textContent = standalone.notice; body.prepend(hint);
-    }
-    const edit = async (kind,dialog) => {
+    const canEdit = standalone && !standalone.readOnly, r = catalogue.record(definition), f = r.f;
+    let dialog;
+    const edit = async kind => {
       const L = await WaffleLazy.need("WaffleLibrary");
       const def = current();
       if (host.fileSession() !== session || !def) return;
@@ -145,14 +142,62 @@ globalThis.WaffleNativeMemberUI = (() => {
       (kind === "symbol" ? L.openSymbolEditor : L.openFootprintEditor)(context,def);
       dialog.close();
     };
-    const actions = [{label:"Close"}];
-    if (standalone?.readOnly) actions.unshift({label:"Save Original Copy…",run:() => standalone.copyOriginal()});
-    if (canEdit) {
-      if (definition.symbol) actions.unshift({label:"Edit Symbol…",run:d => edit("symbol",d)});
-      if (definition.footprint) actions.unshift({label:"Edit Footprint…",run:d => edit("footprint",d)});
-      actions.unshift({label:"Save",primary:true,run:async () => { await host.saveProject(); return false; }});
+    const drawings = [], editors = {};
+    // A preview is a well of one size: the drawing, or what is missing, centred in it. Each sits in its own column.
+    const preview = (kind,label) => {
+      const shape = kind === "pcb" ? definition.footprint : definition.symbol, well = K.el("div","ui-cad-well");
+      if (kind === "schematic") well.dataset.face = "paper";
+      if (shape) {
+        const canvas = K.el("canvas");
+        canvas.setAttribute("role","img"); canvas.setAttribute("aria-label",label + " of " + definition.name);
+        if (kind === "pcb" && shape.name) canvas.title = shape.name;
+        well.append(canvas); drawings.push([canvas,kind]);
+      } else well.append(K.empty({text:"No " + label.toLowerCase(),centred:true}));
+      const editor = editors[kind] = canEdit && shape && K.button("Edit " + label.toLowerCase() + "…",{variant:"quiet",size:"sm",run:() => edit(kind === "pcb" ? "footprint" : "symbol")});
+      const gates = kind === "schematic" && shape?.parts > 1 ? " · " + shape.parts + " gates" : "";
+      const column = K.el("div");
+      column.append(K.section(label + gates,{actions:editor ? [editor] : []},well));
+      return column;
+    };
+    const previews = K.el("div","member-previews");
+    previews.append(preview("schematic","Symbol"),preview("pcb","Footprint"));
+    const body = [...(standalone?.notice ? [K.el("p",null,standalone.notice)] : []), previews];
+    if (r.state === "obsolete" || r.state === "deprecated") body.push(K.notice({tone:r.state === "obsolete" ? "danger" : "warning",
+      text:r.state === "obsolete" ? "Obsolete: this component cannot be placed. Choose a replacement or change its lifecycle state." : "Deprecated: prefer a newer replacement for new designs."}));
+    const pins = definition.symbol?.pins;
+    if (pins?.length) {
+      const gated = definition.symbol.parts > 1, table = K.el("table","ui-table");
+      table.setAttribute("aria-label","Symbol pins");
+      const pinsSection = K.section("Pins (" + pins.length + ")",{collapsible:true,open:false},table);
+      pinsSection.addEventListener("toggle",() => {
+        if (!pinsSection.open || table.rows.length) return;
+        const head = table.createTHead().insertRow(), rows = table.createTBody();
+        for (const column of gated ? ["Number","Name","Gate"] : ["Number","Name"]) { const th = K.el("th",null,column); th.scope = "col"; head.append(th); }
+        for (const pin of pins) {
+          const row = rows.insertRow();
+          row.insertCell().textContent = pin.number ?? "—";
+          row.insertCell().textContent = pin.name || "—";
+          if (gated) row.insertCell().textContent = pin.part > 0 ? pin.part : "All";
+        }
+      });
+      body.push(pinsSection);
     }
-    WaffleShell.dialog({title:definition.name,body:[body],actions,sheet:true});
+    const facts = K.el("div"), fact = (caption,value) => { if (value !== "" && value != null) facts.append(K.propRow(caption,String(value),{clip:true})); };
+    const seen = new Set(["value","tolerance","voltage","package","case","lcsc #"]);
+    fact("Category",r.group === r.cat ? r.cat : r.group + " › " + r.cat);
+    fact("Value",f.value); fact("Package",f.package); fact("Mounting",f.mounting); fact("Pins",f.pins); fact("Tolerance",f.tolerance); fact("Voltage",f.voltage);
+    for (const [k,v] of Object.entries(definition.parameters || {})) if (!seen.has(catalogue.fold(k)) && typeof v !== "object" && String(v).trim()) fact(k,v);
+    fact("Library id",definition.id);
+    const supplier = catalogue.sourced(definition);
+    body.push(facts,K.notice({tone:supplier ? "success" : "warning",
+      text:supplier ? "Supplier part: " + supplier : "Generic part: needs sourcing before ordering (BOM › Optimise › Suppliers)."}));
+    if (definition.description) body.push(K.el("p",null,definition.description));
+    const close = {label:"Close",role:canEdit ? "dismiss" : "primary dismiss"};
+    const actions = canEdit ? [close,{label:"Save",role:"primary",run:async () => { await host.saveProject(); return false; }}]
+      : standalone?.readOnly ? [{label:"Save original copy…",run:() => standalone.copyOriginal()},close] : [close];
+    // Focus starts where it did when the editors were footer buttons: on Edit footprint…, when there is one.
+    dialog = WaffleShell.dialog({title:definition.name,labelWidth:120,body,actions,initialFocus:editors.pcb || undefined});
+    requestAnimationFrame(() => { for (const [canvas,kind] of drawings) try { globalThis.WaffleCanvas?.preview?.(canvas,definition,kind); } catch {} });
     return true;
   }
   function uniqueName(name, existing) {

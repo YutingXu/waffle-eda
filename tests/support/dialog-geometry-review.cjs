@@ -200,7 +200,7 @@ function cases(page, profile = "light") {
         window.geometryReviewOpen = WaffleNavHost.openFiles([new File([bytes],"Sense pad.wlib")]);
       },bytes.toString("base64"));
       const target = dialog("Sense pad");
-      await button(target,"Edit Footprint…").waitFor();
+      await button(target,"Edit footprint…").waitFor();
       await button(target,"Save").waitFor();
     }},
   ];
