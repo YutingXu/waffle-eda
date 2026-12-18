@@ -2,7 +2,7 @@
 
 Each row names the source that owns the surface. Several workflow outcomes can use the same construction site. The **Sites** column counts code or markup locations, including the shared constructors.
 
-Modal forms can submit with Enter where the workflow supplies a default action. Modeless dialogs and anchored popovers keep the canvas available. Confirmations and action footers end with the primary action on every platform. Find and Replace keeps its commands grouped in workflow order. OS-owned alerts and file pickers keep their host layouts and keyboard conventions.
+Modal forms can submit with Enter where the workflow supplies a default action. Modeless dialogs and anchored popovers keep the canvas available. Confirmations and action footers end with the primary action on every platform. OS-owned alerts and file pickers keep their host layouts and keyboard conventions.
 
 Design Rule Check results appear in the Messages dock. The Dock surface inventory covers that panel.
 
@@ -13,16 +13,14 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/shell/workbench/about.js | modal | 1 | About Waffle EDA and Licenses and notices |
 | app/packages/ai-assistant/ai.js | modal | 1 | AI integration and proposed edit review |
 | app/packages/import-export-altium/altium-project-export.js | modal | 1 | Export Altium project |
-| app/packages/annotate/annotate.js | modal | 1 | Annotate schematics |
 | app/packages/pcb-placement/autoplace.js | modal | 1 | Auto Place proposal and Plan Power Planes |
 | app/packages/pcb-autorouter/autorouter.js | modal | 1 | Autorouter |
-| app/packages/schematic-authoring/blocks.js | modal | 1 | Layout blocks, Save layout block and Place layout block |
+| app/packages/schematic-authoring/blocks.js | modal | 1 | Save layout block and Place layout block |
 | app/packages/pcb-editing/board-shape-ui.js | modal | 1 | Board perimeter |
 | app/packages/bom/bom.js | modal | 1 | Bill of Materials |
 | app/packages/pcb-routing/bus-route.js | modal | 1 | Interactive bus routing |
 | app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part, Place calculation and Edit calculation |
 | app/packages/schematic-authoring/channels.js | popover | 2 | Repeat as channels card and channel group card |
-| app/packages/editor-tools/clip-history.js | modal | 1 | Clipboard history |
 | app/packages/collab-ui/collab-presence.js | modal | 2 | People here, Collaboration, save before joining, local network access, Live Session and host restore progress |
 | app/packages/editor-tools/command-bar.js | modeless | 1 | Coordinate entry |
 | app/packages/library/component-swap.js | modal | 1 | Swap component, library replacement and variant picker |
@@ -32,7 +30,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/history-diff-merge/diff-view.js | popover | 1 | Comparison display options |
 | app/packages/drawings/drawing.js | modal | 1 | New drawing, drawing view or table, and place or edit drawing text |
 | app/packages/drc/drc-fixes.js | popover | 1 | Suggested fixes |
-| app/packages/schematic-authoring/dynamic-symbol.js | modal | 1 | Dynamic Connector Pins |
 | app/packages/eco-netlist/eco.js | modal | 1 | Sync Settings |
 | app/shell/project-io-staging/editor-files.js | modal | 1 | Import report, text prompt and file compatibility confirmation |
 | app/shell/commands-keymap/editor-key-dialogs.js | modal | 1 | Grid picker |
@@ -46,7 +43,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/fab-outputs/fab-presets.js | modal | 1 | Fab preset |
 | app/packages/fab-outputs/fab-profiles.js | modal | 1 | Fab profiles |
 | app/packages/pcb-autorouter/fanout.js | modal | 1 | Fanout |
-| app/packages/editor-tools/find-replace.js | modeless | 1 | Find and Replace Text |
 | app/shell/project-io-staging/foreign-draft-ui.js | modal | 1 | Close or restore a foreign project draft |
 | app/packages/history-diff-merge/git-picker.js | modal | 1 | Choose a revision |
 | app/packages/pcb-stackup/hdi.js | modal | 1 | HDI Via Setup |
@@ -54,7 +50,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input Diagnostics (Help › Troubleshooting) |
 | app/index.html | modal | 2 | Command palette in palette.js and Component library in editor.js |
 | app/packages/insights/insights-ui.js | popover | 1 | Insight details |
-| app/packages/editor-tools/find-similar-dialog.js | modal | 1 | Find Similar Objects on boards and schematics |
 | app/shell/commands-keymap/keymap-editor.js | modal | 1 | Keyboard shortcuts editor |
 | app/packages/pcb-editing/layer-sets.js | modal | 1 | Layer sets |
 | app/packages/pcb-routing/length-tuning.js | modal | 2 | Length properties and Length tuning |
@@ -65,9 +60,9 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/notebook-authoring/math-editor.js | modal | 1 | Insert or edit an equation |
 | app/packages/mcad-dxf/mcad-panel.js | modal | 1 | Mechanical collaboration prompts |
 | app/packages/history-diff-merge/merge-ui.js | modal | 1 | Resolve merge conflicts |
-| app/packages/schematic-authoring/multichannel.js | modal | 1 | Multichannel Manager and Copy Room Formats |
+| app/packages/schematic-authoring/multichannel.js | modal | 1 | Copy room formats |
 | app/packages/notebook-authoring/notebook-image-ui.js | modal | 1 | Image or PDF region selection and Edit image |
-| app/packages/editor-tools/paste-special.js | modal | 1 | Paste Special and Paste Array |
+| app/packages/editor-tools/paste-special.js | modal | 1 | Smart paste |
 | app/packages/pcb-editing/pcb-draw.js | modal | 1 | PCB placement properties |
 | app/packages/pcb-editing/pcb-selection-inspector.js | modal | 1 | Design rule checks |
 | app/packages/pcb-editing/pcb-selection-inspector.js | popover | 1 | Snap options |
@@ -103,7 +98,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/shell/prefs-theme-i18n/theme-picker.js | modal | 1 | Quick theme picker |
 | app/shell/ui/dialog.js | factory | 1 | Shared dialog builder for the shell workflows listed below |
 | app/shell/ui/kit.js | popover | 1 | Shared popover frame (K.popover); each feature places it |
-| app/packages/editor-tools/variants.js | modal | 1 | Variants |
 | app/packages/pcb-stackup/via-stubs.js | modal | 1 | Via stub report |
 | app/packages/pcb-stackup/viastack.js | modal | 2 | Via stack and Via templates |
 | app/shell/navigation/view-config.js | popover | 1 | View Configuration |
@@ -111,20 +105,20 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/onboarding-compat/vscode-keys.js | modal | 1 | Import VS Code keybindings |
 | app/packages/onboarding-compat/vscode-theme.js | modal | 1 | Import VS Code theme and Theme capabilities |
 | app/packages/pcb-routing/xsignals.js | modal | 1 | xSignals Wizard |
-| app/packages/annotate/pcb-annotate.js | modal | 1 | Positional re-annotate PCB and Board-level channel designators |
+| app/packages/annotate/pcb-annotate.js | modal | 1 | Board-level channel designators |
 | app/packages/drawings/drawing-titleblock-ui.js | modal | 2 | Title Block Editor and Drawing Templates |
 | app/packages/drc/testpoint-manager.js | modal | 1 | Testpoint Manager |
 | app/packages/schematic-authoring/parameter-manager.js | modal | 1 | Parameter Manager |
-| app/packages/schematic-authoring/sheet-sync.js | modal | 1 | Synchronize Sheet Entries and Ports |
 | app/packages/spice/spice-import-ui.js | modal | 1 | Import vendor SPICE model |
 
 ## Tool surfaces
 
-Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a dialog. A tool floats, docks beside the editor or tears off into its own window, and stays open while the design changes. Each row is an `openTool` call. Panelize has two: the tool itself, and the request a Mirror window forwards to the Writer.
+Nine tools open on the tool surface (`WaffleShell.openTool`) instead of a dialog. A tool floats, docks beside the editor or tears off into its own window, and stays open while the design changes. Each row is an `openTool` call. Panelize has two: the tool itself, and the request a Mirror window forwards to the Writer.
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
 | app/packages/eco-netlist/eco.js | tool | 1 | Update PCB from Schematics and Update Schematics from PCB |
+| app/packages/editor-tools/find-replace.js | tool | 1 | Find and replace text |
 | app/packages/panelize/panel-ui.js | tool | 2 | Panelize |
 | app/packages/pcb-editing/board-shape-ui.js | tool | 1 | Board Shape |
 | app/packages/pcb-editing/component-classes.js | tool | 1 | Component Classes |
@@ -137,7 +131,17 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
-| app/packages/schematic-authoring/altium-tools.js | shell | 1 | Align Objects |
+| app/packages/schematic-authoring/altium-tools.js | shell | 1 | Align objects |
+| app/packages/annotate/annotate.js | shell | 1 | Annotate schematics |
+| app/packages/annotate/pcb-annotate.js | shell | 1 | Positional re-annotate PCB |
+| app/packages/editor-tools/clip-history.js | shell | 1 | Clipboard history |
+| app/packages/editor-tools/find-similar-dialog.js | shell | 1 | Find similar objects on boards and schematics |
+| app/packages/editor-tools/paste-special.js | shell | 1 | Paste special and Paste array |
+| app/packages/editor-tools/variants.js | shell | 1 | Variant management |
+| app/packages/schematic-authoring/blocks.js | shell | 1 | Layout blocks |
+| app/packages/schematic-authoring/dynamic-symbol.js | shell | 1 | Dynamic connector pins |
+| app/packages/schematic-authoring/multichannel.js | shell | 1 | Multichannel |
+| app/packages/schematic-authoring/sheet-sync.js | shell | 1 | Synchronise sheet entries and ports |
 | app/packages/schematic-authoring/channels.js | shell | 1 | Delete or cut in a linked channel |
 | app/packages/ai-assistant/ai-ui.js | shell | 2 | Ask AI: clear activity and forget a provider key |
 | app/shell/workbench/workspace-tools.js | shell | 1 | Review changes, shared by AI suggestions and macro replays |

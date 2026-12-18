@@ -496,7 +496,7 @@ function cases(page) {
           host.select([symbol.id], symbol.id);
         });
         await runLoaded("sch-sync-entries");
-        await dialog("Synchronize sheet entries and ports").getByRole("combobox").first().waitFor();
+        await dialog("Synchronise sheet entries and ports").getByRole("combobox").first().waitFor();
       },
     },
     {
