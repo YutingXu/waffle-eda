@@ -169,8 +169,9 @@ globalThis.WaffleDRCWaivers = (() => {
     };
     const render = focusAt => { const v = view(focusAt); d.update({body:v.body, status:v.status}); if (!rows.length) d.querySelector(".ui-dialog-actions button, .ui-split-foot button")?.focus(); };
     const first = view();
+    // Focus starts in the list (Enter on a row removes nothing), or on Close when there is none.
     d = S.dialog({title:"DRC waivers", className:"drc-waivers-dialog", frame:"banded", body:first.body, status:first.status || undefined,
-      actions:[{label:"Close", role:"dismiss"}]});
+      initialFocus:x => x.querySelector(".ui-list .ui-row"), actions:[{label:"Close", role:"dismiss"}]});
     return d;
   }
 

@@ -337,7 +337,7 @@ globalThis.WaffleRuleSets = (() => {
     // The footer follows the tab: Close alone on Board sets; Close, Add to board and Make active on the presets. Both
     // apply and keep the dialog open, as on main; neither is an Enter default (main's dialog had none).
     const keepOpen = fn => () => { safe(fn)(); return false; };
-    const close = {label: "Close", role: "dismiss"};
+    const close = {label: "Close", role: "dismiss", default: false};
     const presetActions = [close,
       ...(hasGroups ? [{label: "Add to board", title: "Add the selected set's rules to this board as a separate rule set", run: keepOpen(() => {
         const s = selected && get(project(), selected);
