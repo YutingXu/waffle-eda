@@ -1,7 +1,7 @@
 /* Snap grid: the title names the value, so its select and custom field have no caption and fill the body. */
 .keys-grid > .ui-dialog-body:is(select,input) {inline-size:100%}
 /* Keyboard shortcuts editor: the category rail and the table beside it (a .ui-split in the builder's banded body). */
-/* The toolbar band: the search takes the room the selects leave; a select keeps its own width (library gap). */
+/* The toolbar band: the search takes the room the context select leaves (library gap: a select fills a band). */
 .keymap-dialog > .ui-sheet-toolbar > .ui-search {flex:1 1 auto}
 .keymap-dialog > .ui-sheet-toolbar > select {flex:none;inline-size:auto}
 .km-rail {overflow:auto;padding:var(--s-8);background:var(--chrome);gap:var(--s-2)}

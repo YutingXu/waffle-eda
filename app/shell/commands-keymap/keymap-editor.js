@@ -98,7 +98,8 @@ globalThis.WaffleKeymapEditor = (() => {
     let recording=null,pending=0,off=()=>{};
     // Enter in the search or a select changes nothing, as before the builder: Close is not the Enter default.
     const d=WaffleShell.dialog({title:"Keyboard shortcuts",label:"Keyboard shortcuts editor",className:"keymap-dialog",size:"large",height:720,
-      toolbar:[searchWrap,seg,scope,"|",presetPick],body:[pane],status:line,initialFocus:search,
+      // The preset select stays at the head's end: at 880 px the band cannot hold it beside the search whole.
+      headActions:[presetPick],toolbar:[searchWrap,seg,scope],body:[pane],status:line,initialFocus:search,
       actions:[{label:"Import…",role:"utility",run:()=>importKeys().then(()=>false)},{label:"Export…",role:"utility",run:()=>exportKeys().then(()=>false)},restore,
         {label:"Close",role:"primary",default:false}],
       onClose:()=>{stopRecording();off();clearTimeout(pending);I.setOpen(null);ctx.onClose?.();}});

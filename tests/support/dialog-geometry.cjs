@@ -240,8 +240,6 @@ function fieldClipResults(items) {
 // Fields still clipped for other causes (issue 528: long option labels and placeholders, hand-set column widths),
 // as [surface, field]. The list can only shrink: an exhaustive run fails on an entry it no longer sees clipped.
 const CLIPPED_FIELDS = [
-  ["AI integration", "Saved project"],
-  ["AI integration", "Workspace root folder"],
   ["Add New Drawing", "Contents"],
   ["Bill of Materials", "Filter Line #"],
   ["Bill of Materials", "Manufacturer part number"],

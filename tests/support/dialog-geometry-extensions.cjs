@@ -41,7 +41,7 @@ function cases(page) {
     const [chooser] = await Promise.all([page.waitForEvent("filechooser"), trigger.click()]);
     await chooser.setFiles(file);
   }
-  function loadPackage(target) {
+  async function loadPackage(target) {
     return clickFile(await installItem(target, "Install from package…"), {
       name:"silk-labels.waffle-extension", mimeType:"application/json", buffer:samplePackage
     });
