@@ -84,7 +84,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/schematic-authoring/sch-object-forms.js | modal | 1 | Place sheet symbol and Add sheet entry |
 | app/packages/schematic-authoring/sch-place.js | popover | 1 | Placement properties when a dock is unavailable |
 | app/shell/commands-keymap/scripting.js | modal | 1 | Save script |
-| app/packages/editor-tools/selection-memory.js | popover | 1 | Selection Memory |
 | app/packages/widgets/sheet-widget-editor.js | modal | 1 | Edit sheet widget |
 | app/packages/pcb-stackup/stackup.js | modal | 1 | Layer Stack Manager |
 | app/shell/workbench/start-page.js | modal | 1 | New project and project templates |
