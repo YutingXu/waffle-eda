@@ -57,7 +57,7 @@ module.exports = async function test(browser) {
       const steps = h.undoSteps().history.length;
       const closed = T.run(h, "close", {id: board.id});
       await new Promise(r => setTimeout(r, 50));
-      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t Save").click();
+      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t save").click();
       const ok = await closed;
       return {ok, back: json(board) === __t.saved, modified: T.modified(board.id), oneStep: h.undoSteps().history.length === steps + 1, missed: __t.U.stats().missed};
     });
@@ -74,7 +74,7 @@ module.exports = async function test(browser) {
       await WaffleVSKeys?.show?.(board.id);
       const closed = T.run(h, "close", {id: board.id});
       await new Promise(r => setTimeout(r, 50));
-      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t Save").click();
+      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t save").click();
       const ok = await closed;
       return {undone, branched, ok, back: json(board) === __t.saved, missed: __t.U.stats().missed};
     });
@@ -87,7 +87,7 @@ module.exports = async function test(browser) {
       h.edit(() => { board.items.splice(board.items.indexOf(gone), 1); board.items.unshift(fresh); }, "Swap", [gone, fresh]);
       const closed = T.run(h, "close", {id: board.id});
       await new Promise(r => setTimeout(r, 50));
-      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t Save").click();
+      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t save").click();
       const ok = await closed;
       const restored = board.items.find(i => i.id === gone.id);
       return {ok, back: json(board) === __t.saved, freshGone: !board.items.includes(fresh), oldBack: !!restored, missed: __t.U.stats().missed};

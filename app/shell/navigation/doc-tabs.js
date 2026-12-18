@@ -16,9 +16,9 @@
 //
 // Unsaved changes: the documents in a batch that have changes since the last save and leave every strip are
 // listed once, in one dialog, as Altium's "Confirm Save for N Documents": each has a Save box (ticked); Save
-// All / Save Selected saves the project file (one file holds every document, so other documents' changes are
-// saved with it), Don't Save takes each unticked document back to its saved state (one undo step), and Cancel
-// (or Escape) closes nothing. A document added since the last save has no saved state: Don't Save closes its
+// all / Save selected saves the project file (one file holds every document, so other documents' changes are
+// saved with it), Don't save takes each unticked document back to its saved state (one undo step), and Cancel
+// (or Escape) closes nothing. A document added since the last save has no saved state: Don't save closes its
 // tab and the changes stay in the project, unsaved.
 //
 //   WaffleDocTabs.pick(cmd, id, ids, kindOf, saved) -> ids to close (pure)
@@ -140,21 +140,22 @@ globalThis.WaffleDocTabs = (() => {
     const el = (tag, text, cls) => { const n = D().createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; };
     const body = [el("p", t(one ? "tabs.lost_one" : "tabs.lost_n", {name}))], boxes = [];
     if (!one) {
-      const ul = el("ul", null, "doc-tabs-list");
+      // The documents as option rows on the text edge: the box, the name, and the kind as the row's meta.
+      const K = globalThis.WaffleUIKit || await globalThis.WaffleLazy.need("WaffleUIKit"), list = el("div");
       for (const d of docs) {
-        const li = el("li"), label = el("label", null, "ui-checkbox-row"), box = el("input", null, "ui-checkbox"); box.type = "checkbox"; box.checked = true; box.dataset.doc = d.id;
-        label.append(box, el("span", d.name || "Untitled"), el("small", " " + kindName(d.kind))); li.append(label); ul.append(li); boxes.push(box);
+        const row = K.checkbox(d.name || "Untitled", {checked: true, meta: kindName(d.kind)}), box = row.querySelector("input");
+        box.dataset.doc = d.id; list.append(row); boxes.push(box);
       }
-      body.push(ul);
+      body.push(list);
     }
     if (!host.folderProject?.()) body.push(el("p", t("tabs.one_file"), "side-note"));
     let choice = null;
-    const actions = [{label: "Cancel", run: () => { choice = null; }}, {label: "Don’t Save", run: () => { choice = "discard"; }},
-      {label: one ? "Save" : "Save All", primary: true, run: () => { choice = "save"; }}];
+    const actions = [{label: "Don’t save", run: () => { choice = "discard"; }}, {label: "Cancel", role: "dismiss", run: () => { choice = null; }},
+      {label: one ? "Save" : "Save all", role: "primary", run: () => { choice = "save"; }}];
     const dlg = S.dialog({title: t(one ? "tabs.confirm_one" : "tabs.confirm_n", {name, count: docs.length}), body, className: "doc-tabs-dialog", actions});
     const primary = actions[2].button;
     for (const b of boxes) b.addEventListener("change", () => { const all = boxes.every(x => x.checked), none = !boxes.some(x => x.checked);
-      if (primary) { primary.textContent = all ? "Save All" : none ? "Close Without Saving" : "Save Selected"; } });
+      if (primary) { primary.textContent = all ? "Save all" : none ? "Close without saving" : "Save selected"; } });
     await dlg.done;
     if (!choice) return null;
     if (choice === "discard") return {save: [], discard: docs.map(d => d.id)};
