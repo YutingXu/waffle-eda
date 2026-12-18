@@ -105,7 +105,7 @@ module.exports = async function slidesUI(browser) {
     await title.fill("Sensor input, close");
     await title.press("Enter");
     await page.waitForFunction(() => WaffleNavHost.project().slides[1].name === "Sensor input, close");
-    await pane.getByRole("button", {name:"16:9", exact:true}).click();
+    await pane.getByRole("radio", {name:"16:9", exact:true}).click();
     await page.waitForFunction(() => WaffleNavHost.project().slides[1].aspect === "16:9");
 
     // Reorder from the keyboard: ⌥→ moves the current slide later.
