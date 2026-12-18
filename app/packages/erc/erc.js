@@ -1122,16 +1122,16 @@ globalThis.WaffleERC = (() => {
   function options(ctx) {
     const project = ctx.currentProject?.() || ctx.project, L = globalThis.WaffleLazy;
     if (!globalThis.WaffleProjectRules && L?.modules?.().includes("WaffleRules")) return L.need("WaffleRules").then(() => options(ctx), e => ctx.info?.(e.message));
-    const base = defaults(), work = settings(project), P = globalThis.WaffleProjectRules;
+    if (!globalThis.WaffleUIKit && L) return L.need("WaffleUIKit").then(() => options(ctx), e => ctx.info?.(e.message));
+    const K = globalThis.WaffleUIKit, base = defaults(), work = settings(project), P = globalThis.WaffleProjectRules;
     const authored = project.rules?.list?.filter(r => r.type === P?.CALCULATION) || [];
     const calcRules = A.clone(authored), baseDefaults = {...project.rules?.calculationTolerances}, calcDefaults = {...baseDefaults};
-    const d = el("dialog", null, "work-dialog ui-dialog erc-options"); d.setAttribute("aria-label", "Project options");
-    d.onclose = () => d.remove(); document.body.append(d);
+    let d = null;
 
     const NAV_GROUPS = [
       {label: "Electrical checks", items: [
-        {id: "Error Reporting", title: "Error Reporting", icon: "schematic"},
-        {id: "Connection Matrix", title: "Connection Matrix", icon: "grid"}
+        {id: "Error reporting", title: "Error reporting", icon: "schematic"},
+        {id: "Connection matrix", title: "Connection matrix", icon: "grid"}
       ]},
       {label: "Project", items: [
         {id: "Options", title: "Options", icon: "branch"},
@@ -1148,13 +1148,9 @@ globalThis.WaffleERC = (() => {
       ["Strict Hierarchical", "Ports connect only to their parent sheet entries, and power ports stay local to their sheet unless passed through ports and sheet entries."]
     ];
 
-    const bodyWrap = el("div", null, "erc-body");
-    const sidebar = el("aside", null, "erc-nav");
-    const head = el("div", null, "erc-window-head");
-    const titleEl = el("h2", "Project options", "erc-title");
-    const projName = el("span", project.name || "Project", "erc-project-name");
-    projName.title = project.name || "Project";
-    head.append(titleEl, projName);
+    // The library's manager: the pages and the search on the side, the selected page (or the search results) beside it.
+    const bodyWrap = el("div", null, "ui-split-manager erc-body");
+    const sidebar = el("aside", null, "ui-manager-side erc-nav");
 
     const searchInput = el("input", null, "ui-field");
     searchInput.type = "search";
@@ -1170,11 +1166,7 @@ globalThis.WaffleERC = (() => {
       searchCount.textContent = text == null ? "" : String(text);
       searchBox.style.setProperty("--ui-search-count-w", searchCount.textContent.length + "ch");
     };
-    L?.need?.("WaffleUIKit")?.then(K => {
-      if (!d.isConnected || !K?.adoptSearch) return;
-      K.adoptSearch(searchInput, {label: "Search project options"});
-      if (query) setSearchCount(lastMatchCount);
-    })?.catch(() => {});
+    K.adoptSearch(searchInput, {label: "Search project options"});
 
     const pickerWrap = el("div", null, "erc-page-picker");
     const picker = el("select", null, "ui-field erc-page-select");
@@ -1201,11 +1193,12 @@ globalThis.WaffleERC = (() => {
         li.setAttribute("role", "presentation");
         const tabId = "erc-tab-" + ++tabIndex;
         tabIds.set(item.id, tabId);
-        const btn = uiButton("", () => show(item.id), "erc-nav-item", {variant: "quiet", title: item.title});
+        // A page is a library row (the pale selection of every list) that stays a tab of the page beside it.
+        const btn = K.row({title: item.title, icon: item.icon, run: () => show(item.id)});
+        btn.classList.add("erc-nav-item");
         btn.id = tabId;
         btn.setAttribute("role", "tab");
         btn.setAttribute("aria-controls", "erc-panel");
-        btn.append(navIcon(item.icon), el("span", item.title));
         li.append(btn);
         ul.append(li);
         navButtons.set(item.id, btn);
@@ -1225,17 +1218,15 @@ globalThis.WaffleERC = (() => {
       show(ids[next]);
       navButtons.get(ids[next])?.focus();
     });
-    sidebar.append(head, searchBox, pickerWrap, navScroll);
+    sidebar.append(searchBox, pickerWrap, navScroll);
 
-    const pane = el("div", null, "erc-page");
+    const pane = el("div", null, "ui-manager-main erc-page");
     pane.id = "erc-panel";
     pane.setAttribute("role", "tabpanel");
     const pageBody = el("div", null, "erc-page-body");
     pane.append(pageBody);
     bodyWrap.append(sidebar, pane);
 
-    const foot = el("div", null, "work-actions erc-footer");
-    d.append(bodyWrap, foot);
 
     const countCheckOverrides = () => CHECKS.filter(c => !c.authored && work.checks[c.id] !== base.checks[c.id]).length;
     const countMatrixOverrides = () => {
@@ -1248,15 +1239,13 @@ globalThis.WaffleERC = (() => {
     };
     const countTotalOverrides = () => countCheckOverrides() + countMatrixOverrides() + (work.scope !== base.scope ? 1 : 0);
 
-    let page = "Error Reporting", query = "", lastMatchCount = null, resetChecksBtn = null;
-    const resetBtn = uiButton("Set to defaults", () => {
-      Object.assign(work, defaults());
-      render();
-    }, "erc-reset", {variant: "quiet"});
+    let page = "Error reporting", query = "", lastMatchCount = null, resetChecksBtn = null;
+    // Restore defaults resets the working copy without asking: off while nothing is overridden.
+    const resetAction = {label: "Restore defaults", role: "utility", run: () => { Object.assign(work, defaults()); render(); return false; }};
 
     function updateSummary() {
-      resetBtn.disabled = countTotalOverrides() === 0;
-      if (resetChecksBtn) resetChecksBtn.hidden = countCheckOverrides() === 0;
+      if (resetAction.button) resetAction.button.disabled = countTotalOverrides() === 0;
+      if (resetChecksBtn) resetChecksBtn.hidden = resetChecksBtn.parentElement.hidden = countCheckOverrides() === 0;
     }
 
     /** @param {{id?: string, label: string, help?: string, control: Node, modified?: boolean, onReset?: () => void}} row */
@@ -1282,12 +1271,9 @@ globalThis.WaffleERC = (() => {
       return row;
     }
 
-    function pageHead(title, action) {
-      const h = el("div", null, "erc-content-head");
-      h.append(el("h3", title, "erc-page-title"));
-      if (action) h.append(action);
-      return h;
-    }
+    // The page has no title of its own (its row in the side list names it): a page-wide action ends a toolbar above it,
+    // shown while the action is.
+    const pageHead = action => { const bar = K.toolbar(["->", action], {label: "Page actions"}); bar.hidden = action.hidden; return bar; };
 
     function buildCheckGroups(filterText) {
       const q = (filterText || "").trim().toLowerCase();
@@ -1304,8 +1290,7 @@ globalThis.WaffleERC = (() => {
       }
       const nodes = [];
       for (const [groupName, checks] of grouped) {
-        const sec = el("section", null, "ui-settings-group");
-        sec.append(el("h4", groupName, "ui-settings-group-title"));
+        const sec = K.section(groupName, {quiet: true});
         for (const c of checks) {
           let row;
           const control = severitySegmented(work.checks[c.id], c.name, v => {
@@ -1336,7 +1321,7 @@ globalThis.WaffleERC = (() => {
         render();
       }, "erc-page-reset", {variant: "quiet", size: "sm"});
       resetChecksBtn.hidden = countCheckOverrides() === 0;
-      pageBody.append(pageHead("Error Reporting", resetChecksBtn));
+      pageBody.append(pageHead(resetChecksBtn));
       pageBody.append(...buildCheckGroups("").nodes);
     }
 
@@ -1345,10 +1330,10 @@ globalThis.WaffleERC = (() => {
         work.matrix = {...MATRIX};
         render();
       }, "erc-page-reset", {variant: "quiet", size: "sm"});
-      const syncResetMatrix = () => { resetMatrix.hidden = countMatrixOverrides() === 0; };
+      const syncResetMatrix = () => { resetMatrix.hidden = countMatrixOverrides() === 0; if (resetMatrix.parentElement) resetMatrix.parentElement.hidden = resetMatrix.hidden; };
       syncResetMatrix();
-      pageBody.append(pageHead("Connection Matrix", resetMatrix));
-      const sec = el("section", null, "ui-settings-group");
+      pageBody.append(pageHead(resetMatrix));
+      const sec = el("div");
       sec.append(el("p", "Select a cell to cycle the report mode when pins, sheet entries or ports of these electrical types share a net. Pins without an electrical type are not checked.", "ui-settings-note"));
       const wrap = el("div", null, "erc-matrix-wrap");
       const grid = el("table", null, "erc-matrix"), trHead = el("tr");
@@ -1419,11 +1404,8 @@ globalThis.WaffleERC = (() => {
     }
 
     function general() {
-      pageBody.append(pageHead("Options"));
-      const conn = el("section", null, "ui-settings-group");
-      conn.append(el("h4", "Schematic connectivity", "ui-settings-group-title"), scopeRow());
-      const guide = el("section", null, "ui-settings-group");
-      guide.append(el("h4", "Scope reference", "ui-settings-group-title"));
+      const conn = K.section("Schematic connectivity", {quiet: true}, scopeRow());
+      const guide = K.section("Scope reference", {quiet: true});
       for (const [name, desc] of SCOPE_NOTES) {
         const r = el("div", null, "ui-settings-row");
         r.dataset.note = "";
@@ -1434,12 +1416,11 @@ globalThis.WaffleERC = (() => {
     }
 
     function calculations() {
-      pageBody.append(pageHead("Calculations"));
       const wrap = el("div", null, "erc-calc-host");
       pageBody.append(wrap);
       const module = globalThis.WaffleCalculationChecks || L?.need("WaffleCalculationChecks");
       Promise.resolve(module).then(C => {
-        if (!C || !d.isConnected || page !== "Calculations" || query) return;
+        if (!C || !d?.isConnected || page !== "Calculations" || query) return;
         wrap.replaceChildren();
         C.render(wrap, {project, rules: calcRules, defaults: calcDefaults, layout: "settings",
           onChange: updateSummary,
@@ -1448,41 +1429,31 @@ globalThis.WaffleERC = (() => {
     }
 
     function renderSearch(q) {
-      pageBody.append(pageHead("Search results"));
       const low = q.toLowerCase();
       let total = 0;
       const {nodes, matched} = buildCheckGroups(q);
       total += matched;
       pageBody.append(...nodes);
       if (("net identifier scope " + Object.values(SCOPES).join(" ") + " flat hierarchical global automatic power ports").toLowerCase().includes(low)) {
-        const sec = el("section", null, "ui-settings-group");
-        sec.append(el("h4", "Options", "ui-settings-group-title"), scopeRow());
-        pageBody.append(sec);
+        pageBody.append(K.section("Options", {quiet: true}, scopeRow()));
         total++;
       }
       const addPageCard = (haystack, title, label, help) => {
         if (!haystack.toLowerCase().includes(low)) return;
-        const sec = el("section", null, "ui-settings-group");
-        sec.append(el("h4", title, "ui-settings-group-title"));
-        const openBtn = uiButton("Open " + title, () => { searchInput.value = ""; query = ""; setSearchCount(null); show(title); }, null, {variant: "secondary", size: "sm"});
-        sec.append(settingRow({label, help, control: openBtn}));
-        pageBody.append(sec);
+        const openBtn = uiButton("Open " + title.toLowerCase(), () => { searchInput.value = ""; query = ""; setSearchCount(null); show(title); }, null, {variant: "secondary", size: "sm"});
+        pageBody.append(K.section(title, {quiet: true}, settingRow({label, help, control: openBtn})));
         total++;
       };
-      addPageCard("connection matrix pin port sheet entry electrical type " + MATRIX_TYPES.join(" "), "Connection Matrix",
+      addPageCard("connection matrix pin port sheet entry electrical type " + MATRIX_TYPES.join(" "), "Connection matrix",
         "Pin, port and sheet entry connection matrix", "Set report modes for pairs of pin, port and sheet entry electrical types sharing a net.");
       addPageCard("calculations default part tolerances resistors capacitors inductors assertions", "Calculations",
         "Calculation tolerances and assertions", "Configure default resistor, capacitor and inductor tolerances and schematic assertions.");
       lastMatchCount = String(total);
       setSearchCount(lastMatchCount);
-      if (!total) {
-        const empty = el("div", null, "ui-empty");
-        empty.append(el("p", "No project options match \u201C" + q + "\u201D."));
-        pageBody.append(empty);
-      }
+      if (!total) pageBody.append(K.empty({text: "No project options match \u201C" + q + "\u201D."}));
     }
 
-    const pages = {"Error Reporting": reporting, "Connection Matrix": matrix, "Options": general, "Calculations": calculations};
+    const pages = {"Error reporting": reporting, "Connection matrix": matrix, "Options": general, "Calculations": calculations};
 
     function render() {
       resetChecksBtn = null;
@@ -1492,7 +1463,6 @@ globalThis.WaffleERC = (() => {
         const active = !query && current;
         btn.setAttribute("aria-selected", String(active));
         btn.tabIndex = current ? 0 : -1;
-        btn.dataset.variant = active ? "primary" : "quiet";
       }
       if (query) {
         pane.removeAttribute("aria-labelledby");
@@ -1503,7 +1473,7 @@ globalThis.WaffleERC = (() => {
         if (activeTabId) pane.setAttribute("aria-labelledby", activeTabId);
       }
       picker.value = page;
-      pageBody.toggleAttribute("data-wide", !query && page === "Connection Matrix");
+      pageBody.toggleAttribute("data-wide", !query && page === "Connection matrix");
       if (query) renderSearch(query);
       else pages[page]();
       updateSummary();
@@ -1526,7 +1496,6 @@ globalThis.WaffleERC = (() => {
       render();
     });
 
-    const compileNow = uiButton("OK and compile", () => apply(true));
     function apply(then) {
       const before = JSON.stringify(stored(settings(project))), after = JSON.stringify(stored(work));
       const calcChanged = JSON.stringify([calcRules, calcDefaults]) !== JSON.stringify([authored, baseDefaults]);
@@ -1539,11 +1508,12 @@ globalThis.WaffleERC = (() => {
       d.close();
       if (then) compile(ctx);
     }
-    const footLead = el("div", null, "erc-footer-lead");
-    footLead.append(resetBtn);
-    foot.append(footLead, uiButton("Cancel", () => d.close()), compileNow, uiButton("OK", () => apply(false), "is-primary", {variant: "primary"}));
-    globalThis.WaffleShell?.adoptDialog?.(d, {title: titleEl, body: bodyWrap, actions: foot});
-    render(); d.showModal();
+    // Save writes the options; Save and compile writes them and compiles; Cancel drops them.
+    d = globalThis.WaffleShell.dialog({title: "Project options · " + (project.name || "Project"), className: "erc-options", size: "large", height: 620,
+      body: [bodyWrap], actions: [resetAction, {label: "Save and compile", run: () => { apply(true); return false; }}, {label: "Cancel", role: "dismiss"},
+        {label: "Save", role: "primary", run: () => { apply(false); return false; }}]});
+    render();
+    return d;
   }
   return {CHECKS, LEVELS, PIN_TYPES, MATRIX_TYPES, MATRIX, SCOPES, entryMatrixType, portMatrixType, scopeOf, usesBoardScopes, scopedRules, defaults, settings, fromStored, stored, save, graph, run, runAsync, steps, compile,
     options, pinType, loadCalculations, prepareCalculations, offGrid, offGridWarning,

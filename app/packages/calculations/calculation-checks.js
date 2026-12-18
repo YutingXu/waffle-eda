@@ -147,7 +147,6 @@ globalThis.WaffleCalculationChecks = (() => {
     const input = node("input", null, "ui-field");
     input.id = "erc-calc-tol-" + kind;
     input.type = "number"; input.min = "0"; input.step = "any";
-    input.placeholder = "—";
     input.setAttribute("aria-label", ariaLabel);
     input.value = value;
     input.onchange = () => onchange(input);
@@ -177,9 +176,8 @@ globalThis.WaffleCalculationChecks = (() => {
     const list = rules.filter(r => r.type === TYPE && (!documentId || r.origin.sheet === documentId));
     const settingsLayout = layout === "settings";
     if (showDefaults) {
-      const section = node("section", null, settingsLayout ? "ui-settings-group" : null);
+      const section = settingsLayout ? G.WaffleUIKit.section(t("calculations.rules.defaults"), {quiet: true, note: t("calculations.rules.defaults_help")}) : node("section");
       if (settingsLayout) {
-        section.append(node("h4", t("calculations.rules.defaults"), "ui-settings-group-title"), node("p", t("calculations.rules.defaults_help"), "ui-settings-note"));
         for (const [kind, labelKey] of typeLabels) {
           const fullLabel = t(labelKey), cleanLabel = fullLabel.replace(/\s*\(%\)$/, "");
           const row = node("div", null, "ui-settings-row");
@@ -187,7 +185,7 @@ globalThis.WaffleCalculationChecks = (() => {
             if (Number.isFinite(defaults[kind])) row.dataset.modified = ""; else delete row.dataset.modified;
             rst.hidden = !Number.isFinite(defaults[kind]);
           };
-          const {box, input} = makeToleranceStepper(kind, fullLabel, Number.isFinite(defaults[kind]) ? String(defaults[kind] * 100) : "", inp => {
+          const {box, input} = makeToleranceStepper(kind, cleanLabel, Number.isFinite(defaults[kind]) ? String(defaults[kind] * 100) : "", inp => {
             if (inp.validity?.badInput || inp.validity?.rangeUnderflow) return;
             if (!inp.value) delete defaults[kind]; else defaults[kind] = Number(inp.value) / 100;
             syncMod(); onChange?.();
@@ -220,15 +218,13 @@ globalThis.WaffleCalculationChecks = (() => {
       }
       root.append(section);
     }
-    const assertHost = settingsLayout ? node("section", null, "ui-settings-group") : root;
-    if (settingsLayout) {
-      assertHost.append(node("h4", "Calculation assertions", "ui-settings-group-title"));
-      root.append(assertHost);
-    }
+    // In Project options: a library section, its empty line on the text edge (the kit is loaded with the dialog).
+    const K = settingsLayout ? G.WaffleUIKit : null;
+    const assertHost = settingsLayout ? K.section("Calculation assertions", {quiet: true}) : root;
+    if (settingsLayout) root.append(assertHost);
     if (!list.length) {
-      const empty = node("div", null, "ui-empty");
-      empty.append(node("p", t("calculations.rules.empty")));
-      assertHost.append(empty);
+      if (K) assertHost.append(K.empty({text: t("calculations.rules.empty").replace(/\.$/, "")}));
+      else { const empty = node("div", null, "ui-empty"); empty.append(node("p", t("calculations.rules.empty"))); assertHost.append(empty); }
       return;
     }
     for (const doc of project.documents) {
