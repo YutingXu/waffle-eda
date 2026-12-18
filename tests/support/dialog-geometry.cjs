@@ -108,8 +108,11 @@ async function fields(page, session, scope) {
       node.dataset.geometryField = index;
       const box = node.getBoundingClientRect(), style = getComputedStyle(node);
       const stepper = node.closest(".ui-stepper,.prf-stepper");
-      // In a property row the unit sits inside the field, so the measure draws the box and the input has none.
-      const boxed = stepper || node.closest(".ui-prop-row > .ui-field-measure, .ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > .ui-field-measure");
+      // Where the unit sits inside the field (a property row, a toolbar field, a table cell, a settings or option row:
+      // components.css, R15), the measure draws the field's box and the input has none. Read that from the rendered
+      // face rather than a copy of the library's selector, so the probe measures the box wherever the library draws it.
+      const measure = node.closest(".ui-field-measure"), drawn = n => parseFloat(getComputedStyle(n).borderLeftWidth) > 0;
+      const boxed = stepper || (measure && drawn(measure) && !drawn(node) ? measure : null);
       const visualField = boxed ? boxed.getBoundingClientRect() : box;
       const visualBorder = boxed ? parseFloat(getComputedStyle(boxed).borderLeftWidth) : parseFloat(style.borderLeftWidth);
       const valueEnd = stepper ? (style.direction === "rtl" ? box.left : box.right) : null;
@@ -216,7 +219,8 @@ function fieldResults(items) {
       const end = item.direction === "rtl" ? item.text?.x : item.text?.x + item.text?.width;
       metrics.push({kind:"stepper text end", label:item.name, actual:end, expected:item.valueEnd});
     }
-    const column = columns.get(item.column);
+    // A stepper's value is end-aligned by design (its number sits before its − / +), so it is no text column member.
+    const column = item.valueEnd === null ? columns.get(item.column)?.filter(entry => entry.valueEnd === null) : null;
     const columnX = entry => entry?.text == null ? null : entry.direction === "rtl"
       ? entry.text.x + entry.text.width + (entry.search ? 20 : 0)
       : entry.text.x - (entry.search ? 20 : 0);
@@ -243,9 +247,10 @@ const CLIPPED_FIELDS = [
   ["AI integration", "Saved project"],
   ["AI integration", "Workspace root folder"],
   ["Add New Drawing", "Contents"],
-  ["Bill of Materials", "Filter Line #"],
-  ["Bill of Materials", "Manufacturer part number"],
-  ["Bill of Materials", "Supplier part number"],
+  ["Bill of materials · Reference", "Filter Line #"],
+  ["Bill of materials · Sensor interface", "Filter Line #"],
+  ["Bill of materials · Sensor interface", "Manufacturer part number"],
+  ["Bill of materials · Sensor interface", "Supplier part number"],
   ["Connector / Header Generator", "Numbering"],
   ["Constraint Manager", "Filter Status"],
   ["Edit Connector J3", "Numbering"],
@@ -253,7 +258,6 @@ const CLIPPED_FIELDS = [
   ["HDI Via Setup", "Build-up"],
   ["IPC-7351B Footprint Wizard", "Package family"],
   ["Layer Stack Manager", "Copper roughness model"],
-  ["PDN Analyzer", "Upstream rail"],
   ["Panelize", "Check against"],
   ["Sheet templates and title blocks", "Template name"],
 ];

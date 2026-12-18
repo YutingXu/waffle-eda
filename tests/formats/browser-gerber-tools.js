@@ -355,7 +355,7 @@ module.exports = async function gerberTools(browser) {
     }));
 
     // Test Mismatch (XOR) mode + Datum nudge moves Gerber against fixed PCB reference in GPU mode
-    await page.locator(".go-panel").getByRole("button", {name: "Mismatch (XOR)"}).click();
+    await page.locator(".go-panel").getByRole("radio", {name: "Mismatch (XOR)"}).click();
     await page.waitForTimeout(120);
     const xorAligned = await sampleOverlayStage();
     if (autoGpu || hasWebGL2) {
@@ -388,7 +388,7 @@ module.exports = async function gerberTools(browser) {
     assert.ok(Math.abs(await page.evaluate(() => WaffleGerberOverlay.state().dx)) < 0.05, "Auto-Align recenters offset back onto board outline");
 
     // Verify Tint mode renders cleanly in GPU mode and projected panel docs stay excluded like 2D
-    await page.locator(".go-panel").getByRole("button", {name: "Tint"}).click();
+    await page.locator(".go-panel").getByRole("radio", {name: "Tint"}).click();
     await page.waitForTimeout(80);
     const overlayRendered = await sampleOverlayStage();
     assert.ok(overlayRendered.nonZeroAlpha, "PCB canvas renders Gerber overlay artwork");
@@ -443,7 +443,7 @@ module.exports = async function gerberTools(browser) {
 
     // Cycle all 5 view modes and confirm Baseline (A) and Target (B) composited canvases render in GPU mode
     for (const label of ["Side by side", "Onion skin", "Swipe", "Blink", "XOR Diff"]) {
-      await page.locator(".gd-root").getByRole("button", {name: label}).click();
+      await page.locator(".gd-root").getByRole("radio", {name: label}).click();
       await page.waitForTimeout(80);
       if (label !== "XOR Diff") {
         const beforeState = await page.evaluate(() => {

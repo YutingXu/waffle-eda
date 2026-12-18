@@ -354,9 +354,7 @@ globalThis.WaffleGerberDiff = (() => {
     function applyModeUi() {
       for (const [m] of MODES) root.classList.remove("mode-" + m);
       root.classList.add("mode-" + state.mode);
-      [...modeSeg.children].forEach((b, i) => {
-        b.setAttribute("aria-pressed", String(MODES[i]?.[0] === state.mode));
-      });
+      modeSeg.select(state.mode);
       handle.hidden = state.mode !== "swipe";
       onionWrap.hidden = state.mode !== "overlay";
       xorKey.hidden = state.mode !== "xor";

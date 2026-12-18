@@ -50,7 +50,7 @@ async function bom(page) {
   await page.evaluate(() => WaffleNavHost.act("bom"));
   const b = page.locator("dialog.bom-dialog[open]");
   await b.locator(".ui-sheet-grid tbody tr.bom-line").first().waitFor();
-  const opener = b.locator(".bom-actions").getByRole("button", {name: "Print…", exact: true});
+  const opener = b.locator(".ui-split-foot").getByRole("button", {name: "Print…", exact: true});
   await opener.click();
   let d = await reportDialog(page);
   assert.equal(await d.locator(".ui-dialog-actions button.is-primary").textContent(), "Print…");

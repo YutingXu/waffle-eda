@@ -235,7 +235,7 @@ globalThis.WaffleIPC2152 = (() => {
   function pdnCurrents(doc, defs, opts = {}) {
     const P = globalThis.WafflePDN;
     const out = {tracks: new Map(), vias: new Map(), nets: new Set(), notes: [], ran: false};
-    if (!P) { out.notes.push("PDN currents need the PDN Analyzer module (pdn.js)."); return out; }
+    if (!P) { out.notes.push("PDN currents need the PDN analyser module (pdn.js)."); return out; }
     const stamp = journalStamp(doc, opts.journal), hit = !opts.fresh && pdnCache.get(doc);
     if (stamp && hit?.stamp === stamp && hit.items === doc.items && hit.defs === defs) return hit.out;
     const saved = P.read(doc), setup = saved.nets.filter(n => n.enabled);
@@ -243,7 +243,7 @@ globalThis.WaffleIPC2152 = (() => {
     const fp = stamp ? null : fingerprint([saved, jobs]);
     if (fp && hit?.fp === fp) return hit.out;
     const entry = {stamp, items: doc.items, defs, fp, out};
-    if (!setup.length) { out.notes.push("No PDN Analyzer setup is saved with this board (Tools › PDN analyser…), so there are no analysed currents."); pdnCache.set(doc, entry); return out; }
+    if (!setup.length) { out.notes.push("No PDN analyser setup is saved with this board (Tools › PDN analyser…), so there are no analysed currents."); pdnCache.set(doc, entry); return out; }
     const put = (map, id, v) => { const p = map.get(id); if (!p || v.current > p.current) map.set(id, v); };
     const tMap = new Map(P.copperStack(doc, defs).map(l => [l.key, l.t]));
     // The jobs built for the key are the ones solved (as WafflePDN.analyze does): a supply job that
@@ -388,7 +388,7 @@ globalThis.WaffleIPC2152 = (() => {
     const byName = new Map(rules.map(r => [r.name, r]));
     for (const x of failing) ctx.flag(byName.get(x.rule) || rules[0], {id: x.id, title: x.label, detail: detailOf(x), at: x.at,
       current: {actual: r4(x.current), allowed: r4(x.allowed), rise: r4(x.rise), maxRise: x.maxRise, basis: x.basis, method: x.method}});
-    if (!rows.length) ctx.notes?.push("Current Capacity: no copper of the nets in scope has a required current. Set the rule's current, Net currents or Class currents, or use the PDN Analyzer currents.");
+    if (!rows.length) ctx.notes?.push("Current Capacity: no copper of the nets in scope has a required current. Set the rule's current, Net currents or Class currents, or use the PDN analyser currents.");
     for (const n of new Set(notes)) ctx.notes?.push("Current Capacity: " + n);
     return rows.length;
   }
@@ -416,10 +416,10 @@ globalThis.WaffleIPC2152 = (() => {
       capture = {rows: [], failing: [], pdnRan: false, only, opts};
       try { R.drc(doc, defs, extra ? {...set, netCurrents: set.netCurrents} : raw, {types: ["currentCapacity"], scopes: false, limit: 100000, project}); ev = capture; }
       finally { capture = null; }
-      notes.push("Checked with the board's Current Capacity rules (" + rules.map(r => r.name).join(", ") + ").");
+      notes.push("Checked with the board's current capacity rules (" + rules.map(r => r.name).join(", ") + ").");
     } else {
       ev = evaluate(doc, defs, {ruleFor: o => only && !only.has(o.net) ? null : base, set, notes});
-      notes.push("No Current Capacity rule on this board: every net with a current (Net or Class currents" + (base.source !== "rule" ? ", or PDN Analyzer currents" : "") + ") is checked at " + base.maxRise + " °C.");
+      notes.push("No current capacity rule on this board: every net with a current (net or class currents" + (base.source !== "rule" ? ", or PDN analyser currents" : "") + ") is checked at " + base.maxRise + " °C.");
     }
     const ms = (globalThis.performance?.now?.() ?? Date.now()) - t0;
     if (ev.notes) notes.push(...ev.notes);

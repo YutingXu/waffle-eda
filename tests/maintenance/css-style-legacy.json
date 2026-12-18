@@ -181,10 +181,6 @@
   "app/packages/view3d/view3d.css": [
     [":root[data-focus-nav=keys] .v3d-canvas:focus-visible", "box-shadow", "inset 0 0 0 2px var(--focus)"]
   ],
-  "app/packages/onboarding-compat/vscode-theme.js": [
-    ["JS stylesheet / .vsc-pick[aria-pressed=true]", "box-shadow", "inset 0 -2px 0 var(--accent)"],
-    ["JS stylesheet / .vsc-sw i", "border", "1px solid var(--swatch-line,#8888)"]
-  ],
   "app/packages/onboarding-compat/welcome.css": [
     [".wl-dot", "border-radius", "50%"],
     [".wl-mock-bar i", "border-radius", "2px"],
