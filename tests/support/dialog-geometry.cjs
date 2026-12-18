@@ -255,6 +255,7 @@ const CLIPPED_FIELDS = [
   ["Layer Stack Manager", "Copper roughness model"],
   ["Panelize", "Check against"],
   ["Sheet templates and title blocks", "Template name"],
+  ["To-do list", "Linked object"],
 ];
 const clipKey = (surface, label) => JSON.stringify([surface, label]);
 const clippedAllowed = new Set(CLIPPED_FIELDS.map(([surface, label]) => clipKey(surface, label)));
