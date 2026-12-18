@@ -386,26 +386,23 @@ function cases(page) {
   }, finish:closeLibraryTab});
   // The New menu of the Library tab opens each drawing editor in its own editor tab, not as a modal dialog.
   // "New symbol…" also names its shortcut.
-  for (const [command, title] of [[/^New symbol…/, "Symbol Editor"], [/^New footprint…/, "Footprint Editor"]]) {
+  for (const [command, title] of [[/^New symbol…/, "Symbol editor"], [/^New footprint…/, "Footprint editor"]]) {
     outcomes.push({name:`${title} in a Library editor tab`, async open() {
       await menu(button(await libraryTab(), "New"), command);
       const target = page.locator(`.lib-editor-surface[open][aria-label="${title}"]`);
       await target.waitFor();
       assert.equal(await target.evaluate(node => node.matches(":modal")), false, `The ${title} tab is not modal.`);
       await assertLauncher(target);
-      // The tab adopts its action row as the modal editor's dialog does: Save is the primary button, the
-      // others secondary, and the primary comes last.
-      const row = await target.locator(":scope > .lib-actions").evaluate(actions => ({
-        adopted:actions.classList.contains("ui-dialog-actions"),
-        buttons:[...actions.children].filter(node => node.tagName === "BUTTON").map(node => ({label:node.firstChild?.textContent.trim(), variant:node.dataset.variant}))}));
-      assert.ok(row.adopted, `The ${title} tab's action row is adopted.`);
-      const primary = row.buttons.filter(item => item.variant === "primary");
-      assert.deepEqual(primary.map(item => item.label), ["Save"], `The ${title} tab's Save is its one primary action.`);
-      assert.ok(row.buttons.every(item => item.variant === "primary" || item.variant === "secondary"), `The ${title} tab's other actions are secondary.`);
-      assert.equal(row.buttons.indexOf(primary[0]), row.buttons.length - 1, `The ${title} tab's Save ends the row.`);
-      if (title !== "Symbol Editor") return;
+      // The tab's footer has the dialog's groups and no Cancel (the tab's × closes it): Save and place, then Save,
+      // the one primary, at the end; the tab names the editor, so the surface has no head of its own.
+      const row = await target.evaluate(node => ({
+        head:!!node.querySelector(":scope > header"),
+        buttons:[...node.querySelectorAll(":scope > .ui-split-foot > .ui-split-foot-end > button")].map(b => ({label:b.textContent.trim(), variant:b.dataset.variant}))}));
+      assert.equal(row.head, false, `The ${title} tab has no head row.`);
+      assert.deepEqual(row.buttons, [{label:"Save and place", variant:"secondary"}, {label:"Save", variant:"primary"}], `The ${title} tab ends Save and place · Save.`);
+      if (title !== "Symbol editor") return;
       // The pin table's fields and selects only exist once the symbol has a pin.
-      await target.getByRole("tab", {name:"Pin table", exact:true}).click();
+      await target.getByRole("tab", {name:"Pins", exact:true}).click();
       await button(target, "Add pin").click();
       await target.getByRole("combobox", {name:"Type of pin 1", exact:true}).waitFor();
     }, finish:closeLibraryTab});

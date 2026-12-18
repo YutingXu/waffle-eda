@@ -360,7 +360,7 @@ try{
     };
     const editInSymbolEditor=fn=>{
       const project=WaffleKiCadImport.readSheet("reg.kicad_sch",src),def=project.library.find(d=>d.symbol?.pins?.length===3);
-      const prevNav=globalThis.WaffleNavCommon,prevOption=globalThis.Option,prevCam=globalThis.WaffleCamera;
+      const prevNav=globalThis.WaffleNavCommon,prevOption=globalThis.Option,prevCam=globalThis.WaffleCamera,prevShell=globalThis.WaffleShell,prevKit=globalThis.WaffleUIKit;
       let paletteApi=null;
       const stubUI={
         mono:"monospace",
@@ -385,6 +385,18 @@ try{
         globalThis.WaffleNavCommon={shortcutParts:t=>t};
         globalThis.WaffleCamera={stopWheel(){}};
         globalThis.Option=function(text,value){this.text=text;this.value=String(value);};
+        // The builder's dialog and the kit, as far as the editor uses them: nodes the edits can be found in.
+        globalThis.WaffleShell={dialog:o=>{const d=makeNode("dialog"),h=makeNode("h2");d.append(h);d.querySelector=()=>h;
+          for(const a of o.actions)a.button=makeNode("button",a.label);d.update=({body})=>{d.append(...body);return d;};return d;}};
+        const kitNode=(name,args)=>{
+          if(name==="button"){const b=makeNode("button",args[0]);b.onclick=args[1]?.run;return b;}
+          if(name==="iconButton"){const b=makeNode("button");b.setAttribute("aria-label",args[1]);b.onclick=args[2]?.run;return b;}
+          const n=makeNode(name);n.select=()=>{};
+          if(name==="section")n.append(...(args[1]?.actions||[]),...args.slice(2),...(args[1]?.foot||[]));
+          if(name==="propRow"||name==="fieldWith")n.append(...args.slice(name==="propRow"?1:0,2));
+          return n;
+        };
+        globalThis.WaffleUIKit=new Proxy({},{get:(_,name)=>(...args)=>kitNode(name,args)});
         const ed=WaffleSymbolEditor.open({def,library:project.library});
         fn(ed,paletteApi);
         def.symbol=ed.build().symbol;
@@ -393,6 +405,8 @@ try{
         if(prevNav===undefined)delete globalThis.WaffleNavCommon;else globalThis.WaffleNavCommon=prevNav;
         if(prevOption===undefined)delete globalThis.Option;else globalThis.Option=prevOption;
         if(prevCam===undefined)delete globalThis.WaffleCamera;else globalThis.WaffleCamera=prevCam;
+        if(prevShell===undefined)delete globalThis.WaffleShell;else globalThis.WaffleShell=prevShell;
+        if(prevKit===undefined)delete globalThis.WaffleUIKit;else globalThis.WaffleUIKit=prevKit;
       }
       return pinTypes(verify(project,project.documents[0],dir));
     };

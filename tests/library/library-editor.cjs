@@ -38,7 +38,7 @@ async function nativeLibraryWorkflow({window,document,openPanel}){
   const node=(s)=>{const n=document.querySelector(s);assert.ok(n,s);return n;};
   function action(n){node('[data-action="'+n+'"]').click();}
   const named=n=>node('dialog.se-dialog [aria-label="'+n+'"]');
-  const button=(str,scope="dialog.se-dialog")=>{const b=[...document.querySelectorAll(scope+" button")].find(n=>n.textContent===str);assert.ok(b,str);return b;};
+  const button=(str,scope="dialog.se-dialog")=>{const b=[...document.querySelectorAll(scope+" button")].find(n=>n.textContent===str||n.getAttribute("aria-label")===str);assert.ok(b,str);return b;};
   function field(n,value,event="change"){const f=named(n);f.value=value;f.dispatchEvent(new window.Event(event,{bubbles:true}));}
   async function until(test,desc){const t=Date.now();while(!test()){if(Date.now()-t>4000)throw Error(desc+" · "+node("#status").textContent);await new Promise(r=>setTimeout(r,6));}}
   const draft=WaffleLibraryEditor.draft(null);
@@ -76,7 +76,7 @@ async function nativeLibraryWorkflow({window,document,openPanel}){
   }
   function clickScreen(p){for(const type of ["pointerdown","pointerup"]){const e=new window.Event(type,{bubbles:true,cancelable:true});Object.assign(e,{button:0,pointerId:1,clientX:p[0],clientY:p[1]});node("#canvas").dispatchEvent(e);}}
   await create();field("Name","Sensor link");field("Prefix","J");field("Default value","I²C");field("Use footprint of",donor.id);
-  button("Pin table").click();
+  button("Pins").click();
   for(const [i,name] of ["VDD","SDA","GND"].entries()){
     button("Add pin").click();field("Name of pin "+(i+1),name);
   }
@@ -116,8 +116,8 @@ async function nativeLibraryWorkflow({window,document,openPanel}){
   await until(()=>H.project().library.some(i=>i.name==="Sensor link copy"),"duplicate the authored entry");
   listKey("e");
   await until(()=>document.querySelector("dialog.se-dialog[open]"),"edit the duplicate symbol");
-  assert.equal(named("Name").value,"Sensor link copy");button("Pin table").click();field("Name of pin 2","SCL");
-  button("Save •").click();
+  assert.equal(named("Name").value,"Sensor link copy");button("Pins").click();field("Name of pin 2","SCL");
+  button("Save").click();
   assert.equal(document.querySelector("dialog.se-dialog"),null);
   const copied=await save(),copy=copied.library.find(i=>i.name==="Sensor link copy");
   assert.equal(copy.symbol.pins[1].name,"SCL");assert.deepEqual(copied.library.find(i=>i.id===definition.id),definition);assert.deepEqual(copied.documents,both.documents);

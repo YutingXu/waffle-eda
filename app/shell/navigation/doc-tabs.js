@@ -24,6 +24,7 @@
 //   WaffleDocTabs.pick(cmd, id, ids, kindOf, saved) -> ids to close (pure)
 //   WaffleDocTabs.run(host, cmd, {id, pane}) -> Promise<boolean>: false when cancelled
 //   WaffleDocTabs.modified(id) -> boolean;  kindName(kind) -> "Schematic", "PCB", …
+//   WaffleDocTabs.askSave(name) -> Promise<"save"|"discard"|null>: the same question for one named document or editor
 globalThis.WaffleDocTabs = (() => {
   const KINDS = {schematic: "Schematic", pcb: "PCB", drawing: "Draftsman", panel: "Panel", library: "Library", schlib: "Schematic Library",
     pcblib: "PCB Library", rules: "Rules", compare: "Compare"};
@@ -131,32 +132,42 @@ globalThis.WaffleDocTabs = (() => {
   }
 
   // ------------------------------------------------------------------ the unsaved dialog
-  // -> {save: [ids], discard: [ids]} or null (cancelled)
-  async function confirm(ids) {
-    const S = globalThis.WaffleShell, docs = ids.map(id => host.docById(id)).filter(Boolean);
-    if (!docs.length) return {save: [], discard: []};
-    const one = docs.length === 1, name = docs[0].name || "Untitled";
-    if (!S?.dialog) return globalThis.confirm?.(t(one ? "tabs.confirm_one" : "tabs.confirm_n", {name, count: docs.length})) ? {save: ids, discard: []} : null;
+  // The save question: Don't save · Cancel · Save (all, selected). body holds the documents to tick when there are several.
+  // -> "save", "discard" or null (cancelled)
+  async function ask(title, lost, rows = [], boxes = []) {
+    const S = globalThis.WaffleShell;
+    if (!S?.dialog) return globalThis.confirm?.(title) ? "save" : null;
     const el = (tag, text, cls) => { const n = D().createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; };
-    const body = [el("p", t(one ? "tabs.lost_one" : "tabs.lost_n", {name}))], boxes = [];
-    if (!one) {
-      // The documents as option rows on the text edge: the box, the name, and the kind as the row's meta.
-      const K = await WaffleLazy.need("WaffleUIKit"), list = el("div");
-      for (const d of docs) {
-        const row = K.checkbox(d.name || "Untitled", {checked: true, meta: kindName(d.kind)}), box = row.querySelector("input");
-        box.dataset.doc = d.id; list.append(row); boxes.push(box);
-      }
-      body.push(list);
-    }
-    if (!host.folderProject?.()) body.push(el("p", t("tabs.one_file"), "side-note"));
+    const body = [el("p", lost), ...rows];
+    if (!host?.folderProject?.()) body.push(el("p", t("tabs.one_file"), "side-note"));
     let choice = null;
+    const one = !boxes.length;
     const actions = [{label: "Don’t save", run: () => { choice = "discard"; }}, {label: "Cancel", role: "dismiss", run: () => { choice = null; }},
       {label: one ? "Save" : "Save all", role: "primary", run: () => { choice = "save"; }}];
-    const dlg = S.dialog({title: t(one ? "tabs.confirm_one" : "tabs.confirm_n", {name, count: docs.length}), body, className: "doc-tabs-dialog", actions});
+    const dlg = S.dialog({title, body, className: "doc-tabs-dialog", actions});
     const primary = actions[2].button;
     for (const b of boxes) b.addEventListener("change", () => { const all = boxes.every(x => x.checked), none = !boxes.some(x => x.checked);
       if (primary) { primary.textContent = all ? "Save all" : none ? "Close without saving" : "Save selected"; } });
     await dlg.done;
+    return choice;
+  }
+  // One document or editor by name (a Library editor tab's ×): the same question.
+  const askSave = name => ask(t("tabs.confirm_one", {name}), t("tabs.lost_one", {name}));
+  // -> {save: [ids], discard: [ids]} or null (cancelled)
+  async function confirm(ids) {
+    const docs = ids.map(id => host.docById(id)).filter(Boolean);
+    if (!docs.length) return {save: [], discard: []};
+    const one = docs.length === 1, name = docs[0].name || "Untitled", boxes = [], rows = [];
+    if (!one) {
+      // The documents as option rows on the text edge: the box, the name, and the kind as the row's meta.
+      const K = await WaffleLazy.need("WaffleUIKit"), list = D().createElement("div");
+      for (const d of docs) {
+        const row = K.checkbox(d.name || "Untitled", {checked: true, meta: kindName(d.kind)}), box = row.querySelector("input");
+        box.dataset.doc = d.id; list.append(row); boxes.push(box);
+      }
+      rows.push(list);
+    }
+    const choice = one ? await askSave(name) : await ask(t("tabs.confirm_n", {count: docs.length}), t("tabs.lost_n"), rows, boxes);
     if (!choice) return null;
     if (choice === "discard") return {save: [], discard: docs.map(d => d.id)};
     const keep = one ? new Set([docs[0].id]) : new Set(boxes.filter(b => b.checked).map(b => b.dataset.doc));
@@ -257,5 +268,5 @@ globalThis.WaffleDocTabs = (() => {
     capture();
   }
   if (globalThis.WaffleNavHost) attach(globalThis.WaffleNavHost); else globalThis.WaffleNavCommon?.ready?.(attach);
-  return Object.freeze({pick, run, modified, kindName, capture, captureImport, attach});
+  return Object.freeze({pick, run, modified, kindName, capture, captureImport, attach, askSave});
 })();

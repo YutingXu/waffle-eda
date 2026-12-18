@@ -178,20 +178,20 @@ function cases(page) {
       },
     },
     {
-      name:"Symbol Editor pin table for a placed component",
+      name:"Symbol editor pin table for a placed component",
       async open() {
-        const target = await openFor("schematic", "part", "edit-symbol", /^Symbol Editor/);
+        const target = await openFor("schematic", "part", "edit-symbol", /^Symbol editor/);
         // The Symbol Editor's inspector views are a tab strip (role tab).
-        await target.getByRole("tab", {name:"Pin table", exact:true}).click();
-        await target.locator(".se-table input").first().waitFor();
+        await target.getByRole("tab", {name:"Pins", exact:true}).click();
+        await target.locator(".ed-pin-table input").first().waitFor();
         await assertLauncher(target);
       },
     },
     {
-      name:"Footprint Editor for a placed component",
+      name:"Footprint editor for a placed component",
       async open() {
-        const target = await openFor("pcb", "part", "edit-footprint", /^Footprint Editor/);
-        await target.locator(".fe-props input").first().waitFor();
+        const target = await openFor("pcb", "part", "edit-footprint", /^Footprint editor/);
+        await target.locator(".ed-props input").first().waitFor();
         await assertMeasures(target);
         await assertLauncher(target);
       },

@@ -156,9 +156,9 @@ async function keepoutRestrictions(browser) {
     await page.mouse.down();
     await page.mouse.move(feBox.x + feBox.width * 0.60, feBox.y + feBox.height * 0.75);
     await page.mouse.up();
-    const feCuBox = feDlg.locator('.fe-props input[data-keepout-restriction="copper"]');
+    const feCuBox = feDlg.locator('.ed-props input[data-keepout-restriction="copper"]');
     await feCuBox.waitFor();
-    assert.equal(await feDlg.locator(".fe-props input[data-keepout-restriction]").count(), 5, "Footprint Editor shows all 5 restriction checkboxes for keepout shapes");
+    assert.equal(await feDlg.locator(".ed-props input[data-keepout-restriction]").count(), 5, "Footprint Editor shows all 5 restriction checkboxes for keepout shapes");
     await feCuBox.uncheck();
     await feDlg.locator('button.lib-primary[data-variant="primary"]').click();
     await feDlg.waitFor({state: "detached"});
