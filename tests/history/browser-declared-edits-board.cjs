@@ -106,7 +106,7 @@ const sections = {
     await act(page, "board-cutout-rect");
     await step(page, "place a board cutout", async () => { await click(page, [30, 22]); await click(page, [36, 27]); });
     await escape(page);
-    await step(page, "delete a cutout in Properties", async () => { await openShape(); await shape.getByRole("button", {name: "Delete cutout 1"}).click(); });
+    await step(page, "delete a cutout in Properties", async () => { await openShape(); await shape.getByRole("listitem").filter({hasText: "Cutout 1"}).hover(); await shape.getByRole("button", {name: "Delete cutout 1"}).click(); });
     await act(page, "board-edit-vertices");
     await step(page, "move a board vertex", () => drag(page, [44, 30], [45, 31]));
     await act(page, "board-edit-vertices");

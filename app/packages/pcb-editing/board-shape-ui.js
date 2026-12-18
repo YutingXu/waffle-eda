@@ -70,10 +70,11 @@ globalThis.WaffleBoardShapeUI = (() => {
       fmt: mm => U ? U.format(mm, unit) : +(+mm).toFixed(4) + "mm",
       area: mm2 => unit === "mil" ? +(mm2 / 645.16).toFixed(4) + " in²" : +mm2.toFixed(3) + " mm²"};
   }
+  // A length as a property row: its caption on the caption column, the unit inside the field.
   function lengthField(u, value, label, onValue, opt = {}) {
     const d = opt.doc || document;
-    const wrap = elIn(d, "label", null, "bsh-field" + (opt.cls ? " " + opt.cls : "")), box = elIn(d, "span", null, "ui-field-measure");
-    const input = elIn(d, "input", null, "bsh-num ui-field ui-field-number", {type: "text", inputmode: "decimal", spellcheck: "false", "aria-label": (opt.aria || label) + " (" + u.unit + ")"});
+    const wrap = elIn(d, "label", null, "ui-prop-row"), box = elIn(d, "span", null, "ui-field-measure");
+    const input = elIn(d, "input", null, "ui-field", {type: "text", inputmode: "decimal", spellcheck: "false", "aria-label": (opt.aria || label) + " (" + u.unit + ")"});
     input.value = value == null || !Number.isFinite(value) ? "" : u.show(value);
     globalThis.WaffleLazy?.numericField?.(input,{unit:u.unit,storageUnit:"mm",nanometres:true,min:opt.positive?1e-6:opt.min,max:1e6});
     if (opt.disabled) input.disabled = true;
@@ -88,9 +89,10 @@ globalThis.WaffleBoardShapeUI = (() => {
     };
     return {wrap, input};
   }
+  // A select as a property row.
   function choice(label, options, value, onChange, cls, doc) {
     const d = doc || document;
-    const wrap = elIn(d, "label", null, "bsh-field" + (cls ? " " + cls : "")), s = elIn(d, "select", null, "bsh-select ui-field", {"aria-label": label});
+    const wrap = elIn(d, "label", null, "ui-prop-row" + (cls ? " " + cls : "")), s = elIn(d, "select", null, "ui-field", {"aria-label": label});
     for (const o of options) {
       if (o.group) { const g = elIn(d, "optgroup", null, null, {label: o.group}); for (const p of o.options) g.append(Object.assign(elIn(d, "option", p[1]), {value: p[0]})); s.append(g); }
       else s.append(Object.assign(elIn(d, "option", o[1]), {value: o[0]}));
@@ -101,7 +103,7 @@ globalThis.WaffleBoardShapeUI = (() => {
   }
   function check(label, value, onChange, doc) {
     const d = doc || document;
-    const wrap = elIn(d, "label", null, "bsh-check"), c = elIn(d, "input", null, "ui-checkbox", {type: "checkbox"});
+    const wrap = elIn(d, "label", null, "ui-checkbox-row"), c = elIn(d, "input", null, "ui-checkbox", {type: "checkbox"});
     c.checked = !!value; c.onchange = () => onChange(c.checked);
     wrap.append(c, elIn(d, "span", label));
     return {wrap, input: c};
@@ -171,21 +173,21 @@ globalThis.WaffleBoardShapeUI = (() => {
     const shape = current(doc, {fitArcs: true});
     if (!shape) { host.append(elIn(d, "p", "The board has no outline yet. Use the board wizard or define it from selected objects.", "bsh-note")); return; }
     const b = bounds(shape), params = editing().analyze(shape), ll = toUser(doc, [b[0], b[3]]);
+    // One block in the rail: rows and sections keep their own rhythm, not the rail's gap between them.
+    const block = elIn(d, "div");
+    host.append(block);
     const commit = o => {
       try { const next = editing().resize(shape, o); ctx.edit(() => apply(doc, next, shape.source), undefined, shapeHint(doc)); opt.after?.(); }
       catch (e) { say(e.message); }
     };
-    const grid = elIn(d, "div", null, "bsh-grid");
-    grid.append(
+    block.append(WaffleUIKit.section("Dimensions", {},
       lengthField(u, b[2] - b[0], "Width", v => commit({width: v}), {positive: true, error: say, doc: d}).wrap,
       lengthField(u, b[3] - b[1], "Height", v => commit({height: v}), {positive: true, error: say, doc: d}).wrap,
       lengthField(u, ll[0], "X", v => { const p = fromUser(doc, [v, ll[1]]); commit({x: p[0], y: p[1]}); }, {aria: "Lower-left X", error: say, doc: d}).wrap,
-      lengthField(u, ll[1], "Y", v => { const p = fromUser(doc, [ll[0], v]); commit({x: p[0], y: p[1]}); }, {aria: "Lower-left Y", error: say, doc: d}).wrap);
-    host.append(grid);
-    if (!opt.compact) host.append(elIn(d, "p", "X and Y place the lower-left corner" + (doc.origin ? ", relative to the board origin with Y up." : "."), "bsh-note"));
-    // Corners laid out as on the board.
-    const corners = elIn(d, "div", null, "bsh-corners" + (params ? "" : " is-disabled"), {role: "group", "aria-label": "Corners"});
-    const names = {tl: "Top left", tr: "Top right", bl: "Bottom left", br: "Bottom right"}, short = {tl: "TL", tr: "TR", bl: "BL", br: "BR"};
+      lengthField(u, ll[1], "Y", v => { const p = fromUser(doc, [ll[0], v]); commit({x: p[0], y: p[1]}); }, {aria: "Lower-left Y", error: say, doc: d}).wrap,
+      ...(opt.compact ? [] : [elIn(d, "p", "X and Y place the lower-left corner" + (doc.origin ? ", relative to the board origin with Y up." : "."), "bsh-note")])));
+    // Corners: one row each, its style and its size side by side in the value column.
+    const names = {tl: "Top left", tr: "Top right", bl: "Bottom left", br: "Bottom right"};
     const cur = params?.corners || {tl: {style: "sharp", size: 0}, tr: {style: "sharp", size: 0}, bl: {style: "sharp", size: 0}, br: {style: "sharp", size: 0}};
     const setCorner = (keys, style, size) => {
       const next = {...cur};
@@ -193,77 +195,69 @@ globalThis.WaffleBoardShapeUI = (() => {
       if (style !== "sharp" && !(size > 0)) { say("Enter a corner size."); return; }
       commit({corners: next});
     };
-    for (const k of ["tl", "tr", "bl", "br"]) {
-      const c = cur[k], box = elIn(d, "div", null, "bsh-corner bsh-corner-" + k);
-      const sel = choice(opt.compact ? short[k] : names[k], [["sharp", "Sharp"], ["radius", "Radius"], ["chamfer", "Chamfer"]], c.style, v => setCorner([k], v, v === "sharp" ? 0 : (c.size || Math.min(3, (b[2] - b[0]) / 4, (b[3] - b[1]) / 4))), null, d);
+    // A corner's style and size: side by side in the tool's rail; in the narrow inspector, the size on a row of its own.
+    const pairRow = (caption, sel, size) => {
+      sel.wrap.firstChild.textContent = caption;
+      if (opt.compact) { size.wrap.firstChild.textContent = ""; return [sel.wrap, size.wrap]; }
+      const row = elIn(d, "div", null, "ui-prop-row"), pair = elIn(d, "div", null, "bsh-pair");
+      pair.append(sel.select, size.wrap.querySelector(".ui-field-measure"));
+      row.append(elIn(d, "span", caption), pair);
+      return [row];
+    };
+    const cornerRows = ["tl", "tr", "bl", "br"].map(k => {
+      const c = cur[k];
+      const sel = choice(names[k], [["sharp", "Sharp"], ["radius", "Radius"], ["chamfer", "Chamfer"]], c.style, v => setCorner([k], v, v === "sharp" ? 0 : (c.size || Math.min(3, (b[2] - b[0]) / 4, (b[3] - b[1]) / 4))), null, d);
       const size = lengthField(u, c.size || null, "Size", v => setCorner([k], c.style === "sharp" ? "radius" : c.style, v), {positive: true, error: say, aria: names[k] + " size", disabled: !params || c.style === "sharp", doc: d});
-      sel.select.disabled = !params; sel.select.setAttribute("aria-label", names[k] + " corner"); sel.wrap.title = names[k];
-      box.append(sel.wrap, size.wrap);
-      corners.append(box);
-    }
-    host.append(elIn(d, "h4", "Corners", "ui-workspace-sec-hd"), corners);
+      sel.select.disabled = !params; sel.select.setAttribute("aria-label", names[k] + " corner");
+      return pairRow(names[k], sel, size);
+    }).flat();
+    const cornerActions = [];
     if (params && !opt.compact) {
-      const all = elIn(d, "div", null, "bsh-row");
       let style = "radius", size = cur.tl.size || 3;
-      all.append(choice("All corners", [["radius", "Radius"], ["chamfer", "Chamfer"], ["sharp", "Sharp"]], style, v => { style = v; }, null, d).wrap,
-        lengthField(u, size, "Size", v => { size = v; }, {positive: true, error: say, aria: "All corners size", doc: d}).wrap,
-        buttonIn(d, "Apply to all", () => setCorner(["tl", "tr", "bl", "br"], style, size)));
-      host.append(all);
+      cornerRows.push(...pairRow("All corners", choice("All corners", [["radius", "Radius"], ["chamfer", "Chamfer"], ["sharp", "Sharp"]], style, v => { style = v; }, null, d),
+        lengthField(u, size, "Size", v => { size = v; }, {positive: true, error: say, aria: "All corners size", doc: d})));
+      const all = buttonIn(d, "Apply to all", () => setCorner(["tl", "tr", "bl", "br"], style, size));
+      all.dataset.variant = "quiet"; all.dataset.size = "sm";
+      cornerActions.push(all);
     }
-    if (!params) host.append(elIn(d, "p", "Corner styles apply to rectangular boards. Width and height scale this shape about its lower-left corner.", "bsh-note"));
-    // Cutouts subsection.
+    block.append(WaffleUIKit.section("Corners", {actions: cornerActions}, ...cornerRows));
+    if (!params) block.append(elIn(d, "p", "Corner styles apply to rectangular boards. Width and height scale this shape about its lower-left corner.", "bsh-note"));
+    // Cutouts subsection: the list, and the command that opens the Cutouts tab on its heading row.
     const cuts = shape.cutouts || [];
-    const cutSec = elIn(d, "div", null, "bsh-sec bsh-cutouts-sec");
-    const cutHd = elIn(d, "div", null, "ui-workspace-sec-hd");
-    cutHd.append(elIn(d, "span", "Cutouts"), elIn(d, "span", String(cuts.length), "ui-badge"));
-    cutSec.append(cutHd);
-    if (cuts.length) {
-      const list = elIn(d, "div", null, "ui-list bsh-cutout-list", {role: "list", "aria-label": "Board cutouts"});
-      cuts.forEach((c, i) => {
-        const info = describeCutout(c, u);
-        const row = elIn(d, "div", null, "ui-row bsh-cutout-row", {role: "listitem"});
-        const txt = elIn(d, "div", null, "ui-row-text");
-        txt.append(elIn(d, "span", "Cutout " + (i + 1) + " · " + info.label, "ui-row-title"), elIn(d, "span", info.detail, "ui-row-detail"));
-        const acts = elIn(d, "div", null, "ui-row-actions");
-        acts.append(WaffleUIKit.iconButton("delete", "Delete cutout " + (i + 1), {size: "sm", doc: d, run: e => {
-          e.stopPropagation();
-          try {
-            ctx.edit(() => apply(doc, editing().removeCutout(shape, i), shape.source), undefined, shapeHint(doc));
-            opt.after?.();
-            say("Cutout " + (i + 1) + " removed.");
-          } catch (err) { say(err.message); }
-        }}));
-        row.append(txt, acts);
-        list.append(row);
-      });
-      cutSec.append(list);
-    }
-    const cutRow = elIn(d, "div", null, "bsh-row");
-    cutRow.append(buttonIn(d, cuts.length ? "Manage cutouts…" : "Add cutout…", () => {
+    const manage = buttonIn(d, cuts.length ? "Manage cutouts…" : "Add cutout…", () => {
       if (opt.openCutouts) opt.openCutouts();
       else globalThis.WaffleNavHost?.act?.("board-cutouts");
-    }));
-    cutSec.append(cutRow);
-    host.append(cutSec);
-    // Board origin.
-    const o = elIn(d, "div", null, "bsh-origin");
-    o.append(elIn(d, "h4", "Board origin", "ui-workspace-sec-hd"), elIn(d, "p", doc.origin ? "At " + u.fmt(doc.origin[0]) + ", " + u.fmt(doc.origin[1]) + " (design coordinates)" : "Design origin (0, 0)", "bsh-note"));
+    });
+    manage.dataset.variant = "quiet"; manage.dataset.size = "sm";
+    const cutRows = cuts.map((c, i) => {
+      const info = describeCutout(c, u);
+      return WaffleUIKit.row({title: "Cutout " + (i + 1) + " · " + info.label, detail: info.detail, role: "listitem", actions: [WaffleUIKit.iconButton("delete", "Delete cutout " + (i + 1), {size: "sm", doc: d, run: e => {
+        e.stopPropagation();
+        try {
+          ctx.edit(() => apply(doc, editing().removeCutout(shape, i), shape.source), undefined, shapeHint(doc));
+          opt.after?.();
+          say("Cutout " + (i + 1) + " removed.");
+        } catch (err) { say(err.message); }
+      }})]});
+    });
+    block.append(WaffleUIKit.section("Cutouts", {actions: [WaffleUIKit.count(cuts.length), manage]}, ...(cuts.length ? [WaffleUIKit.list(cutRows, {role: "list", label: "Board cutouts"})] : [])));
+    // Board origin: where it is, the quick places, and a typed point.
     const setO = p => { try { ctx.edit(() => setOrigin(doc, p), undefined, [{doc, items: [], fields: ["origin"]}]); opt.after?.(); say(p ? "Board origin set." : "Board origin cleared."); } catch (e) { say(e.message); } };
     const row = elIn(d, "div", null, "bsh-row");
     row.append(buttonIn(d, "Lower-left", () => setO(originPoint(doc, "lower-left")), null, "Set the origin at the board's lower-left corner"),
       buttonIn(d, "Centre", () => setO(originPoint(doc, "centre")), null, "Set the origin at the centre of the board extents"));
     if (ctx.pickPoint) row.append(buttonIn(d, "Pick point…", async () => { opt.beforePick?.(); const p = await ctx.pickPoint("Click the new board origin"); if (p) setO(originPoint(doc, "point", p)); }));
     if (doc.origin) row.append(buttonIn(d, "Clear", () => setO(null)));
-    o.append(row);
+    const origin = [elIn(d, "p", doc.origin ? "At " + u.fmt(doc.origin[0]) + ", " + u.fmt(doc.origin[1]) + " (design coordinates)" : "Design origin (0, 0)", "bsh-note"), row];
     if (!opt.compact) {
-      const at = elIn(d, "div", null, "bsh-row");
       let px = 0, py = 0;
-      at.append(lengthField(u, 0, "X", v => { px = v; }, {aria: "Origin X in design coordinates", error: say, doc: d}).wrap, lengthField(u, 0, "Y", v => { py = v; }, {aria: "Origin Y in design coordinates", error: say, doc: d}).wrap,
-        buttonIn(d, "Set at X, Y", () => setO([px, py])));
-      o.append(at);
+      const y = lengthField(u, 0, "Y", v => { py = v; }, {aria: "Origin Y in design coordinates", error: say, doc: d}).wrap;
+      // The typed point's command ends its last field (a field with its button).
+      y.append(WaffleUIKit.fieldWith(y.querySelector(".ui-field-measure"), buttonIn(d, "Set at X, Y", () => setO([px, py]))));
+      origin.push(lengthField(u, 0, "X", v => { px = v; }, {aria: "Origin X in design coordinates", error: say, doc: d}).wrap, y);
     }
-    host.append(o);
-    if (!opt.compact) host.append(elIn(d, "p", summaryText(shape, u), "bsh-summary-line"));
+    block.append(WaffleUIKit.section("Board origin", {}, ...origin));
+    if (!opt.compact) block.append(elIn(d, "p", summaryText(shape, u), "bsh-summary-line"));
   }
 
   const LAYER_CHOICES = Array.from({length: 16}, (_, i) => "Mechanical " + (i + 1));
@@ -299,8 +293,10 @@ globalThis.WaffleBoardShapeUI = (() => {
         const bChoice = (lbl, options, val, onChg, cls) => choice(lbl, options, val, onChg, cls, tDoc());
         const bCheck = (lbl, val, onChg) => check(lbl, val, onChg, tDoc());
         // Property rows on the rail's caption column: a select or a length with its unit inside the field.
-        const rowChoice = (lbl, options, val, onChg) => WaffleUIKit.propRow(lbl, bChoice(lbl, options, val, onChg).select);
-        const rowLength = (lbl, val, onVal, o) => WaffleUIKit.propRow(lbl, bLength(u, val, lbl, onVal, o).wrap.querySelector(".ui-field-measure"));
+        const rowChoice = (lbl, options, val, onChg) => bChoice(lbl, options, val, onChg).wrap;
+        const rowLength = (lbl, val, onVal, o) => bLength(u, val, lbl, onVal, o).wrap;
+        // A command that acts on the rows above it, in the value column.
+        const commandRow = (...buttons) => { const r = bel("div", null, "ui-prop-row"), b = bel("div", null, "bsh-row"); b.append(...buttons); r.append(bel("span"), b); return r; };
         const checkRow = (lbl, val, onChg) => WaffleUIKit.checkbox(lbl, {checked: val, onChange: onChg});
 
         const docBadge = bel("span", live().name || "Board", "ui-badge");
@@ -359,7 +355,12 @@ globalThis.WaffleBoardShapeUI = (() => {
           syncFooter();
         };
         async function run() { try { const ui=globalThis.WaffleNumericFields;if(ui?.pending(panels[tab]) && !await ui.flush(panels[tab]))return;await T[tab].api.run?.(); } catch (e) { say(e.message, "error"); } syncPrimary(); refreshHead(); }
-        const split = panel => { const s = bel("div", null, "ui-split-workspace"), form = bel("div", null, "ui-workspace-controls bsh-form"), view = bel("div", null, "ui-workspace-stage bsh-preview"); s.append(form, view); panel.append(s); return {form, view}; };
+        // A tab's rail and stage. The rail holds one block, so its rows and sections keep their own rhythm rather than
+        // the rail's gap between children.
+        const split = panel => {
+          const s = bel("div", null, "ui-split-workspace"), rail = bel("div", null, "ui-workspace-controls"), form = bel("div"), view = bel("div", null, "ui-workspace-stage bsh-preview");
+          rail.append(form); s.append(rail, view); panel.append(s); return {form, view};
+        };
         const done = text => { refreshHead(); ctx.refresh?.(); ctx.fit?.(); say(text); };
 
         // -- Define from selection -------------------------------------------------
@@ -367,13 +368,13 @@ globalThis.WaffleBoardShapeUI = (() => {
           const {form, view} = split(panel);
           const st = {source: "primitives", from: "auto", tol: CHAIN_TOL, fit: true, closeGaps: 0, result: null};
           const intro = bel("p", "Select lines, arcs, or a closed region on the canvas. The largest closed loop defines the outline; inner loops become cutouts.", "bsh-note");
-          const rows = bel("div", null, "bsh-def-rows");
+          const rows = bel("div");
           const fromSel = bChoice("Use", [["auto", "Courtyard, else body"], ["courtyard", "Courtyard"], ["body", "Body / assembly"]], st.from, v => { st.from = v; analyse(); });
           const src = bChoice("Source", [["primitives", "Selected primitives"], ["component", "Selected component"]], st.source, v => { st.source = v; fromRow.hidden = v !== "component"; analyse(); });
           const srcRow = bel("label", null, "ui-prop-row"); srcRow.append(bel("span", "Source"), src.select);
           const fromRow = bel("label", null, "ui-prop-row"); fromRow.append(bel("span", "Use"), fromSel.select); fromRow.hidden = true;
           const tolFld = bLength(u, st.tol, "Endpoint tolerance", v => { st.tol = v; analyse(); }, {positive: true, error: say});
-          const tolRow = bel("label", null, "ui-prop-row"); tolRow.append(bel("span", "Endpoint tolerance"), tolFld.wrap.querySelector(".ui-field-measure"));
+          const tolRow = tolFld.wrap;
           const arcSwitch = bel("input", null, "ui-switch", {type: "checkbox", role: "switch"}); arcSwitch.checked = st.fit;
           arcSwitch.onchange = () => { st.fit = arcSwitch.checked; analyse(); };
           const arcRow = bel("label", null, "ui-switch-row"); arcRow.append(bel("span", "Recognise tessellated arcs"), arcSwitch);
@@ -387,14 +388,8 @@ globalThis.WaffleBoardShapeUI = (() => {
             const cur = current(live());
             const desc = cur ? Shape.describe(cur) : null;
             if (desc) {
-              const sec = bel("div", null, "bsh-sec");
-              const secHd = bel("div", null, "ui-workspace-sec-hd");
-              secHd.append(bel("span", "Current outline"), bel("span", (cur.contour?.length || 0) + " edges", "ui-badge"));
-              const kv = bel("div", null, "bsh-kv");
-              const kvRow = (k, v) => { const r = bel("div", null, "ui-prop-row"); r.append(bel("span", k), bel("span", v, "ui-prop-value")); return r; };
-              kv.append(kvRow("Width × Height", u.fmt(desc.width) + " × " + u.fmt(desc.height)), kvRow("Area", u.area(desc.area)), kvRow("Cutouts", String(desc.cutouts)));
-              sec.append(secHd, kv);
-              result.append(sec);
+              result.append(WaffleUIKit.section("Current outline", {actions: [WaffleUIKit.badge((cur.contour?.length || 0) + " edges")]},
+                WaffleUIKit.propRow("Width × Height", u.fmt(desc.width) + " × " + u.fmt(desc.height)), WaffleUIKit.propRow("Area", u.area(desc.area)), WaffleUIKit.propRow("Cutouts", String(desc.cutouts))));
             }
             preview(view, {shape: cur, badge: cur ? "Current outline" : null, empty: "No board outline yet. Select primitives on the canvas."});
           }
@@ -432,10 +427,11 @@ globalThis.WaffleBoardShapeUI = (() => {
               }
               result.append(list);
               if (gaps.length) {
-                const row = bel("div", null, "bsh-row"), max = Math.max(...gaps.map(g => g.distance));
+                const max = Math.max(...gaps.map(g => g.distance));
                 let limit = Math.ceil(max * 1000) / 1000;
-                row.append(bLength(u, limit, "Close gaps up to", v => { limit = v; }, {positive: true, error: say}).wrap,
-                  bbtn("Close gaps", () => { st.closeGaps = limit; analyse(); say(st.result?.bridged ? "Closed " + st.result.bridged + " gap" + (st.result.bridged === 1 ? "" : "s") + " with straight edges." : "No gaps within that distance."); }, null, "Bridge open ends with straight edges in the board shape"));
+                // The limit and the command that uses it: a field with its button.
+                const row = bLength(u, limit, "Close gaps up to", v => { limit = v; }, {positive: true, error: say}).wrap;
+                row.append(WaffleUIKit.fieldWith(row.querySelector(".ui-field-measure"), bbtn("Close gaps", () => { st.closeGaps = limit; analyse(); say(st.result?.bridged ? "Closed " + st.result.bridged + " gap" + (st.result.bridged === 1 ? "" : "s") + " with straight edges." : "No gaps within that distance."); }, null, "Bridge open ends with straight edges in the board shape")));
                 result.append(row);
               }
               function locateGap(n) {
@@ -565,12 +561,7 @@ globalThis.WaffleBoardShapeUI = (() => {
             else if (st.selected >= cuts.length) st.selected = cuts.length - 1;
             else if (st.selected < 0) st.selected = 0;
 
-            // Existing cutouts list section.
-            const listSec = bel("div", null, "bsh-sec bsh-cutouts-top");
-            const listHd = bel("div", null, "ui-workspace-sec-hd");
-            const hdLeft = bel("span", "Board cutouts");
-            const hdRight = bel("div", null, "bsh-sec-acts");
-            hdRight.append(bel("span", String(cuts.length), "ui-badge"));
+            // Existing cutouts: a section whose head holds the count and the + that starts a new one.
             const addIcon = WaffleUIKit.iconButton("plus", "New cutout", {size: "sm", pressed: st.mode === "add", doc: tDoc(), run: e => {
               e.stopPropagation();
               seedDefaults(shape);
@@ -579,10 +570,7 @@ globalThis.WaffleBoardShapeUI = (() => {
               st.editBadContour = null;
               paint();
             }});
-            hdRight.append(addIcon);
-            listHd.append(hdLeft, hdRight);
-            listSec.append(listHd);
-
+            const listContent = [];
             if (cuts.length) {
               const list = bel("div", null, "ui-list bsh-cutout-list", {role: "listbox", "aria-label": "Existing board cutouts"});
               cuts.forEach((c, i) => {
@@ -615,35 +603,30 @@ globalThis.WaffleBoardShapeUI = (() => {
                 row.append(txt, acts);
                 list.append(row);
               });
-              listSec.append(list);
+              listContent.push(list);
             } else {
-              listSec.append(bel("p", "No cutouts on this board yet.", "ui-empty bsh-empty"));
+              listContent.push(WaffleUIKit.empty({text: "No cutouts on this board yet."}));
             }
 
             // Quick canvas placement tools.
-            const drawRow = bel("div", null, "bsh-draw-row");
+            const drawRow = bel("div", null, "bsh-row");
             drawRow.append(
               bbtn("Draw rectangle", () => runCanvasTool("board-cutout-rect"), null, "Draw a rectangular board cutout directly on the canvas"),
               bbtn("Draw polygon", () => runCanvasTool("board-cutout-poly"), null, "Draw a polygonal board cutout directly on the canvas"),
               bbtn("Edit vertices", () => runCanvasTool("board-edit-vertices"), null, "Drag outline and cutout vertices directly on the canvas")
             );
-            listSec.append(drawRow);
-            form.append(listSec);
+            form.append(WaffleUIKit.section("Board cutouts", {actions: [WaffleUIKit.count(cuts.length), addIcon]}, ...listContent, drawRow));
 
             // Context editor or Add Cutout form.
-            const workSec = bel("div", null, "bsh-sec");
+            // The work section: the new cutout's form, or the selected cutout's fields, under a head naming it.
+            const workSec = bel("div"), workActions = [];
             if (st.mode === "add") {
-              const wHd = bel("div", null, "ui-workspace-sec-hd");
-              wHd.append(bel("span", "Add cutout"));
               if (cuts.length) {
                 const back = bbtn("Cancel", () => { st.mode = "edit"; st.editError = ""; st.editBadContour = null; paint(); });
                 back.dataset.variant = "quiet"; back.dataset.size = "sm";
-                wHd.append(back);
+                workActions.push(back);
               }
-              workSec.append(wHd);
-              const kindSel = bChoice("Shape", [["rect", "Rectangle"], ["rounded", "Rounded rectangle"], ["slot", "Slot"], ["circle", "Circle"], ["selection", "From selected objects"]], st.addType, v => { st.addType = v; paint(); });
-              const kindRow = bel("label", null, "ui-prop-row"); kindRow.append(bel("span", "Shape"), kindSel.select);
-              workSec.append(kindRow);
+              workSec.append(bChoice("Shape", [["rect", "Rectangle"], ["rounded", "Rounded rectangle"], ["slot", "Slot"], ["circle", "Circle"], ["selection", "From selected objects"]], st.addType, v => { st.addType = v; paint(); }).wrap);
 
               const drawPreview = () => {
                 planned = planAdd(current(live(), {fitArcs: true}));
@@ -658,7 +641,7 @@ globalThis.WaffleBoardShapeUI = (() => {
               };
 
               if (st.addType !== "selection") {
-                const grid = bel("div", null, "bsh-grid");
+                const grid = bel("div");
                 const f = (label, key, o = {}) => grid.append(bLength(u, st[key], label, v => { st[key] = v; drawPreview(); }, {error: m => say(m, "error"), ...o}).wrap);
                 if (st.addType === "circle") {
                   f("Diameter", "diameter", {positive: true});
@@ -675,15 +658,11 @@ globalThis.WaffleBoardShapeUI = (() => {
               }
               const feedback = bel("div", null, "bsh-notice-box");
               workSec.append(feedback);
-              form.append(workSec);
+              form.append(WaffleUIKit.section("Add cutout", {actions: workActions}, ...workSec.childNodes));
               drawPreview();
             } else {
               const idx = st.selected, contour = cuts[idx], info = describeCutout(contour, u);
-              const wHd = bel("div", null, "ui-workspace-sec-hd");
-              wHd.append(bel("span", "Cutout " + (idx + 1) + " · " + info.label));
-              const editVtxBtn = WaffleUIKit.iconButton("sketch", "Edit outline vertices", {size: "sm", doc: tDoc(), run: e => { e.stopPropagation(); runCanvasTool("board-edit-vertices"); }});
-              wHd.append(editVtxBtn);
-              workSec.append(wHd);
+              workActions.push(WaffleUIKit.iconButton("sketch", "Edit outline vertices", {size: "sm", doc: tDoc(), run: e => { e.stopPropagation(); runCanvasTool("board-edit-vertices"); }}));
 
               const applyEdit = nextContour => {
                 const cur = current(live(), {fitArcs: true});
@@ -707,7 +686,7 @@ globalThis.WaffleBoardShapeUI = (() => {
               if (info.circle) {
                 const cu = toUser(doc, info.circle.center);
                 const vals = {diameter: info.circle.diameter, cx: cu[0], cy: cu[1]};
-                const grid = bel("div", null, "bsh-grid");
+                const grid = bel("div");
                 const update = () => {
                   try { applyEdit(buildCutoutContour("circle", vals, live())); }
                   catch (e) { st.editError = e.message; st.editBadContour = null; paint(); }
@@ -723,7 +702,7 @@ globalThis.WaffleBoardShapeUI = (() => {
                 const firstR = Object.values(rc.corners).find(c => c.style === "radius")?.size || 0;
                 const firstC = Object.values(rc.corners).find(c => c.style === "chamfer")?.size || 0;
                 const vals = {width: rc.width, height: rc.height, radius: firstR, chamfer: firstC, x: llU[0], y: llU[1]};
-                const grid = bel("div", null, "bsh-grid");
+                const grid = bel("div");
                 const update = (overrideCorners = false) => {
                   try {
                     const corners = (info.kind === "rounded" || info.kind === "chamfered" || info.kind === "mixed") && !overrideCorners ? rc.corners : null;
@@ -745,19 +724,16 @@ globalThis.WaffleBoardShapeUI = (() => {
                 );
                 workSec.append(grid);
               } else {
-                const kv = bel("div", null, "bsh-kv");
-                const kvRow = (k, v) => { const r = bel("div", null, "ui-prop-row"); r.append(bel("span", k), bel("span", v, "ui-prop-value")); return r; };
-                kv.append(kvRow("Size", u.fmt(info.width) + " × " + u.fmt(info.height)), kvRow("Area", u.area(info.area)), kvRow("Segments", String(contour.length)));
-                workSec.append(kv, bel("p", "Use Edit outline vertices to drag individual corners or edges on the canvas.", "bsh-note"));
+                workSec.append(WaffleUIKit.propRow("Size", u.fmt(info.width) + " × " + u.fmt(info.height)), WaffleUIKit.propRow("Area", u.area(info.area)), WaffleUIKit.propRow("Segments", String(contour.length)),
+                  bel("p", "Use Edit outline vertices to drag individual corners or edges on the canvas.", "bsh-note"));
               }
 
               // Corner fillet / chamfer for non-circle cutouts.
               if (info.kind !== "circle") {
-                const rRow = bel("div", null, "bsh-row");
-                rRow.append(
+                workSec.append(
                   bChoice("Corners", [["radius", "Radius"], ["chamfer", "Chamfer"]], st.roundStyle, v => { st.roundStyle = v; }).wrap,
                   bLength(u, st.roundSize, "Size", v => { st.roundSize = v; }, {positive: true, error: m => say(m, "error"), aria: "Cutout corner size"}).wrap,
-                  bbtn("Round corners", () => {
+                  commandRow(bbtn("Round corners", () => {
                     try {
                       const cur = current(live(), {fitArcs: true});
                       const res = editing().roundCorners(cur, {contour: idx}, {style: st.roundStyle, size: st.roundSize});
@@ -768,13 +744,11 @@ globalThis.WaffleBoardShapeUI = (() => {
                       refreshHead();
                       paint();
                     } catch (e) { st.editError = e.message; st.editBadContour = null; paint(); }
-                  })
-                );
-                workSec.append(rRow);
+                  })));
               }
 
               if (st.editError) workSec.append(WaffleUIKit.notice({tone: "danger", text: st.editError, doc: tDoc()}));
-              form.append(workSec);
+              form.append(WaffleUIKit.section("Cutout " + (idx + 1) + " · " + info.label, {actions: workActions}, ...workSec.childNodes));
               preview(view, {
                 shape,
                 highlightCutout: idx,
@@ -825,7 +799,7 @@ globalThis.WaffleBoardShapeUI = (() => {
           const {form, view} = split(panel), b0 = current(live()) ? bounds(current(live())) : null;
           const ll = toUser(live(), b0 ? [b0[0], b0[3]] : [0, 0]);
           const st = {type: "rounded", preset: "100x100", width: 100, height: 80, radius: 3, diameter: 50, x: ll[0], y: ll[1], holes: false, holeDiameter: 3.2, holeInset: 4, holeCount: 4, pad: 0};
-          const fields = bel("div", null, "bsh-grid"), extra = bel("div"), note = bel("p", null, "bsh-note");
+          const fields = bel("div"), extra = bel("div"), note = bel("p", null, "bsh-note");
           const types = [["rect", "Rectangle"], ["rounded", "Rounded rectangle"], ["circle", "Circle"], {group: "Standard form factors", options: editing().PRESETS.map(p => ["preset:" + p.id, p.name])}];
           const type = bChoice("Shape", types, st.type, v => { if (v.startsWith("preset:")) { st.type = "preset"; st.preset = v.slice(7); st.holes = true; } else st.type = v; paint(); });
           form.append(type.wrap, fields, extra, note);
@@ -840,7 +814,7 @@ globalThis.WaffleBoardShapeUI = (() => {
             const holes = bCheck(st.type === "preset" ? "Add the form factor's mounting holes" : "Add mounting holes", st.holes, v => { st.holes = v; paint(); });
             extra.append(holes.wrap);
             if (st.holes) {
-              const g = bel("div", null, "bsh-grid");
+              const g = bel("div");
               const p = st.type === "preset" ? editing().PRESETS.find(q => q.id === st.preset) : null;
               if (st.type === "preset" && !st.holeDiameterSet && p?.holes) st.holeDiameter = p.holes.d;
               g.append(bLength(u, st.holeDiameter, "Hole diameter", v => { st.holeDiameter = v; st.holeDiameterSet = true; draw(); }, {positive: true, error: say}).wrap);

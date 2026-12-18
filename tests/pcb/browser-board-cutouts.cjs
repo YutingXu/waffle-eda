@@ -175,7 +175,7 @@ module.exports = async function run(browser) {
       }}).contour;
       H.edit(() => S.apply(H.doc(), E.replaceCutout(cur, 0, mixed), cur.source));
     });
-    await cutPanel.locator(".ui-workspace-sec-hd", {hasText: "Mixed-corner rect"}).waitFor({state: "visible"});
+    await cutPanel.locator(".ui-section-head", {hasText: "Mixed-corner rect"}).waitFor({state: "visible"});
     assert.equal(await cutPanel.getByLabel("Corner radius (mm)").count(), 0, "mixed cutout omits Corner radius");
     assert.equal(await cutPanel.getByLabel("Chamfer size (mm)").count(), 0, "mixed cutout omits Chamfer size");
     await setField(cutPanel.getByLabel("Width (mm)"), "12");
@@ -239,14 +239,16 @@ module.exports = async function run(browser) {
     const bshSummary = page.locator("#inspector details.inspector-disclosure > summary", {hasText: "Board Shape"});
     await bshSummary.waitFor({state: "visible"});
     await bshSummary.click();
-    const inspCutouts = page.locator("#inspector .bsh-cutouts-sec");
+    const inspCutouts = page.locator("#inspector .bsh-section .ui-section").filter({has: page.locator(".ui-section-title", {hasText: /^Cutouts$/})});
     await inspCutouts.waitFor({state: "visible"});
-    assert.equal(await inspCutouts.locator(".ui-badge").textContent(), "3", "Inspector displays cutout count badge");
+    assert.equal(await inspCutouts.locator(".ui-count").textContent(), "3", "Inspector displays the cutout count");
+    // A cutout's delete shows on its row's hover, as every row's actions do.
+    await inspCutouts.getByRole("listitem").filter({hasText: "Cutout 3"}).hover();
     await inspCutouts.getByRole("button", {name: "Delete cutout 3"}).click();
     await page.waitForFunction(() => WaffleBoardShape.fresh(WaffleNavHost.doc())?.cutouts?.length === 2);
     // Properties follow an edit in the next animation frame (ce54d4c9, the #295 stack).
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => r())));
-    assert.equal(await inspCutouts.locator(".ui-badge").textContent(), "2", "Inspector updates count badge after delete");
+    assert.equal(await inspCutouts.locator(".ui-count").textContent(), "2", "Inspector updates the count after delete");
     await inspCutouts.getByRole("button", {name: "Manage cutouts…"}).click();
     await surface.waitFor({state: "visible"});
     await cutPanel.waitFor({state: "visible"});
