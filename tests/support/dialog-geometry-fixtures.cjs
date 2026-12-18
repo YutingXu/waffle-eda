@@ -99,7 +99,7 @@ function cases(page) {
       await button(bom,"Print…").click();
       const target = page.locator("dialog.print-report-dialog[open]");
       await target.getByRole("combobox",{name:"Paper",exact:true}).waitFor();
-      await target.locator(".print-thumb img").first().waitFor();
+      await target.locator(".ui-thumb img").first().waitFor();
     },
   };
   return [
@@ -112,14 +112,14 @@ function cases(page) {
         await file.locator(":scope > summary").click();
         await file.getByRole("menuitem", {name:"Export", exact:true}).click();
         await file.getByRole("menuitem", {name:"PDF…", exact:true}).click();
-        const target = dialog("Export PDF");
+        const target = dialog(/^Export PDF · /);
         await target.getByRole("combobox", {name:"Paper", exact:true}).waitFor();
         await button(target, "Current document").click();
         const documents = target.getByRole("group", {name:"Documents", exact:true});
         assert.equal(await documents.getByRole("checkbox", {checked:true}).count(), 1);
         assert.ok(await documents.getByRole("checkbox", {name:/ \(board\)$/}).isChecked(), "Current document includes the PCB.");
         await target.getByRole("img", {name:/^Sensor board — /}).first().waitFor();
-        assert.equal(await target.locator('.ui-dialog-actions [data-variant="primary"]').textContent(), "Export PDF…");
+        assert.equal(await target.locator('.ui-split-foot [data-variant="primary"]').textContent(), "Export PDF…");
       },
     },
     {
@@ -415,7 +415,7 @@ function cases(page) {
       async open() {
         const bom = await openFor("schematic", null, "bom", /^Bill of materials/);
         await button(bom, "Print…").click();
-        await dialog("Print").locator(".print-pages").waitFor({state:"attached"});
+        await dialog(/^Print · /).locator(".ui-thumbs").waitFor({state:"attached"});
       },
     },
     {
@@ -463,10 +463,10 @@ function cases(page) {
         await demo();
         await select("pcb");
         await runLoaded("fab");
-        const outputs = dialog("Fabrication outputs");
+        const outputs = dialog(/^Fabrication outputs · /);
         await outputs.getByRole("tab", {name:"Assembly", exact:true}).click();
-        await button(outputs, "Overrides & preview…").click();
-        await dialog("Pick-and-place centroids & rotation offsets").getByRole("combobox").first().waitFor();
+        await button(outputs, "Overrides and preview…").click();
+        await dialog("Pick-and-place centroids and rotation offsets").getByRole("combobox").first().waitFor();
       },
     },
     {

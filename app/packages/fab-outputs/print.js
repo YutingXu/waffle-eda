@@ -1534,7 +1534,12 @@ globalThis.WafflePrint = (() => {
     }
     const choice = (label, values, value, onSelect) => K.propRow(label, K.select(values, {value, onChange: v => { onSelect(v); changed(); }}));
     const check = (label, on, fn) => K.checkbox(label, {checked: on, onChange: v => { fn(v); changed(); }});
-    const section = (title, {note} = {}, ...rows) => { const s = K.section(title, {note}, ...rows); form.append(s); return s; };
+    // Each section is a group named by its heading, as the fieldsets it replaces were.
+    const section = (title, {note} = {}, ...rows) => {
+      const s = K.section(title, {note}, ...rows);
+      s.setAttribute("role", "group"); s.setAttribute("aria-label", title);
+      form.append(s); return s;
+    };
     return {body, form, choice, check, section, paintPages, clearPages: () => grid.replaceChildren(), releasePages};
   }
   // The other output beside the one that opened the dialog, Cancel, and the opening command as the primary. Enter in a
@@ -1577,7 +1582,7 @@ globalThis.WafflePrint = (() => {
     const docBoxes = docs.map(doc => check(doc.name + (doc.kind === "pcb" ? " (board)" : doc.kind === "drawing" ? " (drawing)" : ""), chosen.has(doc.id), v => { v ? chosen.add(doc.id) : chosen.delete(doc.id); }));
     // The two presets of the ticks: the one they match is pressed, neither when they match neither.
     const presets = {all: docs.map(x => x.id), current: current ? [current] : []};
-    const quick = K.segmented([["all", "Whole project"], ["current", "Current document"]], {label: "Documents", onChange: v => {
+    const quick = K.segmented([["all", "Whole project"], ["current", "Current document"]], {label: "Document preset", onChange: v => {
       chosen.clear(); presets[v].forEach(i => chosen.add(i)); docBoxes.forEach((l, n) => { l.querySelector("input").checked = chosen.has(docs[n].id); }); changed();
     }});
     const showPreset = () => {

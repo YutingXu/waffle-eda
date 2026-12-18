@@ -42,7 +42,7 @@ async function onePrintJob(page, name, label, timeout) {
 async function reportDialog(page) {
   const d = page.locator("dialog.print-report-dialog[open]");
   await d.waitFor();
-  await d.locator(".print-thumb img").first().waitFor();
+  await d.locator(".ui-thumb img").first().waitFor();
   return d;
 }
 
@@ -53,12 +53,12 @@ async function bom(page) {
   const opener = b.locator(".ui-split-foot").getByRole("button", {name: "Print…", exact: true});
   await opener.click();
   let d = await reportDialog(page);
-  assert.equal(await d.locator(".ui-dialog-actions button.is-primary").textContent(), "Print…");
-  assert.match(await d.locator(".print-status").textContent(), /page/);
+  assert.equal(await d.locator(".ui-split-foot button.is-primary").textContent(), "Print…");
+  assert.match(await d.locator(".ui-dialog-status").textContent(), /page/);
   if (process.env.SHOTS) { await page.evaluate(() => document.fonts.ready); await page.screenshot({path: path.join(process.env.SHOTS, "print-dialog-bom@2x.png")}); }
-  await d.locator(".ui-dialog-actions").getByRole("button", {name: "Print…", exact: true}).click();
+  await d.locator(".ui-split-foot").getByRole("button", {name: "Print…", exact: true}).click();
   await onePrintJob(page, /-BOM\.pdf$/, "BOM Print…");
-  assert.match(await d.locator(".print-status").textContent(), /Sent to the printer/);
+  assert.match(await d.locator(".ui-dialog-status").textContent(), /Sent to the printer/);
   await page.keyboard.press("Escape");
   await page.locator("dialog.print-report-dialog").waitFor({state:"detached"});
   assert.ok(await opener.evaluate(node => new Promise(resolve =>
@@ -97,7 +97,7 @@ async function messages(page) {
     await page.getByRole("menuitem", {name: "Print…", exact: true}).click();
   }
   const d = await reportDialog(page);
-  await d.locator(".ui-dialog-actions").getByRole("button", {name: "Print…", exact: true}).click();
+  await d.locator(".ui-split-foot").getByRole("button", {name: "Print…", exact: true}).click();
   await onePrintJob(page, / messages\.pdf$/, "Messages Print…");
   await page.evaluate(() => { for (const x of document.querySelectorAll("dialog[open]")) x.close(); WaffleMessages.close(); });
   console.log("PASS Messages › Export › Print… prints through printPDF");
@@ -122,13 +122,13 @@ async function filePrint(page) {
   await page.evaluate(() => WaffleNavHost.act("print"));
   const d = page.locator("dialog.print-dialog[open]");
   await d.waitFor();
-  await d.locator(".print-thumb img").first().waitFor();
+  await d.locator(".ui-thumb img").first().waitFor();
   if (process.env.SHOTS) { await page.evaluate(() => document.fonts.ready); await page.screenshot({path: path.join(process.env.SHOTS, "print-dialog-file@2x.png")}); }
-  await d.locator(".ui-dialog-actions").getByRole("button", {name: "Print…", exact: true}).click();
+  await d.locator(".ui-split-foot").getByRole("button", {name: "Print…", exact: true}).click();
   await onePrintJob(page, /\.pdf$/, "File › Print…", 20000);
   await page.evaluate(() => { window.__cancelPrint = true; });
   await page.keyboard.press("ControlOrMeta+Alt+KeyP");
-  await page.waitForFunction(() => document.querySelector(".print-dialog[open] .print-status")?.textContent === "Printing cancelled.");
+  await page.waitForFunction(() => document.querySelector(".print-dialog[open] .ui-dialog-status")?.textContent === "Printing cancelled.");
   const cancelled = await jobs(page);
   assert.equal(cancelled.length, 1, "a cancelled native print is reported after one job");
   valid(cancelled[0], /\.pdf$/);
@@ -139,25 +139,25 @@ async function filePrint(page) {
 
 async function printVariants(page) {
   const thumbSvgs = async d => {
-    const urls = await d.locator(".print-thumb img").evaluateAll(imgs => imgs.map(i => i.src));
+    const urls = await d.locator(".ui-thumb img").evaluateAll(imgs => imgs.map(i => i.src));
     return page.evaluate(list => Promise.all(list.map(u => fetch(u).then(r => r.text()))), urls);
   };
   const crossCount = svg => (svg.match(/opacity="0\.45"/g) || []).length;
   const waitRefresh = async (d, prevUrl) => {
     await page.clock.runFor(220);
     await page.waitForFunction(old => {
-      const img = document.querySelector("dialog.print-dialog[open] .print-thumb img");
+      const img = document.querySelector("dialog.print-dialog[open] .ui-thumb img");
       return img && img.src && img.src !== old;
     }, prevUrl);
   };
 
-  const variantSelect = d => d.locator("label.print-row", {has: page.locator("span", {hasText: /^Variant$/})}).locator("select");
+  const variantSelect = d => d.getByRole("combobox", {name: "Variant", exact: true});
 
   // 1. Variant-less project: no Variant selector, checkbox visible and checked by default.
   await page.evaluate(() => WaffleNavHost.act("print"));
   let d = page.locator("dialog.print-dialog[open]");
   await d.waitFor();
-  await d.locator(".print-thumb img").first().waitFor();
+  await d.locator(".ui-thumb img").first().waitFor();
   assert.equal(await variantSelect(d).count(), 0, "no Variant select without variants");
   const nfCheckNoVar = d.getByLabel("Cross out not-fitted parts", {exact: true});
   assert.equal(await nfCheckNoVar.isChecked(), true, "Cross out not-fitted parts defaults on");
@@ -177,7 +177,7 @@ async function printVariants(page) {
   await page.evaluate(() => WaffleNavHost.act("print"));
   d = page.locator("dialog.print-dialog[open]");
   await d.waitFor();
-  await d.locator(".print-thumb img").first().waitFor();
+  await d.locator(".ui-thumb img").first().waitFor();
 
   const variantSel = variantSelect(d);
   const nfCheck = d.getByLabel("Cross out not-fitted parts", {exact: true});
@@ -194,7 +194,7 @@ async function printVariants(page) {
   assert.ok(crossCount(svgs[1]) >= 2, "PCB Top SVG preview shows crosses for Lite (" + crossCount(svgs[1]) + ")");
 
   // Switching to Base design removes crosses live.
-  let prev = await d.locator(".print-thumb img").first().getAttribute("src");
+  let prev = await d.locator(".ui-thumb img").first().getAttribute("src");
   await variantSel.selectOption("");
   await waitRefresh(d, prev);
   svgs = await thumbSvgs(d);
@@ -202,14 +202,14 @@ async function printVariants(page) {
   assert.equal(crossCount(svgs[1]), 0, "Base design PCB Top preview has no crosses");
 
   // Switching back to Lite restores crosses live.
-  prev = await d.locator(".print-thumb img").first().getAttribute("src");
+  prev = await d.locator(".ui-thumb img").first().getAttribute("src");
   await variantSel.selectOption(variantIds.lite);
   await waitRefresh(d, prev);
   svgs = await thumbSvgs(d);
   assert.ok(crossCount(svgs[0]) >= 2 && crossCount(svgs[1]) >= 2, "switching back to Lite restores crosses");
 
   // Toggling "Cross out not-fitted parts" off removes crosses live while keeping Lite selected.
-  prev = await d.locator(".print-thumb img").first().getAttribute("src");
+  prev = await d.locator(".ui-thumb img").first().getAttribute("src");
   await nfCheck.uncheck();
   await waitRefresh(d, prev);
   svgs = await thumbSvgs(d);
@@ -217,7 +217,7 @@ async function printVariants(page) {
   assert.equal(crossCount(svgs[1]), 0, "unchecking hides PCB Top crosses");
 
   // Re-checking restores crosses.
-  prev = await d.locator(".print-thumb img").first().getAttribute("src");
+  prev = await d.locator(".ui-thumb img").first().getAttribute("src");
   await nfCheck.check();
   await waitRefresh(d, prev);
   svgs = await thumbSvgs(d);
@@ -237,9 +237,9 @@ async function printVariants(page) {
   });
   d = page.locator("dialog.print-dialog[open]");
   await d.waitFor();
-  await d.locator(".print-thumb img").first().waitFor();
+  await d.locator(".ui-thumb img").first().waitFor();
   assert.equal(await variantSelect(d).count(), 0, "Variant select hidden again on variant-less project");
-  assert.match(await d.locator(".print-status").textContent(), /page/, "renders cleanly without stale-variant error");
+  assert.match(await d.locator(".ui-dialog-status").textContent(), /page/, "renders cleanly without stale-variant error");
   await page.evaluate(() => { for (const x of document.querySelectorAll("dialog[open]")) x.close(); });
   console.log("PASS Print dialog Variant selector, live not-fitted preview crosses, and clean reopen");
 }
@@ -288,8 +288,8 @@ async function smartPdfDialog(page) {
 
   const exportOne = async d => {
     await page.evaluate(() => { window.__exportedPdfs.length = 0; });
-    await d.locator(".ui-dialog-actions").getByRole("button", {name: "Export PDF…", exact: true}).click();
-    await page.waitForFunction(() => window.__exportedPdfs.length >= 1 && /^Exported /.test(document.querySelector("dialog.print-dialog[open] .print-status")?.textContent || ""), null, {timeout: 20000});
+    await d.locator(".ui-split-foot").getByRole("button", {name: "Export PDF…", exact: true}).click();
+    await page.waitForFunction(() => window.__exportedPdfs.length >= 1 && /^Exported /.test(document.querySelector("dialog.print-dialog[open] .ui-dialog-status")?.textContent || ""), null, {timeout: 20000});
     const file = await page.evaluate(() => window.__exportedPdfs.pop());
     assert.match(file.name, /\.pdf$/);
     const info = inspectPdf(Buffer.from(file.b64, "base64"));
@@ -302,7 +302,7 @@ async function smartPdfDialog(page) {
   await page.evaluate(() => WaffleNavHost.act("export-pdf"));
   const d = page.locator("dialog.print-dialog[open]");
   await d.waitFor();
-  await d.locator(".print-thumb img").first().waitFor();
+  await d.locator(".ui-thumb img").first().waitFor();
 
   const linksCheck = d.getByLabel("Links and bookmarks (Smart PDF)", {exact: true});
   const layersCheck = d.getByLabel("Viewer layers", {exact: true});
@@ -366,7 +366,7 @@ async function smartPdfDialog(page) {
   await page.evaluate(() => WaffleNavHost.act("print"));
   const pd = page.locator("dialog.print-dialog[open]");
   await pd.waitFor();
-  await pd.locator(".print-thumb img").first().waitFor();
+  await pd.locator(".ui-thumb img").first().waitFor();
   assert.equal(await pd.getByLabel("Viewer layers", {exact: true}).isChecked(), true);
   assert.equal(await pd.getByLabel("Part property notes", {exact: true}).isChecked(), true);
   assert.equal(await pd.getByLabel("Searchable text", {exact: true}).isChecked(), true);

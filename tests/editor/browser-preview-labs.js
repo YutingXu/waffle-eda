@@ -137,12 +137,12 @@ async function run(browser,url,oldProfile) {
     await page.locator('dialog.calculation-dialog[aria-label="Edit calculation"]').waitFor({state:"detached"});
     const sheetName=await page.evaluate(()=>WaffleNavHost.doc().name);
     await page.evaluate(()=>WaffleNavHost.act("print"));
-    const print = page.getByRole("dialog",{name:"Print",exact:true});
+    const print = page.getByRole("dialog",{name:/^Print · /});
     await print.getByRole("button",{name:"Current document",exact:true}).click();
-    await print.locator(".print-thumb").filter({hasText:sheetName}).first().waitFor();
+    await print.locator(".ui-thumb").filter({hasText:sheetName}).first().waitFor();
     assert.equal(await print.getByLabel("Attach portable project ZIP").isVisible(),true);
     assert.equal(await print.getByLabel("Links and bookmarks (Smart PDF)").isVisible(),true);
-    await print.getByRole("button",{name:"Close",exact:true}).click();
+    await print.getByRole("button",{name:"Cancel",exact:true}).click();
 
     const beforeTouch = await camera(), cdp = await page.context().newCDPSession(page);
     // A finger on a part would move it; pan from blank sheet space.

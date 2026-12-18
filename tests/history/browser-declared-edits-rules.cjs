@@ -207,11 +207,11 @@ async function fab(browser) {
   try {
     await page.evaluate(() => WaffleNavHost.act("fab-preset"));
     await page.locator("dialog.fps-dialog[open]").waitFor();
-    await step(page, "apply a fab preset", () => press(page, "Apply", "dialog.fps-dialog[open]"));
+    await step(page, "apply a fab preset", () => press(page, "Apply profile", "dialog.fps-dialog[open]"));
     await closeDialogs(page);
     await page.evaluate(() => WaffleNavHost.act("fabProfiles"));
-    await page.locator("dialog.fp-dialog[open]").waitFor();
-    await step(page, "apply a fab profile", () => press(page, "Apply profile", "dialog.fp-dialog[open]"));
+    await page.locator("dialog.fab-profiles-dialog[open]").waitFor();
+    await step(page, "apply a fab profile", () => press(page, "Apply profile", "dialog.fab-profiles-dialog[open]"));
   } finally { await page.close(); }
 }
 

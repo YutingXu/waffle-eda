@@ -126,7 +126,7 @@ function input() {
   assert.ok(!(await reads()).some(p=>p.endsWith(".wpcb")));
   assert.equal(await page.evaluate(()=>firstBoardPaint),null);
   await clickMenu("file","export-altium",/^Export$/);
-  const a=page.getByRole("dialog",{name:"Export Altium Project (ASCII)",exact:true});
+  const a=page.getByRole("dialog",{name:"Export Altium project (ASCII)",exact:true});
   await a.getByRole("button",{name:"Export…",exact:true}).click();
   await page.waitForFunction(()=>exportsMade.some(f=>f.name.endsWith("-altium-ascii.zip")));
   assert.ok((await reads()).includes("Board layout.wpcb"));

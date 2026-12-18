@@ -1327,9 +1327,8 @@ globalThis.WafflePickAndPlace = (() => {
       overrides: initialOverrides.map(r => ({...r}))
     };
 
-    // The three sections; a repaint replaces the rules or the preview section in place.
-    let rulesBox = domDoc.createElement("section"), previewBox = domDoc.createElement("section");
-    const replace = (old, next) => { old.replaceWith(next); return next; };
+    // The rules and the preview repaint inside their sections.
+    const rulesList = domDoc.createElement("div"), previewBody = domDoc.createElement("div");
 
     let bottomRow = null;
 
@@ -1347,15 +1346,8 @@ globalThis.WafflePickAndPlace = (() => {
     }
 
     function renderRules() {
-      const addBtn = K.button("Add rule", {
-        variant: "quiet", size: "sm",
-        run: () => {
-          state.overrides.push({match: "footprint", pattern: "SOT-23*", offset: 180, mode: "replace"});
-          renderRules();
-          renderPreview();
-        }
-      });
-      const list = domDoc.createElement("div");
+      const list = rulesList;
+      list.replaceChildren();
       if (!state.overrides.length) {
         list.append(K.empty({text: "No part overrides. Add a rule to set the rotation or centroid of a refdes, footprint, MPN or value."}));
       } else {
@@ -1398,8 +1390,16 @@ globalThis.WafflePickAndPlace = (() => {
           list.append(K.toolbar([matchSel, patField, offField, modeSel, centroidSel, delBtn], {label: "Override rule " + (idx + 1), wrap: true}));
         });
       }
-      rulesBox = replace(rulesBox, K.section("Part overrides", {actions: [addBtn], note: "Set a rotation, a centroid or both. Specificity: RefDes > MPN > Value > Footprint. Supports * wildcards and /regex/."}, list));
     }
+    const addBtn = K.button("Add rule", {
+      variant: "quiet", size: "sm",
+      run: () => {
+        state.overrides.push({match: "footprint", pattern: "SOT-23*", offset: 180, mode: "replace"});
+        renderRules();
+        renderPreview();
+      }
+    });
+    const rulesBox = K.section("Part overrides", {actions: [addBtn], note: "Set a rotation, a centroid or both. Specificity: RefDes > MPN > Value > Footprint. Supports * wildcards and /regex/."}, rulesList);
 
     function renderPreview() {
       const computed = computePlacements(model, currentOptions());
@@ -1443,12 +1443,15 @@ globalThis.WafflePickAndPlace = (() => {
         {tableClass: "ui-table", empty: "No fitted components on this board.", doc: domDoc}
       );
       table.querySelectorAll("th").forEach((th, i) => { if (NUMBERS.includes(i)) th.className = "is-number"; });
-      const previewContent = [table];
+      const summary = domDoc.createElement("p");
+      summary.className = "ui-section-note"; summary.textContent = summaryText;
+      const previewContent = [summary, table];
       if (truncated && K.statusLine) {
         previewContent.push(K.statusLine("Showing first " + PREVIEW_LIMIT + " of " + computed.placements.length + " fitted components. Export CSV to inspect all rows."));
       }
-      previewBox = replace(previewBox, K.section("Placement preview", {note: summaryText}, ...previewContent));
+      previewBody.replaceChildren(...previewContent);
     }
+    const previewBox = K.section("Placement preview", {}, previewBody);
 
     const centroidSel = K.select(CENTROID_MODES, {
       value: state.centroidMode, label: "Centroid mode",

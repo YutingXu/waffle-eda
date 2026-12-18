@@ -185,11 +185,11 @@ module.exports = async function notebookIntegration(browser) {
       await file.locator("summary").click();
       await file.locator("#sub-file-export > .submenu-trigger").hover();
       await file.getByRole("menuitem",{name:"PDF…",exact:true}).click();
-      const dialog = page.getByRole("dialog",{name:"Export PDF",exact:true});
+      const dialog = page.getByRole("dialog",{name:/^Export PDF · /});
       await dialog.getByRole("button",{name:"Current document",exact:true}).click();
       const thumb = dialog.getByRole("img",{name:"Release checks",exact:true});
       await thumb.waitFor();
-      await page.waitForFunction(()=>document.querySelectorAll(".print-pages img").length===1);
+      await page.waitForFunction(()=>document.querySelectorAll(".print-dialog .ui-thumbs img").length===1);
       const preview = await thumb.evaluate(async img=>{
         const xml=await (await fetch(img.src)).text();
         const svg=new DOMParser().parseFromString(xml,"image/svg+xml");

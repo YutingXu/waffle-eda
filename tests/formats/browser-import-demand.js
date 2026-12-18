@@ -205,7 +205,7 @@ module.exports = async function coldImport(browser) {
     await page.locator('details[data-menu="file"] > summary').click();
     await page.locator("#sub-file-export > .submenu-trigger").hover();
     await page.locator('[data-action="export-altium"]').click();
-    const exportDialog = page.getByRole("dialog", {name: "Export Altium Project (ASCII)"});
+    const exportDialog = page.getByRole("dialog", {name: "Export Altium project (ASCII)"});
     await exportDialog.getByText("8 STEP companion files", {exact: true}).waitFor();
     await exportDialog.locator("p").filter({hasText: "choose Embed Model"}).filter({hasText: "Altium source copy"}).waitFor();
     await exportDialog.getByRole("button", {name: "Export Altium source copy…"}).click();

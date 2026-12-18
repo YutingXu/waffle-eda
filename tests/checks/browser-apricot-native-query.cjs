@@ -488,7 +488,7 @@ async function queryConsumers(page,requested) {
   });
   await bom.getByRole("button",{name:"Export PDF…",exact:true}).click();
   const print = page.locator(".print-report-dialog[open]");
-  await print.locator(".print-thumb").first().waitFor();
+  await print.locator(".ui-thumb").first().waitFor();
   const report = await page.evaluate(() => window.queryBOMReport);
   assert.equal(report.sections[0].rows.length,1);
   assert.ok(report.sections[0].rows[0].includes("R1"));
