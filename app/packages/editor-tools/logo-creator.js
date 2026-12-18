@@ -242,6 +242,7 @@ globalThis.WaffleLogo = (() => {
     const enforce = row("Remove thin features", box("Remove thin features"));
     enforce.onchange = () => { state.enforce = enforce.checked; schedule(); };
     const src = K.checkbox("Source", {checked: true, onChange: on => { state.showSource = on; draw(); }});
+    src.querySelector("input").setAttribute("aria-label", "Show source");
     const thin = K.checkbox("Thin features", {checked: true, onChange: on => { state.showThin = on; draw(); }});
     thin.querySelector("input").setAttribute("aria-label", "Highlight thin features");
     row("Show", src); row("", thin);

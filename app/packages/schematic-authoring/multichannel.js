@@ -838,8 +838,8 @@ globalThis.WaffleMultichannel = (() => {
   async function openManager() {
     const h = HOST, p = h.project(), K = await WaffleLazy.need("WaffleUIKit");
     const cfg = settings(p), state = {...cfg};
-    const naming = K.select(Object.entries(NAMING), {value:cfg.naming});
-    const template = K.field({value:cfg.template}); template.spellcheck = false;
+    const naming = K.select(Object.entries(NAMING), {value:cfg.naming, label:"Channel naming"});
+    const template = K.field({value:cfg.template, label:"Naming template"}); template.spellcheck = false;
     const digits = K.select([1, 2, 3, 4].map(n => [n, n + " digit" + (n > 1 ? "s" : "")]), {value:cfg.digits});
     const namingRow = K.propRow("Channel naming", naming, {help:"Net labels inside a channel are local to it; ports and power ports are shared."});
     const tRow = K.propRow("Template", template, {help:"Template tokens: {ref}, {prefix}, {num}, {num0}, {gate}, {ch}, {path}, {n}, {alpha}."});

@@ -344,7 +344,7 @@ globalThis.WaffleAnnotate=(()=>{
   // The Order row: its select, and under it in the value column the order's help line with its diagram beside it.
   // extra is a sentence after the help (how positions are taken). Shared with Positional re-annotate PCB.
   function orderRow(K,orders,value,extra,onChange){
-    const row=K.propRow("Order",K.select(orders.map(o=>[o.key,o.label]),{value}),{help:" "}),help=row.querySelector(".ui-prop-help"),select=row.querySelector("select");
+    const row=K.propRow("Order",K.select(orders.map(o=>[o.key,o.label]),{value,label:"Order of processing"}),{help:" "}),help=row.querySelector(".ui-prop-help"),select=row.querySelector("select");
     const draw=()=>help.replaceChildren(WaffleNavCommon.el("span",orders.find(o=>o.key===select.value).help+extra),diagram(select.value));
     help.classList.add("ann-help");
     select.addEventListener("change",()=>{draw();onChange(select.value);});
@@ -374,7 +374,7 @@ globalThis.WaffleAnnotate=(()=>{
     const defs=new Map(project.library.map(d=>[d.id,d]));
     const multi=sheets.some(s=>s.items.some(i=>i.kind==="part"&&(unitOf(i)||(unitCountOf(defs.get(i.def))||1)>1)));
     if(!multi)state.matching="none";
-    const matchSelect=K.select(MATCHING.map(m=>[m.key,m.label]),{value:state.matching,disabled:!multi,
+    const matchSelect=K.select(MATCHING.map(m=>[m.key,m.label]),{value:state.matching,label:"Matching options",disabled:!multi,
       onChange:v=>{state.matching=v;remember.set({...remember.get(),matching:state.matching});refresh("none","Matching changed. Update the change list to apply it.");}});
 
     // Sheets to annotate.
@@ -403,7 +403,7 @@ globalThis.WaffleAnnotate=(()=>{
     // Back annotation.
     const backRow=K.checkbox("Update designators of linked board footprints",{checked:state.boardsOn,disabled:!boards.length,
       onChange:v=>{state.boardsOn=v;boardSelect.disabled=!v;render();}});
-    const boardSelect=K.select([...(boards.length>1?[["*","All boards"]]:[]),...boards.map(b=>[b.id,b.name])],{value:boards.length>1?"*":boards[0]?.id||"",
+    const boardSelect=K.select([...(boards.length>1?[["*","All boards"]]:[]),...boards.map(b=>[b.id,b.name])],{value:boards.length>1?"*":boards[0]?.id||"",label:"Board to back-annotate",
       disabled:!boards.length,onChange:v=>{state.board=v;render();}});
     state.board=boardSelect.value||"*";
     const boardRow=K.propRow("Board",boardSelect,{help:" "}),backNote=boardRow.querySelector(".ui-prop-help");

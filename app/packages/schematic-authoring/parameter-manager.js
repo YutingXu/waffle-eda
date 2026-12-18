@@ -293,7 +293,7 @@ globalThis.WaffleParameterManager = (() => {
     const syncSelAll = () => syncMaster(selAll, visibleRows.length, visibleRows.filter(r => pickedRows.has(r.key)).length);
     const syncPreviewAll = () => syncMaster(previewAll, previewRows.length, previewRows.filter(c => c.accepted).length);
 
-    const scopeSel = K.select([["parts", "All components"], ["selected", "Selected components"], ["documents", "Sheet parameters"], ["project", "Project parameters"]], {value: scope});
+    const scopeSel = K.select([["parts", "All components"], ["selected", "Selected components"], ["documents", "Sheet parameters"], ["project", "Project parameters"]], {value: scope, label: "Parameter scope"});
     let filterRaw = "", dlg = null, previewCount = null;
     const applyFilter = val => { filterRaw = String(val || "").trim(); filterText = filterRaw.toLowerCase(); renderEdit(); };
     const scheduleFilter = val => {
