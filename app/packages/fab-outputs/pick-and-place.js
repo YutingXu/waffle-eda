@@ -1327,10 +1327,9 @@ globalThis.WafflePickAndPlace = (() => {
       overrides: initialOverrides.map(r => ({...r}))
     };
 
-    const body = domDoc.createElement("div");
-    const settingsBox = domDoc.createElement("div");
-    const rulesBox = domDoc.createElement("div");
-    const previewBox = domDoc.createElement("div");
+    // The three sections; a repaint replaces the rules or the preview section in place.
+    let rulesBox = domDoc.createElement("section"), previewBox = domDoc.createElement("section");
+    const replace = (old, next) => { old.replaceWith(next); return next; };
 
     let bottomRow = null;
 
@@ -1348,7 +1347,6 @@ globalThis.WafflePickAndPlace = (() => {
     }
 
     function renderRules() {
-      rulesBox.replaceChildren();
       const addBtn = K.button("Add rule", {
         variant: "quiet", size: "sm",
         run: () => {
@@ -1359,7 +1357,7 @@ globalThis.WafflePickAndPlace = (() => {
       });
       const list = domDoc.createElement("div");
       if (!state.overrides.length) {
-        list.append(K.empty({title: "No part overrides", text: "Add a rule to set the rotation or centroid of a refdes, footprint, MPN, or value."}));
+        list.append(K.empty({text: "No part overrides. Add a rule to set the rotation or centroid of a refdes, footprint, MPN or value."}));
       } else {
         state.overrides.forEach((rule, idx) => {
           const matchSel = K.select([
@@ -1400,14 +1398,13 @@ globalThis.WafflePickAndPlace = (() => {
           list.append(K.toolbar([matchSel, patField, offField, modeSel, centroidSel, delBtn], {label: "Override rule " + (idx + 1), wrap: true}));
         });
       }
-      rulesBox.append(K.section("Part overrides", {actions: [addBtn], note: "Set a rotation, a centroid or both. Specificity: RefDes > MPN > Value > Footprint. Supports * wildcards and /regex/."}, list));
+      rulesBox = replace(rulesBox, K.section("Part overrides", {actions: [addBtn], note: "Set a rotation, a centroid or both. Specificity: RefDes > MPN > Value > Footprint. Supports * wildcards and /regex/."}, list));
     }
 
     function renderPreview() {
-      previewBox.replaceChildren();
       const computed = computePlacements(model, currentOptions());
       const s = computed.stats;
-      const PREVIEW_LIMIT = 100;
+      const PREVIEW_LIMIT = 100, NUMBERS = [3, 4, 6]; // X, Y and Rotation end-align
       const truncated = computed.placements.length > PREVIEW_LIMIT;
       const summaryText = s.components + " fitted" +
         (s.centroidShifted ? " · " + s.centroidShifted + " shifted from origin (max " + trim(s.maxCentroidDeltaMm, 3) + " mm)" : "") +
@@ -1415,7 +1412,7 @@ globalThis.WafflePickAndPlace = (() => {
         (truncated ? " · showing first " + PREVIEW_LIMIT + " of " + computed.placements.length : "");
 
       const table = K.analysisTable(
-        ["Ref", "Footprint", "Side", "X (mm)", "Y (mm)", "ΔCentroid", "Rotation", "Rule"],
+        ["Ref", "Footprint", "Side", "X", "Y", "ΔCentroid", "Rotation", "Rule"],
         computed.placements.slice(0, PREVIEW_LIMIT),
         r => {
           const tr = domDoc.createElement("tr");
@@ -1427,15 +1424,15 @@ globalThis.WafflePickAndPlace = (() => {
             r.ref,
             r.footprint,
             r.layer,
-            fixed(r.cam[0], 3),
-            fixed(r.cam[1], 3),
+            fixed(r.cam[0], 3) + " mm",
+            fixed(r.cam[1], 3) + " mm",
             r.centroidShifted ? K.badge(dStr, "info") : "—",
             r.rotationOffset ? K.badge(rotStr, "accent") : rotStr,
             r.rotationRules?.length ? rulesSummary(r.rotationRules) : (r.rotationRule ? ruleSummary(r.rotationRule) : "—")
           ];
           for (let i = 0; i < cells.length; i++) {
             const td = domDoc.createElement("td");
-            if (i === 3 || i === 4) td.className = "is-number";
+            if (NUMBERS.includes(i)) td.className = "is-number";
             const cell = cells[i];
             if (typeof cell === "string") td.textContent = cell;
             else if (cell) td.append(cell);
@@ -1445,11 +1442,12 @@ globalThis.WafflePickAndPlace = (() => {
         },
         {tableClass: "ui-table", empty: "No fitted components on this board.", doc: domDoc}
       );
+      table.querySelectorAll("th").forEach((th, i) => { if (NUMBERS.includes(i)) th.className = "is-number"; });
       const previewContent = [table];
       if (truncated && K.statusLine) {
         previewContent.push(K.statusLine("Showing first " + PREVIEW_LIMIT + " of " + computed.placements.length + " fitted components. Export CSV to inspect all rows."));
       }
-      previewBox.append(K.section("Placement preview", {note: summaryText}, ...previewContent));
+      previewBox = replace(previewBox, K.section("Placement preview", {note: summaryText}, ...previewContent));
     }
 
     const centroidSel = K.select(CENTROID_MODES, {
@@ -1474,22 +1472,21 @@ globalThis.WafflePickAndPlace = (() => {
       value: state.bottomConvention, label: "Bottom-side rotation",
       onChange: v => { state.bottomConvention = v; renderPreview(); }
     });
-    const provCheck = K.checkbox("Include centroid delta & rotation offset columns in CSV", {
+    const provCheck = K.checkbox("Include centroid delta and rotation offset columns in CSV", {
       checked: state.provenance,
       onChange: v => { state.provenance = v; }
     });
 
     bottomRow = K.propRow("Bottom rotation", bottomSel);
     bottomRow.hidden = state.assembler !== "custom";
-    settingsBox.append(K.section("Centroid & assembler", {quiet: true},
+    const settingsBox = K.section("Centroid and assembler", {},
       K.propRow("Centroid", centroidSel),
       K.propRow("Pads", padFilterSel),
       K.propRow("Assembler", asmSel),
       bottomRow,
       K.propRow("Provenance", provCheck)
-    ));
+    );
 
-    body.append(settingsBox, rulesBox, previewBox);
     renderRules();
     renderPreview();
 
@@ -1518,18 +1515,13 @@ globalThis.WafflePickAndPlace = (() => {
 
     const actions = [];
     if (ctx?.project) {
-      actions.push({
-        label: "Save to project",
-        variant: "quiet",
-        run: () => { saveToProject(); return false; }
-      });
+      actions.push({label: "Save to project", role: "utility", run: () => { saveToProject(); return false; }});
     }
     actions.push(
-      {label: "Cancel"},
+      {label: "Cancel", role: "dismiss"},
       {
         label: "Apply",
-        variant: "primary",
-        primary: true,
+        role: "primary",
         run: () => {
           const valid = state.overrides.map(r => cleanRule(r)).filter(Boolean);
           onApply?.({
@@ -1546,8 +1538,10 @@ globalThis.WafflePickAndPlace = (() => {
     );
 
     const dlg = globalThis.WaffleShell.dialog({
-      title: "Pick-and-place centroids & rotation offsets",
-      body: [body],
+      title: "Pick-and-place centroids and rotation offsets",
+      size: "large",
+      labelWidth: 120,
+      body: [settingsBox, rulesBox, previewBox],
       actions,
       doc: domDoc
     });
