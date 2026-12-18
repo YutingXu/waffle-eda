@@ -242,7 +242,6 @@ function fieldClipResults(items) {
 const CLIPPED_FIELDS = [
   ["AI integration", "Saved project"],
   ["AI integration", "Workspace root folder"],
-  ["Add New Drawing", "Contents"],
   ["Bill of Materials", "Filter Line #"],
   ["Bill of Materials", "Manufacturer part number"],
   ["Bill of Materials", "Supplier part number"],
