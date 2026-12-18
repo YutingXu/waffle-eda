@@ -1037,46 +1037,34 @@ globalThis.WaffleQuery = (() => {
       ui.compilation=compiled;
       ui.fieldHints?.update(compiled,{kind:compiled.plan?.kind || "object"});
     }
-    const actions = el("div", null, "query-actions");
-    const applyBtn = button("Apply", run_, "query-apply primary ui-button");
-    applyBtn.dataset.variant = "primary"; applyBtn.dataset.size = "sm";
-    const clearBtn = button("Clear", () => clear(), "query-clear-button ui-button");
-    clearBtn.dataset.size = "sm";
-    const star = button("★", () => toggleFavourite(input.value), "query-star ui-button", "Add to or remove from favourites"); star.dataset.size = "sm"; star.setAttribute("aria-pressed", "false");
-    const count = el("span", null, "query-count");
-    actions.append(applyBtn, clearBtn, star, count);
-    const modeRow = el("fieldset", null, "query-modes"); modeRow.append(el("legend", "On apply"));
-    for (const [k, label, tip] of [["select", "Select", "Select the matching objects"], ["zoom", "Zoom", "Zoom to the matching objects"], ["mask", "Mask", "Dim everything else"], ["highlight", "Highlight", "Outline the matching objects"]]) {
-      const l = el("label", null, "query-mode"), c = el("input", null, "ui-checkbox"); c.type = "checkbox"; c.checked = !!modes[k]; c.title = tip;
-      c.onchange = () => {modes[k] = c.checked; store.set(MODES_KEY, modes); if (applied) {applied.modes[k] = c.checked; if (!applied.modes.mask && !applied.modes.highlight) clear(true); else host.invalidate();}};
-      l.append(c, document.createTextNode(" " + label)); modeRow.append(l);
-    }
-    // Query helper: click to build an expression.
-    const helper = el("details", null, "query-helper"); helper.open = true; helper.append(el("summary", "Query helper"));
-    const chips = el("div", null, "query-chips");
-    const chip = (text, ins = text, title) => {const b = button(text, () => insert(ins), "query-chip ui-button", title || "Insert " + ins); b.dataset.size = "sm"; chips.append(b);};
-    for (const k of ["IsTrack", "IsVia", "IsPad", "IsComponent", "IsPolygon", "IsWire", "IsNetLabel", "IsPort"]) chip(k);
-    for (const k of ["And", "Or", "Not", "(", ")"]) chip(k);
-    for (const [k, ins] of [["Width <", "Width < 0.2mm"], ["HoleSize >", "HoleSize > 0.3mm"], ["Comment Like", "Comment Like '10k*'"]]) chip(k, ins);
-    const pickRow = el("div", null, "query-pick");
-    const what = el("select", null, "ui-field"); what.dataset.size = "sm"; what.setAttribute("aria-label", "Query helper function");
-    for (const [v, label] of [["net", "InNet"], ["netclass", "InNetClass"], ["component", "InComponent"], ["componentclass", "InComponentClass"], ["layer", "OnLayer"]]) what.add(new Option(label, v));
-    const which = el("select", null, "ui-field"); which.dataset.size = "sm"; which.setAttribute("aria-label", "Query helper value");
+    const U = WaffleUIKit;
+    const applyBtn = U.button("Apply", {variant:"primary", size:"sm", run:run_});
+    const clearBtn = U.button("Clear", {variant:"quiet", size:"sm", run:() => clear()});
+    const star = U.button("Favourite", {variant:"quiet", size:"sm", pressed:false, run:() => toggleFavourite(input.value), title:"Add to or remove from favourites"});
+    const status = U.statusLine(""), count = status.querySelector(".ui-status-text");
+    const modeRow = U.chips([["select", "Select", "Select the matching objects"], ["zoom", "Zoom", "Zoom to the matching objects"], ["mask", "Mask", "Dim everything else"], ["highlight", "Highlight", "Outline the matching objects"]]
+      .map(([k, label, tip]) => U.chip(label, {pressed:!!modes[k], title:tip, onToggle:on => {
+        modes[k] = on; store.set(MODES_KEY, modes);
+        if (applied) {applied.modes[k] = on; if (!applied.modes.mask && !applied.modes.highlight) clear(true); else host.invalidate();}
+      }})), "On apply");
+    // Query helper: press a term to insert it into the expression.
+    const term = (text, ins = text, title) => U.button(text, {size:"sm", run:() => insert(ins), title:title || "Insert " + ins});
+    const terms = U.chips([...["IsTrack", "IsVia", "IsPad", "IsComponent", "IsPolygon", "IsWire", "IsNetLabel", "IsPort", "And", "Or", "Not", "(", ")"].map(k => term(k)),
+      ...[["Width <", "Width < 0.2mm"], ["HoleSize >", "HoleSize > 0.3mm"], ["Comment Like", "Comment Like '10k*'"]].map(([k, ins]) => term(k, ins))], "Query terms");
+    const what = U.select([["net", "InNet"], ["netclass", "InNetClass"], ["component", "InComponent"], ["componentclass", "InComponentClass"], ["layer", "OnLayer"]], {label:"Query helper function"});
+    const which = U.select([], {label:"Query helper value"});
     const fillWhich = () => {which.replaceChildren(); const list = namesFor(what.value); if (!list.length) which.add(new Option("(none)", "")); for (const v of list) which.add(new Option(what.value === "layer" ? displayName(v) : v, v));};
     what.onchange = fillWhich; which.onfocus = () => {if (which.options.length <= 1) fillWhich();};
-    const add = button("Insert", () => {if (!which.value) return; insert({net:"InNet", netclass:"InNetClass", component:"InComponent", componentclass:"InComponentClass", layer:"OnLayer"}[what.value] + "(" + quote(which.value) + ")");}, "query-chip ui-button");
-    const fromSel = button("From selection", () => {
+    const add = U.button("Insert", {variant:"quiet", size:"sm", run:() => {if (!which.value) return; insert({net:"InNet", netclass:"InNetClass", component:"InComponent", componentclass:"InComponentClass", layer:"OnLayer"}[what.value] + "(" + quote(which.value) + ")");}});
+    const fromSel = U.button("From selection", {variant:"quiet", size:"sm", title:"Build a query from the selected object", run:() => {
       const d = host.doc(), id = host.selection()[0], item = id && d.items.find(i => i.id === id);
       if (!item) {host.info("Select an object first."); return;}
       input.value = fromItem(d, item, {project:host.project(), defs:host.defs(), revision:host.revision()}); validate(); input.focus();
-    }, "query-chip ui-button", "Build a query from the selected object");
-    add.dataset.size = "sm"; fromSel.dataset.size = "sm";
-    pickRow.append(what, which, add, fromSel);
-    helper.append(chips, pickRow);
+    }});
+    const helper = U.section("Query helper", {collapsible:true}, terms, U.chips([what, which, add, fromSel], "Insert a function"));
+    const historySel = U.select([], {label:"Query history"}), favSel = U.select([], {label:"Favourite queries"});
+    for (const sel of [historySel, favSel]) sel.onchange = () => {if (sel.value) {input.value = sel.value; validate(); run_();} sel.value = "";};
     const lists = el("div", null, "query-lists");
-    const historySel = el("select", null, "ui-field"); historySel.dataset.size = "sm"; historySel.setAttribute("aria-label", "Query history");
-    const favSel = el("select", null, "ui-field"); favSel.dataset.size = "sm"; favSel.setAttribute("aria-label", "Favourite queries");
-    for (const s of [historySel, favSel]) s.onchange = () => {if (s.value) {input.value = s.value; validate(); run_();} s.value = "";};
     lists.append(historySel, favSel);
     const help = el("p", null, "query-help"), C = globalThis.WaffleNavCommon, K = globalThis.WaffleKeymap;
     C.shortcutTitle(applyBtn, "Apply the query", "Enter");
@@ -1084,14 +1072,18 @@ globalThis.WaffleQuery = (() => {
       const key = K?.hintKey("query-clear", host.doc().kind);
       C.shortcutTitle(clearBtn, "Clear the filter", key);
       help.replaceChildren("Examples: IsVia And HoleSize > 0.3mm · InNet('GND') · Comment Like '10k*' · Not OnLayer('Top'). ",
-        WaffleShortcut.render("Enter", {variant:"inline"}), " applies, ", WaffleShortcut.render("Escape", {variant:"inline"}));
-      if (key) help.append(" or ", WaffleShortcut.render(key, {variant:"inline"}));
+        WaffleShortcut.render("Enter", {variant:"inline-keycap"}), " applies, ", WaffleShortcut.render("Escape", {variant:"inline-keycap"}));
+      if (key) help.append(" or ", WaffleShortcut.render(key, {variant:"inline-keycap"}));
       help.append(" clears.");
     }
     refreshShortcuts(); K?.onChange(refreshShortcuts); host.on("document", refreshShortcuts);
     const inputWrap = el("div", null, "query-input-wrap");
-    inputWrap.append(input);
-    panel.append(head, inputWrap, error, actions, modeRow, helper, lists, help);
+    // The expression's caption sits over it, its examples under it.
+    inputWrap.append(input, error, help);
+    const expression = U.propRow("Query expression", inputWrap, {stacked:true});
+    const body = el("div", null, "ui-panel-body");
+    body.append(expression, U.propRow("On apply", modeRow), helper, lists);
+    panel.append(head, U.toolbar([applyBtn, clearBtn, status, "->", star], {label:"Filter"}), body);
     nav.append(panel);
     const completer = globalThis.WaffleQueryComplete?.attach?.(input, {
       container: inputWrap,
@@ -1113,6 +1105,8 @@ globalThis.WaffleQuery = (() => {
     return true;
   }
   function toggle(show) {
+    // The panel is built from the UI kit, which is prefetched at idle; the first open waits for it if it is not.
+    if (!panel && !globalThis.WaffleUIKit) {WaffleLazy.need("WaffleUIKit").then(() => toggle(show), e => host?.info(e.message)); return;}
     if (!panel && !build()) return;
     const on = show ?? panel.hidden;
     if (!on) stopApply();

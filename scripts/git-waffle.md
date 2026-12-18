@@ -31,7 +31,7 @@ python3 native/git_head.py --install-merge-driver /path/to/design-repo
 
 Setup registers `merge.waffle.name` and `merge.waffle.driver` in that repository's local Git config and adds entries to `.gitattributes` for `.waffle`, `.wsch`, `.wpcb`, `.wdraw`, `.wpanel`, `.wlib` and `.wblock`. Commit `.gitattributes` to share the entries. Each clone registers the driver explicitly. `--uninstall-merge-driver <repo>` removes the local config section.
 
-When a conflict remains, Git keeps Base, Ours and Theirs in the index. The optional driver keeps the Ours file intact. In Waffle, choose **Project › Git › Resolve merge conflicts…** to compare sides and choose a resolution. **Apply to Editor** updates the design, **File › Save** writes it, and you stage the result in Git. When the conflict involves records the editor cannot resolve safely, review the exact file versions in Git or export them from the dialog.
+When a conflict remains, Git keeps Base, Ours and Theirs in the index. The optional driver keeps the Ours file intact. In Waffle, choose **Project › Git › Resolve merge conflicts…** to compare sides and choose a resolution. **Apply to editor** updates the design, **File › Save** writes it, and you stage the result in Git. When the conflict involves records the editor cannot resolve safely, review the exact file versions in Git or export them from the dialog.
 
 ## History, blame and branches
 

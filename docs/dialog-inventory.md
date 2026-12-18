@@ -17,9 +17,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/pcb-placement/autoplace.js | modal | 1 | Auto Place proposal and Plan Power Planes |
 | app/packages/pcb-autorouter/autorouter.js | modal | 1 | Autorouter |
 | app/packages/schematic-authoring/blocks.js | modal | 1 | Layout blocks, Save layout block and Place layout block |
-| app/packages/pcb-editing/board-shape-ui.js | modal | 1 | Board perimeter |
 | app/packages/bom/bom.js | shell | 1 | Bill of materials |
-| app/packages/pcb-routing/bus-route.js | modal | 1 | Interactive bus routing |
 | app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part, Place calculation and Edit calculation |
 | app/packages/schematic-authoring/channels.js | popover | 2 | Repeat as channels card and channel group card |
 | app/packages/editor-tools/clip-history.js | modal | 1 | Clipboard history |
@@ -28,7 +26,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/library/component-swap.js | modal | 1 | Swap component, library replacement and variant picker |
 | app/packages/drc/constraints.js | modeless | 1 | Constraint Manager |
 | app/packages/review/design-review.js | modal | 1 | Export Design |
-| app/packages/history-diff-merge/diff-view.js | popover | 1 | Comparison display options |
 | app/packages/drc/drc-fixes.js | popover | 1 | Suggested fixes |
 | app/packages/schematic-authoring/dynamic-symbol.js | modal | 1 | Dynamic Connector Pins |
 | app/packages/eco-netlist/eco.js | modal | 1 | Sync Settings |
@@ -46,7 +43,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/pcb-autorouter/fanout.js | modal | 1 | Fanout |
 | app/packages/editor-tools/find-replace.js | modeless | 1 | Find and Replace Text |
 | app/shell/project-io-staging/foreign-draft-ui.js | modal | 1 | Close or restore a foreign project draft |
-| app/packages/history-diff-merge/git-picker.js | modal | 1 | Choose a revision |
 | app/packages/pcb-stackup/hdi.js | modal | 1 | HDI Via Setup |
 | app/packages/translator-worker/import-worker-client.js | modal | 1 | Choose design files |
 | app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input Diagnostics (Help › Troubleshooting) |
@@ -54,20 +50,13 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/insights/insights-ui.js | popover | 1 | Insight details |
 | app/packages/editor-tools/find-similar-dialog.js | modal | 1 | Find Similar Objects on boards and schematics |
 | app/shell/commands-keymap/keymap-editor.js | modal | 1 | Keyboard shortcuts editor |
-| app/packages/pcb-editing/layer-sets.js | modal | 1 | Layer sets |
-| app/packages/pcb-routing/length-tuning.js | modal | 2 | Length properties and Length tuning |
-| app/packages/library/library-editor.js | modal | 1 | New component |
+| app/packages/library/library-editor.js | shell | 1 | New component |
 | app/packages/library/library-panel.js | factory | 2 | Editors, wizards, library sources and component management listed below, and the Symbol and Footprint Editor tabs (a non-modal dialog in a document view) |
 | app/packages/library/library-ui.js | popover | 1 | Library parameter filters (the Library panel and the Library tab) |
 | app/packages/editor-tools/logo-creator.js | modal | 1 | Logo Creator |
 | app/packages/mcad-dxf/mcad-panel.js | modal | 1 | Mechanical collaboration prompts |
-| app/packages/history-diff-merge/merge-ui.js | modal | 1 | Resolve merge conflicts |
 | app/packages/schematic-authoring/multichannel.js | modal | 1 | Multichannel Manager and Copy Room Formats |
 | app/packages/editor-tools/paste-special.js | modal | 1 | Paste Special and Paste Array |
-| app/packages/pcb-editing/pcb-draw.js | modal | 1 | PCB placement properties |
-| app/packages/pcb-editing/pcb-selection-inspector.js | modal | 1 | Design rule checks |
-| app/packages/pcb-editing/pcb-selection-inspector.js | popover | 1 | Snap options |
-| app/packages/pcb-editing/pin-swap.js | modeless | 1 | Automatic Net/Pin Optimizer |
 | app/packages/pcb-pours/polygon-pour.js | modal | 1 | Polygon Pour |
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
 | app/packages/fab-outputs/print.js | modal | 1 | Print and Export PDF |
@@ -79,7 +68,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/shell/project-io-staging/release-ui.js | modal | 1 | Release |
 | app/packages/review/review-annotate.js | popover | 1 | Add comment on canvas |
 | app/packages/review/revision-panel.js | modal | 1 | Change table |
-| app/packages/history-diff-merge/revisions-ui.js | modal | 1 | Project Revisions |
 | app/packages/drc/rule-sets.js | modal | 1 | Design rule sets |
 | app/packages/drc/rules.js | modal | 1 | Rules and Constraints Editor |
 | app/packages/schematic-authoring/sch-object-forms.js | modal | 1 | Place sheet symbol and Add sheet entry |
@@ -92,7 +80,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/stress/stress.js | shell | 1 | Component stress |
 | app/packages/pcb-placement/support-placement.js | popover | 1 | Support component placement |
 | app/packages/library/symbols.js | modal | 1 | Symbol styles and skipped mappings report |
-| app/packages/pcb-editing/teardrops.js | modal | 1 | Teardrops |
 | app/shell/prefs-theme-i18n/theme-editor.js | modal | 1 | Theme editor and customization |
 | app/shell/prefs-theme-i18n/theme-picker.js | modal | 1 | Quick theme picker |
 | app/shell/ui/dialog.js | factory | 1 | Shared dialog builder for the shell workflows listed below |
@@ -104,7 +91,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/view3d/view3d.js | popover | 1 | 3D view options |
 | app/packages/onboarding-compat/vscode-keys.js | modal | 1 | Import VS Code keybindings |
 | app/packages/onboarding-compat/vscode-theme.js | shell | 2 | Import VS Code colour theme and Import VS Code keybindings |
-| app/packages/pcb-routing/xsignals.js | modal | 1 | xSignals Wizard |
 | app/packages/annotate/pcb-annotate.js | modal | 1 | Positional re-annotate PCB and Board-level channel designators |
 | app/packages/drc/testpoint-manager.js | modal | 1 | Testpoint Manager |
 | app/packages/schematic-authoring/parameter-manager.js | modal | 1 | Parameter Manager |
@@ -113,15 +99,16 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 
 ## Tool surfaces
 
-Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a dialog. A tool floats, docks beside the editor or tears off into its own window, and stays open while the design changes. Each row is an `openTool` call. Panelize has two: the tool itself, and the request a Mirror window forwards to the Writer.
+Nine CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a dialog. A tool floats, docks beside the editor or tears off into its own window, and stays open while the design changes. Each row is an `openTool` call. Panelize has two: the tool itself, and the request a Mirror window forwards to the Writer.
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
 | app/packages/eco-netlist/eco.js | tool | 1 | Update PCB from Schematics and Update Schematics from PCB |
 | app/packages/panelize/panel-ui.js | tool | 2 | Panelize |
-| app/packages/pcb-editing/board-shape-ui.js | tool | 1 | Board Shape |
-| app/packages/pcb-editing/component-classes.js | tool | 1 | Component Classes |
-| app/packages/pcb-editing/via-fence.js | tool | 1 | Via Fencing |
+| app/packages/pcb-editing/board-shape-ui.js | tool | 1 | Board shape |
+| app/packages/pcb-editing/component-classes.js | tool | 1 | Component classes |
+| app/packages/pcb-editing/pin-swap.js | tool | 1 | Automatic net/pin optimiser |
+| app/packages/pcb-editing/via-fence.js | tool | 1 | Via fencing |
 | app/packages/pdn/pdn-view.js | tool | 1 | PDN analyser |
 | app/packages/si/si.js | tool | 1 | Signal integrity |
 | app/packages/thermal/thermal-view.js | tool | 1 | Thermal analysis |
@@ -140,7 +127,14 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/shell/project-io-staging/window-commands-ui.js | shell | 2 | Windows (butter.windows) and Pending edit review |
 | app/shell/workbench/context-menu.js | shell | 1 | DRC rule explanation |
 | app/shell/project-io-staging/leave-project.js | shell | 1 | Save before leaving or closing a project |
-| app/packages/pcb-editing/component-classes.js | shell | 1 | Rename component class |
+| app/packages/pcb-editing/board-shape-ui.js | shell | 1 | Board perimeter |
+| app/packages/pcb-routing/bus-route.js | shell | 1 | Interactive bus routing |
+| app/packages/pcb-editing/layer-sets.js | shell | 1 | Layer sets |
+| app/packages/pcb-routing/length-tuning.js | shell | 2 | Length tuning properties and Length tuning |
+| app/packages/pcb-editing/pcb-draw.js | shell | 1 | Draw tool properties (Place pad and the other draw tools' Tab dialog) |
+| app/packages/pcb-editing/pcb-selection-inspector.js | shell | 1 | Apply values that break the design rules? |
+| app/packages/pcb-editing/teardrops.js | shell | 1 | Teardrops |
+| app/packages/pcb-routing/xsignals.js | shell | 1 | xSignals |
 | app/packages/datasheets/datasheet-reader.js | shell | 2 | Download a datasheet and Embed a datasheet |
 | app/packages/drawings/drawing.js | shell | 1 | Add drawing, Add drawing view or table, and Place or Edit text |
 | app/packages/drawings/drawing-titleblock-ui.js | shell | 2 | Title block editor and Drawing templates |
@@ -154,9 +148,8 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/packages/drc/drc-waivers.js | shell | 2 | Waive Violation and DRC Waivers |
 | app/packages/editor-tools/drop-ui.js | shell | 1 | Approve drop (butter.drop): large files and STEP models that change a shared footprint |
 | app/shell/project-io-staging/folder-project-ui.js | shell | 2 | Private draft recovery, missing or externally changed files, dependent saves and saved conflict review |
-| app/packages/history-diff-merge/git-picker.js | shell | 3 | Commit staged project files, retry a comparison and set up the Waffle merge driver |
+| app/packages/history-diff-merge/git-picker.js | shell | 6 | Choose a revision, commit staged project files, retry a comparison, set up the Waffle merge driver (desktop and browser) and Create Git branch |
 | app/packages/history-diff-merge/history-entry.js | shell | 1 | Retry opening History |
-| app/packages/history-diff-merge/history-view.js | shell | 1 | Create Git branch at a commit |
 | app/shell/project-io-staging/import-save-view.js | shell | 1 | First Save for imported Altium, KiCad, EAGLE and EasyEDA designs |
 | app/shell/project-io-staging/native-member-ui.js | shell | 1 | Standalone library component details and editing |
 | app/shell/prefs-theme-i18n/prefs-controls.js | shell | 2 | Confirm Restore Defaults and enable selected settings from imports |
@@ -174,23 +167,24 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/packages/review/design-review.js | shell | 1 | Board connectivity |
 | app/packages/history-diff-merge/diff-view.js | shell | 2 | Compare picker and stale comparison review |
 | app/packages/history-diff-merge/history-panel.js | shell | 2 | Leave the live session and Restore for everyone |
-| app/packages/history-diff-merge/merge-ui.js | shell | 1 | Merge conflict guidance and exact saved versions |
-| app/packages/history-diff-merge/revisions-ui.js | shell | 1 | Revision picker |
+| app/packages/history-diff-merge/merge-ui.js | shell | 2 | Resolve merge conflicts, merge conflict guidance and exact saved versions |
+| app/packages/history-diff-merge/revisions-ui.js | shell | 2 | Board revisions and the revision pickers |
 | app/packages/review/review-comments.js | shell | 1 | Add Comment to a review |
-| app/packages/history-diff-merge/visual-history.js | shell | 1 | Create Git branch from a selected commit |
+| app/packages/library/generic-parts-ui.js | shell | 5 | Place generic component and Place placeholder (one picker), Connector and header generator or Edit connector, Bind to a manufacturer part, Finalise and Add a part of a dynamic connector |
+| app/packages/group-library/group-library-ui.js | shell | 5 | Group library, Propose a component revision, Propose naming conventions, Review proposal and Component history |
+| app/packages/library/library-diff.js | shell | 1 | Update a component from its library |
+| app/packages/library/library-families-ui.js | shell | 2 | Component families, and Add package or Attach footprint or symbol |
+| app/packages/library/placeholder-ui.js | shell | 2 | Resolve a placed placeholder, and Resolve placeholder when there is none to resolve |
 
 ## Library dialog workflows
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
-| app/packages/library/footprint-wizard.js | library | 2 | IPC-7351B Footprint Wizard and Batch Footprints |
-| app/packages/library/generic-parts-ui.js | library | 5 | Place Generic Component and Place Placeholder (one picker), Connector Generator or Edit Connector, Bind Manufacturer Part, Finalise Part and Add Part |
-| app/packages/group-library/group-library-ui.js | library | 4 | Propose component revision, Propose naming changes, review or restore group changes, and Group library |
-| app/packages/library/library-diff.js | library | 1 | Review library updates |
+| app/packages/library/footprint-editor.js | shell | 1 | Footprint editor and Symbol editor (as dialogs; as document tabs they are Library editor surfaces) |
+| app/packages/library/footprint-wizard.js | shell | 2 | IPC-7351B footprint wizard and Batch footprints |
 | app/packages/library/library-panel.js | library | 8 | Symbol Editor and Footprint Editor (as dialogs, through editorSurface), update placed parts, check a library file or project, manage family memberships, Save to a library, Library sources and Add alternate footprint |
 | app/packages/library/library-sources-ui.js | library | 4 | Save to folder, KiCad 3D model folders, Import library components and Get KiCad libraries |
-| app/packages/library/placeholder-ui.js | library | 2 | Resolve Placeholder or review the replacement |
-| app/packages/library/symbol-wizard.js | library | 1 | Symbol Wizard |
+| app/packages/library/symbol-wizard.js | shell | 1 | Symbol wizard |
 
 ## System-owned prompts and pickers
 

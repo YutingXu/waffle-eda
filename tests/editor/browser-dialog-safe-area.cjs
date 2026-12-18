@@ -16,9 +16,9 @@ const R0603 = {id:"fp-test", name:"R0603", prefix:"R", footprint:{name:"R0603", 
 
 // Each opener returns the selector of the dialog it opened.
 const dialogs = [
-  ["Footprint Editor", async page => { await page.evaluate(async def => {
+  ["Footprint editor", async page => { await page.evaluate(async def => {
     await WaffleLazy.need("WaffleLibrary"); globalThis.__fe = WaffleFootprintEditor.open({def}); }, R0603); return "dialog.fe-dialog[open]"; }],
-  ["Symbol Editor", async page => { await page.evaluate(async () => {
+  ["Symbol editor", async page => { await page.evaluate(async () => {
     await WaffleLazy.need("WaffleLibrary"); WaffleSymbolEditor.open({}); }); return "dialog.se-dialog[open]"; }],
   ["Preferences", async page => { await page.evaluate(async () => { await WaffleLazy.need("WafflePrefs"); WafflePrefs.open(); }); return ".prf-dialog[open]"; }],
   ["Release", async page => { await act(page, "output-jobs"); return "dialog.rel-dialog[open]"; }],
@@ -109,9 +109,9 @@ async function checkQuickAdd(browser) {
     await dialogs[0][1](page);
     const state = () => page.evaluate(() => ({
       shapes:structuredClone(__fe.draft.footprint.shapes),
-      // The checks are library rows (.ui-row in .fe-checks); a build without the kit lists them as li.
-      checks:[...document.querySelectorAll(".fe-checks .ui-row, .fe-checks li")].map(row => row.textContent),
-      selected:[...document.querySelectorAll(".fe-props .fe-section h3, .fe-props h3")].map(h => h.textContent)
+      // The checks are library rows (.ui-row in .ed-checks); a build without the kit lists them as li.
+      checks:[...document.querySelectorAll(".ed-checks .ui-row, .ed-checks li")].map(row => row.textContent),
+      selected:[...document.querySelectorAll(".ed-props .ui-section h3")].map(h => h.textContent)
     }));
     const painted = () => page.evaluate(() => {
       const c = document.querySelector(".fe-canvas"), g = c.getContext("2d"), d = g.getImageData(0, 0, c.width, c.height).data;
@@ -123,9 +123,9 @@ async function checkQuickAdd(browser) {
     assert.ok(before.checks.some(t => /No courtyard/.test(t)));
     assert.ok(before.checks.some(t => /No silkscreen outline/.test(t)));
     const cases = [
-      ["Courtyard from pads and body (+0.25)", s => s.layer === "Mechanical 15" && s.style === "courtyard" && s.closed, /No courtyard/],
+      ["Courtyard from pads and body (+0.25 mm)", s => s.layer === "Mechanical 15" && s.style === "courtyard" && s.closed, /No courtyard/],
       ["Silk outline around pads", s => s.style === "silk" && s.kind === "path", /No silkscreen outline/],
-      [".Designator text on silk", s => s.kind === "text" && s.text === ".Designator" && s.layer === "Silk", null],
+      ["Designator text on silk", s => s.kind === "text" && s.text === ".Designator" && s.layer === "Silk", null],
     ];
     for (const [label, wanted, check] of cases) {
       const ink = await painted();
@@ -135,7 +135,7 @@ async function checkQuickAdd(browser) {
       assert.ok(added.length > 0 && added.every(wanted), `${label} adds shapes on the right layer: ${JSON.stringify(added)}`);
       if (check) assert.ok(!after.checks.some(t => check.test(t)), `${label} clears its check: ${after.checks}`);
       assert.notEqual(await painted(), ink, `${label} redraws the canvas with the new shapes`);
-      const selection = await page.evaluate(() => document.querySelector(".fe-props .fe-section")?.textContent || "");
+      const selection = await page.evaluate(() => document.querySelector(".ed-props .ui-section")?.textContent || "");
       assert.ok(!/^Footprint/.test(selection), `${label} selects the added shapes`);
       // One undo step removes exactly what the quick add added; redo-free state matches.
       await page.locator(".fe-canvas").focus();

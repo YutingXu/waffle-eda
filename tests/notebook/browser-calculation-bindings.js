@@ -75,7 +75,7 @@ module.exports = async function calculationBindings(browser, {theme = "light", c
       const merge = await WaffleLazy.need("WaffleMergeUI");
       merge.open(h, {base:ours, ours, theirs});
     });
-    const merge = page.getByRole("dialog", {name:"Resolve merge conflicts"});
+    const merge = page.getByRole("dialog", {name:/^Merge result · /});
     await merge.getByRole("status").getByText(/ERC errors 0 \(-1 vs ours\)/).waitFor();
     assert.ok(await page.evaluate(() => WaffleCalculations.stats().jobs) >= beforePeer + 2);
     await merge.getByRole("button", {name:"Cancel", exact:true}).click();

@@ -52,7 +52,7 @@ function cases(page) {
       const [source] = await tracks();
       await selectInProperties(source);
       await button(links, "Add link from this object…").click();
-      const picker = modal("Link to…");
+      const picker = modal("Link to");
       await picker.getByRole("searchbox", {name:"Find target"}).waitFor();
       await picker.locator(".ui-row").first().waitFor();
     }},

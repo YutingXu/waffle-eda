@@ -1366,7 +1366,7 @@ extension Desktop {
             const chips = tone => [...dialog.querySelectorAll(`.gp-row .gp-chip.ui-badge[data-tone="${tone}"]`)].map(chip => chip.textContent).sort();
             return {rows: dialog.querySelectorAll('.gp-row').length,
                 lanes: [0, 1].filter(lane => dialog.querySelector(`.gp-graph path.gp-lane-${lane}`)).length,
-                branches: chips('accent'), tags: chips('info'), status: dialog.querySelector('.gp-status')?.textContent};
+                branches: chips('accent'), tags: chips('info'), status: dialog.querySelector('.ui-dialog-status')?.textContent};
             """) as? [String:Any] ?? [:]
         log(graph["rows"] as? Int == 7 && graph["lanes"] as? Int == 2 &&
             graph["branches"] as? [String] == ["feature/connector", "main"] && graph["tags"] as? [String] == ["v0.1"],
@@ -1434,20 +1434,20 @@ extension Desktop {
         _ = await js("WaffleNavHost.act('merge-conflicts'); return true")
         let mg = await until(15) { await truthy("return document.querySelectorAll('dialog.mg-dialog[open] .mg-row').length === 1") }
         let checked = await until(15) { await truthy("""
-            const check = document.querySelector('dialog.mg-dialog[open] .mg-checks')?.textContent || '';
+            const check = document.querySelector('dialog.mg-dialog[open] .ui-dialog-status')?.textContent || '';
             return /DRC \\d+/.test(check) && /ERC errors \\d+/.test(check);
             """) }
         await shot("24-git-merge")
         let info = await js("""
             const d = document.querySelector('dialog.mg-dialog[open]');
-            return {conflict: d?.querySelector('.mg-row strong')?.textContent, sub: d?.querySelector('.mg-sub')?.textContent, checks: d?.querySelector('.mg-checks')?.textContent,
-              auto: [...(d?.querySelectorAll('.mg-auto-text') || [])].map(n => n.textContent)}
+            return {conflict: d?.querySelector('.mg-row .ui-row-title')?.textContent, sub: d?.querySelector('.ui-split-meta')?.textContent, checks: d?.querySelector('.ui-dialog-status')?.textContent,
+              auto: [...(d?.querySelectorAll('.mg-auto .ui-row-title') || [])].map(n => n.textContent)}
             """) as? [String: Any] ?? [:]
         log(mg && checked && (info["conflict"] as? String)?.contains("R1") == true && ((info["auto"] as? [String]) ?? []).contains { $0.contains("U1") },
             "merge view: R1 is the one conflict; U1's move merged by itself; live DRC/ERC", info)
         if mg {
-            _ = await js("[...document.querySelectorAll('dialog.mg-dialog[open] .mg-take-btn')].find(b => b.textContent === 'Take Theirs')?.click(); return true")
-            let preview = await until(12) { await truthy("return document.querySelector('dialog.mg-dialog[open] .mg-checks')?.textContent.includes('All conflicts resolved')") }
+            _ = await js("[...document.querySelectorAll('dialog.mg-dialog[open] .ui-segment')].find(b => b.textContent === 'Take theirs')?.click(); return true")
+            let preview = await until(12) { await truthy("return document.querySelector('dialog.mg-dialog[open] .ui-dialog-status')?.textContent.includes('All conflicts resolved')") }
             log(preview && git(["diff", "--name-only", "--diff-filter=U"], in: root).1 == conflicts,
                 "Take Theirs updates the preview while leaving the actual Git conflict untouched")
             await shot("25-git-merge-theirs")

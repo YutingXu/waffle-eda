@@ -785,9 +785,14 @@ require("../support/async-suite.cjs")(async () => {
       return {doc, listeners, MockEl};
     };
     const {doc: mockDoc} = makeDom();
-    const saved = {window: globalThis.window, document: globalThis.document, Option: globalThis.Option, D: globalThis.WafflePCBDraw};
+    const saved = {window: globalThis.window, document: globalThis.document, Option: globalThis.Option, D: globalThis.WafflePCBDraw, Shell: globalThis.WaffleShell};
     try {
       globalThis.window = {addEventListener() {}};
+      // The Tab dialog is the builder's: a stand-in that puts the body in an open <dialog> and closes as one does.
+      globalThis.WaffleShell = {dialog({body, onClose}) {
+        const d = mockDoc.createElement("dialog"); d.append(...body); d.open = true;
+        d.addEventListener("close", () => { d.remove(); onClose?.(); }); mockDoc.body.append(d); return d;
+      }};
       globalThis.document = mockDoc;
       globalThis.Option = function (text, value) { return {text, value: value ?? text}; };
       delete require.cache[require.resolve(require("../support/app-source-paths.cjs").appFile("pcb-draw.js"))];
@@ -880,6 +885,7 @@ require("../support/async-suite.cjs")(async () => {
     } finally {
       for (const k of ["window", "document", "Option"]) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
       globalThis.WafflePCBDraw = saved.D;
+      if (saved.Shell === undefined) delete globalThis.WaffleShell; else globalThis.WaffleShell = saved.Shell;
     }
   }
   // Polygon pour cutouts: DOM-free plan, create(), Multi validation, pour subtraction, KiCad export, lazy/keymap wiring.
