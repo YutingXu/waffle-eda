@@ -111,7 +111,7 @@ globalThis.WaffleBoardShapeUI = (() => {
     const d = host?.ownerDocument || document;
     host.replaceChildren();
     const hd = elIn(d, "div", null, "ui-workspace-stage-hd");
-    hd.append(elIn(d, "span", "Live Board Preview"));
+    hd.append(elIn(d, "span", "Live board preview"));
     if (o.badge) {
       const bd = elIn(d, "span", o.badge, "ui-badge");
       if (o.badgeTone) bd.dataset.tone = o.badgeTone;
@@ -169,7 +169,7 @@ globalThis.WaffleBoardShapeUI = (() => {
     const doc = ctx.doc, u = unitsOf(ctx), say = opt.say || (m => ctx.info?.(m));
     host.replaceChildren();
     const shape = current(doc, {fitArcs: true});
-    if (!shape) { host.append(elIn(d, "p", "The board has no outline yet. Use the Board Wizard or define it from selected objects.", "bsh-note")); return; }
+    if (!shape) { host.append(elIn(d, "p", "The board has no outline yet. Use the board wizard or define it from selected objects.", "bsh-note")); return; }
     const b = bounds(shape), params = editing().analyze(shape), ll = toUser(doc, [b[0], b[3]]);
     const commit = o => {
       try { const next = editing().resize(shape, o); ctx.edit(() => apply(doc, next, shape.source), undefined, shapeHint(doc)); opt.after?.(); }
@@ -201,7 +201,7 @@ globalThis.WaffleBoardShapeUI = (() => {
       box.append(sel.wrap, size.wrap);
       corners.append(box);
     }
-    host.append(elIn(d, "h4", "Corners", "bsh-sub"), corners);
+    host.append(elIn(d, "h4", "Corners", "ui-workspace-sec-hd"), corners);
     if (params && !opt.compact) {
       const all = elIn(d, "div", null, "bsh-row");
       let style = "radius", size = cur.tl.size || 3;
@@ -214,7 +214,7 @@ globalThis.WaffleBoardShapeUI = (() => {
     // Cutouts subsection.
     const cuts = shape.cutouts || [];
     const cutSec = elIn(d, "div", null, "bsh-sec bsh-cutouts-sec");
-    const cutHd = elIn(d, "div", null, "bsh-sec-hd");
+    const cutHd = elIn(d, "div", null, "ui-workspace-sec-hd");
     cutHd.append(elIn(d, "span", "Cutouts"), elIn(d, "span", String(cuts.length), "ui-badge"));
     cutSec.append(cutHd);
     if (cuts.length) {
@@ -247,7 +247,7 @@ globalThis.WaffleBoardShapeUI = (() => {
     host.append(cutSec);
     // Board origin.
     const o = elIn(d, "div", null, "bsh-origin");
-    o.append(elIn(d, "h4", "Board origin", "bsh-sub"), elIn(d, "p", doc.origin ? "At " + u.fmt(doc.origin[0]) + ", " + u.fmt(doc.origin[1]) + " (design coordinates)" : "Design origin (0, 0)", "bsh-note"));
+    o.append(elIn(d, "h4", "Board origin", "ui-workspace-sec-hd"), elIn(d, "p", doc.origin ? "At " + u.fmt(doc.origin[0]) + ", " + u.fmt(doc.origin[1]) + " (design coordinates)" : "Design origin (0, 0)", "bsh-note"));
     const setO = p => { try { ctx.edit(() => setOrigin(doc, p), undefined, [{doc, items: [], fields: ["origin"]}]); opt.after?.(); say(p ? "Board origin set." : "Board origin cleared."); } catch (e) { say(e.message); } };
     const row = elIn(d, "div", null, "bsh-row");
     row.append(buttonIn(d, "Lower-left", () => setO(originPoint(doc, "lower-left")), null, "Set the origin at the board's lower-left corner"),
@@ -281,7 +281,7 @@ globalThis.WaffleBoardShapeUI = (() => {
 
     return globalThis.WaffleShell.openTool({
       id: "board-shape",
-      title: "Board Shape",
+      title: "Board shape",
       scope: "pcb",
       defaultHost: "float",
       preferredDockArea: "right",
@@ -298,6 +298,10 @@ globalThis.WaffleBoardShapeUI = (() => {
         const bLength = (unit, val, lbl, onVal, o = {}) => lengthField(unit, val, lbl, onVal, {...o, doc: tDoc()});
         const bChoice = (lbl, options, val, onChg, cls) => choice(lbl, options, val, onChg, cls, tDoc());
         const bCheck = (lbl, val, onChg) => check(lbl, val, onChg, tDoc());
+        // Property rows on the rail's caption column: a select or a length with its unit inside the field.
+        const rowChoice = (lbl, options, val, onChg) => WaffleUIKit.propRow(lbl, bChoice(lbl, options, val, onChg).select);
+        const rowLength = (lbl, val, onVal, o) => WaffleUIKit.propRow(lbl, bLength(u, val, lbl, onVal, o).wrap.querySelector(".ui-field-measure"));
+        const checkRow = (lbl, val, onChg) => WaffleUIKit.checkbox(lbl, {checked: val, onChange: onChg});
 
         const docBadge = bel("span", live().name || "Board", "ui-badge");
         sctx.setBadge(docBadge);
@@ -359,7 +363,7 @@ globalThis.WaffleBoardShapeUI = (() => {
         const done = text => { refreshHead(); ctx.refresh?.(); ctx.fit?.(); say(text); };
 
         // -- Define from selection -------------------------------------------------
-        def("define", "Define from Selection", "Define Board Shape", panel => {
+        def("define", "Define from selection", "Define board shape", panel => {
           const {form, view} = split(panel);
           const st = {source: "primitives", from: "auto", tol: CHAIN_TOL, fit: true, closeGaps: 0, result: null};
           const intro = bel("p", "Select lines, arcs, or a closed region on the canvas. The largest closed loop defines the outline; inner loops become cutouts.", "bsh-note");
@@ -384,8 +388,8 @@ globalThis.WaffleBoardShapeUI = (() => {
             const desc = cur ? Shape.describe(cur) : null;
             if (desc) {
               const sec = bel("div", null, "bsh-sec");
-              const secHd = bel("div", null, "bsh-sec-hd");
-              secHd.append(bel("span", "Current Outline"), bel("span", (cur.contour?.length || 0) + " edges", "ui-badge"));
+              const secHd = bel("div", null, "ui-workspace-sec-hd");
+              secHd.append(bel("span", "Current outline"), bel("span", (cur.contour?.length || 0) + " edges", "ui-badge"));
               const kv = bel("div", null, "bsh-kv");
               const kvRow = (k, v) => { const r = bel("div", null, "ui-prop-row"); r.append(bel("span", k), bel("span", v, "ui-prop-value")); return r; };
               kv.append(kvRow("Width × Height", u.fmt(desc.width) + " × " + u.fmt(desc.height)), kvRow("Area", u.area(desc.area)), kvRow("Cutouts", String(desc.cutouts)));
@@ -418,7 +422,7 @@ globalThis.WaffleBoardShapeUI = (() => {
             const gaps = (r.gaps || []).filter(g => Number.isFinite(g.distance));
             const loose = (r.gaps || []).filter(g => !Number.isFinite(g.distance));
             if (gaps.length || loose.length) {
-              result.append(bel("h4", (r.shape ? "Open ends outside the board" : "The outline does not close") + " · " + (gaps.length + loose.length) + " gap" + (gaps.length + loose.length === 1 ? "" : "s"), "bsh-sub"));
+              result.append(bel("h4", (r.shape ? "Open ends outside the board" : "The outline does not close") + " · " + (gaps.length + loose.length) + " gap" + (gaps.length + loose.length === 1 ? "" : "s"), "ui-workspace-sec-hd"));
               const list = bel("ul", null, "bsh-gaps");
               for (const [n, g] of [...gaps, ...loose].slice(0, 12).entries()) {
                 const at = toUser(live(), g.at), li = bel("li");
@@ -467,7 +471,7 @@ globalThis.WaffleBoardShapeUI = (() => {
         });
 
         // -- Dimensions and corners -------------------------------------------------
-        def("dims", "Dimensions & Corners", null, panel => {
+        def("dims", "Dimensions and corners", null, panel => {
           const {form, view} = split(panel);
           const paint = () => {
             properties(form, {...ctx, doc: live()}, {say: m => say(m, /enter|must|apply|only/i.test(m) ? "error" : ""), after: () => { refreshHead(); paint(); }, beforePick: () => sctx.close(), openCutouts: () => select("cutouts")});
@@ -478,7 +482,7 @@ globalThis.WaffleBoardShapeUI = (() => {
         });
 
         // -- Board cutouts ----------------------------------------------------------
-        def("cutouts", "Cutouts", "Add Cutout", panel => {
+        def("cutouts", "Cutouts", "Add cutout", panel => {
           const {form, view} = split(panel);
           const round2 = v => Math.round(v * 100) / 100;
           const st = {mode: "edit", selected: 0, addType: "rect", seeded: false, width: 10, height: 6, radius: 1, diameter: 6, x: 0, y: 0, cx: 0, cy: 0, roundStyle: "radius", roundSize: 1, editError: "", editBadContour: null, loadingSources: false};
@@ -563,8 +567,8 @@ globalThis.WaffleBoardShapeUI = (() => {
 
             // Existing cutouts list section.
             const listSec = bel("div", null, "bsh-sec bsh-cutouts-top");
-            const listHd = bel("div", null, "bsh-sec-hd");
-            const hdLeft = bel("span", "Board Cutouts");
+            const listHd = bel("div", null, "ui-workspace-sec-hd");
+            const hdLeft = bel("span", "Board cutouts");
             const hdRight = bel("div", null, "bsh-sec-acts");
             hdRight.append(bel("span", String(cuts.length), "ui-badge"));
             const addIcon = WaffleUIKit.iconButton("plus", "Add cutout", {size: "sm", pressed: st.mode === "add", doc: tDoc(), run: e => {
@@ -619,9 +623,9 @@ globalThis.WaffleBoardShapeUI = (() => {
             // Quick canvas placement tools.
             const drawRow = bel("div", null, "bsh-draw-row");
             drawRow.append(
-              bbtn("Draw Rectangle", () => runCanvasTool("board-cutout-rect"), null, "Draw a rectangular board cutout directly on the canvas"),
-              bbtn("Draw Polygon", () => runCanvasTool("board-cutout-poly"), null, "Draw a polygonal board cutout directly on the canvas"),
-              bbtn("Edit Vertices", () => runCanvasTool("board-edit-vertices"), null, "Drag outline and cutout vertices directly on the canvas")
+              bbtn("Draw rectangle", () => runCanvasTool("board-cutout-rect"), null, "Draw a rectangular board cutout directly on the canvas"),
+              bbtn("Draw polygon", () => runCanvasTool("board-cutout-poly"), null, "Draw a polygonal board cutout directly on the canvas"),
+              bbtn("Edit vertices", () => runCanvasTool("board-edit-vertices"), null, "Drag outline and cutout vertices directly on the canvas")
             );
             listSec.append(drawRow);
             form.append(listSec);
@@ -629,8 +633,8 @@ globalThis.WaffleBoardShapeUI = (() => {
             // Context editor or Add Cutout form.
             const workSec = bel("div", null, "bsh-sec");
             if (st.mode === "add") {
-              const wHd = bel("div", null, "bsh-sec-hd");
-              wHd.append(bel("span", "Add Cutout"));
+              const wHd = bel("div", null, "ui-workspace-sec-hd");
+              wHd.append(bel("span", "Add cutout"));
               if (cuts.length) {
                 const back = bbtn("Cancel", () => { st.mode = "edit"; st.editError = ""; st.editBadContour = null; paint(); });
                 back.dataset.variant = "quiet"; back.dataset.size = "sm";
@@ -658,8 +662,8 @@ globalThis.WaffleBoardShapeUI = (() => {
                 const f = (label, key, o = {}) => grid.append(bLength(u, st[key], label, v => { st[key] = v; drawPreview(); }, {error: m => say(m, "error"), ...o}).wrap);
                 if (st.addType === "circle") {
                   f("Diameter", "diameter", {positive: true});
-                  f("Center X", "cx");
-                  f("Center Y", "cy");
+                  f("Centre X", "cx");
+                  f("Centre Y", "cy");
                 } else {
                   f("Width", "width", {positive: true});
                   f("Height", "height", {positive: true});
@@ -675,9 +679,9 @@ globalThis.WaffleBoardShapeUI = (() => {
               drawPreview();
             } else {
               const idx = st.selected, contour = cuts[idx], info = describeCutout(contour, u);
-              const wHd = bel("div", null, "bsh-sec-hd");
+              const wHd = bel("div", null, "ui-workspace-sec-hd");
               wHd.append(bel("span", "Cutout " + (idx + 1) + " · " + info.label));
-              const editVtxBtn = WaffleUIKit.iconButton("sketch", "Edit Outline Vertices", {size: "sm", doc: tDoc(), run: e => { e.stopPropagation(); runCanvasTool("board-edit-vertices"); }});
+              const editVtxBtn = WaffleUIKit.iconButton("sketch", "Edit outline vertices", {size: "sm", doc: tDoc(), run: e => { e.stopPropagation(); runCanvasTool("board-edit-vertices"); }});
               wHd.append(editVtxBtn);
               workSec.append(wHd);
 
@@ -710,8 +714,8 @@ globalThis.WaffleBoardShapeUI = (() => {
                 };
                 grid.append(
                   bLength(u, vals.diameter, "Diameter", v => { vals.diameter = v; update(); }, {positive: true, error: m => say(m, "error")}).wrap,
-                  bLength(u, vals.cx, "Center X", v => { vals.cx = v; update(); }, {error: m => say(m, "error")}).wrap,
-                  bLength(u, vals.cy, "Center Y", v => { vals.cy = v; update(); }, {error: m => say(m, "error")}).wrap
+                  bLength(u, vals.cx, "Centre X", v => { vals.cx = v; update(); }, {error: m => say(m, "error")}).wrap,
+                  bLength(u, vals.cy, "Centre Y", v => { vals.cy = v; update(); }, {error: m => say(m, "error")}).wrap
                 );
                 workSec.append(grid);
               } else if (info.rect) {
@@ -744,7 +748,7 @@ globalThis.WaffleBoardShapeUI = (() => {
                 const kv = bel("div", null, "bsh-kv");
                 const kvRow = (k, v) => { const r = bel("div", null, "ui-prop-row"); r.append(bel("span", k), bel("span", v, "ui-prop-value")); return r; };
                 kv.append(kvRow("Size", u.fmt(info.width) + " × " + u.fmt(info.height)), kvRow("Area", u.area(info.area)), kvRow("Segments", String(contour.length)));
-                workSec.append(kv, bel("p", "Use Edit Outline Vertices to drag individual corners or edges on the canvas.", "bsh-note"));
+                workSec.append(kv, bel("p", "Use Edit outline vertices to drag individual corners or edges on the canvas.", "bsh-note"));
               }
 
               // Corner fillet / chamfer for non-circle cutouts.
@@ -788,7 +792,7 @@ globalThis.WaffleBoardShapeUI = (() => {
           return {
             show: paint,
             onSelection() { if (st.mode === "add" && st.addType === "selection") paint(); },
-            actionLabel: () => st.mode === "add" ? "Add Cutout" : "",
+            actionLabel: () => st.mode === "add" ? "Add cutout" : "",
             disabled: () => st.mode !== "add" || !planned?.contours?.length || !!planned?.problem,
             run() {
               if (st.mode !== "add") return;
@@ -817,7 +821,7 @@ globalThis.WaffleBoardShapeUI = (() => {
         });
 
         // -- Wizard ---------------------------------------------------------------------
-        def("wizard", "Board Wizard", "Create Board", panel => {
+        def("wizard", "Board wizard", "Create board", panel => {
           const {form, view} = split(panel), b0 = current(live()) ? bounds(current(live())) : null;
           const ll = toUser(live(), b0 ? [b0[0], b0[3]] : [0, 0]);
           const st = {type: "rounded", preset: "100x100", width: 100, height: 80, radius: 3, diameter: 50, x: ll[0], y: ll[1], holes: false, holeDiameter: 3.2, holeInset: 4, holeCount: 4, pad: 0};
@@ -873,8 +877,9 @@ globalThis.WaffleBoardShapeUI = (() => {
         def("import", "Import DXF", "Import", panel => {
           const {form, view} = split(panel);
           const st = {name: "", result: null, units: "auto", layers: new Set(), as: "shape", target: "Mechanical 1", x: 0, y: 0, toOrigin: true, tol: CHAIN_TOL, width: .1};
-          const pick = bel("div", null, "bsh-row"), info = bel("p", "Choose an ASCII DXF exported from your MCAD tool (R12 to R2018).", "bsh-note");
-          pick.append(bbtn("Choose DXF file…", async () => {
+          // The drawing: Open file… on the section's head row, and what is loaded under it.
+          const info = bel("p", "Choose an ASCII DXF exported from your MCAD tool (R12 to R2018).", "bsh-note");
+          const openFile = bbtn("Open file…", async () => {
             if (!ctx.pickFile) { say("File picking is unavailable in this build.", "error"); return; }
             const f = await ctx.pickFile([".dxf"], {doc: tDoc()});
             if (!f) return;
@@ -882,7 +887,9 @@ globalThis.WaffleBoardShapeUI = (() => {
             // Browser File, or a host object with text/bytes/content.
             const data = typeof f.arrayBuffer === "function" ? new Uint8Array(await f.arrayBuffer()) : typeof f.text === "function" ? await f.text() : f.bytes || f.data || f.content || "";
             await load(f.name || "drawing.dxf", data);
-          }), info);
+          });
+          openFile.dataset.size = "sm";
+          const pick = WaffleUIKit.section("Drawing", {}, openFile, info);
           const body = bel("div");
           form.append(pick, body);
           async function load(name, input, translated) {
@@ -890,7 +897,7 @@ globalThis.WaffleBoardShapeUI = (() => {
               st.file = translated?.provenance.files[0] || {name, bytes:typeof input === "string" ? new TextEncoder().encode(input) : new Uint8Array(input)};
               const r = translated || await (await globalThis.WaffleLazy.need("WaffleTranslatorClient")).import([st.file], {translator:"dxf"});
               st.result = r.provenance.mechanical.drawing;
-            } catch (e) { st.result = null; body.replaceChildren(); say(e.message, "error"); preview(view, {empty: "No drawing loaded."}); syncPrimary(); return; }
+            } catch (e) { st.result = null; body.replaceChildren(); say(e.message, "error"); preview(view, {empty: "No drawing loaded"}); syncPrimary(); return; }
             st.name = name;
             const L = st.result.layers.filter(l => l.count);
             const guess = L.filter(l => /outline|board|edge|profile|border|contour|pcb|dim/i.test(l.name));
@@ -905,14 +912,12 @@ globalThis.WaffleBoardShapeUI = (() => {
             if (!r) return;
             const det = r.units;
             info.textContent = st.name + " · " + r.entities.length + " entities · " + (det.assumed ? "no $INSUNITS, assuming " + det.name : "units " + det.name) + (r.version ? " · " + r.version : "");
-            const g = bel("div", null, "bsh-grid");
-            g.append(bChoice("Units", [["auto", "From file (" + det.name + ")"], ["mm", "Millimetres"], ["cm", "Centimetres"], ["m", "Metres"], ["in", "Inches"], ["mil", "Mils"], ["ft", "Feet"]], st.units, v => { st.units = v; draw(); }).wrap,
-              bChoice("Import as", [["shape", "Board shape"], ["graphics", "Graphics on a layer"]], st.as, v => { st.as = v; paint(); }).wrap);
+            body.append(rowChoice("Units", [["auto", "From file (" + det.name + ")"], ["mm", "Millimetres"], ["cm", "Centimetres"], ["m", "Metres"], ["in", "Inches"], ["mil", "Mils"], ["ft", "Feet"]], st.units, v => { st.units = v; draw(); }),
+              rowChoice("Import as", [["shape", "Board shape"], ["graphics", "Graphics on a layer"]], st.as, v => { st.as = v; paint(); }));
             if (st.as === "graphics") {
               const names = [...new Set([...LAYER_CHOICES, ...live().items.map(i => i.layer).filter(l => l && l !== "Multi")])];
-              g.append(bChoice("Layer", names.map(n => [n, n]), st.target, v => { st.target = v; }).wrap, bLength(u, st.width, "Line width", v => { st.width = v; }, {min: 0, error: say}).wrap);
-            } else g.append(bLength(u, st.tol, "Endpoint tolerance", v => { st.tol = v; draw(); }, {positive: true, error: say}).wrap);
-            body.append(g);
+              body.append(rowChoice("Layer", names.map(n => [n, n]), st.target, v => { st.target = v; }), rowLength("Line width", st.width, v => { st.width = v; }, {min: 0, error: say}));
+            } else body.append(rowLength("Endpoint tolerance", st.tol, v => { st.tol = v; draw(); }, {positive: true, error: say}));
             // Layer table.
             const wrap = bel("div", null, "bsh-table-wrap"), table = bel("table", null, "ui-table bsh-table", {"aria-label": "DXF layers"});
             const hr = bel("tr");
@@ -928,9 +933,8 @@ globalThis.WaffleBoardShapeUI = (() => {
               tbody.append(tr);
             }
             wrap.append(table); body.append(wrap);
-            const place = bel("div", null, "bsh-grid");
-            place.append(bLength(u, st.x, "Offset X", v => { st.x = v; draw(); }, {error: say}).wrap, bLength(u, st.y, "Offset Y", v => { st.y = v; draw(); }, {error: say}).wrap);
-            body.append(place, bCheck("Move the drawing's lower-left corner to the offset", st.toOrigin, v => { st.toOrigin = v; draw(); }).wrap);
+            body.append(rowLength("Offset X", st.x, v => { st.x = v; draw(); }, {error: say}), rowLength("Offset Y", st.y, v => { st.y = v; draw(); }, {error: say}),
+              checkRow("Move the drawing's lower-left corner to the offset", st.toOrigin, v => { st.toOrigin = v; draw(); }));
             for (const w of r.warnings) body.append(bel("p", w, "bsh-note"));
             body.append(state);
             draw();
@@ -940,7 +944,7 @@ globalThis.WaffleBoardShapeUI = (() => {
           function draw() {
             plan = null; state.replaceChildren();
             const r = st.result;
-            if (!r || !st.layers.size) { preview(view, {empty: r ? "Choose at least one layer." : "No drawing loaded."}); syncPrimary(); return; }
+            if (!r || !st.layers.size) { preview(view, {empty: r ? "Choose at least one layer." : "No drawing loaded"}); syncPrimary(); return; }
             const k = mm(), pv = DXF.preview(r, {layers: [...st.layers]}), b = pv.bounds;
             if (!b) { preview(view, {empty: "The chosen layers are empty."}); syncPrimary(); return; }
             const o = fromUser(live(), [st.x, st.y]), offset = st.toOrigin ? [o[0] - b[0] * k, o[1] - b[3] * k] : o;
@@ -968,7 +972,7 @@ globalThis.WaffleBoardShapeUI = (() => {
           const given = queued || opts; queued = null;
           if (given.dxfTranslation) load(given.dxfTranslation.provenance.files[0].name, null, given.dxfTranslation);
           else if (given.dxfText) load(given.dxfName || "drawing.dxf", given.dxfText);
-          else preview(view, {empty: "No drawing loaded."});
+          else preview(view, {empty: "No drawing loaded"});
           return {
             disabled: () => !plan || plan.kind === "shape" && !plan.res.shape,
             async run() {
@@ -992,21 +996,17 @@ globalThis.WaffleBoardShapeUI = (() => {
         });
 
         // -- Export DXF -------------------------------------------------------------------
-        def("export", "Export DXF", "Export DXF", panel => {
+        def("export", "Export DXF", "Export DXF…", panel => {
           const {form, view} = split(panel);
           const layers = DXF.layersOf(live(), ctx.defs || new Map());
           const st = {units: u.unit === "mil" ? "in" : "mm", origin: live().origin ? "user" : "board", mode: "polyline", outline: true, holes: true, layers: new Set(layers.filter(l => /^mechanical/i.test(l.name)).map(l => l.name))};
-          const g = bel("div", null, "bsh-grid");
-          g.append(bChoice("Units", [["mm", "Millimetres"], ["in", "Inches"]], st.units, v => { st.units = v; }).wrap,
-            bChoice("Origin", [["board", "Board lower-left"], ["absolute", "Design origin (0, 0)"], ...(live().origin ? [["user", "Board origin"]] : [])], st.origin, v => { st.origin = v; }).wrap,
-            bChoice("Entities", [["polyline", "Polylines (arc bulges)"], ["primitives", "Lines and arcs"]], st.mode, v => { st.mode = v; }).wrap);
-          form.append(g, bCheck("Board outline and cutouts (layer BOARD_OUTLINE)", st.outline, v => { st.outline = v; draw(); }).wrap, bCheck("Drill holes as circles (layer HOLES)", st.holes, v => { st.holes = v; draw(); }).wrap);
-          if (layers.length) {
-            form.append(bel("h4", "Layers", "bsh-sub"));
-            const list = bel("div", null, "bsh-layer-list");
-            for (const l of layers) list.append(bCheck(l.name + " (" + l.count + ")", st.layers.has(l.name), v => { if (v) st.layers.add(l.name); else st.layers.delete(l.name); draw(); }).wrap);
-            form.append(list);
-          }
+          form.append(WaffleUIKit.section("Drawing", {},
+            rowChoice("Units", [["mm", "Millimetres"], ["in", "Inches"]], st.units, v => { st.units = v; }),
+            rowChoice("Origin", [["board", "Board lower-left"], ["absolute", "Design origin (0, 0)"], ...(live().origin ? [["user", "Board origin"]] : [])], st.origin, v => { st.origin = v; }),
+            rowChoice("Entities", [["polyline", "Polylines (arc bulges)"], ["primitives", "Lines and arcs"]], st.mode, v => { st.mode = v; }),
+            checkRow("Board outline and cutouts (layer BOARD_OUTLINE)", st.outline, v => { st.outline = v; draw(); }),
+            checkRow("Drill holes as circles (layer HOLES)", st.holes, v => { st.holes = v; draw(); })));
+          if (layers.length) form.append(WaffleUIKit.section("Layers", {}, ...layers.map(l => checkRow(l.name + " (" + l.count + ")", st.layers.has(l.name), v => { if (v) st.layers.add(l.name); else st.layers.delete(l.name); draw(); }))));
           form.append(bel("p", "Writes AutoCAD R12 ASCII DXF, which every MCAD tool reads. Arcs stay exact; tracks and graphics export as centre lines.", "bsh-note"));
           function draw() {
             const shape = st.outline ? current(live()) : null;
@@ -1134,7 +1134,6 @@ globalThis.WaffleBoardShapeUI = (() => {
   function perimeter(board, ctx) {
     const points = board.outline.length ? board.outline : [[0, 0], [40, 0], [40, 25], [0, 25]];
     const u = unitsOf(ctx), words = u.unit === "mil" ? "mils" : "millimetres";
-    const dialog = el("dialog", null, "ui-dialog message-dialog", {"aria-label": "Board perimeter"});
     const field = el("textarea", null, "ui-field", {"aria-label": "Perimeter vertices in " + words});
     const error = el("p");
     field.rows = Math.min(12, Math.max(4, points.length)); field.spellcheck = false;
@@ -1144,20 +1143,13 @@ globalThis.WaffleBoardShapeUI = (() => {
         line.trim().replace(/(\d)\s+(?=[a-z"µμ])/gi, "$1").split(/[,\s]+/).map(u.parse));
       if (outline.length < 3 || outline.some(p => p.length !== 2 || p.some(v => !Number.isFinite(v) || Math.abs(v) > 1e7)) || !globalThis.Waffle.validOutline(outline)) {
         error.textContent = "Enter at least three coordinate pairs enclosing a nonzero area.";
-        return;
+        return false;
       }
       ctx.apply(outline);
-      dialog.close();
     };
-    const title = el("h2", "Board perimeter", "ui-dialog-title"), body = el("div", null, "ui-dialog-body");
-    body.append(el("p", "Enter one X, Y pair per line in " + words + ". Suffixes such as mm or mil override the unit."), field, error);
-    const actions = el("div", null, "ui-dialog-actions"), save = button("Apply", apply);
-    save.dataset.variant = "primary";
-    actions.append(button("Cancel", () => dialog.close()), save);
-    dialog.append(title, body, actions);
-    document.body.append(dialog);
-    dialog.onclose = () => dialog.remove();
-    globalThis.WaffleShell?.adoptDialog?.(dialog, {initialFocus: field}); dialog.showModal();
+    WaffleShell.dialog({title: "Board perimeter", label: "Board perimeter", initialFocus: field,
+      body: [el("p", "Enter one X, Y pair per line in " + words + ". Suffixes such as mm or mil override the unit."), field, error],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Apply", role: "primary", run: apply}]});
   }
   return {open, properties, preview, perimeter};
 })();

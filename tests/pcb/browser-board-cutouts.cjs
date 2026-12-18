@@ -103,7 +103,7 @@ module.exports = async function run(browser) {
     const cutPanel = surface.locator("#bsh-panel-cutouts");
     await cutPanel.waitFor({state: "visible"});
     const primaryBtn = surface.locator(".bsh-primary");
-    assert.equal(await primaryBtn.textContent(), "Add Cutout");
+    assert.equal(await primaryBtn.textContent(), "Add cutout");
     assert.equal(await primaryBtn.isDisabled(), false, "default centered rectangle cutout is valid");
 
     // Test invalid placement: move X outside the board -> danger notice + disabled primary.
@@ -189,8 +189,8 @@ module.exports = async function run(browser) {
     await cutPanel.getByRole("button", {name: "Add cutout"}).click();
     await cutPanel.getByLabel("Shape", {exact: true}).selectOption("circle");
     await setField(cutPanel.getByLabel("Diameter (mm)"), "6");
-    await setField(cutPanel.getByLabel("Center X (mm)"), "40");
-    await setField(cutPanel.getByLabel("Center Y (mm)"), "20");
+    await setField(cutPanel.getByLabel("Centre X (mm)"), "40");
+    await setField(cutPanel.getByLabel("Centre Y (mm)"), "20");
     await primaryBtn.click();
     await page.waitForFunction(() => WaffleBoardShape.fresh(WaffleNavHost.doc())?.cutouts?.length === 2);
     const circInfo = await page.evaluate(() => WaffleBoardShapeEditing.analyzeCircle(WaffleBoardShape.fresh(WaffleNavHost.doc()).cutouts[1]));

@@ -114,13 +114,13 @@ const sections = {
     await escape(page);
   },
 
-  // The Board Shape tool: cutouts (add, resize, round, delete), the wizard and Define from Selection.
+  // The Board Shape tool: cutouts (add, resize, round, delete), the wizard and Define from selection.
   async boardShapeTool(page) {
     const tool = page.locator(".bsh-dialog"), field = async (label, value) => { const f = tool.getByLabel(label); await f.fill(value); await f.press("Enter"); };
     const cutouts = () => page.evaluate(() => JSON.stringify(WaffleNavHost.doc().boardShape?.cutouts || []));
     await act(page, "board-cutouts");
     await field("Width (mm)", "6"); await field("Height (mm)", "4"); await field("Lower-left X (mm)", "5"); await field("Lower-left Y (mm)", "5");
-    await step(page, "add a cutout in Board Shape", () => tool.getByRole("button", {name: "Add Cutout", exact: true}).click());
+    await step(page, "add a cutout in Board Shape", () => tool.getByRole("button", {name: "Add cutout", exact: true}).click());
     const pick = () => tool.getByRole("listbox", {name: "Existing board cutouts"}).getByText("Cutout 1 · ").click();
     await pick();
     await step(page, "resize a cutout", async () => { const was = await cutouts(); await field("Width (mm)", "8"); await page.waitForFunction(was => JSON.stringify(WaffleNavHost.doc().boardShape?.cutouts || []) !== was, was); });
@@ -129,9 +129,9 @@ const sections = {
     await step(page, "round a cutout's corners", () => tool.getByRole("button", {name: "Round corners"}).click());
     await step(page, "delete a cutout in Board Shape", () => tool.getByRole("button", {name: "Delete cutout 1"}).click());
     await act(page, "board-wizard");
-    await tool.getByRole("button", {name: "Create Board"}).waitFor();
+    await tool.getByRole("button", {name: "Create board"}).waitFor();
     await tool.locator("input[type=checkbox]").check();
-    const made = await step(page, "create a board in the wizard", () => tool.getByRole("button", {name: "Create Board"}).click());
+    const made = await step(page, "create a board in the wizard", () => tool.getByRole("button", {name: "Create board"}).click());
     assert.ok(JSON.parse(made.after.json).documents[1].items.length > JSON.parse(made.before.json).documents[1].items.length, "the wizard added mounting holes");
     await page.evaluate(() => {
       const h = WaffleNavHost, d = h.doc(), lines = [[[2, 2], [30, 2]], [[30, 2], [30, 20]], [[30, 20], [2, 20]], [[2, 20], [2, 2]]];
@@ -139,14 +139,14 @@ const sections = {
       h.select(lines.map((_, k) => "line" + k));
     });
     await act(page, "board-shape");
-    await step(page, "define the board from selected lines", () => tool.getByRole("button", {name: "Define Board Shape"}).click());
+    await step(page, "define the board from selected lines", () => tool.getByRole("button", {name: "Define board shape"}).click());
     // Import DXF: a closed outline as the board shape, then the same drawing as graphics.
     const square = [[0, 0], [24, 0], [24, 12], [0, 12]], pairs = [0, "SECTION", 2, "ENTITIES"];
     square.forEach(([x, y], i) => { const [a, b] = square[(i + 1) % 4]; pairs.push(0, "LINE", 8, "EDGE", 10, x, 20, y, 11, a, 21, b); });
     pairs.push(0, "ENDSEC", 0, "EOF");
     const importDXF = async as => {
       await act(page, "import-dxf");
-      const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tool.getByRole("button", {name: "Choose DXF file…"}).click()]);
+      const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tool.getByRole("button", {name: "Open file…"}).click()]);
       await chooser.setFiles({name: "square.dxf", mimeType: "application/dxf", buffer: Buffer.from(pairs.join("\n") + "\n")});
       await tool.getByLabel("Import as", {exact: true}).selectOption(as);
       await recorded(page, () => tool.getByRole("button", {name: "Import", exact: true}).click());

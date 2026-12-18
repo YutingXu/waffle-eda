@@ -54,7 +54,6 @@
   "dialog | app/packages/onboarding-compat/vscode-theme.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-autorouter/autorouter.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-autorouter/fanout.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/pcb-editing/board-shape-ui.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-placement/autoplace.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-pours/polygon-pour.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/pcb-stackup/hdi.js |  | hand-built <dialog>": 1,
