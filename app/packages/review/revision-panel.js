@@ -16,7 +16,7 @@ globalThis.WaffleRevisionPanel = (() => {
     /* diff-ui */let lastPair=null;const visual=button("Visual diff",()=>{if(!lastPair)return;const p=lastPair;d.close();globalThis.WaffleLazy?.need("WaffleDiffView").then(V=>V.start({project:p.before,label:p.from},{project:p.after,label:p.to,working:p.working}),e=>ctx.info?.(e.message));},"quiet");visual.disabled=true;visual.title="Show these changes on the canvas: side by side, overlay, swipe or blink";
     const area=select("Revision area"),change=select("Change type");
     const search=named(el("input", null, "ui-field"),"Find revision changes");
-    search.type="search";search.placeholder="Find a designator, net or value";
+    search.type="search";search.placeholder="Filter changes";
     // The library search field (shell/ui/components.css): magnifier, match count, and the kit's clear button on focus.
     const finder=el("div",null,"ui-search"),found=el("span",null,"ui-search-count");
     finder.append(WaffleNavCommon.icon("search"),search,found);

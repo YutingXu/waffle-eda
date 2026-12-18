@@ -3,7 +3,7 @@
 .exp-dialog {--ui-manager-side:300px}
 .exp-pane {display:flex;flex-direction:column;gap:var(--s-12);flex:1 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain;padding:var(--s-12) var(--s-16)}
 .exp-pane .ui-toolbar:not(:has(> :not([hidden]))) {display:none}
-.exp-list {margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:var(--s-8);line-height:var(--lh-loose);overflow-wrap:anywhere}
+.exp-pane .exp-list {margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:var(--s-8);line-height:var(--lh-loose);overflow-wrap:anywhere}
 .exp-list > li:not(:last-child):not(:has(> .ui-notice)) {padding-block-end:var(--s-8);border-block-end:1px solid var(--soft)}
 .exp-list ul {margin:0;padding-inline-start:var(--s-16)}
 .exp-group-more > summary {list-style:none}

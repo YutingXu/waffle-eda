@@ -517,18 +517,19 @@ globalThis.WaffleCollabPresence = (() => {
           if (message) input.setAttribute("aria-invalid", "true");
           else { input.removeAttribute("aria-invalid"); setPref(PREF_RELAY, u); }
         };
-        // Test connection sits under the address it tests (the control column stacks them), its result a second help line.
-        const row = field(PREF_RELAY, "Relay server", input, "Leave blank to use pairing codes.", "address wss turn webrtc invitation test connection");
-        const test = button("Test connection", async () => {
+        // Test connection and its result line follow the address they test, on a row of their own: a field stacked over
+        // its button (the settings row's data-stack) leaves the field off its caption's line (a library gap).
+        const row = field(PREF_RELAY, "Relay server", input, "Leave blank to use pairing codes.", "address wss turn webrtc invitation");
+        const actions = el("div", null, "prf-row prf-link"), test = button("Test connection", async () => {
           const u = input.value.trim();
           if (!relayAddress(u)) { tested.textContent = "Enter the relay server's address first."; return; }
           test.disabled = true; tested.textContent = "Connecting to " + u + "…";
           try { tested.textContent = await Live.testRelay(u); } finally { test.disabled = false; }
         });
-        const control = row.querySelector(".prf-control");
-        control.dataset.stack = ""; control.append(test);
+        test.classList.add("prf-button");
+        actions.dataset.search = "relay server address wss turn webrtc invitation test connection";
         tested.setAttribute("aria-live", "polite");
-        row.append(tested);
+        actions.append(test, tested);
         // A private relay's host invitation (waffle-collab add-host), set by opening its link.
         const invited = hostInvite();
         if (invited) {
@@ -537,8 +538,8 @@ globalThis.WaffleCollabPresence = (() => {
           const remove = btn("Remove", () => { setHostInvite(null); invitation.remove(); });
           remove.classList.add("prf-button");
           invitation.append(el("span", "Host invitation"), el("small", (invited.name ? invited.name + " — " : "") + "you can start sessions on " + invited.relay + ".", "prf-help"), remove);
-          live.append(row, invitation);
-        } else live.append(row);
+          live.append(row, actions, invitation);
+        } else live.append(row, actions);
         const path = el("select", null, "ui-field");
         for (const [value, text] of [["auto", "Direct, relay as fallback"], ["turn", "TURN only"], ["relay", "Relay server only"]]) {
           const opt = el("option", text); opt.value = value; path.append(opt);
@@ -1981,7 +1982,7 @@ globalThis.WaffleCollabPresence = (() => {
       ...lanAvailable() ? [visibleRow, lanRow] : [el("p", lanNote())]);
       // Join: one field for whatever the host sent (link, text, host invitation, pairing code).
       const invite = el("textarea", null, "ui-field"), seen = el("span", "", "ui-prop-help");
-      invite.rows = 3; invite.maxLength = 64 * 1024; invite.spellcheck = false; invite.autocomplete = "off"; invite.value = o.invite || "";
+      invite.rows = 4; invite.maxLength = 64 * 1024; invite.spellcheck = false; invite.autocomplete = "off"; invite.value = o.invite || "";
       invite.placeholder = "https://collab.example.org/join#…";
       seen.setAttribute("aria-live", "polite");
       const inviteRow = K.propRow("Invitation", invite, {help: "Paste the link, the text or the pairing code the host sent you."});

@@ -373,10 +373,10 @@ async function preferences(page) {
   const group = page.getByRole("region", {name: /^Real-time co-editing/}).or(page.locator("section", {has: page.getByRole("heading", {name: /^Real-time co-editing/})}));
   await group.first().waitFor();
   assert.match(await group.first().locator(".ui-badge").textContent(), /^Prototype$/, "Preferences: the prototype state is a badge");
-  const row = page.locator(".prf-row", {has: page.getByRole("textbox", {name: "Relay server"})});
-  await row.getByRole("textbox", {name: "Relay server"}).fill("");
-  await row.getByRole("button", {name: "Test connection"}).click();
-  await row.getByText("Enter the relay server's address first.").waitFor();
+  const prefs = page.locator("dialog[open]");
+  await prefs.getByRole("textbox", {name: "Relay server"}).fill("");
+  await prefs.getByRole("button", {name: "Test connection"}).click();
+  await prefs.getByText("Enter the relay server's address first.").waitFor();
   await page.keyboard.press("Escape");
 }
 
