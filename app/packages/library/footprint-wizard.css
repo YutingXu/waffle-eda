@@ -1,14 +1,13 @@
 /* IPC-7351B footprint wizard and Batch footprints (footprint-wizard.js): only layout the library does not give. */
-/* Min, nom and max share the value column in three equal fields, 4 px apart as related controls are; their head sits
-   over them, past the caption column and the row's gap. */
+/* Min, nom and max share the value column in three equal fields, 4 px apart as related controls are; their head is a
+   row of muted words over them (waiting on the library: a group of equal fields). */
 .fw-tol {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:var(--s-4)}
-.fw-tol-head {padding-inline-start:calc(var(--ui-prop-label) + var(--s-8));color:var(--muted);font-size:var(--fs-11)}
+.fw-tol-head {color:var(--muted);font-size:var(--fs-11)}
 /* The family list opens under its search field. */
 .fw-family {position:relative}
 .fw-family > .ui-select-list {position:absolute;z-index:var(--z-popover);inset-inline:0;inset-block-start:calc(100% + var(--s-2));max-block-size:min(340px,60vh)}
 /* The preview takes the stage's height that the summary leaves; the touch launcher follows the canvas. */
 .fw-well {display:flex;flex-direction:column;flex:1 1 0;min-block-size:220px}
 .fw-well > canvas {flex:1 1 0;min-block-size:0}
-/* The batch's CSV keeps its code face across the dialog; its results give the footprint name the room. */
+/* The batch's CSV keeps its code face across the dialog (waiting on the library: a code-face text box). */
 textarea.fw-specs {inline-size:100%;font-family:var(--mono);font-size:var(--fs-11)}
-.fw-results :is(th,td):not(:nth-child(2)) {inline-size:0;white-space:nowrap}

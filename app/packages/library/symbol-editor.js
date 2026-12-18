@@ -348,7 +348,7 @@ globalThis.WaffleSymbolEditor = (() => {
     };
     const frame = SH.editorFrame(ui, el, {asTab: !!ctx.asTab, tabId, icon: "schematic", editor: "Symbol editor", className: "se-dialog", rotateLabel: "Rotate pin",
       onSave: () => save(false), onSavePlace: () => save(true), onCancel: () => tryClose()});
-    const {dlg, placeButton} = frame, K = globalThis.WaffleUIKit;
+    const {dlg, saveButton, placeButton} = frame, K = globalThis.WaffleUIKit;
     const shortcutText = text => WaffleNavCommon.shortcutParts(text, {enter: "Enter", escape: "Escape", rotate: "Space"});
     let tool = "select", gate = 1, displayMode = 0, selection = {pins: new Set(), shapes: new Set()}, pointer = [0, 0], screenPointer = null, drag = null, drawing = null;
     let template = {number: "1", name: "", electrical: 4, length: 2 * G, orientation: "left"}, tab = "props";
@@ -383,8 +383,8 @@ globalThis.WaffleSymbolEditor = (() => {
       }
       clearSel(); refresh();
     }
-    const hist = SH.createHistory({snapshot, restore, refresh, confirmMessage: "Discard the changes to this symbol?", dlg, save: () => save(false),
-      ask: ctx.asTab && (async () => (await WaffleLazy.need("WaffleDocTabs")).askSave(meta.name))});
+    const hist = SH.createHistory({snapshot, restore, refresh, dlg, name: () => meta.name, save: () => save(false),
+      reveal: ctx.asTab ? () => globalThis.WaffleDocViews?.show(tabId) : null});
     const {undo, redo, change, doUndo, tryClose} = hist;
     const selPins = () => [...selection.pins].map(i => model.pins[i]).filter(Boolean);
     const selShapes = () => [...selection.shapes].map(i => model.shapes[i]).filter(Boolean);
@@ -419,11 +419,11 @@ globalThis.WaffleSymbolEditor = (() => {
     const statusLine = el("div", null, "fe-status"), coords = el("span", null, "fe-coords"), hint = el("span", null, "fe-hint"); statusLine.append(coords, hint);
     const centre = el("div", null, "fe-centre"); centre.append(canvas, statusLine);
     // The inspector's three views switch its region (strip tabs over it); Checks stay at its foot.
-    const side = el("aside", null, "ed-inspector"), pane = el("div", null, "ui-workspace-controls ed-props"), checks = el("div", null, "ed-checks");
+    const side = el("aside", null, "ed-inspector"), pane = el("div", null, "ui-workspace-controls ed-props"), checks = el("div", null, "ui-workspace-controls ed-checks");
     const tabs = K.tabs([["props", "Properties"], ["pins", "Pins"], ["models", "Models"]], {value: tab, strip: true, label: "Symbol inspector", panel: pane,
       onChange: k => { tab = k; renderSide(); }});
     side.append(tabs, pane, checks);
-    const body = el("div", null, "ui-split-workspace ed-body"); body.append(bar, centre, side);
+    const body = el("div", null, "ui-split-workspace ed-frame"), layout = el("div", null, "ed-body"); layout.append(bar, centre, side); body.append(layout);
     frame.mount(body);
     const stage = ui.stage(canvas, {kind: "schematic", def, overlay, item: () => ({part: gate, displayMode, alt: displayMode === 1}), input: {
       tool: () => tool, undo: doUndo, precision: {
@@ -1052,7 +1052,7 @@ globalThis.WaffleSymbolEditor = (() => {
       const thead = el("thead"); thead.append(head); table.append(thead);
       const tbody = el("tbody");
       const selectCell = (opts, val, label, onChange) => {
-        const sel = el("select");
+        const sel = el("select", null, "ui-compact-field");
         for (const [v, t] of opts) sel.add(new Option(t, v));
         sel.value = val; sel.setAttribute("aria-label", label);
         sel.onchange = () => change(() => onChange(sel.value));
@@ -1166,6 +1166,7 @@ globalThis.WaffleSymbolEditor = (() => {
     }
     function refresh() {
       frame.setTitle(meta.name);
+      saveButton.textContent = hist.isDirty() ? "Save •" : "Save"; // the unsaved mark, in the dialog and in the tab
       SH.syncPlaceButton(placeButton, meta.state === "obsolete");
       renderGates(); renderSide(); renderChecks(); stage.render();
     }
@@ -1185,7 +1186,7 @@ globalThis.WaffleSymbolEditor = (() => {
     }
     function save(place) {
       const d = build();
-      if (!SH.validateSave(d, place, hint, L)) return;
+      if (!SH.validateSave(d, place, hint, L)) return false;
       hist.markSaved(); dlg.close(); ctx.commit?.(d, place);
     }
     ui.paletteSurface(dlg, "symbol", canvas, stage, {

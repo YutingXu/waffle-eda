@@ -64,26 +64,31 @@ globalThis.WaffleFootprintEditor = (() => {
     }
     if (close) c.closePath();
   }
-  // ask (an editor tab): closing a dirty editor asks the app's save question, Don't save · Cancel · Save, and Save runs
-  // save. A dialog's Cancel and Escape keep the plain discard prompt.
-  function createHistory({snapshot, restore, refresh, confirmMessage, dlg, ask, save}) {
+  // One way to leave an editor with unsaved changes, whatever leaves it (Cancel, Escape, the tab's ×, Re-open in IPC
+  // wizard…, a project switch or close): the app's save question for its name(), Don't save · Cancel · Save, where
+  // Save runs save(). settle() resolves true when the editor may go (nothing unsaved, saved, or the changes dropped)
+  // and false when the user kept it. reveal() shows a tab editor before a project switch asks about it.
+  let editors = 0;
+  function createHistory({snapshot, restore, refresh, dlg, name, save, reveal}) {
     const undo = [], redo = [];
     let saved = snapshot(), discarded = null;
     const unsaved = () => { const s = snapshot(); return s !== saved && s !== discarded; };
-    const mayDiscard = () => {
+    const settle = async () => {
       if (!unsaved()) return true;
-      if (typeof confirm === "function" && !confirm(confirmMessage)) return false;
-      discarded = snapshot(); return true;
+      const choice = await (await globalThis.WaffleLazy.need("WaffleDocTabs")).askSave(name());
+      if (choice === "save") return save() !== false;
+      if (choice === "discard") discarded = snapshot();
+      return choice === "discard";
     };
-    const tryClose = async () => {
-      if (!ask) { if (mayDiscard()) dlg.close(); return; }
-      if (!unsaved()) { dlg.close(); return; }
-      const choice = await ask();
-      if (choice === "save") save();
-      else if (choice === "discard") { discarded = snapshot(); dlg.close(); }
-    };
+    const tryClose = async () => { if (await settle()) dlg.close(); };
+    const leave = globalThis.WaffleLeaveProject?.register("library-editor:" + ++editors, {order: "tabs",
+      unsaved: t => !t.sameProject && !t.inactive && unsaved(),
+      ask: t => t.sameProject || t.inactive || !unsaved() || (reveal?.(), settle()),
+      keep: () => { discarded = null; }});
+    dlg.addEventListener("close", () => leave?.(), {once: true});
     dlg.requestClose = () => tryClose();
-    Object.assign(dlg, {unsaved, mayDiscard, keepDraft: () => { discarded = null; }});
+    // A tab's own project-switch check (the Library's mayDiscard) passes: the participant above asks instead.
+    Object.assign(dlg, {unsaved, mayDiscard: () => true, keepDraft: () => { discarded = null; }});
     return {
       undo, redo,
       push(before) { undo.push(before); if (undo.length > 200) undo.shift(); redo.length = 0; },
@@ -102,7 +107,7 @@ globalThis.WaffleFootprintEditor = (() => {
       },
       isDirty: () => snapshot() !== saved,
       markSaved() { saved = snapshot(); },
-      tryClose, mayDiscard
+      tryClose, settle
     };
   }
   const LIFE_STATES = ["draft", "review", "released", "deprecated", "obsolete"];
@@ -136,21 +141,23 @@ globalThis.WaffleFootprintEditor = (() => {
   const makeRowBox = (el, parent, cls = "fe-pair") => { const d = el("div", null, cls); parent.append(d); return d; };
   // An inspector section: the library section, its actions on the heading row.
   const inspectorSection = (parent, title, actions = []) => { const s = globalThis.WaffleUIKit.section(title, {actions}); parent.append(s); return s; };
-  // The tool rail: the tools, one to a line, then what the editor adds under them (layers, grid, gates).
+  // The tool rail: the tools as the rows of a list, one to a line with its key at the end (the chosen one pressed),
+  // then what the editor adds under them (layers, grid, gates).
   function buildToolbar(ui, el, tools, ariaLabel, setTool) {
-    const bar = el("div", null, "ui-workspace-controls ed-tools"), list = el("div", null, "ed-tool-list"), toolButtons = new Map();
-    list.setAttribute("role", "toolbar"); list.setAttribute("aria-label", ariaLabel);
-    for (const [id, label, key] of tools) {
-      const b = ui.editorTool(label, key, () => setTool(id));
-      b.dataset.tool = id; toolButtons.set(id, b); list.append(b);
-    }
-    bar.append(list);
+    const K = globalThis.WaffleUIKit, bar = el("div", null, "ui-workspace-controls"), toolButtons = new Map();
+    const rows = tools.map(([id, label, key]) => {
+      const b = ui.shortcut(K.row({title: label, meta: key, selected: false, run: () => setTool(id)}), label, key);
+      b.setAttribute("aria-label", label); b.dataset.tool = id; toolButtons.set(id, b);
+      return b;
+    });
+    bar.append(K.list(rows, {role: "toolbar", label: ariaLabel}));
     return {bar, toolButtons};
   }
   // The editor's frame. As a dialog it is the builder's workspace dialog, titled "<editor> · <object>", its footer the key
   // hints, then Save and place · Cancel · Save. As a document tab (asTab) the tab names it, so it has no head, and its
-  // footer has no Cancel: the tab's × closes it (createHistory asks first when it is dirty). Enter in a field commits the
-  // field, never Save. mount(body) puts the editor in the frame, show() opens the tab; setTitle names the object.
+  // footer has no Cancel: the tab's × closes it (createHistory asks first when it is dirty). Save reads "Save •" while
+  // there are unsaved changes (the editor's refresh). Enter in a field commits the field, never Save. mount(body) puts
+  // the editor in the frame, show() opens the tab; setTitle names the object.
   function editorFrame(ui, el, {asTab, tabId, icon, editor, className, rotateLabel, onSave, onSavePlace, onCancel}) {
     const keys = ui.editorKeys(rotateLabel);
     const place = {label: "Save and place", run: () => { onSavePlace(); return false; }};
@@ -159,7 +166,9 @@ globalThis.WaffleFootprintEditor = (() => {
     if (asTab) {
       dlg = ui.editorSurface(editor, className, {tabId, icon, hostTab: true});
       title = dlg.heading.querySelector("h2");
-      dlg.heading.remove(); // the tab is the title; the Library reads the name from the detached head
+      // The tab is the title (the Library reads the name from the detached head). Without the document views the
+      // Library opens the editor as its own dialog instead, which keeps its head: the title and the × that asks.
+      if (dlg._isTab) dlg.heading.remove();
       const K = globalThis.WaffleUIKit, footer = el("footer", null, "ui-split-foot"), start = el("div", null, "ui-split-foot-start"), end = el("div", null, "ui-split-foot-end");
       place.button = K.button(place.label, {run: place.run}); save.button = K.button(save.label, {variant: "primary", run: save.run});
       start.append(keys); end.append(place.button, save.button); footer.append(start, end);
@@ -171,7 +180,7 @@ globalThis.WaffleFootprintEditor = (() => {
       mount = body => dlg.update({body: [body]});
     }
     ui.shortcut(save.button, "Save", "Mod+S");
-    return {dlg, mount, placeButton: place.button, setTitle: name => { title.textContent = editor + " · " + name; },
+    return {dlg, mount, saveButton: save.button, placeButton: place.button, setTitle: name => { title.textContent = editor + " · " + name; },
       show: () => { if (asTab) ui.showSurface(dlg); }}; // the dialog is open already
   }
   function abortDrag(e, drag, clearDrag, restore, render) {
@@ -1401,7 +1410,7 @@ globalThis.WaffleFootprintEditor = (() => {
     const fp = () => draft.footprint;
     const frame = editorFrame(ui, el, {asTab: !!ctx.asTab, tabId, icon: "chip", editor: "Footprint editor", className: "fe-dialog", rotateLabel: "Rotate",
       onSave: () => save(false), onSavePlace: () => save(true), onCancel: () => tryClose()});
-    const {dlg, placeButton} = frame;
+    const {dlg, saveButton, placeButton} = frame;
     const shortcutText = text => WaffleNavCommon.shortcutParts(text, {enter: "Enter", escape: "Escape", shift: "Shift"});
     const endRenumber = " Press {enter} or {escape} to finish.";
 
@@ -1422,8 +1431,8 @@ globalThis.WaffleFootprintEditor = (() => {
     const thaw = text => JSON.parse(text, (k, v) => k === "stepText" && typeof v === "string" && v.startsWith("\u0000step:") ? stepTexts[+v.slice(6)] : v);
     const clearSelection = () => { selection = {pads: new Set(), shapes: new Set()}; hover = null; };
     const restore = state => { const d = thaw(state); for (const k of Object.keys(draft)) delete draft[k]; Object.assign(draft, d); clearSelection(); refresh(); };
-    const hist = createHistory({snapshot, restore, refresh, confirmMessage: "Discard the changes to this footprint?", dlg, save: () => save(false),
-      ask: ctx.asTab && (async () => (await WaffleLazy.need("WaffleDocTabs")).askSave(fp().name || draft.name))});
+    const hist = createHistory({snapshot, restore, refresh, dlg, name: () => fp().name || draft.name, save: () => save(false),
+      reveal: ctx.asTab ? () => globalThis.WaffleDocViews?.show(tabId) : null});
     const change = (fn, keepSelection = true) => hist.change(fn, keepSelection ? null : clearSelection);
     const {undo, redo, doUndo, tryClose} = hist;
     const selectedPads = () => [...selection.pads].map(i => fp().pads[i]).filter(Boolean);
@@ -1519,13 +1528,13 @@ globalThis.WaffleFootprintEditor = (() => {
       viewSwitch.append(b);
     }
 
-    const props = el("div", null, "ui-workspace-controls ed-props"), checks = el("div", null, "ed-checks"), side = el("aside", null, "ed-inspector");
+    const props = el("div", null, "ui-workspace-controls ed-props"), checks = el("div", null, "ui-workspace-controls ed-checks"), side = el("aside", null, "ed-inspector");
     side.setAttribute("aria-label", "Footprint properties and checks");
     side.append(props, checks);
     const statusLine = el("div", null, "fe-status"), coords = el("span", null, "fe-coords"), hint = el("span", null, "fe-hint");
     statusLine.append(coords, hint, viewSwitch);
     const centre = el("div", null, "fe-centre"); centre.append(stageWrap, statusLine);
-    const body = el("div", null, "ui-split-workspace ed-body"); body.append(bar, centre, side);
+    const body = el("div", null, "ui-split-workspace ed-frame"), layout = el("div", null, "ed-body"); layout.append(bar, centre, side); body.append(layout);
     frame.mount(body);
 
     // 3D preview interaction (orbit, pan, zoom) via WafflePointerDrag.follow (layer_lint compliant).
@@ -2487,7 +2496,7 @@ globalThis.WaffleFootprintEditor = (() => {
       quick("Courtyard from pads and body (+0.25 mm)", function courtyard() { return addCourtyard(.25); });
       quick("Silk outline around pads", function silk() { return addSilk(); });
       quick("Designator text on silk", function designator() { return addDesignator(); });
-      if (fp().wizard && ctx.reopenWizard) list.append(K.button("Re-open in IPC wizard…", {size: "sm", run: () => { if (!hist.mayDiscard()) return; dlg.close(); ctx.reopenWizard(build()); }}));
+      if (fp().wizard && ctx.reopenWizard) list.append(K.button("Re-open in IPC wizard…", {size: "sm", run: async () => { if (!await hist.settle()) return; dlg.close(); ctx.reopenWizard(build()); }}));
     }
     function quickAdd(make) {
       let added = [];
@@ -2569,6 +2578,7 @@ globalThis.WaffleFootprintEditor = (() => {
       if (fp().pads.length < 300) issues = WaffleLibrary.checkFootprint(fp());
       else checkTimer = setTimeout(runChecks, 120);
       heading();
+      saveButton.textContent = hist.isDirty() ? "Save •" : "Save"; // the unsaved mark, in the dialog and in the tab
       syncPlaceButton(placeButton, isObsolete(draft));
       invalidate3D();
       rebuildLayerToggles();
@@ -2584,7 +2594,7 @@ globalThis.WaffleFootprintEditor = (() => {
     }
     function save(place) {
       const def = build();
-      if (!validateSave(def, place, hint, WaffleLibrary)) return;
+      if (!validateSave(def, place, hint, WaffleLibrary)) return false;
       hist.markSaved();
       dlg.close();
       ctx.commit?.(def, place);

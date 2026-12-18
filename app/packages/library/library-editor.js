@@ -107,10 +107,13 @@ globalThis.WaffleLibraryEditor = (() => {
     const views=K.tabs([["schematic","Symbol"],["pcb","Footprint"]],{value:tab,label:"View",onChange:activate});
     stage.append(views,well,region);
     const status=text=>dlg?.update({status:text&&K.statusLine(text,{tone:"danger"})});
-    /** @param {any} value @param {(v:string)=>void} write @param {{label?:string, unit?:string, short?:boolean}} [o] */
-    const entry=(value,write,{label,unit,short}={})=>{
+    // A number is in millimetres; its unit shows inside the field in the rail (a table cell's waits on the library).
+    /** @param {any} value @param {(v:string)=>void} write @param {{label?:string, unit?:string, number?:boolean, short?:boolean}} [o] */
+    const entry=(value,write,{label,unit,number,short}={})=>{
       const node=K.field({type:unit?"number":"text",value,label,unit,short,onInput:v=>{write(v);schedule();}});
-      if(unit){const input=node.querySelector("input");input.step="any";input.dataset.numericUnit=unit;}
+      // A cell's number is a decimal text field: no spin buttons take its narrow column.
+      if(unit){const input=node.querySelector("input");input.step="any";input.dataset.numericUnit="mm";}
+      if(number){node.inputMode="decimal";node.dataset.numericUnit="mm";}
       return node;
     };
     const options=(values,current,write,label)=>K.select(values,{value:current,label,onChange:v=>{write(v);schedule();}});
@@ -136,7 +139,7 @@ globalThis.WaffleLibraryEditor = (() => {
       if(tab==="pcb")delete well.dataset.face;else well.dataset.face="paper";
       preview.setAttribute("aria-label",tab==="pcb"?"Footprint preview":"Symbol preview");
       if(!d.custom){region.replaceChildren(el("p","This copy keeps the existing pin, pad and drawing geometry."));return;}
-      const sym=tab==="schematic",table=el("table",null,"ui-table le-table"),head=el("thead"),headRow=el("tr"),body=el("tbody");
+      const sym=tab==="schematic",table=el("table",null,"ui-table "+(sym?"le-pins":"le-pads")),head=el("thead"),headRow=el("tr"),body=el("tbody");
       const columns=sym?["Pin / pad","Signal","Side","Y",""]:["Pad","X","Y","Width","Height","Drill","Shape",""];
       for(const c of columns){const th=el("th",c);th.scope="col";if(c==="Drill")th.title="Use zero for a surface-mount pad";headRow.append(th);}
       head.append(headRow);table.append(head,body);
@@ -144,7 +147,7 @@ globalThis.WaffleLibraryEditor = (() => {
       for(let i=first;i<Math.min(first+size,d.rows.length);i++){
         const r=d.rows[i],tr=el("tr");
         const cell=n=>{const td=el("td");td.append(n);tr.append(td);return td;};
-        const mm=(key,lbl)=>entry(r[key],v=>r[key]=v,{label:lbl+" "+(i+1),unit:"mm"});
+        const mm=(key,lbl)=>entry(r[key],v=>r[key]=v,{label:lbl+" "+(i+1),number:true});
         if(sym){
           cell(entry(r.number,v=>r.number=v,{label:"Pin number "+(i+1)}));cell(entry(r.name,v=>r.name=v,{label:"Pin name "+(i+1)}));
           cell(options(["Left","Right"],r.side,v=>r.side=v,"Pin side "+(i+1)));cell(mm("y","Pin Y"));
@@ -159,8 +162,9 @@ globalThis.WaffleLibraryEditor = (() => {
       const add=K.button("Add pin",{variant:"quiet",size:"sm",run:()=>{d.rows.push(freshRow(d.rows));page=Math.floor((d.rows.length-1)/size);renderBody();schedule();}});
       const pages=Math.ceil(d.rows.length/size),pager=pages>1?K.pager({index:page,count:pages,label:sym?"Pins":"Pads",onStep:delta=>{page=Math.max(0,Math.min(pages-1,page+delta));renderBody();}}):null;
       pager?.set(page,pages,(first+1)+"–"+Math.min(first+size,d.rows.length)+" / "+d.rows.length);
-      const scroll=el("div",null,"le-table-scroll");scroll.append(table);
-      region.replaceChildren(K.section(sym?"Pins":"Pads",{actions:[add]},scroll,...(pager?[pager]:[])));
+      // Geometry is in millimetres: main's marker, until the library puts a unit inside a field in a table cell.
+      const unit=el("span","mm","le-unit");unit.title="Geometry is measured in millimetres";
+      region.replaceChildren(K.section(sym?"Pins":"Pads",{actions:[unit,add]},table,...(pager?[pager]:[])));
     }
     const placeAction={label:"Add and place",run:()=>save(true)};
     function syncPlace(){
@@ -198,6 +202,7 @@ globalThis.WaffleLibraryEditor = (() => {
     dlg=WaffleShell.dialog({title:"New component",size:"large",height:620,labelWidth:120,body:[body],
       actions:[placeAction,{label:"Cancel",role:"dismiss"},{label:"Add to library",role:"primary",run:()=>save(false)}]});
     render();
+    rail.querySelector('input[aria-label="Component name"]').focus(); // as on main: type the name first
   }
   return {open,draft,build,freshRow};
 })();

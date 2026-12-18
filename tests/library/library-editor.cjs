@@ -117,7 +117,7 @@ async function nativeLibraryWorkflow({window,document,openPanel}){
   listKey("e");
   await until(()=>document.querySelector("dialog.se-dialog[open]"),"edit the duplicate symbol");
   assert.equal(named("Name").value,"Sensor link copy");button("Pins").click();field("Name of pin 2","SCL");
-  button("Save").click();
+  button("Save •").click();
   assert.equal(document.querySelector("dialog.se-dialog"),null);
   const copied=await save(),copy=copied.library.find(i=>i.name==="Sensor link copy");
   assert.equal(copy.symbol.pins[1].name,"SCL");assert.deepEqual(copied.library.find(i=>i.id===definition.id),definition);assert.deepEqual(copied.documents,both.documents);

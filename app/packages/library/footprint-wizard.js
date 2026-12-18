@@ -818,7 +818,7 @@ globalThis.WaffleFootprintWizard = (() => {
       return unit ? measure(input, unit) : input;
     };
     // Min, nom and max share the value column in three equal fields under one head.
-    const tolHead = () => { const h = el("div", null, "fw-tol fw-tol-head"); h.setAttribute("aria-hidden", "true"); h.append(el("span", "Min"), el("span", "Nom"), el("span", "Max")); return h; };
+    const tolHead = () => { const h = el("div", null, "fw-tol fw-tol-head"); h.append(el("span", "Min"), el("span", "Nom"), el("span", "Max")); const row = K.propRow("", h); row.setAttribute("aria-hidden", "true"); return row; };
     function buildFields() {
       dimensions.replaceChildren(dimensions.firstChild);
       let head = false;
@@ -933,6 +933,9 @@ globalThis.WaffleFootprintWizard = (() => {
     ui.shortcut(commits[1].button, "Add to library", "Mod+Enter");
     d.addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); commits[1].button.click(); } });
     stage = ui.stage(preview, {kind: "pcb", def: () => result || {name: "", footprint: {pads: [], shapes: []}}, overlay: (c, s) => drawDims(c, s)});
+    // The Z and G call-outs sit outside the courtyard: every fit, the first one included, leaves them room.
+    const fitPattern = stage.fit;
+    stage.fit = r => { fitPattern(r); stage.zoom(.72); };
     preview.tabIndex = 0;
     preview.setAttribute("aria-label", "IPC footprint preview");
     ui.paletteSurface(d, "ipc", preview, stage, {
@@ -966,7 +969,7 @@ globalThis.WaffleFootprintWizard = (() => {
         tr.append(line, el("td", r.ok ? r.name : r.error), el("td"));
         tr.lastChild.append(r.ok ? K.badge("Ready", "success") : K.badge("Error", "danger"));
         return tr;
-      }, {tableClass: "ui-table", wrapClass: "fw-results"});
+      }, {tableClass: "ui-table"});
       table.querySelector("th").classList.add("is-number");
       const section = K.section("Results", {}, table);
       section.querySelector(".ui-section-title").append(" ", count);

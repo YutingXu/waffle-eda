@@ -132,7 +132,9 @@ globalThis.WaffleDocTabs = (() => {
   }
 
   // ------------------------------------------------------------------ the unsaved dialog
-  // The save question: Don't save · Cancel · Save (all, selected). body holds the documents to tick when there are several.
+  // The save question: Don't save · Cancel · Save (all, selected); rows are the documents to tick when there are several.
+  // It guards unsaved work, so it keeps main's keys: with one document focus starts on Cancel and Enter keeps the work
+  // (the owner decides one rule for every such prompt); with several it starts on the first document's box.
   // -> "save", "discard" or null (cancelled)
   async function ask(title, lost, rows = [], boxes = []) {
     const S = globalThis.WaffleShell;
@@ -142,7 +144,7 @@ globalThis.WaffleDocTabs = (() => {
     if (!host?.folderProject?.()) body.push(el("p", t("tabs.one_file"), "side-note"));
     let choice = null;
     const one = !boxes.length;
-    const actions = [{label: "Don’t save", run: () => { choice = "discard"; }}, {label: "Cancel", role: "dismiss", run: () => { choice = null; }},
+    const actions = [{label: "Don’t save", run: () => { choice = "discard"; }}, {label: "Cancel", role: "dismiss", focus: one, run: () => { choice = null; }},
       {label: one ? "Save" : "Save all", role: "primary", run: () => { choice = "save"; }}];
     const dlg = S.dialog({title, body, className: "doc-tabs-dialog", actions});
     const primary = actions[2].button;

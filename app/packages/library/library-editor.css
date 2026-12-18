@@ -3,6 +3,11 @@
 /* The preview keeps one height in both views, so the table under it does not move. */
 .le-well {block-size:200px}
 .le-well > canvas {block-size:100%}
-/* With each unit beside its field the pad table is wider than the stage: it scrolls sideways, its rows still reaching
-   8 px past the text edges. */
-.le-table-scroll {overflow-x:auto;margin-inline:calc(-1 * var(--s-8));padding-inline:var(--s-8)}
+/* The pad table fits the stage at 880 px with no sideways scroll: the short numbers get narrow columns with a 2 px cell
+   inset, Shape the rest (the library has no column-width helper). */
+.le-pads {table-layout:fixed}
+.le-pads th:nth-child(1) {inline-size:40px}
+.le-pads th:is(:nth-child(2),:nth-child(3)) {inline-size:60px}
+.le-pads th:is(:nth-child(4),:nth-child(5),:nth-child(6)) {inline-size:50px}
+.le-pads th:last-child {inline-size:36px}
+.le-pads :is(th,td):not(:first-child,:last-child) {padding-inline:var(--s-2)}

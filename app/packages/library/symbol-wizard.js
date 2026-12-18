@@ -818,7 +818,7 @@ globalThis.WaffleSymbolWizard = (() => {
     grid.append(thead, tbody);
     const hint = K.empty({text: "Paste a pin table, open a file, or try a sample."});
     const issueBox = el("div", null, "ui-list"); issueBox.setAttribute("aria-live", "polite");
-    const pinsSection = K.section("Pins", {}, hint, gridWrap, issueBox);
+    const pinCount = K.count(0), pinsSection = K.section("Pins", {actions: [pinCount]}, hint, gridWrap, issueBox);
     const gates = el("div", null, "ui-chips"); gates.setAttribute("role", "group"); gates.setAttribute("aria-label", "Gates");
     const canvas = el("canvas"); canvas.setAttribute("role", "img"); canvas.setAttribute("aria-label", "Symbol preview");
     const well = el("div", null, "ui-cad-well sw-well"), nothing = K.empty({title: "Nothing to preview", centred: true});
@@ -924,6 +924,7 @@ globalThis.WaffleSymbolWizard = (() => {
           const next = roles.slice(); if (UNIQUE.has(value)) next.forEach((r, k) => { if (r === value && k !== i) next[k] = "ignore"; }); next[i] = value; st.roles = next; st.edits = {}; renderMapping(); refreshPins(true);
         }});
         const row = K.propRow(head, s); row.title = head + (first ? " · e.g. " + first : "");
+        if (s.value === "ignore") row.setAttribute("aria-disabled", "true"); // an ignored column (its muted face waits on the library)
         mapping.append(row);
       }
     }
@@ -981,6 +982,8 @@ globalThis.WaffleSymbolWizard = (() => {
       // An error marks the row's first cell; the message is the row's tooltip.
       if (issue?.level === "error") tr.firstChild.dataset.state = "error"; else delete tr.firstChild.dataset.state;
       tr.title = issue?.message || "";
+      // An excluded pin's row (its muted face waits on the library); its Include box still edits it.
+      if (pin.include === false) tr.setAttribute("aria-disabled", "true"); else tr.removeAttribute("aria-disabled");
       const n = pin.number;
       const values = [pin.include !== false, n, pin.typed, pin.low, pin.nc ? "nc" : String(pin.electrical), pin.alternates.join(", "), pin.side || "auto", String(pin.part ?? "")];
       const labels = ["Include pin " + n, "Number of pin " + (pin.row + 1), "Name of pin " + n, "Active low pin " + n, "Type of pin " + n,
@@ -993,6 +996,7 @@ globalThis.WaffleSymbolWizard = (() => {
     }
     function renderGrid() {
       gridWrap.hidden = !result.pins.length;
+      pinCount.textContent = String(result.pins.length);
       grid.setAttribute("aria-rowcount", String(result.pins.length + 1));
       pinGrid.refresh(result.pins);
     }

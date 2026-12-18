@@ -1,21 +1,23 @@
 /* The footprint and symbol editors (footprint-editor.js, symbol-editor.js): only layout the library does not give. */
-/* Tool rail, canvas and inspector, filling the dialog or the document tab; the tab's inspector is narrower. The dialog's
-   inspector is 340 px so a footprint's name fits beside the 120 px captions. */
-.ed-body.ui-split-workspace {grid-template-columns:148px minmax(0,1fr) 340px;grid-template-rows:minmax(0,1fr)}
-.lib-editor-surface .ed-body.ui-split-workspace {grid-template-columns:148px minmax(0,1fr) 300px}
-/* The tools are rows of the rail: their labels on its text edge, their fills 8 px past it, as a list's rows are. */
-.ed-tool-list {display:flex;flex-direction:column;gap:var(--s-2);margin-inline:calc(-1 * var(--s-8))}
-/* The inspector scrolls; its Checks stay at its foot. */
-.ed-inspector {display:flex;flex-direction:column;min-block-size:0;border-inline-start:1px solid var(--line);background:var(--surface)}
-.ed-inspector > .ui-workspace-controls {flex:1 1 auto;border-inline-end:0}
+/* Tool rail, canvas and inspector fill the dialog or the document tab (the frame is a split workspace, holding this
+   grid). The inspector is 320 px, 300 where the editor has less room (a document tab). */
+.ed-frame.ui-split-workspace {grid-template-columns:minmax(0,1fr);container-type:inline-size}
+.ed-body {display:grid;grid-template-columns:148px minmax(0,1fr) 320px;grid-template-rows:minmax(0,1fr);min-block-size:0}
+@container (max-width:1100px) {.ed-body {grid-template-columns:148px minmax(0,1fr) 300px}}
+/* The inspector scrolls; its Checks stay at its foot. Waiting on the library: the start-side border of a right-hand
+   inspector, and a caption column for a tool's prop rows. */
+.ed-inspector {display:flex;flex-direction:column;min-block-size:0;border-inline-start:1px solid var(--line)}
 .ed-inspector .ui-prop-row {--ui-prop-label:120px}
-.ed-checks {flex:none;padding:var(--s-12) var(--s-16);border-block-start:1px solid var(--line)}
-.ed-checks .ui-list {max-block-size:180px;overflow:auto}
+.ed-inspector > .ui-workspace-controls {flex:1 1 auto;border-inline-end:0}
+.ed-inspector > .ui-workspace-controls:last-child {flex:none;max-block-size:40%}
 .ed-quick {display:flex;flex-direction:column;align-items:start;gap:var(--s-4)}
 /* The canvas hint wraps rather than being cut. */
 .ed-body .fe-hint {white-space:normal}
-/* The symbol editor's pin table scrolls sideways in the inspector, its rows still reaching 8 px past the text edges; the
-   number and length cells keep room for their values. */
-.ed-pin-table {overflow:auto;max-block-size:46vh;margin-inline:calc(-1 * var(--s-8));padding-inline:var(--s-8)}
-.ed-pin-table input[data-col=number] {inline-size:44px}
-.ed-pin-table input[data-col=length] {min-inline-size:calc(5ch + 2 * var(--s-8) + 2px)}
+/* The symbol editor's pin table scrolls sideways in its region; # to Length stay in view, names whole. */
+.ed-pin-table {overflow:auto;max-block-size:46vh}
+.ed-pin-table :is(th,td):not(:first-child,:last-child) {padding-inline:var(--s-2)}
+.ed-pin-table input[data-col=number] {inline-size:36px}
+.ed-pin-table input[data-col=name] {min-inline-size:56px}
+.ed-pin-table input[data-col=length] {inline-size:48px}
+/* The pin list's paste box: the surface sizes it (a Library editor tab is no dialog, whose boxes have no grip). */
+textarea.se-paste {resize:none}
