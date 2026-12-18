@@ -94,12 +94,12 @@ const sections = {
 
     const hdi = page.locator("dialog.hdi-dialog[open]");
     await act(page, "hdi-setup");
-    await hdi.getByLabel("Build-up", {exact: true}).selectOption({index: 1});
-    await hdi.getByLabel("Add the Layer Pairs and HDI Vias rules").uncheck();
+    await hdi.getByLabel("Construction", {exact: true}).selectOption({index: 1});
+    await hdi.getByLabel("Add layer pairs and HDI vias rules if missing").uncheck();
     await step(page, "set an HDI build-up", () => hdi.getByRole("button", {name: "Apply"}).click());
     await act(page, "hdi-setup");
-    await hdi.getByLabel("Build-up", {exact: true}).selectOption({index: 2});
-    await hdi.getByLabel("Add the Layer Pairs and HDI Vias rules").check();
+    await hdi.getByLabel("Construction", {exact: true}).selectOption({index: 2});
+    await hdi.getByLabel("Add layer pairs and HDI vias rules if missing").check();
     await step(page, "set an HDI build-up with its rules", () => hdi.getByRole("button", {name: "Apply"}).click());
   },
 

@@ -23,7 +23,7 @@ globalThis.WaffleHDI = (() => {
     "hdi.stage_core": "core", "hdi.stage": "build-up {n}",
     "hdi.laser_lower": "laser microvia",
     "hdi.bar_title": "{from} – {to} · {kind}",
-    "hdi.sub": "{board} · {layers} copper layers",
+    "hdi.meta": "{layers} copper layers",
     "hdi.board": "Board", // i18n-ignore
     "hdi.summary_one": "{name}: core L{from}–L{to}, {count} lamination ({stages}\u0029.",
     "hdi.summary_other": "{name}: core L{from}–L{to}, {count} laminations ({stages}\u0029.",
@@ -44,18 +44,6 @@ globalThis.WaffleHDI = (() => {
   const KINDS = {through: "Through", blind: "Blind", buried: "Buried", microvia: "Microvia"};
 
   function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  function button(text, act, cls, title) {const b = el("button", text, cls); b.classList.add("ui-button"); b.type = "button"; b.onclick = act; if (title) b.title = title; return b;}
-  function select(options, value, label) {
-    const s = el("select", null, "hdi-select ui-field", {"aria-label":label});
-    for (const [k, t] of options) s.add(new Option(t, k));
-    s.value = value;
-    return s;
-  }
-  function number(value, label, step = .005, unit = "mm") {
-    const n = el("input", null, "hdi-num ui-field", {type:"number", min:"0", step:String(step), "aria-label":label});
-    n.dataset.numericUnit = unit; n.value = String(value);
-    return n;
-  }
   const presetOf = c => !c ? "none" : c.anyLayer ? "any" : c.top === c.bottom && c.top >= 1 && c.top <= 3 ? String(c.top) : "custom";
 
   // Rule objects as rules.js makes them: field defaults, scope All.
@@ -133,43 +121,44 @@ globalThis.WaffleHDI = (() => {
     return {spans:[...spans.values()].sort((p, q) => keys.indexOf(p.a) - keys.indexOf(q.a) || keys.indexOf(p.b) - keys.indexOf(q.b)), vip, stacks, keys};
   }
 
-  function open(ctx) {
+  async function open(ctx) {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to set up HDI vias."); return null;}
     if (!VS()?.hdi) {ctx.info?.("The via stack module is not loaded."); return null;}
+    const K = await WaffleLazy.need("WaffleUIKit");
     const defs = ctx.defs, keys = VS().keysOf(doc, null, defs), n = keys.length;
     let state = {...(H().cleanConfig(doc.hdi) || {version:1, top:0, bottom:0})};
-    let writePairs = true, writeRules = true;
+    let writePairs = true, writeRules = true, d = null;
     document.querySelectorAll("dialog.hdi-dialog").forEach(x => x.close());
-    const d = el("dialog", null, "ui-dialog work-dialog hdi-dialog", {"aria-label":"HDI Via Setup"});
-    const head = el("div", null, "vs-head");
-    head.append(el("h2", "HDI Via Setup", "ui-dialog-title"), el("span", t("hdi.sub", {board: doc.name || t("hdi.board"), layers: n}), "vs-sub"));
-    const body = el("div", null, "hdi-body ui-dialog-body"), left = el("div", null, "hdi-form"), right = el("div", null, "hdi-side");
-    body.append(left, right);
-    const status = el("p", null, "hdi-status", {role:"status"});
     // A draft board for previews: the stored doc with the edited build-up.
     const draft = () => ({...doc, hdi:H().cleanConfig(state) || undefined});
     const config = () => H().config(draft(), defs, keys);
 
-    const preset = select(PRESETS, presetOf(H().config(doc, defs, keys)), "Build-up");
-    const top = number(state.top || 0, "Build-up layers on top", 1, "ea"), bottom = number(state.bottom || 0, "Build-up layers on bottom", 1, "ea");
-    for (const x of [top, bottom]) {x.min = "0"; x.max = String(Math.max(0, n - 2));}
-    const skip = el("input", null, null, {type:"checkbox", class:"ui-checkbox", "aria-label":"Allow skip vias"}); skip.checked = state.skip !== false;
-    const stacking = select([["stacked", "Stacked (copper filled)"], ["staggered", "Staggered"]], state.stacking || "stacked", "Microvia stacking");
+    const number = (value, unit) => {
+      const box = K.field({type:"number", value, unit:unit === "mm" ? "mm" : undefined}), input = box.querySelector?.("input") || box;
+      input.min = "0"; input.step = unit === "mm" ? ".005" : "1"; input.dataset.numericUnit = unit;
+      return [box, input];
+    };
+    const checkbox = (label, checked) => { const row = K.checkbox(label, {checked}); return [row, row.querySelector("input")]; };
+    const preset = K.select(PRESETS, {value:presetOf(H().config(doc, defs, keys))});
+    const [topBox, top] = number(state.top || 0, "ea"), [bottomBox, bottom] = number(state.bottom || 0, "ea");
+    for (const x of [top, bottom]) x.max = String(Math.max(0, n - 2));
+    const [skipRow, skip] = checkbox("Laser vias over two dielectrics", state.skip !== false);
+    const stacking = K.select([["stacked", "Stacked (copper filled)"], ["staggered", "Staggered"]], {value:state.stacking || "stacked"});
     const mv = state.microvia || {};
-    const mvDia = number(mv.diameter ?? .25, "Microvia land diameter (mm)"), mvDrill = number(mv.drill ?? .1, "Microvia drill (mm)");
-    const mvIpc = select(IPC_CHOICES, mv.ipc4761 || "VII", "Microvia IPC-4761 type");
-    const pairsBox = el("input", null, null, {type:"checkbox", class:"ui-checkbox", "aria-label":"Define the drill pairs in the layer stack"}); pairsBox.checked = writePairs;
-    const rulesBox = el("input", null, null, {type:"checkbox", class:"ui-checkbox", "aria-label":"Add the Layer Pairs and HDI Vias rules"}); rulesBox.checked = writeRules;
-    const field = (label, control, hint) => {const l = el("label", null, "hdi-field"); l.append(el("span", label, "hdi-k"), control); if (hint) l.append(el("small", hint, "hdi-hint")); return l;};
-    const group = (title, ...rows) => {const f = el("fieldset", null, "hdi-group"); f.append(el("legend", title), ...rows); return f;};
-    left.append(
-      group("Build-up", field("Construction", preset), field("Top build-up layers", top), field("Bottom build-up layers", bottom),
-        el("p", null, "hdi-hint hdi-summary")),
-      group("Microvias", field("Land / drill (mm)", (() => {const w = el("span", null, "hdi-pair"); w.append(mvDia, el("span", "/", "hdi-hint"), mvDrill); return w;})()),
-        field("Fill (IPC-4761)", mvIpc), field("Stacking", stacking), field("Skip vias", skip, "Laser vias over two dielectrics")),
-      group("Apply", field("Drill pairs", pairsBox, "Write the build-up's drill pairs into the layer stack"), field("Rules", rulesBox, "Add Layer Pairs and HDI Vias rules if missing")));
-    const summary = left.querySelector(".hdi-summary");
+    const [mvDiaBox, mvDia] = number(mv.diameter ?? .25, "mm"), [mvDrillBox, mvDrill] = number(mv.drill ?? .1, "mm");
+    const mvIpc = K.select(IPC_CHOICES, {value:mv.ipc4761 || "VII"});
+    const [pairsRow, pairsBox] = checkbox("Write the build-up's drill pairs into the layer stack", writePairs);
+    const [rulesRow, rulesBox] = checkbox("Add layer pairs and HDI vias rules if missing", writeRules);
+    const bottomRow = K.propRow("Bottom build-up layers", bottomBox, {help:" "}), summary = bottomRow.querySelector(".ui-prop-help");
+    // (One block in the rail: the sections keep the library's spacing between them, not the rail's gap as well.)
+    const side = el("div", null, "ui-workspace-controls"), blocks = el("div"), stage = el("div", null, "ui-workspace-stage hdi-stage"), body = el("div", null, "ui-split-workspace");
+    blocks.append(
+      K.section("Build-up", {}, K.propRow("Construction", preset), K.propRow("Top build-up layers", topBox), bottomRow),
+      K.section("Microvias", {}, K.propRow("Land", mvDiaBox), K.propRow("Drill", mvDrillBox), K.propRow("Fill (IPC-4761)", mvIpc), K.propRow("Stacking", stacking),
+        K.propRow("Skip vias", skipRow, {top:true})),
+      K.section("Apply", {}, K.propRow("Drill pairs", pairsRow, {top:true}), K.propRow("Rules", rulesRow, {top:true})));
+    side.append(blocks); body.append(side, stage);
 
     function read() {
       const p = preset.value, room = Math.max(0, n - 2);
@@ -187,22 +176,22 @@ globalThis.WaffleHDI = (() => {
       state.microvia = {...(dia > 0 ? {diameter:round(dia)} : {}), ...(drill > 0 ? {drill:round(drill)} : {}), ipc4761:mvIpc.value};
       writePairs = pairsBox.checked; writeRules = rulesBox.checked;
     }
+    // Draws the rail's states and the stage; returns the error the build-up has, if any, for the status.
     function paint() {
       read();
       const c = config(), b = draft(), on = !!c;
       for (const x of [top, bottom]) x.disabled = preset.value !== "custom";
       for (const x of [skip, stacking, mvDia, mvDrill, mvIpc, pairsBox]) x.disabled = !on;
       if (on && preset.value !== "custom") {top.value = String(c.top); bottom.value = String(c.bottom);}
-      if (!on && preset.value !== "none" && preset.value !== "custom") status.textContent = "This stack has too few copper layers for that build-up.";
       const st = H().stages(b, defs, c);
       summary.textContent = on ? t(H().laminations(c, st) === 1 ? "hdi.summary_one" : "hdi.summary_other", {name: H().name(c), from: c.core[0] + 1, to: c.core[1] + 1, count: H().laminations(c, st), stages: st.map(s => "L" + (s.lo + 1) + "–L" + (s.hi + 1)).join(" → ")})
         : "Without a build-up the router uses the layer stack's drill pairs, and lamination is not checked.";
       const pairs = H().recommendedPairs(b, defs, c).map(p => ({...p, ok:true}));
       const stored = (() => {try {return globalThis.WaffleStackup?.stored?.(doc)?.drillPairs || [];} catch {return [];}})();
       for (const p of stored) if (!pairs.some(q => q.from === p.from && q.to === p.to)) {const s = H().spanStatus(b, p.from, p.to, defs, c); pairs.push({...p, kind:s.kind, method:s.method, ok:s.ok, extra:true});}
-      right.replaceChildren(el("h3", "Layers and drill pairs", "hdi-h3"), diagram(b, defs, c, pairs),
-        (() => {const l = el("p", null, "hdi-hint hdi-legend"); l.append(el("span", null, "hdi-swatch is-mech"), "Mechanical drill ", el("span", null, "hdi-swatch is-laser"), "Laser microvia"); return l;})());
-      const table = el("table", null, "ui-table vs-table hdi-table"), thead = el("thead"), hr = el("tr"), tbody = el("tbody");
+      const legend = el("span", null, "hdi-legend");
+      legend.append(el("span", null, "hdi-swatch is-mech"), "Mechanical drill", el("span", null, "hdi-swatch is-laser"), "Laser microvia");
+      const table = el("table", null, "ui-table hdi-table"), thead = el("thead"), hr = el("tr"), tbody = el("tbody");
       for (const h of ["Drill pair", "Type", "Drilled", "Layer stack"]) hr.append(el("th", h, null, {scope:"col"}));
       thead.append(hr); table.append(thead, tbody);
       for (const p of pairs) {
@@ -212,26 +201,26 @@ globalThis.WaffleHDI = (() => {
           el("td", defined ? "Defined" : on && writePairs ? "Will be defined" : "Not defined", defined ? "" : "hdi-hint"));
         tbody.append(tr);
       }
-      const wrap = el("div", null, "vs-table-wrap"); wrap.append(table); right.append(wrap);
       // What the board already has.
-      const s = survey(b, defs, c), list = el("ul", null, "hdi-findings");
+      const s = survey(b, defs, c), found = [];
+      const finding = (text, bad) => { const row = K.row({title:text, role:"listitem"}); if (bad) row.classList.add("hdi-bad"); found.push(row); };
       for (const e of s.spans) {
         const name = e.a === keys[0] && e.b === keys.at(-1) ? t("hdi.span_through") : "L" + (keys.indexOf(e.a) + 1) + "–L" + (keys.indexOf(e.b) + 1);
-        const li = el("li", t(e.count === 1 ? "hdi.vias_one" : "hdi.vias_other", {count: e.count, span: name}) + (e.st.ok ? e.st.method === "controlled-depth" ? t("hdi.needs_depth") : "" : t("hdi.not_buildable_why", {reason: e.st.reason})));
-        if (!e.st.ok || e.st.method === "controlled-depth") li.className = "hdi-bad";
-        list.append(li);
+        finding(t(e.count === 1 ? "hdi.vias_one" : "hdi.vias_other", {count: e.count, span: name}) + (e.st.ok ? e.st.method === "controlled-depth" ? t("hdi.needs_depth") : "" : t("hdi.not_buildable_why", {reason: e.st.reason})),
+          !e.st.ok || e.st.method === "controlled-depth");
       }
       const open = s.vip.filter(e => !e.filled).length;
-      if (s.vip.length) list.append(el("li", t(s.vip.length === 1 ? "hdi.vip_one" : "hdi.vip_other", {count: s.vip.length}) + (open ? t("hdi.vip_open", {count: open}) : t("hdi.vip_filled")), open ? "hdi-bad" : ""));
+      if (s.vip.length) finding(t(s.vip.length === 1 ? "hdi.vip_one" : "hdi.vip_other", {count: s.vip.length}) + (open ? t("hdi.vip_open", {count: open}) : t("hdi.vip_filled")), open);
       const tall = s.stacks.reduce((m, x) => Math.max(m, x.microvias), 0);
-      if (s.stacks.length) list.append(el("li", t(s.stacks.length === 1 ? "hdi.stacks_one" : "hdi.stacks_other", {count: s.stacks.length}) + (tall ? t("hdi.stacks_tall", {count: tall}) : "")));
-      if (!list.childElementCount) list.append(el("li", "No vias on this board yet."));
-      right.append(el("h3", "On this board", "hdi-h3"), list);
+      if (s.stacks.length) finding(t(s.stacks.length === 1 ? "hdi.stacks_one" : "hdi.stacks_other", {count: s.stacks.length}) + (tall ? t("hdi.stacks_tall", {count: tall}) : ""));
+      stage.replaceChildren(K.section("Layers and drill pairs", {actions:[legend]}, diagram(b, defs, c, pairs), table),
+        K.section("On this board", {}, found.length ? K.list(found, {role:"list", label:"On this board"}) : K.empty({text:"No vias on this board yet."})));
+      return !on && preset.value !== "none" && preset.value !== "custom" ? "This stack has too few copper layers for that build-up." : null;
     }
-    for (const x of [preset, top, bottom, skip, stacking, mvDia, mvDrill, mvIpc, pairsBox, rulesBox]) x.addEventListener("change", () => {status.textContent = ""; paint();});
+    const say = text => d.update({status:text && K.statusLine(text, {tone:"danger"})});
+    for (const x of [preset, top, bottom, skip, stacking, mvDia, mvDrill, mvIpc, pairsBox, rulesBox]) x.addEventListener("change", () => say(paint()));
 
-    const actions = el("div", null, "work-actions ui-dialog-actions");
-    const save = button("Apply", () => { // i18n-ignore: common buttons
+    const save = () => {
       try {
         read();
         let out;
@@ -244,16 +233,12 @@ globalThis.WaffleHDI = (() => {
         if (out.rules.length) bits.push(t("hdi.rules_added", {rules: out.rules.join(", ")}));
         ctx.info?.(bits.join("; "));
         ctx.refresh?.();
-        d.close();
-      } catch (e) {status.textContent = e.message;}
-    });
-    save.dataset.variant = "primary";
-    actions.append(button("Cancel", () => d.close()), save);
-    d.append(head, body, status, actions);
-    d.addEventListener("keydown", e => {if (e.key === "Escape") {e.preventDefault(); d.close();}});
-    d.addEventListener("close", () => d.remove(), {once:true});
-    document.body.append(d);
-    paint(); globalThis.WaffleShell?.adoptDialog?.(d, {initialFocus: preset, defaultAction: false}); d.showModal(); preset.focus();
+      } catch (e) {say(e.message); return false;}
+    };
+    const error = paint();
+    d = WaffleShell.dialog({title:"HDI via setup · " + (doc.name || t("hdi.board")), meta:t("hdi.meta", {layers:n}), size:"large", labelWidth:120, className:"hdi-dialog",
+      body:[body], status:error && K.statusLine(error, {tone:"danger"}),
+      actions:[{label:"Cancel", role:"dismiss"}, {label:"Apply", role:"primary", default:false, run:save}]}); // i18n-ignore: common buttons
     return d;
   }
 

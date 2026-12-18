@@ -254,7 +254,7 @@ async function check(browser, root) {
       assert.deepEqual(await page.evaluate(() => WafflePCBDraw.session.pts[0]),boardAnchor);
       await clickWorld([22,5]); await clickWorld([22,15]);
       if (id !== "pcb-dim-linear") await page.keyboard.press("Enter");
-      if (id === "pcb-polygon") await page.locator("dialog[open]").getByRole("button",{name:"OK",exact:true}).click();
+      if (id === "pcb-polygon") await page.locator("dialog[open]").getByRole("button",{name:"Pour",exact:true}).click();
       await wait(n => WaffleNavHost.undoSteps().history.length > n,n);
       const item = await page.evaluate(() => WaffleNavHost.doc().items.at(-1));
       if (id === "pcb-polygon") assert.equal(item.kind,"polygon");

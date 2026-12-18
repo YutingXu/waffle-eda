@@ -6,9 +6,9 @@
 // The result is an edit plan {add, remove, report} for one ctx.edit.
 globalThis.WaffleFanout = (() => {
   const A = () => globalThis.Waffle, AR = () => globalThis.WaffleAutorouter;
-  const STYLES = [["auto", "Auto"], ["inline", "Inline Rows"], ["staggeredIn", "Staggered In"], ["staggeredOut", "Staggered Out"], ["bga", "BGA (dog-bone)"], ["underPads", "Under Pads"]];
-  const DIRECTIONS = [["disable", "Disable"], ["in", "In Only"], ["out", "Out Only"], ["inThenOut", "In Then Out"], ["outThenIn", "Out Then In"], ["alternating", "Alternating In and Out"]];
-  const PLACEMENTS = [["close", "Close To Pad (Follow Rules)"], ["centered", "Centered Between Pads"]];
+  const STYLES = [["auto", "Auto"], ["inline", "Inline rows"], ["staggeredIn", "Staggered in"], ["staggeredOut", "Staggered out"], ["bga", "BGA (dog-bone)"], ["underPads", "Under pads"]];
+  const DIRECTIONS = [["disable", "Disable"], ["in", "In only"], ["out", "Out only"], ["inThenOut", "In then out"], ["outThenIn", "Out then in"], ["alternating", "Alternating in and out"]];
+  const PLACEMENTS = [["close", "Close to pad (follow rules)"], ["centered", "Centred between pads"]];
   const EPS = 1e-7;
 
   // ---------------------------------------------------------------- classification
@@ -598,64 +598,45 @@ globalThis.WaffleFanout = (() => {
 
   // ---------------------------------------------------------------- dialog
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function select(options, value) { const s = el("select", null, "ui-field"); for (const [v, t] of options) s.add(new Option(t, v)); s.value = value; return s; }
-  function check(label, on) { const l = el("label", null, "ar-check"), c = el("input", null, "ui-checkbox"); c.type = "checkbox"; c.checked = on; l.append(c, el("span", label)); return [l, c]; }
   function selectedIds(ctx) {
     try { const s = typeof ctx.selection === "function" ? ctx.selection() : ctx.selectedIds; return [...(s || [])]; } catch { return []; }
   }
-  function open(ctx) {
+  async function open(ctx) {
     const doc = ctx.doc, defs = ctx.defs;
     if (doc?.kind !== "pcb") { ctx.info?.("Open a PCB layout to fan out components."); return; }
-    const dlg = el("dialog", null, "ui-dialog work-dialog ar-dialog ar-fanout");
-    dlg.setAttribute("aria-label", "Fanout");
-    dlg.append(el("h2", "Fanout Options", "ui-dialog-title"));
+    const K = await WaffleLazy.need("WaffleUIKit");
     const parts = doc.items.filter(i => i.kind === "part" && (Waffle.placedFootprint(defs, i, doc)?.pads || []).some(p => !(p.drill > 0)));
     const sel = new Set(selectedIds(ctx));
     const selectedParts = parts.filter(p => sel.has(p.id));
-    const scope = select([["all", "All components"], ["selected", "Selected components (" + selectedParts.length + ")"], ["one", "Component…"]], selectedParts.length ? "selected" : "all");
-    const comp = select(parts.map(p => [p.id, p.ref + " · " + (Waffle.placedFootprint(defs, p, doc)?.name || p.value)]), selectedParts[0]?.id || parts[0]?.id || "");
-    comp.hidden = scope.value !== "one";
-    scope.onchange = () => { comp.hidden = scope.value !== "one"; };
-    const style = select([["rule", "From Fanout Control rule"], ...STYLES], "rule");
-    const direction = select([["rule", "From Fanout Control rule"], ...DIRECTIONS], "rule");
-    const placement = select([["rule", "From Fanout Control rule"], ...PLACEMENTS], "rule");
-    const grid = el("div", null, "ar-form");
-    const row = (label, ...control) => { grid.append(el("span", label), (() => { const d = el("div"); d.append(...control); return d; })()); };
-    row("Scope", scope, comp);
-    row("Fanout style", style);
-    row("Fanout direction", direction);
-    row("BGA via placement", placement);
+    const fromRule = ["rule", "From Fanout control rule"];
+    const scope = K.select([["all", "All components"], ["selected", "Selected components (" + selectedParts.length + ")"], ["one", "Component…"]], {value: selectedParts.length ? "selected" : "all"});
+    const comp = K.select(parts.map(p => [p.id, p.ref + " · " + (Waffle.placedFootprint(defs, p, doc)?.name || p.value)]), {value: selectedParts[0]?.id || parts[0]?.id || "", label: "Component"});
+    const style = K.select([fromRule, ...STYLES], {value: "rule"});
+    const direction = K.select([fromRule, ...DIRECTIONS], {value: "rule"});
+    const placement = K.select([fromRule, ...PLACEMENTS], {value: "rule"});
     // Engine v2: escape layers per ring, HDI microvias / via-in-pad, plane vias, symmetric pairs.
-    const engine = select([["v2", "v2 (escape layers, HDI, plane vias)"], ["v1", "v1 (classic)"]], AR()?.engineDefault?.() === "v2" ? "v2" : "v1");
-    row("Engine", engine);
-    const [l1, connected] = check("Fanout only pads with connections", true);
-    const [l2, power] = check("Include power nets (fan out to planes)", false);
-    const [l3, outer] = check("BGA: leave balls that can escape on the top layer", true);
-    const [l4, small] = check("Include two- and three-pad parts", false);
-    const opts = el("div", null, "ar-checks");
-    opts.append(l1, l2, l3, l4);
+    const engine = K.select([["v2", "v2 (escape layers, HDI, plane vias)"], ["v1", "v1 (classic)"]], {value: AR()?.engineDefault?.() === "v2" ? "v2" : "v1"});
+    const checks = [["Fanout only pads with connections", true], ["Include power nets (fan out to planes)", false],
+      ["BGA: leave balls that can escape on the top layer", true], ["Include two- and three-pad parts", false]].map(([label, checked]) => K.checkbox(label, {checked}));
+    const [connected, power, outer, small] = checks.map(row => row.querySelector("input"));
+    // The component chooser is a second row under Scope, shown while Scope is "Component…".
+    const compRow = K.propRow("", comp);
+    compRow.hidden = scope.value !== "one";
+    scope.addEventListener("change", () => { compRow.hidden = scope.value !== "one"; });
+    const rows = el("div");
+    rows.append(K.propRow("Scope", scope), compRow, K.propRow("Fanout style", style), K.propRow("Fanout direction", direction),
+      K.propRow("BGA via placement", placement), K.propRow("Engine", engine), ...checks.map(row => K.propRow("", row)));
     const rules = AR().rulesFor(doc, ctx.project);
     const fr = rules.query("fanoutControl", {});
     const summary = el("p", null, "ar-note");
     summary.textContent = rules.available
-      ? "Fanout Control: " + (fr ? (fr.ruleName || "rule") + " · " + (STYLES.find(s => s[0] === fr.style)?.[1] || fr.style) + " · " + (DIRECTIONS.find(s => s[0] === fr.direction)?.[1] || fr.direction) : "no rule, Auto and Alternating are used") + ". Vias follow the Routing Via Style rule; clearances follow the Clearance rules."
+      ? "Fanout control: " + (fr ? (fr.ruleName || "rule") + " · " + (STYLES.find(s => s[0] === fr.style)?.[1] || fr.style) + " · " + (DIRECTIONS.find(s => s[0] === fr.direction)?.[1] || fr.direction) : "no rule, Auto and Alternating are used") + ". Vias follow the Routing via style rule; clearances follow the Clearance rules."
       : "Design rules are unavailable; built-in defaults are used (0.2 mm clearance, 0.6/0.3 mm vias).";
     if (!rules.available || !fr) summary.classList.add("ar-warn");
     const out = el("div", null, "ar-log");
-    const actions = el("div", null, "work-actions ui-dialog-actions");
-    const close = el("button", "Close", "ui-button"), previewBtn = el("button", "Preview", "ui-button"), run = el("button", "Fanout", "ui-button");
-    run.dataset.variant = "primary";
-    close.type = run.type = previewBtn.type = "button";
-    previewBtn.title = "Show the fanout on the board without changing it.";
-    actions.append(close, previewBtn, run);
-    const body = el("div", null, "ui-dialog-body");
-    body.append(summary, grid, opts, out);
-    dlg.append(body, actions);
     const PV = () => globalThis.WaffleAutorouterV2?.preview;
     if (!globalThis.WaffleAutorouterV2) globalThis.WaffleLazy?.need?.("WaffleAutorouterV2")?.catch?.(e => ctx.info?.(e.message));
-    close.onclick = () => dlg.close();
-    dlg.onclose = () => { PV()?.clear(); dlg.remove(); };
-    let last = null;
+    let last = null, dlg = null;
     function compute() {
       const pick = v => v === "rule" ? undefined : v;
       const components = scope.value === "all" ? undefined : scope.value === "selected" ? selectedParts.map(p => p.id) : [comp.value];
@@ -663,16 +644,18 @@ globalThis.WaffleFanout = (() => {
         connectedOnly: connected.checked, powerNets: power.checked, escapeOuter: outer.checked, minPads: small.checked ? 2 : 4, project: ctx.project};
       return engine.value === "v2" ? planV2(doc, defs, o) : plan(doc, defs, o);
     }
-    for (const c of [scope, comp, style, direction, placement, engine, connected, power, outer, small]) c.addEventListener("change", () => { last = null; PV()?.clear(); dlg.classList.remove("ar-reviewing"); });
-    previewBtn.onclick = () => {
+    for (const c of [scope, comp, style, direction, placement, engine, connected, power, outer, small]) c.addEventListener("change", () => { last = null; PV()?.clear(); dlg?.classList.remove("ar-reviewing"); });
+    // Preview and Fanout leave the dialog open (their runs return false): the log shows what they did.
+    const preview = () => {
       try {
         last = {result: compute(), revision: ctx.revision?.()};
         const r = last.result.report;
         out.replaceChildren(el("p", "Preview: " + r.vias + " via" + (r.vias === 1 ? "" : "s") + (r.microvias ? " (" + r.microvias + " microvias)" : "") + (r.viaInPad ? ", " + r.viaInPad + " in pads" : "") + ". Fanout applies it as one undo step."));
         if (PV()) { PV().show(doc, last.result); dlg.classList.add("ar-reviewing"); }
       } catch (error) { out.replaceChildren(el("p", error.message, "ar-warn")); }
+      return false;
     };
-    run.onclick = () => {
+    const fanout = () => {
       try {
         const result = last && last.revision === ctx.revision?.() ? last.result : compute();
         last = null; PV()?.clear(); dlg.classList.remove("ar-reviewing");
@@ -697,9 +680,13 @@ globalThis.WaffleFanout = (() => {
           ctx.info?.("Fanout added " + r.vias + " vias.");
         }
       } catch (error) { out.replaceChildren(el("p", error.message, "ar-warn")); }
+      return false;
     };
-    document.body.append(dlg);
-    globalThis.WaffleShell?.adoptDialog?.(dlg, {initialFocus: scope, defaultAction: false}); dlg.showModal();
+    // Enter in a field does not fan out (main's dialog had no default action).
+    dlg = WaffleShell.dialog({title: "Fanout options", labelWidth: 120, className: "ar-fanout", body: [summary, rows, out],
+      actions: [{label: "Preview", role: "utility", title: "Show the fanout on the board without changing it.", run: preview},
+        {label: "Close", role: "dismiss"}, {label: "Fanout", role: "primary", default: false, run: fanout}],
+      onClose: () => PV()?.clear()});
     return dlg;
   }
   return {plan, planV2, open, classify, partPads, STYLES, DIRECTIONS, PLACEMENTS};

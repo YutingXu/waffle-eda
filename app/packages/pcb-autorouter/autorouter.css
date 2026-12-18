@@ -1,6 +1,5 @@
 /* Autorouter and fanout dialogs. Dark theme variables only. */
 .ar-dialog {width:min(720px,calc(100vw - 32px));max-height:min(88vh,900px);}
-.ar-dialog.ar-fanout {width:min(560px,calc(100vw - 32px));}
 .ar-head {display:flex;align-items:baseline;justify-content:space-between;gap:12px;}
 .ar-head h2 {margin-bottom:8px;}
 .ar-head small {color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
@@ -31,9 +30,6 @@ p.ar-warn,.ar-rules p {margin:4px 0 8px;font-size:var(--fs-12);}
 .ar-scope-body select[multiple] {width:100%;height:auto;min-height:118px;}
 .ar-area {display:flex;flex-wrap:wrap;gap:8px;}
 .ar-area label {display:grid;gap:2px;font-size:var(--fs-11);color:var(--muted);}
-.ar-form {display:grid;grid-template-columns:minmax(120px,auto) 1fr;gap:8px 12px;align-items:center;font-size:var(--fs-12);color:var(--muted);}
-.ar-form > div {display:flex;gap:6px;flex-wrap:wrap;}
-.ar-form select {min-width:180px;}
 .ar-status {display:flex;align-items:center;gap:8px;margin-top:12px;font-size:var(--fs-12);color:var(--muted);min-height:20px;}
 .ar-status .ar-progress {flex:0 0 180px;}
 .ar-log {max-height:140px;overflow:auto;margin-top:6px;font:var(--fs-11)/1.5 var(--mono);color:var(--muted);border-top:1px solid var(--line);}
@@ -54,12 +50,11 @@ p.ar-warn,.ar-rules p {margin:4px 0 8px;font-size:var(--fs-12);}
 .ar-locate strong {font-weight:var(--fw-semibold)}
 @media (max-width:620px) {
   .ar-strategy-wrap {grid-template-columns:minmax(0,1fr);}
-  .ar-form {grid-template-columns:minmax(0,1fr);}
 }
 /* Engine v2: proposal review. The board stays visible behind the dialog, which moves aside. */
 .ar-engine-label {display:block;margin-top:8px;}
 .ar-pass-wrap select {width:100%;margin-top:4px;}
-.ar-dialog.ar-reviewing {margin-right:16px;margin-left:auto;}
-.ar-dialog.ar-reviewing::backdrop {background:transparent;}
+.ar-reviewing {margin-right:16px;margin-left:auto;}
+.ar-reviewing::backdrop {background:transparent;}
 .ar-review {border-top:1px solid var(--line);padding-top:8px;}
 .ar-review[hidden] {display:none;}
