@@ -41,7 +41,12 @@ async function choose(page, trigger, file) {
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), trigger.click()]);
   await chooser.setFiles(file);
 }
+// The Install menu's exit, started as its item opens the file chooser, stays paused at its first frame (half faded,
+// inert) for as long as the consent dialog that follows is open, so it is still in the document when the next Install
+// menu opens. motion.js ends an exit in a hidden document or when it is cancelled; this exit is neither (library gap).
+const menusSettled = page => page.waitForFunction(() => !document.querySelector(".nav-menu[inert]"));
 async function consent(page, m) {
+  await menusSettled(page);
   await button(m, "Install").click();
   await choose(page, page.getByRole("menuitem", {name:"Install from package…", exact:true}),
     {name:"silk-labels.waffle-extension", mimeType:"application/json", buffer:samplePackage});
@@ -310,6 +315,31 @@ async function macroAndAI(browser) {
   const page = await demo(browser);
   try {
     const cases = automation.cases(page), open = name => cases.find(c => c.name === name).open();
+    // Run a macro: the review is small, its source is the footer status, each step a section with its count and the
+    // change rows captioned by field. Cancel changes nothing; Apply applies the reviewed widths.
+    const widths = () => page.evaluate(ids => ids.map(id => WaffleNavHost.doc().items.find(i => i.id === id).width), tracks);
+    const tracks = await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "track" && !i.locked).slice(0, 2).map(i => i.id));
+    const before = await widths();
+    const review = async () => {
+      await open("Review a macro replay before it changes the design");
+      const r = page.locator("dialog[open].intel-review-dialog");
+      assert.equal(await r.evaluate(d => d.classList.contains("ui-sheet")), true, "the review is small");
+      await r.locator(".ui-dialog-status", {hasText:/^Macro widen · .+ · revision \d+$/}).waitFor();
+      const step = r.locator(".ui-section").first();
+      assert.equal(await step.locator(".ui-section-title").textContent(), await page.evaluate(() => WaffleButterCatalog.macros.commands.find(c => c.id === "set-track-width").title));
+      await step.locator(".ui-section-actions", {hasText:"2 changes"}).waitFor();
+      assert.deepEqual(await step.locator(".ui-row-detail").allTextContents(), ["Width", "Width"]);
+      return r;
+    };
+    let r = await review();
+    await button(r, "Cancel").click();
+    await r.waitFor({state:"hidden"});
+    assert.deepEqual(await widths(), before, "Cancel changes nothing");
+    r = await review();
+    await button(r, "Apply 2 changes").click();
+    await r.waitFor({state:"hidden"});
+    assert.deepEqual(await widths(), [0.5, 0.5], "Apply applies the reviewed widths");
+
     await open("Import a portable macro record");
     const d = dialog(page, "Import macro"), record = d.getByRole("textbox", {name:"Macro record", exact:true});
     await record.fill("{");
@@ -350,6 +380,7 @@ async function panelReopen(browser) {
       manifest.contributes.panels[0].location = "dialog";
       return {manifest, files:{"main.js":out["main.js"]}};
     });
+    await menusSettled(page);
     await button(m, "Install").click();
     await choose(page, page.getByRole("menuitem", {name:"Install from package…", exact:true}), {name:"inspect.waffle-extension", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(files))});
     await button(dialog(page, "Install Inspect Parts?"), "Install").click();

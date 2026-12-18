@@ -272,7 +272,7 @@ globalThis.WaffleMacrosUI = (() => {
       const state = !r ? "pending" : r.status === "ready" ? "done" : r.status === "skipped" ? "skipped" : r.status === "failed" ? "failed" : "pending";
       const result = !r ? "" : r.status === "skipped" ? "Skipped: condition not met" : r.status === "failed" ? r.message ?? "Failed" :
         r.changes ? r.changes + (r.changes === 1 ? " change" : " changes") : "No changes";
-      return {title:commandTitle(s.command), state, result};
+      return {title:commandTitle(s.command), state, result, changes:r?.changes ?? 0};
     });
   }
   async function run(m, {stepwise = false} = {}) {
@@ -289,7 +289,7 @@ globalThis.WaffleMacrosUI = (() => {
     const proposal = receipt.proposal;
     const review = await U.review({title:"Run " + m.name,
       source:"Macro " + m.alias + " · " + h.doc().name + " · revision " + revision,
-      steps:K.steps(stepItems(m, r.steps)),
+      steps:stepItems(m, r.steps),
       rows:() => { if (failed) throw Object.assign(Error("Stopped at step " + (r.stoppedAt + 1) + ". Nothing would change."), {code:"failed"});
         return proposal ? G.WaffleProposal.inspect(proposal, project) : []; },
       note:r.selected ? "Ends with " + r.selection.length + " objects selected." : undefined,
@@ -313,7 +313,7 @@ globalThis.WaffleMacrosUI = (() => {
       index = step.index;
       const items = stepItems(m, [step]).map((s, i) => i < index ? {...s, state:"done", result:"Applied"} : s);
       const o = await U.review({title:"Step " + (index + 1) + " of " + m.steps.length, source:"Macro " + m.alias + " · " + commandTitle(step.command),
-        steps:K.steps(items), rows:() => G.WaffleProposal.inspect(preview.proposal, h.project()), applyLabel:"Apply step", apply:async () => 1});
+        steps:items, rows:() => G.WaffleProposal.inspect(preview.proposal, h.project()), applyLabel:"Apply step", apply:async () => 1});
       return o.status === "applied";
     }});
     const label = {completed:"Completed.", cancelled:"Stopped at step " + (index + 1) + ".", failed:"Failed at step " + ((result.stoppedAt ?? index) + 1) + "."}[result.status];

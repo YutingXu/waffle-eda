@@ -1,4 +1,4 @@
-/* Extensions, declarative extension panels and the Scripting Console. Dark theme tokens only. */
+/* Extensions, declarative extension panels and the Scripting console. Dark theme tokens only. */
 :root {--ext-error:var(--danger);--ext-warn:var(--warning);--ext-ok:var(--success);}
 
 /* ---------------------------------------------------------------- right-dock panels */

@@ -1,6 +1,6 @@
 # Writing a Waffle EDA extension
 
-Extensions add commands, menus, panels and design automation in plain JavaScript against **WaffleAPI v1**. The same API runs in the Scripting Console and headlessly over MCP (`run_script`). This guide walks through a first extension. Every call, with its permission, parameters, return value, limits and an example, is in the generated [API reference](extension-api.md). The manifest reference and threat model are in [extensions/README.md](../extensions/README.md); console scripts are in [scripting.md](scripting.md).
+Extensions add commands, menus, panels and design automation in plain JavaScript against **WaffleAPI v1**. The same API runs in the Scripting console and headlessly over MCP (`run_script`). This guide walks through a first extension. Every call, with its permission, parameters, return value, limits and an example, is in the generated [API reference](extension-api.md). The manifest reference and threat model are in [extensions/README.md](../extensions/README.md); console scripts are in [scripting.md](scripting.md).
 
 **The 15-minute path:**
 
