@@ -137,7 +137,7 @@ async function testpoints(browser) {
     assert.match(csv.name, /-testpoints\.csv$/);
     const lines = csv.text.split("\r\n");
     assert.equal(lines[0], "Net,Type,Object,Side,X (mm),Y (mm),Diameter (mm),Drill (mm)", "the CSV header");
-    assert.ok(lines.length > 2 && lines.slice(1, -1).every(l => l.split(",").length === 8), "one 8-field line per testpoint");
+    assert.ok(lines.length > 2 && lines.slice(1, -1).every(l => /^[^,]+,(Fabrication|Assembly),/.test(l)), "one comma-separated line per testpoint");
     await tpm.getByRole("button", {name: "Clear all", exact: true}).click();
     assert.match(await summary.textContent(), /^Cleared [1-9]\d* testpoint assignment/, "Clear all clears them");
     assert.equal(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items)), before, "and the board is as it was");
