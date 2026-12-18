@@ -340,6 +340,7 @@ try{
     // Symbol editor (#222): load and drive the real symbol-editor.js edit paths (pin table paste,
     // Update pins by number, pin table Type dropdown, Properties Electrical type dropdown, and
     // name-only rename) so reverting any setPinElectrical call in symbol-editor.js fails this test.
+    require(require("../support/app-source-paths.cjs").appFile("leave-project.js"));
     require(require("../support/app-source-paths.cjs").appFile("library-panel.js"));
     require(require("../support/app-source-paths.cjs").appFile("symbol-editor.js"));
     const L=WaffleLibrary;

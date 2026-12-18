@@ -16,7 +16,7 @@ globalThis.WaffleCamera = {stopWheel() {}};
 for (const m of [
   "model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text",
   "board-shape", "board-shape-editing", "connectivity", "rules", "router", "autorouter",
-  "nav-common", "keymap", "shortcut", "dialog", "kit", "library-store", "library-panel", "footprint-wizard", "footprint-editor",
+  "nav-common", "keymap", "shortcut", "dialog", "kit", "leave-project", "library-store", "library-panel", "footprint-wizard", "footprint-editor",
   "pcb-edit", "pcb-selection-inspector", "pcb-draw"
 ]) require(appFile(m));
 

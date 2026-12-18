@@ -81,11 +81,11 @@ globalThis.WaffleFootprintEditor = (() => {
       return choice === "discard";
     };
     const tryClose = async () => { if (await settle()) dlg.close(); };
-    const leave = globalThis.WaffleLeaveProject?.register("library-editor:" + ++editors, {order: "tabs",
+    const leave = WaffleLeaveProject.register("library-editor:" + ++editors, {order: "tabs",
       unsaved: t => !t.sameProject && !t.inactive && unsaved(),
       ask: t => t.sameProject || t.inactive || !unsaved() || (reveal?.(), settle()),
       keep: () => { discarded = null; }});
-    dlg.addEventListener("close", () => leave?.(), {once: true});
+    dlg.addEventListener("close", leave, {once: true});
     dlg.requestClose = () => tryClose();
     // A tab's own project-switch check (the Library's mayDiscard) passes: the participant above asks instead.
     Object.assign(dlg, {unsaved, mayDiscard: () => true, keepDraft: () => { discarded = null; }});
@@ -146,8 +146,8 @@ globalThis.WaffleFootprintEditor = (() => {
   function buildToolbar(ui, el, tools, ariaLabel, setTool) {
     const K = globalThis.WaffleUIKit, bar = el("div", null, "ui-workspace-controls"), toolButtons = new Map();
     const rows = tools.map(([id, label, key]) => {
-      const b = ui.shortcut(K.row({title: label, meta: key, selected: false, run: () => setTool(id)}), label, key);
-      b.setAttribute("aria-label", label); b.dataset.tool = id; toolButtons.set(id, b);
+      const b = K.row({title: label, meta: key, selected: false, run: () => setTool(id)});
+      ui.shortcut(b, label, key); b.setAttribute("aria-label", label); b.dataset.tool = id; toolButtons.set(id, b);
       return b;
     });
     bar.append(K.list(rows, {role: "toolbar", label: ariaLabel}));
