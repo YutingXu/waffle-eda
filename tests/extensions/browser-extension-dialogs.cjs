@@ -355,9 +355,13 @@ async function panelReopen(browser) {
   } finally { await page.close(); }
 }
 
-module.exports = async function extensionDialogs(browser) {
+async function extensionDialogs(browser) {
   for (const check of [panelReopen, installConsent, extensionsManager, newExtension, browseExtensions, scripting, snapGridAndKeys, macroAndAI]) {
     await check(browser);
     console.log("PASS " + check.name);
   }
-};
+}
+
+if (require.main === module)
+  require("../support/standalone-chromium.cjs")({channel:"chrome"}, extensionDialogs, error => { console.error(error); process.exitCode = 1; });
+module.exports = extensionDialogs;
