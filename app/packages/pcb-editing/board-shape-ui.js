@@ -74,7 +74,7 @@ globalThis.WaffleBoardShapeUI = (() => {
   function lengthField(u, value, label, onValue, opt = {}) {
     const d = opt.doc || document;
     const wrap = elIn(d, "label", null, "ui-prop-row"), box = elIn(d, "span", null, "ui-field-measure");
-    const input = elIn(d, "input", null, "ui-field", {type: "text", inputmode: "decimal", spellcheck: "false", "aria-label": (opt.aria || label) + " (" + u.unit + ")"});
+    const input = elIn(d, "input", null, "ui-field ui-field-number", {type: "text", inputmode: "decimal", spellcheck: "false", "aria-label": (opt.aria || label) + " (" + u.unit + ")"});
     input.value = value == null || !Number.isFinite(value) ? "" : u.show(value);
     globalThis.WaffleLazy?.numericField?.(input,{unit:u.unit,storageUnit:"mm",nanometres:true,min:opt.positive?1e-6:opt.min,max:1e6});
     if (opt.disabled) input.disabled = true;
@@ -199,7 +199,7 @@ globalThis.WaffleBoardShapeUI = (() => {
     const pairRow = (caption, sel, size) => {
       sel.wrap.firstChild.textContent = caption;
       if (opt.compact) { size.wrap.firstChild.textContent = ""; return [sel.wrap, size.wrap]; }
-      const row = elIn(d, "div", null, "ui-prop-row"), pair = elIn(d, "div", null, "bsh-pair");
+      const row = elIn(d, "label", null, "ui-prop-row"), pair = elIn(d, "div", null, "bsh-pair");
       pair.append(sel.select, size.wrap.querySelector(".ui-field-measure"));
       row.append(elIn(d, "span", caption), pair);
       return [row];
