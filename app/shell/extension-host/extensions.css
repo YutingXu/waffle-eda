@@ -10,11 +10,6 @@
 .ext-panel-head {display:flex;align-items:center;gap:6px;flex:none;height:24px;padding:0 2px 0 8px;background:var(--panel-head);border-bottom:1px solid var(--app)}
 .ext-panel-head h2 {flex:1;margin:0;font-size:var(--fs-12);font-weight:600;color:var(--ink);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .ext-panel-body {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:6px 8px 8px;font-size:var(--fs-12)}
-.ext-dialog {--ui-dialog-width:min(560px,var(--dialog-avail-w));--ui-dialog-max-height:min(70vh,640px);--ui-dialog-padding:0;overflow:hidden;flex-direction:column}
-.ext-dialog[open] {display:flex}
-.ext-dialog .ext-panel-head {height:32px;padding:0 6px 0 12px}
-.ext-dialog .ext-panel-head h2 {font-size:var(--fs-13);margin:0}
-.ext-dialog .ext-panel-body {padding:8px 12px 12px}
 
 /* Declarative view elements */
 .ext-heading {margin:8px 0 6px;font-size:var(--fs-12);font-weight:600;color:var(--ink)}
@@ -49,78 +44,38 @@
 .ext-status-item {white-space:nowrap;color:var(--muted);font-size:var(--fs-11);padding:0 4px;border-radius:var(--r-sm);overflow:hidden;text-overflow:ellipsis}
 
 /* ------------------------------------------------------------------ manager */
-.ext-manager {width:min(980px,calc(100vw - 32px));height:min(680px,calc(100vh - 48px));padding:0;overflow:hidden;flex-direction:column}
-.ext-manager[open] {display:flex}
-.ext-manager-head {display:flex;align-items:center;gap:8px;flex:none;padding:12px 16px 0;border-bottom:1px solid var(--line)}
-.ext-manager-head h2 {flex:none;margin:0 12px 8px 0}
-.ext-tabs {display:flex;gap:2px;flex:1;align-self:flex-end}
-.ext-tools {justify-content:flex-end;margin-bottom:8px;padding-inline:0}
-.ext-manager-message {flex:none;margin:0;padding:0 16px;min-height:0;color:var(--ext-warn)}
-.ext-manager-message:not(:empty) {padding:6px 16px}
-.ext-manager-body {display:grid;grid-template-columns:minmax(220px,300px) 1fr;flex:1;min-height:0}
-.ext-manager-body.is-output {grid-template-columns:1fr}
-.ext-manager-body.is-output .ext-cards {display:none}
-.ext-cards {overflow:auto;border-right:1px solid var(--line);padding:6px;background:var(--app)}
-.work-dialog .ext-card {display:grid;grid-template-columns:32px 1fr auto;align-items:center;gap:8px;width:100%;min-height:52px;margin:0 0 4px;padding:8px;text-align:left;border:1px solid transparent;border-radius:var(--r-sm);background:var(--panel)}
-.work-dialog .ext-card:hover:not(:disabled) {background:var(--soft)}
-.work-dialog .ext-card[aria-pressed=true] {border-color:var(--focus);background:var(--soft)}
-.ext-card-text {display:flex;flex-direction:column;min-width:0}
-.ext-card-text strong {font-size:var(--fs-12);font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.ext-card-text small {color:var(--muted);font-size:var(--fs-11);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.ext-detail {overflow:auto;padding:14px 18px 18px;min-width:0}
-.ext-detail-head h3 {margin:0;font-size:var(--fs-14)}
-.ext-detail-head small {margin-top:4px}
-.ext-actions {display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 4px}
-.ext-section h3 {margin:16px 0 6px;padding-bottom:4px;border-bottom:1px solid var(--line);font-size:var(--fs-12);color:var(--ink)}
-.ext-detail .ext-kv {grid-template-columns:minmax(90px,auto) 1fr}
-.ext-detail .ext-kv dd {text-align:left}
-.ext-perms {list-style:none;margin:0;padding:0;display:grid;gap:4px}
-.ext-perms li {display:grid;grid-template-columns:minmax(96px,auto) 1fr auto;align-items:center;gap:8px;min-height:24px;font-size:var(--fs-12);color:var(--faint)}
-.ext-perms li input[type=checkbox] {accent-color:var(--accent)}
-.ext-perms li strong {font:600 var(--fs-11)/1.6 var(--mono)}
-.ext-perms li.is-granted {color:var(--ink)}
-.ext-perms li.is-granted strong {color:var(--accent-text)}
+/* The selected extension's (or package's) detail scrolls under its bar with the body's 16 px inset; the Output tab's
+   log fills the body. */
+.ext-detail {flex:1 1 auto;min-block-size:0;overflow:auto;padding:var(--s-16)}
 .ext-mono {font-family:var(--mono);font-size:var(--fs-11)}
-.ext-output {max-height:none;height:100%;margin:0;box-sizing:border-box}
-.ext-manager-body.is-output .ext-detail {padding:8px 16px}
-.ext-manager-foot {flex:none;align-items:center;margin:0;padding:8px 16px;border-top:1px solid var(--line)}
-.ext-host-note {flex:1;color:var(--muted);font-size:var(--fs-11)}
+.ext-manager .ext-output {block-size:100%}
+/* Prompts an extension opens (input, pick, confirm, review). */
 .ext-prompt input {width:100%;margin-top:4px}
 .ext-prompt {max-width:min(560px,calc(100vw - 32px))}
 .ext-prompt input[type=checkbox] {width:auto;margin:0}
-.ext-consent .work-row,.ext-review .work-row {min-height:28px;padding:4px 0}
-.ext-consent .work-row span,.ext-review .work-row span {display:flex;flex-direction:column;font-family:var(--mono);font-size:var(--fs-12);color:var(--ink)}
+.ext-review .work-row {min-height:28px;padding:4px 0}
+.ext-review .work-row span {display:flex;flex-direction:column;font-family:var(--mono);font-size:var(--fs-12);color:var(--ink)}
 .ext-review {max-height:40vh;border-block:1px solid var(--line);margin:6px 0}
-.ext-pause {display:flex;align-items:center;gap:4px;color:var(--muted);font-size:var(--fs-12);white-space:nowrap}
-.ext-pause input {accent-color:var(--accent)}
 .ext-pick {max-height:45vh;min-width:min(420px,80vw)}
-@media (max-width:620px) {
-  .ext-manager-body {grid-template-columns:1fr;grid-template-rows:auto 1fr}
-  .ext-cards {max-height:34vh;border-right:0;border-bottom:1px solid var(--line)}
-  .ext-manager-head {flex-wrap:wrap}
-}
 
 /* --------------------------------------------------------- scripting console */
 .script-console {container:script-console / inline-size;position:relative;display:flex;flex-direction:column;flex:none;min-height:140px;max-height:85vh;border-top:1px solid var(--app);background:var(--panel);font-size:var(--fs-12)}
 .script-console[hidden] {display:none}
 .script-sash {position:absolute;z-index:1;top:-3px;left:0;right:0;height:6px;cursor:ns-resize}
 .script-sash:focus-visible {outline:2px solid var(--focus);outline-offset:-2px}
-.script-bar {flex-wrap:wrap;flex:none;gap:var(--s-4) var(--s-8);padding-block:var(--s-4);background:var(--panel-head);border-block-end:1px solid var(--line)}
-.script-bar h2 {margin:0 6px 0 0;font-size:var(--fs-12);font-weight:600;color:var(--ink);white-space:nowrap}
-.script-tools {display:flex;align-items:center;gap:var(--s-4);min-inline-size:0;max-inline-size:100%}
-.script-tools button {flex:none}
-.script-save-fields {display:grid;gap:var(--s-8)}
-.script-files select {flex:0 1 auto;min-inline-size:0;max-inline-size:20ch;text-overflow:ellipsis}
-.script-timeout {inline-size:6ch}
-.script-timeout-label {display:flex;align-items:center;gap:4px;color:var(--muted);white-space:nowrap}
+.script-bar h2 {margin:0 var(--s-4) 0 0;font-size:var(--fs-12);font-weight:var(--fw-semibold);white-space:nowrap}
 .script-console.dock-tabbed :is(.script-bar h2,.script-close) {display:none}
-.script-body {display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);flex:1;min-height:0}
-.script-editor {display:flex;min-width:0;min-height:0;border-right:1px solid var(--app);background:var(--field)}
+/* The two pickers share their row at equal widths. */
+.script-pickers > select {flex:1 1 0;min-inline-size:0}
+/* The editor fills the space down to the output: beside it under the editor, above it in a narrow dock. */
+.script-body {display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:var(--s-12);flex:1;min-height:0;padding:var(--s-4) var(--s-8) var(--s-8)}
+.script-editor {display:flex;min-width:0;min-height:0;overflow:hidden;border:1px solid var(--input-line);border-radius:var(--chrome-control-radius);background:var(--field)}
 .script-gutter {flex:none;width:38px;padding:6px 6px 6px 0;overflow:hidden;white-space:pre;text-align:right;color:var(--faint);font:var(--fs-12)/1.5 var(--mono);background:var(--app);user-select:none;-webkit-user-select:none}
 .script-editor textarea {flex:1;min-width:0;margin:0;padding:6px 8px;border:0;outline:0;resize:none;white-space:pre;overflow:auto;tab-size:2;color:var(--ink);background:var(--field);font:var(--fs-12)/1.5 var(--mono);caret-color:var(--accent)}
 .script-editor:focus-within {box-shadow:inset 0 0 0 1px var(--focus)}
-.script-output {min-width:0;overflow:auto;padding:4px 0;font:var(--fs-12)/1.5 var(--mono);background:var(--panel)}
-.script-line {padding:1px 8px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink);border-left:2px solid transparent}
+.script-output-section {display:flex;flex-direction:column;min-width:0;min-height:0}
+.script-output {flex:1;min-height:0;overflow:auto}
+.script-line {padding:1px 8px;font:var(--fs-12)/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink);border-left:2px solid transparent}
 .script-line small {display:block;color:var(--faint);font-size:var(--fs-11)}
 .script-line.is-input {color:var(--muted);margin-top:4px}
 .script-line.is-result {border-left-color:var(--ext-ok)}
@@ -128,10 +83,7 @@
 .script-line.is-warn {color:var(--ext-warn)}
 .script-line.is-status,.script-line.is-debug {color:var(--muted)}
 @container script-console (max-width:600px) {
-  .script-bar h2 {flex:0 0 100%}
-  .script-spacer {display:none}
   .script-body {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,3fr) minmax(0,2fr)}
-  .script-editor {border-inline-end:0;border-block-end:1px solid var(--line)}
 }
 
 /* Declarative plots (host-drawn SVG) */
@@ -197,3 +149,13 @@
 @supports (text-box: trim-both cap alphabetic) {
   .script-timeout-label > span:first-child {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
 }
+
+/* Browse extensions: the registry URL fills the toolbar up to its Save; the registry note at the foot of the side
+   list starts on the rows' text edge (library gaps). */
+.ext-registry > .ui-sheet-toolbar > .ui-toolbar-field {flex:1 1 auto}
+.ext-registry > .ui-sheet-toolbar > .ui-toolbar-field > .ui-field-with {flex:1 1 auto}
+.ext-registry .ui-manager-side-foot > .ui-section-note {margin:0 var(--s-6)}
+/* A floating extension panel is a tool: the tool's content gives the inset and scrolls, and a table is flush as in
+   any tool (the library places it). */
+.ui-tool-content > .ext-panel-body {padding:0;overflow:visible}
+.ui-tool-content > .ext-panel-body .ext-table-wrap {margin-inline:0;max-width:none;overflow:visible}

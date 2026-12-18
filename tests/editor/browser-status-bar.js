@@ -82,7 +82,7 @@ async function snapGrid(page) {
     await dialog.getByRole("button", {name:"Apply"}).click();
     await page.waitForFunction(() => {
       const current = document.querySelector("dialog.keys-grid[open]");
-      return current?.querySelector('input[aria-invalid="true"]') || current?.querySelector(".keys-grid-note").textContent;
+      return current?.querySelector('input[aria-invalid="true"]') || current?.querySelector(".ui-prop-error").textContent;
     });
     await dialog.getByRole("button", {name:"Cancel"}).click();
   };

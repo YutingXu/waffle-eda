@@ -223,33 +223,40 @@ globalThis.WaffleMacrosUI = (() => {
   }
   async function remove(m) {
     const d = G.WaffleShell.dialog({title:"Delete " + m.name + "?", body:[K.el("p", null, "Its alias and shortcut stop working in this workspace.")],
-      actions:[{label:"Cancel", focus:true}, {label:"Delete", variant:"danger", default:false, run:async () => { await apply("remove", {id:m.id}); }}]});
+      actions:[{label:"Cancel", role:"dismiss"}, {label:"Delete", role:"primary", variant:"danger", run:async () => { await apply("remove", {id:m.id}); }}]});
     if (await d.done === "Delete") { outcome = null; render(); }
   }
   async function importRecord() {
+    // The box is the dialog's whole answer, so it has no caption; the parse error sits under it.
     const text = K.el("textarea", "ui-field");
     text.rows = 8; text.setAttribute("aria-label", "Macro record"); text.placeholder = '{"format":"waffle-macro","version":1,…}';
     const message = K.el("p", "ui-prop-error");
+    message.id = "macro-import-error"; text.setAttribute("aria-describedby", message.id);
     let record;
     const d = G.WaffleShell.dialog({title:"Import macro", body:[K.el("p", null, "Paste a portable macro record. It opens in the editor before anything is saved."), text, message],
-      actions:[{label:"Cancel"}, {label:"Open in editor", primary:true, run:() => {
+      actions:[{label:"Cancel", role:"dismiss"}, {label:"Open in editor", role:"primary", run:() => {
         try { record = G.WaffleMacros.record(JSON.parse(text.value), true); }
-        catch (error) { message.textContent = error instanceof SyntaxError ? "This is not a macro record." : error.message; return false; }
+        catch (error) {
+          message.textContent = error instanceof SyntaxError ? "This is not a macro record." : error.message;
+          text.setAttribute("aria-invalid", "true");
+          return false;
+        }
       }}]});
-    text.focus();
     if (await d.done === "Open in editor") { await open(); edit(record, {imported:true}); }
   }
 
   // ------------------------------------------------------------------ replay
+  // A parameter's caption: its name as typed, starting with a capital (the record keeps the name).
+  const caption = p => p.name.charAt(0).toUpperCase() + p.name.slice(1);
   async function parameters(m) {
     if (!m.parameters?.length) return {};
     const values = {}, fields = m.parameters.map(p => {
-      const f = K.field({value:p.default === undefined ? "" : String(p.default), label:p.name, type:p.type === "number" || p.type === "integer" ? "number" : "text"});
+      const f = K.field({value:p.default === undefined ? "" : String(p.default), label:caption(p), type:p.type === "number" || p.type === "integer" ? "number" : "text"});
       return [p, f];
     });
     const message = K.el("p", "ui-prop-error");
-    const d = G.WaffleShell.dialog({title:"Run " + m.name, body:[...fields.map(([p, f]) => K.propRow(p.name, f)), message],
-      actions:[{label:"Cancel"}, {label:"Preview", primary:true, run:() => {
+    const d = G.WaffleShell.dialog({title:"Run " + m.name, size:"small", labelWidth:120, body:[...fields.map(([p, f]) => K.propRow(caption(p), f)), message],
+      actions:[{label:"Cancel", role:"dismiss"}, {label:"Preview", role:"primary", run:() => {
         for (const [p, f] of fields) {
           const raw = f.value;
           if (raw === "" && p.default === undefined) { message.textContent = "Enter " + p.name + "."; return false; }
@@ -321,14 +328,13 @@ globalThis.WaffleMacrosUI = (() => {
   // ------------------------------------------------------------------ export
   async function exportMacro(m) {
     const plan = (await B.run(P + "export", {id:m.id}, {mode:"plan"})).result;
-    const perms = K.el("span", "intel-row-badges");
     const words = {"read:project":"Read the project", "ui:command":"Add a command", "propose:edits":"Propose edits for review"};
-    perms.append(...plan.permissions.map(p => K.badge(words[p] ?? p)));
+    const perms = K.chips(plan.permissions.map(p => K.badge(words[p] ?? p)), "Permissions");
     const message = K.el("div");
-    const d = G.WaffleShell.dialog({title:"Export macro", body:[K.propRow("Package", plan.name), K.propRow("Command", m.name),
-      K.propRow("Permissions", perms, {stacked:true}),
-      K.el("p", "ui-section-note", "Installing it asks for these permissions. Each run goes through Review before it changes a design."), message],
-    actions:[{label:"Cancel"}, {label:"Export…", primary:true, run:async () => {
+    const d = G.WaffleShell.dialog({title:"Export macro", labelWidth:120, body:[K.propRow("Package", plan.name), K.propRow("Command", m.name),
+      K.propRow("Permissions", perms, {help:"Installing it asks for these permissions. Each run goes through Review before it changes a design."}), message],
+    // Focus starts on Cancel, as before the builder: Enter there cancels rather than exports.
+    actions:[{label:"Cancel", role:"dismiss", focus:true}, {label:"Export…", role:"primary", run:async () => {
       try {
         const receipt = await apply("export", {id:m.id});
         if (receipt.saved === false) { message.replaceChildren(K.notice({text:"Not saved."})); return false; }

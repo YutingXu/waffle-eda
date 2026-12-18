@@ -15,38 +15,23 @@ globalThis.WaffleKeymapEditor = (() => {
   }
 
   function open(api,I,ctx={}){
-    const doc=globalThis.document,el=(tag,text,cls)=>WaffleNavCommon.elementIn(doc, tag, text, cls);
+    const doc=globalThis.document,K=globalThis.WaffleUIKit,el=(tag,text,cls)=>WaffleNavCommon.elementIn(doc, tag, text, cls);
     const button=(text,fn,cls,label)=>{const n=el("button",text,cls);n.type="button";n.onclick=fn;if(label){n.title=label;n.setAttribute("aria-label",label);}return n;};
-    const d=el("dialog",null,"work-dialog keymap-dialog");d.setAttribute("aria-label","Keyboard shortcuts editor");I.setOpen(d);
-    const presetPick=el("select",null,"ui-field");presetPick.setAttribute("aria-label","Key map preset");
-    for(const p of api.presets())presetPick.add(new Option(p.title,p.id));presetPick.value=I.presetName();
+    const presetPick=K.select(api.presets().map(p=>[p.id,p.title]),{value:I.presetName(),label:"Key map preset"});
     presetPick.onchange=()=>{api.setPreset(presetPick.value);status("Preset: "+I.presetTitle(presetPick.value)+". Your own bindings still apply on top.");};
-    const head=el("header",null,"km-head"),title=el("h2","Keyboard shortcuts");
-    const importBtn=button("Import…",importKeys,"ui-button");importBtn.dataset.size="sm";
-    const exportBtn=button("Export…",exportKeys,"ui-button");exportBtn.dataset.size="sm";
-    const resetAllBtn=button("Reset all",async()=>{
-      if(!I.userCount())return;
-      if(globalThis.WaffleShell?.confirm&&!await globalThis.WaffleShell.confirm("Remove all of your key bindings and return to the preset?",{title:"Reset key bindings",confirmLabel:"Reset all",danger:true}))return;
-      api.resetAll();status("All bindings reset to the preset.");
-    },"ui-button");resetAllBtn.dataset.size="sm";
-    head.append(title,presetPick,importBtn,exportBtn,resetAllBtn);
+    const restore={label:"Restore defaults…",role:"utility",run:async()=>{
+      if(!I.userCount())return false;
+      if(globalThis.WaffleShell?.confirm&&!await globalThis.WaffleShell.confirm("Remove all of your key bindings and return to the preset?",{title:"Reset key bindings",confirmLabel:"Restore defaults",danger:true}))return false;
+      api.resetAll();status("All bindings reset to the preset.");return false;
+    }};
 
-    const search=el("input",null,"ui-field");search.type="search";search.placeholder="Search by command, key, or context…";search.setAttribute("aria-label","Search shortcuts");
-    const searchWrap=WaffleUI.searchField(search,{cls:"km-find",type:true});
+    const searchWrap=K.search({placeholder:"Search by command, key or context",label:"Search shortcuts"}),search=searchWrap.input;
 
     let mode="bound",activeCat="__all__";
-    const seg=el("div",null,"ui-segmented km-mode");seg.setAttribute("role","group");seg.setAttribute("aria-label","Filter bindings");
-    const modeBtns={};
-    for(const [id,label] of [["bound","Bound"],["all","All"],["modified","Modified"]]){
-      const b=button(label,()=>{if(mode===id)return;mode=id;syncModes();render();},"ui-segment");
-      b.dataset.mode=id;b.setAttribute("aria-pressed",String(id===mode));
-      seg.append(b);modeBtns[id]=b;
-    }
-    const syncModes=()=>{for(const [id,b] of Object.entries(modeBtns))b.setAttribute("aria-pressed",String(id===mode));};
+    const seg=K.segmented([["bound","Bound"],["all","All"],["modified","Modified"]],{value:mode,label:"Filter bindings",onChange:id=>{if(mode===id)return;mode=id;render();}});
+    const modeBtns=Object.fromEntries([...seg.children].map(b=>[b.value,b]));
 
-    const scope=el("select",null,"ui-field");scope.setAttribute("aria-label","Context");
-    scope.add(new Option("All editors","all"));scope.add(new Option("Schematic","schematic"));scope.add(new Option("PCB layout","pcb"));
-    const tools=el("div",null,"km-tools");tools.append(searchWrap,seg,scope);
+    const scope=K.select([["all","All editors"],["schematic","Schematic"],["pcb","PCB layout"]],{label:"Context"});
 
     const rail=el("div",null,"ui-list km-rail");rail.setAttribute("role","listbox");rail.setAttribute("aria-label","Command categories");
     rail.addEventListener("keydown",e=>{
@@ -75,12 +60,13 @@ globalThis.WaffleKeymapEditor = (() => {
     }
     thead.append(hr);grid.append(thead,body);
     const wrap=el("div",null,"km-scroll");wrap.append(grid);
-    const pane=el("div",null,"km-body");pane.append(rail,splitter,wrap);
+    // A list-detail split: the categories, the splitter that resizes them, and the table.
+    const pane=el("div",null,"ui-split km-body");pane.append(rail,splitter,wrap);
 
     let railW=loadRailWidth();
     const setRailW=(w,persist)=>{
       railW=Math.max(RAIL_MIN,Math.min(RAIL_MAX,Math.round(w)));
-      pane.style.setProperty("--km-rail-w",railW+"px");
+      pane.style.setProperty("--ui-split-list",railW+"px");
       splitter.setAttribute("aria-valuenow",String(railW));
       splitter.setAttribute("aria-valuemin",String(RAIL_MIN));
       splitter.setAttribute("aria-valuemax",String(RAIL_MAX));
@@ -105,16 +91,19 @@ globalThis.WaffleKeymapEditor = (() => {
       else if(e.key==="End"){e.preventDefault();setRailW(RAIL_MAX,true);}
     });
 
-    const note=el("p",null,"km-status");note.setAttribute("role","status");
-    const hint=el("span","Click any shortcut chip to re-record, or switch to All to bind unassigned commands.","km-hint");
-    const footMeta=el("div",null,"km-foot-meta");footMeta.append(note,hint);
-    const done=button("Done",()=>d.close(),"km-done ui-button");done.dataset.variant="primary";
-    const foot=el("footer",null,"ui-dialog-actions km-foot");foot.append(footMeta,done);
-
-    d.append(head,tools,pane,foot);
-    WaffleShell.adoptDialog(d,{title,body:[tools,pane],actions:foot,defaultAction:false,initialFocus:search});
-    function status(t){note.textContent=t||"";}
-    let recording=null;
+    // The footer status is the last message, or else the hint for the current filter.
+    const line=K.statusLine(""),lineText=line.querySelector(".ui-status-text");
+    let note="",hint="";
+    const showStatus=()=>{lineText.textContent=note||hint;};
+    let recording=null,pending=0,off=()=>{};
+    // Enter in the search or a select changes nothing, as before the builder: Close is not the Enter default.
+    const d=WaffleShell.dialog({title:"Keyboard shortcuts",label:"Keyboard shortcuts editor",className:"keymap-dialog",size:"large",height:720,
+      toolbar:[searchWrap,seg,scope,"|",presetPick],body:[pane],status:line,initialFocus:search,
+      actions:[{label:"Import…",role:"utility",run:()=>importKeys().then(()=>false)},{label:"Export…",role:"utility",run:()=>exportKeys().then(()=>false)},restore,
+        {label:"Close",role:"primary",default:false}],
+      onClose:()=>{stopRecording();off();clearTimeout(pending);I.setOpen(null);ctx.onClose?.();}});
+    I.setOpen(d);
+    function status(t){note=t||"";showStatus();}
     function issues(){
       const map=new Map();
       for(const c of api.conflicts())for(const side of [c.a,c.b]){const k=side.command+"\u0000"+side.key+"\u0000"+side.when;if(!map.has(k))map.set(k,[]);map.get(k).push(c);}
@@ -171,7 +160,7 @@ globalThis.WaffleKeymapEditor = (() => {
       modeBtns.bound.textContent="Bound ("+boundTotal+")";
       modeBtns.all.textContent="All ("+allTotal+")";
       modeBtns.modified.textContent="Modified ("+modTotal+")";
-      resetAllBtn.disabled=!I.userCount();
+      restore.button.disabled=!I.userCount();
 
       // Mode filter (searching in Bound mode automatically widens to All so unbound commands are discoverable).
       const effectiveMode=q&&mode==="bound"?"all":mode;
@@ -213,22 +202,22 @@ globalThis.WaffleKeymapEditor = (() => {
         body.append(row(e.cmd,e.recs,e.title,e.src,e.flagged));
       }
       if(!matching.length){
-        const tr=el("tr"),td=el("td"),box=el("div",activeCat==="__conflicts__"?"No shortcut conflicts.":"No commands match.","ui-empty km-empty");
-        box.dataset.centred="";
+        const tr=el("tr"),td=el("td"),box=K.empty({text:activeCat==="__conflicts__"?"No shortcut conflicts.":"No commands match.",centred:true});
         td.colSpan=4;td.append(box);tr.append(td);body.append(tr);
       }
-      if(q&&mode==="bound")hint.textContent="Showing matches across all "+allTotal+" commands. Click a shortcut chip to re-record, or + to bind.";
-      else if(mode==="all")hint.textContent="Click any shortcut chip to re-record, or + to bind an unassigned command.";
-      else if(mode==="modified")hint.textContent=modTotal?"Showing "+modTotal+" customized command"+(modTotal===1?"":"s")+". Click ↶ to reset a command.":"No customized bindings yet. Switch to Bound or All to re-record a shortcut.";
-      else hint.textContent="Click any shortcut chip to re-record, or switch to All ("+allTotal+") to bind unassigned commands.";
-      searchWrap.setCount?.(String(matching.length));
+      if(q&&mode==="bound")hint="Showing matches across all "+allTotal+" commands. Click a shortcut to re-record it, or + to bind.";
+      else if(mode==="all")hint="Click a shortcut to re-record it, or + to bind an unassigned command.";
+      else if(mode==="modified")hint=modTotal?"Showing "+modTotal+" customised command"+(modTotal===1?"":"s")+". Click ↶ to reset a command.":"No customised bindings yet. Switch to Bound or All to re-record a shortcut.";
+      else hint="Click a shortcut to re-record it, or switch to All ("+allTotal+") to bind unassigned commands.";
+      showStatus();
+      searchWrap.setCount(String(matching.length));
     }
-    // One row per command: each binding is a library .ui-shortcut-chip (click to re-record, × to remove);
-    // the Context column uses quiet Always for global scope, a .ui-chip for scoped contexts, or muted static text when unbound.
+    // One row per command: its name over its id, each binding a library .ui-shortcut-chip (click to re-record, × to
+    // remove), each context one quiet button that edits it (muted static text when unbound), then its actions.
     function row(cmd,recs,title,src,flagged){
       const tr=el("tr");tr.dataset.command=cmd.id;
       const name=el("td",null,"km-name"),nameWrap=el("span",null,"km-name-wrap");
-      nameWrap.append(el("span",title),el("small",cmd.id));
+      nameWrap.append(el("span",title),el("code",cmd.id,"ui-code"));
       name.append(nameWrap);
       const keyCell=el("td",null,"km-key"),chips=el("div",null,"km-chips");
       recs.forEach((rec,n)=>{
@@ -254,19 +243,16 @@ globalThis.WaffleKeymapEditor = (() => {
       }
       for(const [w,rec] of contexts){
         const expr=api.contextOf(cmd.when,w),words=api.describeWhen(expr);
-        const label=words||"Always";
-        const cls=words?"ui-chip km-ctx":"ui-button km-ctx km-ctx-global";
-        const b=button(null,()=>editWhen(whenCell,cmd,rec),cls,"Edit the context of "+api.display(rec.key,true)+": "+(expr||"always"));
-        if(words)b.append(el("span",label,"ui-chip-label"));
-        else{b.textContent=label;b.dataset.variant="quiet";b.dataset.size="sm";}
-        whenWrap.append(b);
+        const b=K.button(words||"Always",{variant:"quiet",size:"sm",title:"Edit the context of "+api.display(rec.key,true)+": "+(expr||"always"),run:()=>editWhen(whenCell,cmd,rec)});
+        b.classList.add("km-ctx");whenWrap.append(b);
       }
       whenCell.append(whenWrap);
-      const act=el("td",null,"km-actions");
-      if(src==="user"){const b=el("span","User","ui-badge km-user-badge");b.dataset.tone="accent";act.append(b);}
-      const K=globalThis.WaffleUIKit,add=K.iconButton("plus","Add a key for "+title,{size:"sm",run:()=>record(tr,keyCell,cmd,-1,null)});
-      add.classList.add("km-add");act.append(add);
-      if(src==="user")act.append(K.iconButton("undo","Reset "+title,{size:"sm",run:()=>{api.resetCommand(cmd.id);status(title+" reset.");}}));
+      // + shows on hover and keyboard focus (always on touch); a modified command keeps its User badge and reset in view.
+      const act=el("td",null,"km-actions"),reveal=el("span",null,"ui-row-actions");reveal.dataset.reveal="";
+      if(src==="user")act.append(K.badge("User","accent"));
+      const add=K.iconButton("plus","Add a key for "+title,{size:"sm",run:()=>record(tr,keyCell,cmd,-1,null)});
+      add.classList.add("km-add");reveal.append(add);act.append(reveal);
+      if(src==="user"){const kept=el("span",null,"ui-row-actions");kept.append(K.iconButton("undo","Reset "+title,{size:"sm",run:()=>{api.resetCommand(cmd.id);status(title+" reset.");}}));act.append(kept);}
       tr.append(name,keyCell,whenCell,act);return tr;
     }
     function record(tr,cell,cmd,index,rec){
@@ -339,13 +325,12 @@ globalThis.WaffleKeymapEditor = (() => {
         status("Exported "+name+".");
       }catch(e){status("Export failed: "+e.message);}
     }
-    let pending=0;const later=()=>{clearTimeout(pending);pending=setTimeout(render,60);};
+    const later=()=>{clearTimeout(pending);pending=setTimeout(render,60);};
     search.oninput=later;scope.onchange=render;
-    const off=api.onChange(()=>{if(!recording)render();});
+    off=api.onChange(()=>{if(!recording)render();});
     if(ctx.kind==="pcb"||ctx.kind==="schematic")scope.value=ctx.kind;
     if(ctx.query)search.value=ctx.query;
-    d.addEventListener("close",()=>{stopRecording();off();clearTimeout(pending);I.setOpen(null);d.remove();ctx.onClose?.();});
-    render();doc.body.append(d);d.showModal?.();
+    render();
     return d;
   }
   return Object.freeze({open});

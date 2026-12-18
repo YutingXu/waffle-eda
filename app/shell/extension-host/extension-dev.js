@@ -51,8 +51,7 @@ globalThis.WaffleExtensionDev = (() => {
     return {folder: id.split(".").pop(), files: out};
   }
   async function scaffold(id, o = {}) {
-    if (id == null) id = await ask("New Extension", "Extension id (publisher.name)", "yourname.my-extension",
-      "Waffle makes a folder with waffle-extension.json, main.js, a sandbox test and a README, and saves it as a .zip.");
+    if (id == null) id = await askId();
     if (id == null) return null;
     const {folder, files} = scaffoldFiles(String(id).trim());
     const Z = await lazy("WaffleZip");
@@ -109,55 +108,54 @@ globalThis.WaffleExtensionDev = (() => {
 
   // ------------------------------------------------------------------ dialogs
   function el(tag, text, cls) { return WaffleNavCommon.elementIn(doc, tag, text, cls); }
-  function devBadge() { const b = el("span", "Developer", "ui-badge ext-dev-badge"); b.dataset.tone = "warning"; return b; }
-  function button(text, fn, cls) { const b = el("button", text, cls); b.type = "button"; b.onclick = fn; return b; }
-  function ask(title, label, value, note) {
-    if (!doc) return Promise.resolve(value);
-    return new Promise(resolve => {
-      const d = el("dialog", null, "ext-dev-dialog"), form = el("form"), input = el("input", null, "ui-field"), err = el("p", null, "ext-dev-error");
-      const heading = el("h2", title), help = note ? el("p", note, "ui-notice ext-dev-note") : null; if (help) help.dataset.tone = "warning";
-      input.value = value; input.spellcheck = false; input.setAttribute("aria-label", label);
-      const l = el("label", null, "ext-dev-field"); l.append(el("span", label), input);
-      const actions = el("div");
-      let result = null;
-      const ok = () => { try { names(input.value.trim()); result = input.value.trim(); d.close(); } catch (e) { err.textContent = e.message; input.focus(); } };
-      const save = button("Save scaffold…", null); save.type = "submit"; save.dataset.variant = "primary";
-      actions.append(button("Cancel", () => d.close()), save);
-      form.onsubmit = ev => { ev.preventDefault(); ok(); };
-      const body = [l, help, err].filter(Boolean);
-      form.append(heading, ...body, actions);
-      d.append(form);
-      WaffleShell.adoptDialog(d, {title:heading, body, actions, initialFocus:input});
-      doc.body.append(d);
-      d.addEventListener("close", () => { d.remove(); resolve(result); });
-      d.showModal(); input.select();
-    });
+  // The id's form is the help line under the field; a refused id takes that line, and the dialog stays open.
+  async function askId() {
+    if (!doc) return "yourname.my-extension";
+    const K = await lazy("WaffleUIKit");
+    const input = K.field({value: "yourname.my-extension", label: "Extension id"}), help = "publisher.name, for example yourname.my-extension";
+    input.spellcheck = false;
+    const row = K.propRow("Extension id", input, {help}), line = row.querySelector(".ui-prop-help");
+    const d = WaffleShell.dialog({title: "New extension", size: "small", labelWidth: 120, className: "ext-dev-dialog",
+      body: [el("p", "Waffle makes a folder with waffle-extension.json, main.js, a sandbox test and a README, and saves it as a .zip."), row],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Save scaffold…", role: "primary", run: () => {
+        try { names(input.value.trim()); }
+        catch (e) { line.className = "ui-prop-error"; line.textContent = e.message; input.setAttribute("aria-invalid", "true"); input.focus(); return false; }
+      }}]});
+    input.select();
+    return await d.done === "Save scaffold…" ? input.value.trim() : null;
   }
   const consoles = new Map();
+  // The console stays open beside the canvas, so it is a modeless dialog: WaffleShell.dialog opens only modals, so this
+  // one is adopted by hand in the builder's plain frame (head with its badge, the log, the footer's two groups).
   /** @param {string} id @param {{onOpen?: () => void}} [options] */
   async function openConsole(id, {onOpen} = {}) {
-    const X = await host();
+    const X = await host(), K = await lazy("WaffleUIKit");
     const ext = () => X.list().find(e => e.id === id);
     if (!doc || !ext()) throw Error("Load the extension first.");
     if (consoles.has(id)) { onOpen?.(); consoles.get(id).focus(); return; }
-    const d = el("dialog", null, "ext-dev-console"), head = el("header", null, "ext-dev-console-head"), title = el("h2"), meta = el("small", null, "ext-dev-mono");
-    const out = el("pre", null, "ext-code ext-dev-log"), foot = el("div", null, "work-actions");
+    const d = el("dialog", null, "shell-dialog ext-dev-console"), head = el("div", null, "ui-dialog-head"), main = el("div", null, "ui-split-head-main");
+    const title = el("h2"), badge = K.badge("Developer", "warning"), out = K.codeBlock("", {wrap: true}), status = K.statusLine("");
     d.setAttribute("aria-label", "Extension console");
     out.setAttribute("role", "log"); out.setAttribute("aria-live", "polite"); out.tabIndex = 0;
+    status.classList.add("ui-dialog-status");
+    main.append(title, badge); head.append(main);
     let since = 0, shown = "";
+    const say = text => { status.querySelector(".ui-status-text").textContent = text; };
     const paint = () => {
       const e = ext();
-      if (!e) { meta.textContent = "Unloaded."; return; }
-      title.replaceChildren(el("span", t("extdev.console_title", {name: e.name, version: e.version})), e.developer ? devBadge() : "");
-      meta.textContent = e.status + (e.hash ? " · " + e.hash : "");
+      if (!e) { say("Unloaded."); return; }
+      title.textContent = t("extdev.console_title", {name: e.name, version: e.version});
+      badge.hidden = !e.developer;
+      say(e.status.charAt(0).toUpperCase() + e.status.slice(1) + (e.hash ? " · " + e.hash : ""));
       const text = X.logs(id).filter(l => l.time >= since).map(l => new Date(l.time).toLocaleTimeString() + "  " + l.level.toUpperCase().padEnd(5) + " " + l.text).join("\n") || t("extdev.no_output");
       if (text !== shown) { const end = out.scrollTop + out.clientHeight >= out.scrollHeight - 4; out.textContent = shown = text; if (end) out.scrollTop = out.scrollHeight; }
     };
-    foot.append(button("Reload from folder", () => reload(id).then(paint, err => { meta.textContent = err.message; }), "is-primary"),
-      button("Clear", () => { since = Date.now(); paint(); }), button("Close", () => d.close()));
-    head.append(title, meta);
+    const foot = el("div", null, "work-actions"), start = el("div", null, "ui-split-foot-start"), end = el("div", null, "ui-split-foot-end");
+    start.append(K.button("Clear", {run: () => { since = Date.now(); paint(); }}), status);
+    end.append(K.button("Close", {run: () => d.close()}), K.button("Reload from folder", {variant: "primary", run: () => reload(id).then(paint, err => { say(err.message); })}));
+    foot.append(start, end);
     d.append(head, out, foot);
-    WaffleShell.adoptDialog(d, {title, body:out, actions:foot, initialFocus:out, order:"provided"});
+    WaffleShell.adoptDialog(d, {title, body:out, actions:foot, initialFocus:out, modeless:true});
     doc.body.append(d);
     const timer = setInterval(paint, 500);
     d.addEventListener("close", () => { clearInterval(timer); consoles.delete(id); d.remove(); });
