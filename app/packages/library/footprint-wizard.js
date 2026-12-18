@@ -854,7 +854,7 @@ globalThis.WaffleFootprintWizard = (() => {
       tolerances.replaceWith(tolerances = K.section("Tolerances and outputs", {collapsible: true, open: false}, ...rows));
     }
     let tolerances = el("div");
-    function sync() { levels.querySelectorAll(".ui-segment").forEach(b => b.setAttribute("aria-pressed", String(b.value === (spec.density || "B")))); roundSel.value = String(roundOffOf(spec)); if (famList.hidden) showFamily(); }
+    function sync() { levels.select(spec.density || "B"); roundSel.value = String(roundOffOf(spec)); if (famList.hidden) showFamily(); }
     let frame = 0;
     let summaryTimer = 0;
     function recompute(fit) {

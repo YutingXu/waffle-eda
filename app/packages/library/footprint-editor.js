@@ -245,9 +245,7 @@ globalThis.WaffleFootprintEditor = (() => {
     host.replaceChildren();
     const k = globalThis.WaffleUIKit;
     if (k) {
-      // The dot keeps its size inside the row's icon box.
-      const dot = tone => { const box = el("span"); box.append(k.dot(tone)); return box; };
-      const rows = items.map(x => k.row({title: x.message, icon: dot(x.level === "error" ? "danger" : "warning"), role: onSelect ? undefined : "listitem", ...(onSelect ? {run: () => onSelect(x)} : {})}));
+      const rows = items.map(x => k.row({title: x.message, icon: k.dot(x.level === "error" ? "danger" : "warning"), role: onSelect ? undefined : "listitem", ...(onSelect ? {run: () => onSelect(x)} : {})}));
       const listEl = rows.length ? k.list(rows, {role: "list", label: listLabel}) : null;
       const statusEl = k.statusLine(stats);
       host.append(k.section("Checks", {quiet: true, actions: [k.badge(summary, tone), ...actions]}, ...(listEl ? [listEl, statusEl] : [statusEl])));

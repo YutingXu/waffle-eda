@@ -162,7 +162,8 @@ globalThis.WaffleLibraryEditor = (() => {
       const add=K.button("Add pin",{variant:"quiet",size:"sm",run:()=>{d.rows.push(freshRow(d.rows));page=Math.floor((d.rows.length-1)/size);renderBody();schedule();}});
       const pages=Math.ceil(d.rows.length/size),pager=pages>1?K.pager({index:page,count:pages,label:sym?"Pins":"Pads",onStep:delta=>{page=Math.max(0,Math.min(pages-1,page+delta));renderBody();}}):null;
       pager?.set(page,pages,(first+1)+"–"+Math.min(first+size,d.rows.length)+" / "+d.rows.length);
-      // Geometry is in millimetres: main's marker, until the library puts a unit inside a field in a table cell.
+      // Geometry is in millimetres: main's marker. The library's unit inside a cell's field leaves the number 0 to 7 px
+      // in these columns (five numbers, Shape and the row action share the 458 px stage), so the marker stays.
       const unit=el("span","mm","le-unit");unit.title="Geometry is measured in millimetres";
       region.replaceChildren(K.section(sym?"Pins":"Pads",{actions:[unit,add]},table,...(pager?[pager]:[])));
     }
