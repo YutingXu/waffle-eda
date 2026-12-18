@@ -133,7 +133,7 @@ async function main() {
     assert.ok(row[3].includes("#1 RC0603FR-0710KL") && row[3].includes("#2 ERJ-3EKF1002V"));
     assert.equal(row[4], "ERJ-3EKF1002V (Panasonic)");
     const csv = B.csv(rep);
-    assert.ok(csv.includes("Part choices") && csv.includes("Alternates") && csv.includes("ERJ-3EKF1002V"));
+    assert.ok(csv.includes("Part Choices") && csv.includes("Alternates") && csv.includes("ERJ-3EKF1002V"));
 
     // Active variant MPN override still takes precedence over item.partChoices.
     const v = V.create(proj, {name: "AltMpn"});

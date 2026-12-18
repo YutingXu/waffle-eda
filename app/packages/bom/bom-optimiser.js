@@ -1480,7 +1480,7 @@ globalThis.WaffleBOMOptimiser = (() => {
     const settings = loadSettings();
     const catalogue = {value: null, name: ""};
     let analysis = null, chosen = new Set(), pricing = null, costing = null, busy = null;
-    // The proposals and checks beside the suppliers and cost; the splitter between them sets the cost side's width.
+    // The proposals and checks beside the suppliers and cost: a split layout, so it fills the dialog's body.
     const root = el("div", null, "ui-split bomopt");
     const quiet = (text, run) => K.button(text, {variant: "quiet", size: "sm", run});
     const all = quiet("Select safe", () => { chosen = new Set(analysis.proposals.filter(p => p.applicable && p.confidence === "safe").map(p => p.id)); paint(); });
@@ -1488,7 +1488,7 @@ globalThis.WaffleBOMOptimiser = (() => {
     const applyBtn = K.button("Apply selected", {size: "sm", run: applySelected});
     const left = el("div", null, "bomopt-left"), right = el("aside", null, "bomopt-cost");
     right.setAttribute("aria-label", "Suppliers and cost");
-    root.append(left, K.splitter({label: "Suppliers and cost width", onResize: dx => root.style.setProperty("--ui-split-list", left.getBoundingClientRect().width + dx + "px")}), right);
+    root.append(left, right);
     const say = text => host.say?.(text);
     // A section head's title with its count.
     const counted = (title, n, opts, ...content) => { const sec = K.section(title, opts, ...content); sec.querySelector(".ui-section-title").append(" ", K.count(n)); return sec; };
@@ -1517,13 +1517,11 @@ globalThis.WaffleBOMOptimiser = (() => {
       const list = el("ul", null, "bomopt-list");
       for (const p of props.slice(0, 300)) list.append(proposalRow(p));
       if (props.length > 300) list.append(el("li", "Showing 300 of " + props.length + ".", "bomopt-more"));
+      // Each check is a closed section: its severity badge before the title, its count at the end.
       const checks = analysis.checks.map(c => {
-        const box = el("details", null, "bomopt-check");
+        const box = K.section(c.title, {collapsible: true, open: false, actions: [K.count(c.count)]}, el("p", c.message, "bomopt-note"));
         box.dataset.id = c.id;
-        const sum = el("summary", null, "ui-disclosure-marker");
-        sum.append(K.badge(c.severity === "error" ? "Error" : c.severity === "warning" ? "Warning" : "Info", c.severity === "error" ? "danger" : c.severity === "warning" ? "warning" : "info"),
-          el("span", c.title, "bomopt-title"), K.count(c.count));
-        box.append(sum, el("p", c.message, "bomopt-note"));
+        box.querySelector(".ui-section-title").before(K.badge(c.severity === "error" ? "Error" : c.severity === "warning" ? "Warning" : "Info", c.severity === "error" ? "danger" : c.severity === "warning" ? "warning" : "info"));
         const ul = el("ul");
         for (const it of c.items.slice(0, 200)) { const li = el("li"); if (it.refs) li.append(el("code", it.refs)); li.append(document.createTextNode(" " + it.text)); ul.append(li); }
         if (c.items.length > 200) ul.append(el("li", "Showing 200 of " + c.items.length + "."));
@@ -1590,7 +1588,8 @@ globalThis.WaffleBOMOptimiser = (() => {
       const jlc = K.checkbox("JLC assembly · extended fee", {checked: !!settings.jlc.enabled, onChange: on => { settings.jlc.enabled = on; saveSettings(settings); recost(); }});
       const fee = K.field({type: "number", value: String(settings.jlc.extendedFee), label: "Fee per unique extended part"}); fee.min = "0"; fee.step = "0.5";
       fee.onchange = () => { settings.jlc.extendedFee = Math.max(0, Number(fee.value) || 0); saveSettings(settings); recost(); };
-      const fees = el("div", null, "bomopt-fee"); fees.append(jlc, fee);
+      // Boards and the fee keep the number width; the fee follows its checkbox on one line.
+      const fees = el("div", null, "bomopt-fee"), boards = el("span"); fees.append(jlc, fee); boards.append(qty);
       const suppliers = [...registry.values()].map(def => {
         const conf = settings.providers[def.id] || (settings.providers[def.id] = {});
         if (def.id === "jlc-library") conf.catalogue = catalogue.value;
@@ -1622,7 +1621,7 @@ globalThis.WaffleBOMOptimiser = (() => {
       out.setAttribute("aria-live", "polite");
       right.replaceChildren(K.section("Suppliers and cost", {},
         K.notice({tone: "info", text: "Only manufacturer part numbers, supplier codes or a value and package (such as “10kΩ 0603 resistor 1%”) are sent, and only to suppliers you enable. Designators, net names, the project and its files never leave this computer. Keys stay in this app's local storage, not in the project."}),
-        K.propRow("Boards", qty), K.propRow("", fees)),
+        K.propRow("Boards", boards), K.propRow("", fees)),
         K.section("Suppliers", {}, ...suppliers), actions, out);
       paintResults(out);
     }

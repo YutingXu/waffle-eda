@@ -1,9 +1,8 @@
 /* Bill of materials: an ActiveBOM-style editor grid on the banded workspace dialog. Colours come from theme tokens. */
 .work-dialog.bom-dialog [hidden] {display:none !important}
 .bom-dialog .ui-sheet-toolbar > .ui-search {flex:1 1 200px;min-width:110px;max-width:340px}
-/* The lines over the detail and notes; the detail keeps the height of its content up to the splitter's. */
-.bom-split {--ui-split-detail:200px;block-size:100%}
-.bom-below {display:flex;flex-direction:column;min-block-size:0;overflow:auto}
+/* The lines over the detail and the notes, which keep the height of their content. */
+.bom-split {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(120px,1fr) auto auto;block-size:100%}
 .bom-dialog .ui-sheet-grid thead tr.ui-sheet-filter-row th {top:calc(26px*var(--fs-scale))}
 .bom-dialog .ui-sheet-grid th.pin {z-index:3}
 .bom-dialog .ui-sheet-grid th.drop-before {box-shadow:inset 2px 0 var(--focus)}
@@ -58,10 +57,8 @@
 .bom-panel-row input {flex:1;min-width:0}
 .bom-views {margin-top:12px;padding-top:8px;border-top:1px solid var(--line);font-size:var(--fs-12)}
 .bom-views p {margin:4px 0 0}
-.bom-detail {display:flex;align-items:flex-start;gap:16px;min-height:40px;padding:12px 16px;font-size:var(--fs-12)}
+.bom-detail {display:flex;align-items:flex-start;gap:16px;min-height:40px;max-height:24vh;overflow:auto;padding:12px 16px;border-top:1px solid var(--line);font-size:var(--fs-12)}
 .bom-sol-parts {flex:1 1 50%;min-width:0;display:flex;flex-direction:column;gap:4px}
-.bom-sol-head {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.bom-sol-head strong {font-weight:600}
 .bom-solutions {flex:1 1 50%;min-width:0;display:flex;flex-direction:column;gap:4px;padding-left:12px;border-left:1px solid var(--line)}
 .bom-offers {margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px}
 .bom-offers li {display:grid;grid-template-columns:minmax(80px,1fr) minmax(70px,1fr) auto auto auto auto;align-items:center;gap:8px}
@@ -70,7 +67,7 @@
 .bom-offer-sup {font-weight:560}
 .bom-hint {color:var(--muted);font-size:var(--fs-11)}
 .bom-chips {display:flex;flex-wrap:wrap;gap:4px;max-height:54px;overflow:auto}
-.bom-notes {padding:var(--s-8) 16px;border-top:1px solid var(--line);font-size:var(--fs-12)}
+.bom-notes {display:flex;flex-wrap:wrap;align-items:flex-start;gap:0 var(--s-24);max-height:20vh;overflow:auto;padding:var(--s-8) 16px;border-top:1px solid var(--line);font-size:var(--fs-12)}
 .bom-notes ul {margin:0 0 8px;padding-left:18px;color:var(--muted)}
 .bom-notes li {margin:2px 0;line-height:1.45}
 .bom-notes li strong {color:var(--ink);font-weight:560}

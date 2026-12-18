@@ -1,6 +1,7 @@
 /* BOM optimiser tab inside the Bill of Materials dialog. Theme tokens only. */
 /* Proposals and checks beside the suppliers and cost: one split filling the dialog's body. */
-.bomopt {--ui-split-list:calc(100% - 400px);block-size:100%;font-size:var(--fs-12)}
+.bomopt {grid-template-columns:minmax(0,1fr) 416px;block-size:100%;font-size:var(--fs-12)}
+.bomopt-cost {border-inline-start:1px solid var(--line)}
 .bomopt-left,.bomopt-cost {min-width:0;overflow:auto;padding:var(--s-16);overscroll-behavior:contain}
 .bomopt-note {margin:4px 0;color:var(--muted);line-height:1.45}
 .bomopt-list {list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
@@ -16,17 +17,13 @@
 .bomopt-to {color:var(--ink);padding-top:2px;border-top:1px solid var(--line);margin-top:2px}
 .bomopt-arrow {color:var(--muted)}
 .bomopt-spec {color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bomopt-flow code,.bomopt-check code,.bomopt-issues code {font-size:var(--fs-11);color:var(--muted)}
+.bomopt-flow code,.bomopt-left details code,.bomopt-issues code {font-size:var(--fs-11);color:var(--muted)}
 .bomopt-prop .bomopt-note {margin-left:22px}
 .bomopt-caveat {margin:3px 0 0 22px;padding-left:8px;border-left:2px solid var(--warn-mark);color:var(--warn-ink)}
-.bomopt-check {margin:0;padding:var(--s-4) 0;border-bottom:1px solid var(--line)}
-.bomopt-check summary {display:flex;align-items:center;gap:8px;padding:4px 0;cursor:default;list-style:none}
-.bomopt-check summary .bomopt-title {font-weight:400}
-.bomopt-check ul {margin:0 0 6px;padding-left:18px;color:var(--muted)}
-.bomopt-check li {margin:2px 0;line-height:1.45}
-.bomopt-check summary::-webkit-details-marker {display:none}
-.bomopt-check summary .ui-count {margin-inline-start:auto}
+.bomopt-left details.ui-section ul {margin:0 0 6px;padding-left:18px;color:var(--muted)}
+.bomopt-left details.ui-section li {margin:2px 0;line-height:1.45}
 .bomopt-fee {display:flex;align-items:center;gap:var(--s-8)}
+.bomopt-fee > .ui-checkbox-row {flex:none}
 .bomopt-fee > .ui-field {flex:0 1 80px;min-width:0}
 .bomopt-keys {display:flex;flex-wrap:wrap;gap:4px;padding-inline-start:20px}
 .bomopt-keys > .ui-field {flex:1 1 140px;min-width:0}

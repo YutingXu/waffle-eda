@@ -255,6 +255,22 @@ const custom=B.report(p,{columns:["designator","p:MANUFACTURER PART NUMBER","qua
 assert.deepEqual(custom.columns.map(x=>x.key),["designator","p:MANUFACTURER PART NUMBER","quantity"]);
 assert.ok(custom.rows.some(r=>r[0]==="R23, R24"&&r[1]==="RC0603FR-0710KL"&&r[2]===2));
 
+// The export header row of every column is the stored file format, whatever the screen calls the column: the CSV,
+// the JLC-style CSV, the HTML table and the XLSX sheet all write main's names.
+{
+  const HEADERS=["Line #","Status","Comment","Description","Designator","Footprint","LibRef","Quantity","Manufacturer","Manufacturer Part Number","Part Choices",
+    "Alternates","Supplier","Supplier Part Number","Stock","Unit Price","Lifecycle","DNP","Document"];
+  const every=B.report(p,{columns:B.columns(B.collect(p)).filter(c=>!c.param).map(c=>c.key),titleBlock:false,date:"2026-11-18",created:"2026-11-18T00:00:00Z"});
+  assert.deepEqual(every.columns.map(c=>c.label),HEADERS,"the report carries every column's export header");
+  assert.deepEqual(B.columns(B.collect(p)).filter(c=>c.header).map(c=>c.label),["Manufacturer part number","Part choices","Supplier part number","Unit price"],"the screen names differ only where the header says");
+  const csvHead=text=>text.replace(/^\uFEFF/,"").split("\r\n")[0];
+  assert.equal(csvHead(B.csv(every)),HEADERS.join(","),"CSV header row");
+  assert.equal(csvHead(B.csv(every,{bom:false})),HEADERS.join(","),"JLC-style CSV header row");
+  assert.deepEqual([...B.html(every).matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map(m=>m[1].replace(/&amp;/g,"&")),HEADERS,"HTML header row");
+  const sheet=B.xlsxFiles(every).find(f=>f.name.endsWith("sheet1.xml")).data,firstRow=/<row r="1">(.*?)<\/row>/.exec(sheet)[1];
+  assert.deepEqual([...firstRow.matchAll(/<t xml:space="preserve">([^<]*)<\/t>/g)].map(m=>m[1].replace(/&amp;/g,"&")),HEADERS,"XLSX header row");
+}
+
 // HTML and file names.
 const page=B.html(nasty);
 assert.ok(page.startsWith("<!doctype html>")&&page.includes("A&amp;B &lt;x&gt;")&&page.includes('<td class="num">1</td>')&&!page.includes("<tag>"));

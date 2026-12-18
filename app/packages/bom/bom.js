@@ -311,7 +311,9 @@ globalThis.WaffleBOM = (() => {
 
   // ---------------------------------------------------------------- columns
   const titleCase = s => s.toLowerCase().replace(/(^|[\s/(-])([a-z])/g, (m, a, b) => a + b.toUpperCase());
-  // group:false columns can't be grouped; editable ones are written back to the parts.
+  // group:false columns can't be grouped; editable ones are written back to the parts. label is the column's name on
+  // screen; header, where it differs, is the name every export writes (CSV, XLSX, HTML, print, output jobs, MCP), so a
+  // file's header row stays the format it has always been.
   const builtins = [
     {key: "line", label: "Line #", numeric: true, group: false},
     {key: "status", label: "Status", group: false},
@@ -322,13 +324,13 @@ globalThis.WaffleBOM = (() => {
     {key: "libref", label: "LibRef"},
     {key: "quantity", label: "Quantity", numeric: true, group: false},
     {key: "manufacturer", label: "Manufacturer", editable: true},
-    {key: "mpn", label: "Manufacturer part number", editable: true},
-    {key: "partChoices", label: "Part choices", group: false},
+    {key: "mpn", label: "Manufacturer part number", header: "Manufacturer Part Number", editable: true},
+    {key: "partChoices", label: "Part choices", header: "Part Choices", group: false},
     {key: "alternates", label: "Alternates", group: false},
     {key: "supplier", label: "Supplier", editable: true},
-    {key: "supplierPn", label: "Supplier part number", editable: true},
+    {key: "supplierPn", label: "Supplier part number", header: "Supplier Part Number", editable: true},
     {key: "stock", label: "Stock", numeric: true, group: false},
-    {key: "price", label: "Unit price", numeric: true, group: false},
+    {key: "price", label: "Unit price", header: "Unit Price", numeric: true, group: false},
     {key: "lifecycle", label: "Lifecycle", group: false},
     {key: "dnp", label: "DNP", editable: true},
     {key: "document", label: "Document"}
@@ -741,7 +743,7 @@ globalThis.WaffleBOM = (() => {
       date: settings.date || isoDate(now), created: settings.created || now.toISOString().replace(/\.\d+Z$/, "Z"),
       totalParts: collected.parts.length, lineCount: rows.length, excluded: collected.excluded.length,
       titleBlock: settings.titleBlock !== false,
-      columns: visible.map(c => ({key: c.key, label: c.label, numeric: c.numeric})),
+      columns: visible.map(c => ({key: c.key, label: c.header || c.label, numeric: c.numeric})),
       rows: rows.map(r => visible.map(c => r.values[c.key] ?? ""))
     };
   }
@@ -1073,13 +1075,10 @@ globalThis.WaffleBOM = (() => {
     const body = el("div", null, "ui-sheet-body"); body.append(gridWrap, panel);
     const detail = el("div", null, "bom-detail");
     const notes = el("div", null, "bom-notes");
-    // The lines over the selected line's detail and the notes; the splitter between them sets the detail's height.
-    const lines = el("div", null, "ui-split bom-split"), below = el("div", null, "bom-below");
-    lines.dataset.orientation = "vertical";
-    below.append(detail, notes);
-    lines.append(body, K.splitter({orientation: "horizontal", label: "Detail height", onResize: dy => {
-      lines.style.setProperty("--ui-split-detail", Math.max(120, below.getBoundingClientRect().height - dy) + "px");
-    }}), below);
+    // The lines over the selected line's detail and the notes, which keep the height of their content. A split layout,
+    // so it fills the dialog's body edge to edge.
+    const lines = el("div", null, "ui-split bom-split");
+    lines.append(body, detail, notes);
 
     const format = el("select", null, "ui-field"); format.setAttribute("aria-label", "Export format");
     format.add(new Option("CSV (.csv)", "csv"));
@@ -1178,7 +1177,7 @@ globalThis.WaffleBOM = (() => {
         if (!R) throw Error("Printing is unavailable in this build.");
         if (!d.open) return;
         const base = baseName();
-        R.open(ctx, {mode, title: "Bill of Materials", report: async () => printable(await currentReport(), base)});
+        R.open(ctx, {mode, title: "Bill of materials", report: async () => printable(await currentReport(), base)});
       } catch (e) { say(e.message || String(e)); }
     }
 
@@ -2012,9 +2011,8 @@ globalThis.WaffleBOM = (() => {
         detail.append(hint); return;
       }
       const row = f.row;
-      const head = el("div", null, "bom-sol-head");
-      head.append(el("strong", "Line " + row.line + " · " + count(row.parts.length, "component")));
-      for (const s of row.status) { const badge = el("span", STATUS_TEXT[s], "ui-badge bom-badge"); if (s !== "dnp" || SEVERE.has(s)) badge.dataset.tone = SEVERE.has(s) ? "danger" : "warning"; head.append(badge); }
+      // The line heads its detail; its state badges and the hint button end the head.
+      const marks = row.status.map(s => K.badge(STATUS_TEXT[s], s !== "dnp" || SEVERE.has(s) ? (SEVERE.has(s) ? "danger" : "warning") : undefined));
       const hs = lineHints.get(row);
       if (hs) {
         const suggestions = count(hs.length, "suggestion");
@@ -2025,7 +2023,7 @@ globalThis.WaffleBOM = (() => {
         b.setAttribute("aria-expanded", String(state.strip === lineKey(row)));
         b.append(...WaffleNavCommon.shortcutParts(T("bom.hint.detail", {suggestions, key:"{key}"}), {key:stripBinding}));
         b.setAttribute("aria-label", T("bom.hint.detail", {suggestions, key:stripKeySpoken}));
-        head.append(b);
+        marks.push(b);
       }
       const chips = el("div", null, "bom-chips");
       for (const p of row.parts.slice(0, 60)) {
@@ -2034,7 +2032,8 @@ globalThis.WaffleBOM = (() => {
         chips.append(b);
       }
       if (row.parts.length > 60) chips.append(el("span", "+" + (row.parts.length - 60), "bom-hint"));
-      const left = el("div", null, "bom-sol-parts"); left.append(head, chips);
+      const left = el("div", null, "bom-sol-parts");
+      left.append(K.section("Line " + row.line + " · " + count(row.parts.length, "component"), {quiet: true, actions: marks}, chips));
       const sol = el("div", null, "bom-solutions");
       const mpn = row.values.mpn, maker = row.values.manufacturer;
       const PC = globalThis.WafflePartChoices, firstPart = row.parts[0], liveDef = firstPart?.primaryDef || firstPart?.def || null;
@@ -2119,6 +2118,8 @@ globalThis.WaffleBOM = (() => {
       const open = new Set([...notes.querySelectorAll("details[open]")].map(x => x.dataset.k));
       // A closed section of the library: its title is the summary, the rest its content.
       const section = (k, title) => { const box = K.section(title, {collapsible: true, open: open.has(k)}); box.dataset.k = k; return box; };
+      // The notes share one row, each section in a column of its own.
+      const column = box => { const c = el("div"); c.append(box); notes.append(c); };
       notes.replaceChildren();
       const ex = collected.excluded;
       {
@@ -2136,7 +2137,7 @@ globalThis.WaffleBOM = (() => {
           ul.append(li);
         }
         if (ul.childElementCount) box.append(ul);
-        notes.append(box);
+        column(box);
       }
       const mm = collected.mismatches;
       if (collected.board && collected.sheets.length) {
@@ -2156,12 +2157,12 @@ globalThis.WaffleBOM = (() => {
           box.append(ul);
         };
         if (mm.length) { if (box.open) fill(); else box.addEventListener("toggle", () => { if (box.open && !box.querySelector(".bom-mismatches")) fill(); }); }
-        notes.append(box);
+        column(box);
       }
       if (collected.notes.length) {
         const box = section("notes", count(collected.notes.length, "note")), ul = el("ul");
         for (const n of collected.notes) ul.append(el("li", n));
-        box.append(ul); notes.append(box);
+        box.append(ul); column(box);
       }
       notes.hidden = !notes.childElementCount;
     }
