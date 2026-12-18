@@ -3460,7 +3460,7 @@ globalThis.WaffleLength = (() => {
 
   // ------------------------------------------------------------------ manager dialog
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function button(text, fn, title) { const b = WaffleUIKit.button(text, {variant: "quiet", size: "sm", run: fn, title}); b.type = "button"; return b; }
+  function button(text, fn, title) { return WaffleUI.nativeButton(text, fn, null, title, {variant: "quiet", size: "sm"}); }
   globalThis.WaffleI18n?.scope?.(".length-dialog, .length-properties", ["tuning"]);
   // A number with its unit inside the box; the input is .input of the returned node.
   function unitField(K, label, unit, value) {

@@ -1151,10 +1151,11 @@ globalThis.WaffleViaFence = (() => {
   }
   const MODE_TITLES = {path:"Fence", edge:"Edge", area:"Area", return:"Return path"};
   // open(ctx, {mode, polygonId, fenceId}) — ctx: {doc, defs, project, edit, info, revision(), selection(), preview(p), select(ids), units}
-  function open(ctx, o = {}) {
+  async function open(ctx, o = {}) {
     let doc = ctx.doc, defs = ctx.defs;
     if (!doc || doc.kind !== "pcb") { ctx.info?.("Open a board layout first."); return null; }
     ensureCss();
+    const K = await WaffleLazy.need("WaffleUIKit");
 
     let closed = false, timer = 0, reuseFn = null, repaintFn = null, winFn = () => globalThis.window, offs = [];
     // The tool stays open while the design changes under it. Undo, redo and a Mirror's forwarded
@@ -1282,7 +1283,7 @@ globalThis.WaffleViaFence = (() => {
         const stPlaced = mkStat("Placed"), stSkipped = mkStat("Skipped"), stGap = mkStat("Largest gap"), stNet = mkStat("Stitch net");
         const reason = vel("p", {class:"vf-reason", role:"status", "aria-live":"polite", text:"Preview updates live with mode and geometry. Vias also preview directly on the active board canvas."});
         const list = vel("div", {class:"vf-list"});
-        stagePane.append(WaffleUIKit.section("Fence preview", {actions:[stageBadge]}, cadWell, statGrid, reason), list);
+        stagePane.append(K.section("Fence preview", {actions:[stageBadge]}, cadWell, statGrid, reason), list);
         body.append(rail, stagePane);
 
         const rootWrap = vel("div", {class:"vf-root"});
@@ -1317,11 +1318,11 @@ globalThis.WaffleViaFence = (() => {
           return s;
         };
         // An option applied with Place, in the value column.
-        const check = (key, label) => WaffleUIKit.propRow("", WaffleUIKit.checkbox(label, {checked:!!state.P[key], onChange:on => { state.P[key] = on; schedule(); }}));
-        const section = (titleText, ...kids) => WaffleUIKit.section(titleText, {}, ...kids.filter(Boolean));
+        const check = (key, label) => K.propRow("", K.checkbox(label, {checked:!!state.P[key], onChange:on => { state.P[key] = on; schedule(); }}));
+        const section = (titleText, ...kids) => K.section(titleText, {}, ...kids.filter(Boolean));
         const note = text => vel("p", {class:"ui-section-note", text});
         // Rows: a stepper of whole rows.
-        const rowsRow = rowsInput => { rowsInput.classList.add("ui-field"); return WaffleUIKit.propRow("Rows", WaffleUIKit.adoptStepper(rowsInput, {label:"Rows"})); };
+        const rowsRow = rowsInput => { rowsInput.classList.add("ui-field"); return K.propRow("Rows", K.adoptStepper(rowsInput, {label:"Rows"})); };
         function netSelect(value, onChange, auto, ariaLabel) {
           const s = vel("select", {class:"ui-field"});
           if (ariaLabel) s.setAttribute("aria-label", ariaLabel);
@@ -1667,7 +1668,7 @@ globalThis.WaffleViaFence = (() => {
               vel("button", {type:"button", class:"ui-button", "data-size":"sm", text:"Select", onclick:() => ctx.select?.((doc.items || []).filter(i => fenceOfItem(i) === f.id).map(i => i.id))}),
               vel("button", {type:"button", class:"ui-button", "data-size":"sm", text:"Regenerate", onclick:() => { if (!rebind()) return; const p = regenerate(doc, defs, [f.id], {project:proj(), revision:ctx.revision?.()}); ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()}), undefined, touchedBy(doc, p)); ctx.info?.("Fence regenerated · " + p.stats.placed + " vias"); paintList(); run(); }}),
               vel("button", {type:"button", class:"ui-button", "data-size":"sm", text:"Remove", onclick:() => { if (!rebind()) return; const p = removePlan(doc, [f.id]); ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()}), undefined, touchedBy(doc, p)); if (editing?.id === f.id) editing = null; ctx.info?.("Fence removed"); paintList(); run(); }})))));
-          list.append(WaffleUIKit.section("Fences on this board", {collapsible:true, actions:[WaffleUIKit.count(st.length)]}, vel("div", {class:"vf-table-wrap"}, t)));
+          list.append(K.section("Fences on this board", {collapsible:true, actions:[K.count(st.length)]}, vel("div", {class:"vf-table-wrap"}, t)));
         }
         reuseFn = nextOpts => {
           if (closed) return;

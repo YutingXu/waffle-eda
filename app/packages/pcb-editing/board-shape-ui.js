@@ -554,7 +554,7 @@ globalThis.WaffleBoardShapeUI = (() => {
             planned = null;
             const doc = live(), shape = current(doc, {fitArcs: true});
             if (!shape) {
-              form.append(WaffleUIKit.notice({tone: "info", text: "The board has no outline yet. Create a board shape first using Board Wizard or Define from Selection.", doc: tDoc()}));
+              form.append(WaffleUIKit.notice({tone: "info", text: "The board has no outline yet. Create a board shape first using Board wizard or Define from selection.", doc: tDoc()}));
               preview(view, {empty: "No board outline."});
               syncPrimary();
               return;

@@ -17,9 +17,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/pcb-placement/autoplace.js | modal | 1 | Auto Place proposal and Plan Power Planes |
 | app/packages/pcb-autorouter/autorouter.js | modal | 1 | Autorouter |
 | app/packages/schematic-authoring/blocks.js | modal | 1 | Layout blocks, Save layout block and Place layout block |
-| app/packages/pcb-editing/board-shape-ui.js | modal | 1 | Board perimeter |
 | app/packages/bom/bom.js | modal | 1 | Bill of Materials |
-| app/packages/pcb-routing/bus-route.js | modal | 1 | Interactive bus routing |
 | app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part, Place calculation and Edit calculation |
 | app/packages/schematic-authoring/channels.js | popover | 2 | Repeat as channels card and channel group card |
 | app/packages/editor-tools/clip-history.js | modal | 1 | Clipboard history |
@@ -56,8 +54,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/insights/insights-ui.js | popover | 1 | Insight details |
 | app/packages/editor-tools/find-similar-dialog.js | modal | 1 | Find Similar Objects on boards and schematics |
 | app/shell/commands-keymap/keymap-editor.js | modal | 1 | Keyboard shortcuts editor |
-| app/packages/pcb-editing/layer-sets.js | modal | 1 | Layer sets |
-| app/packages/pcb-routing/length-tuning.js | modal | 2 | Length properties and Length tuning |
 | app/packages/library/library-editor.js | modal | 1 | New component |
 | app/packages/library/library-panel.js | factory | 2 | Editors, wizards, library sources and component management listed below, and the Symbol and Footprint Editor tabs (a non-modal dialog in a document view) |
 | app/packages/library/library-ui.js | popover | 1 | Library parameter filters (the Library panel and the Library tab) |
@@ -68,10 +64,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/schematic-authoring/multichannel.js | modal | 1 | Multichannel Manager and Copy Room Formats |
 | app/packages/notebook-authoring/notebook-image-ui.js | modal | 1 | Image or PDF region selection and Edit image |
 | app/packages/editor-tools/paste-special.js | modal | 1 | Paste Special and Paste Array |
-| app/packages/pcb-editing/pcb-draw.js | modal | 1 | PCB placement properties |
-| app/packages/pcb-editing/pcb-selection-inspector.js | modal | 1 | Design rule checks |
-| app/packages/pcb-editing/pcb-selection-inspector.js | popover | 1 | Snap options |
-| app/packages/pcb-editing/pin-swap.js | modeless | 1 | Automatic Net/Pin Optimizer |
 | app/packages/pcb-pours/polygon-pour.js | modal | 1 | Polygon Pour |
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
 | app/packages/fab-outputs/print.js | modal | 1 | Print and Export PDF |
@@ -98,7 +90,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/pcb-placement/support-placement.js | popover | 1 | Support component placement |
 | app/packages/library/symbols.js | modal | 1 | Symbol styles and skipped mappings report |
 | app/packages/tables/table-editor.js | modal | 1 | Edit full table |
-| app/packages/pcb-editing/teardrops.js | modal | 1 | Teardrops |
 | app/shell/prefs-theme-i18n/theme-editor.js | modal | 1 | Theme editor and customization |
 | app/shell/prefs-theme-i18n/theme-picker.js | modal | 1 | Quick theme picker |
 | app/shell/ui/dialog.js | factory | 1 | Shared dialog builder for the shell workflows listed below |
@@ -110,7 +101,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/view3d/view3d.js | popover | 1 | 3D view options |
 | app/packages/onboarding-compat/vscode-keys.js | modal | 1 | Import VS Code keybindings |
 | app/packages/onboarding-compat/vscode-theme.js | modal | 1 | Import VS Code theme and Theme capabilities |
-| app/packages/pcb-routing/xsignals.js | modal | 1 | xSignals Wizard |
 | app/packages/annotate/pcb-annotate.js | modal | 1 | Positional re-annotate PCB and Board-level channel designators |
 | app/packages/drawings/drawing-titleblock-ui.js | modal | 2 | Title Block Editor and Drawing Templates |
 | app/packages/drc/testpoint-manager.js | modal | 1 | Testpoint Manager |
@@ -120,15 +110,16 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 
 ## Tool surfaces
 
-Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a dialog. A tool floats, docks beside the editor or tears off into its own window, and stays open while the design changes. Each row is an `openTool` call. Panelize has two: the tool itself, and the request a Mirror window forwards to the Writer.
+Nine CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a dialog. A tool floats, docks beside the editor or tears off into its own window, and stays open while the design changes. Each row is an `openTool` call. Panelize has two: the tool itself, and the request a Mirror window forwards to the Writer.
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
 | app/packages/eco-netlist/eco.js | tool | 1 | Update PCB from Schematics and Update Schematics from PCB |
 | app/packages/panelize/panel-ui.js | tool | 2 | Panelize |
-| app/packages/pcb-editing/board-shape-ui.js | tool | 1 | Board Shape |
-| app/packages/pcb-editing/component-classes.js | tool | 1 | Component Classes |
-| app/packages/pcb-editing/via-fence.js | tool | 1 | Via Fencing |
+| app/packages/pcb-editing/board-shape-ui.js | tool | 1 | Board shape |
+| app/packages/pcb-editing/component-classes.js | tool | 1 | Component classes |
+| app/packages/pcb-editing/pin-swap.js | tool | 1 | Automatic net/pin optimiser |
+| app/packages/pcb-editing/via-fence.js | tool | 1 | Via fencing |
 | app/packages/pdn/pdn-view.js | tool | 1 | PDN Analyzer |
 | app/packages/si/si.js | tool | 1 | Signal Integrity |
 | app/packages/thermal/thermal-view.js | tool | 1 | Thermal Analysis |
@@ -147,7 +138,14 @@ Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a d
 | app/shell/project-io-staging/window-commands-ui.js | shell | 2 | Windows (butter.windows) and Pending edit review |
 | app/shell/workbench/context-menu.js | shell | 1 | DRC rule explanation |
 | app/shell/project-io-staging/leave-project.js | shell | 1 | Save before leaving or closing a project |
-| app/packages/pcb-editing/component-classes.js | shell | 1 | Rename component class |
+| app/packages/pcb-editing/board-shape-ui.js | shell | 1 | Board perimeter |
+| app/packages/pcb-routing/bus-route.js | shell | 1 | Interactive bus routing |
+| app/packages/pcb-editing/layer-sets.js | shell | 1 | Layer sets |
+| app/packages/pcb-routing/length-tuning.js | shell | 2 | Length tuning properties and Length tuning |
+| app/packages/pcb-editing/pcb-draw.js | shell | 1 | Draw tool properties (Place pad and the other draw tools' Tab dialog) |
+| app/packages/pcb-editing/pcb-selection-inspector.js | shell | 1 | Apply values that break the design rules? |
+| app/packages/pcb-editing/teardrops.js | shell | 1 | Teardrops |
+| app/packages/pcb-routing/xsignals.js | shell | 1 | xSignals |
 | app/packages/datasheets/datasheet-reader.js | shell | 2 | Download a datasheet and Embed a datasheet |
 | app/shell/navigation/doc-tabs.js | shell | 1 | Save before closing one or more document tabs |
 | app/shell/workbench/dock.js | shell | 3 | Save current layout, Workspace layouts and Move panel |
