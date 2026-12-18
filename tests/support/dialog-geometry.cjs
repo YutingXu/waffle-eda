@@ -75,6 +75,9 @@ async function fields(page, session, scope) {
       if (heading) return `section heading ${group(heading)}`;
       const stacked = node.closest(".ui-prop-row[data-stacked]");
       if (stacked) return `stacked row ${group(stacked)}`;
+      // A field's one trailing control (.ui-field-with) keeps its width at the row's end: those ends line up.
+      const withField = node.closest(".ui-field-with");
+      if (withField && !withField.firstElementChild.contains(node)) return "trailing controls of fields";
       if (node.matches("input[type=search]") && !node.closest("label") &&
           node.parentElement.querySelector(":scope > .work-form")) return `standalone form search ${group(node.parentElement)}`;
       const landmark = node.closest("aside[aria-label],[role=toolbar][aria-label],[role=region][aria-label],.work-toolbar");
@@ -269,7 +272,6 @@ const CLIPPED_FIELDS = [
   ["HDI Via Setup", "Build-up"],
   ["Layer Stack Manager", "Copper roughness model"],
   ["Panelize", "Check against"],
-  ["Sheet templates and title blocks", "Template name"],
   ["To-do list", "Linked object"],
 ];
 const clipKey = (surface, label) => JSON.stringify([surface, label]);

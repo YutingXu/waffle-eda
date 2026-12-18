@@ -175,7 +175,7 @@ function cases(page) {
         host.select([connector.id], connector.id);
       });
       await run("dynamic-connector-pins");
-      const dialog = page.getByRole("dialog", {name:"Dynamic Connector Pins", exact:true});
+      const dialog = page.getByRole("dialog", {name:/^Dynamic connector pins · /});
       await dialog.getByRole("textbox", {name:"Name of pin 1", exact:true}).waitFor();
       await dialog.getByRole("checkbox", {name:"Two-row header footprint", exact:true}).waitFor();
     }},

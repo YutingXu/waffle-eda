@@ -521,24 +521,27 @@ globalThis.WaffleSchPlace = (() => {
     if (focus) ctx?.canvas?.focus?.();
   }
   // ctx: {tool(), pending(), project(), doc(), draw(), info(), canvas}
+  let K = null;
   function popover(ctx) {
     const switching = !!pop;
     closePopover(ctx, false, true);
     const tool = ctx.tool(), floating = globalThis.WaffleSchObjects?.floating?.();
     const kind = tool === "place" ? "part" : tool === "label" ? "label" : tool === "sch-place" ? floating?.mode : null;
     if (!kind) return false;
+    // The first one of a session waits for the kit (prefetched at idle, so rarely), then opens.
+    if (!K) { WaffleLazy.need("WaffleUIKit").then(kit => { K = kit; popover(ctx); }, error => ctx.info?.(error.message)); return true; }
+    // Library prop rows in a section: fields and selects fill the value column, the options that apply at once are
+    // switches at its start, and Resume is the section's one small primary.
     const box = el("div", null, "sp-pop"); box.setAttribute("role", "dialog"); box.setAttribute("aria-label", "Placement properties");
-    const form = el("form", null, "ui-dialog-body"); box.append(form);
+    const form = el("form", null, "ui-dialog-body"), section = K.section("Placement", {}); form.append(section); box.append(form);
     const redraw = () => ctx.draw();
-    const row = (labelText, input) => {const l = el("label", null, "sp-row ui-field-row"); l.append(el("span", labelText), input); input.setAttribute("aria-label", labelText); form.append(l); return input;};
+    const row = (labelText, control) => {section.append(K.propRow(labelText, control)); return control;};
     const text = (labelText, value, set, placeholder) => {
-      const i = el("input", null, "ui-field"); i.type = "text"; i.value = value ?? ""; i.autocomplete = "off"; i.spellcheck = false; if (placeholder) i.placeholder = placeholder;
+      const i = K.field({value: value ?? "", placeholder, label: labelText}); i.autocomplete = "off"; i.spellcheck = false;
       i.oninput = () => {set(i.value); redraw();}; return row(labelText, i);
     };
-    const select = (labelText, value, options, set) => {
-      const s = el("select", null, "ui-field"); for (const [v, t] of options) s.add(new Option(t, v)); s.value = value; s.onchange = () => {set(s.value); redraw();}; return row(labelText, s);
-    };
-    const check = (labelText, value, set) => {const i = el("input", null, "ui-checkbox"); i.type = "checkbox"; i.checked = !!value; i.onchange = () => {set(i.checked); redraw();}; return row(labelText, i);};
+    const select = (labelText, value, options, set) => row(labelText, K.select(options, {value, label: labelText, onChange: v => {set(v); redraw();}}));
+    const check = (labelText, value, set) => row(labelText, K.switchRow(labelText, {checked: !!value, hideLabel: true, onChange: on => {set(on); redraw();}}));
     const S = globalThis.WaffleSchObjects;
     let title = "Placement";
     switch (kind) {
@@ -564,14 +567,15 @@ globalThis.WaffleSchPlace = (() => {
       case "label": title = "Net label"; text("Net name", label, v => {if (v.trim()) label = v.trim();}); break;
       case "power": {
         title = "Power port";
-        const quick = el("div", null, "sp-quick");
         let net;
-        for (const [t, style] of POWER_PRESETS) {
-          const b = el("button", t, "ui-button sp-quick-button"); b.type = "button"; b.dataset.size = "sm";
-          b.onclick = () => {floating.opts.text = t; floating.opts.style = style; floating.direction = undefined; lastPower = {text:t, style}; chosen = false; delete floating.opts.styleChosen; net.value = t; styleSel.value = style; ctx.info("Click to place " + t + ". Enter continues."); redraw();};
-          quick.append(b);
-        }
-        form.append(quick);
+        const presets = POWER_PRESETS.map(([t, style]) => K.chip(t, {pressed: floating.opts.text === t, onToggle: () => {
+          floating.opts.text = t; floating.opts.style = style; floating.direction = undefined; lastPower = {text:t, style}; chosen = false; delete floating.opts.styleChosen;
+          net.value = t; styleSel.value = style;
+          for (const c of quick.children) c.setAttribute("aria-pressed", String(c.textContent === t));
+          ctx.info("Click to place " + t + ". Enter resumes."); redraw();
+        }}));
+        const quick = K.chips(presets, "Power net presets"); quick.classList.add("sp-presets");
+        section.append(quick);
         // Typing a net name picks the matching glyph (GND -> ground, +3V3 -> bar) until the
         // user chooses a style here; a preset button sets both and re-arms following.
         let chosen = !!floating.opts.styleChosen;
@@ -626,11 +630,14 @@ globalThis.WaffleSchPlace = (() => {
     // Net names complete as they are typed, in the project's style: Tab takes the faint suggestion (naming.js).
     const named = {label:"netlabel", power:"power", port:"port", offsheet:"offsheet"}[kind], nameField = named && form.querySelector("input[type=text]");
     if (nameField) globalThis.WaffleLazy?.need?.("WaffleNaming").then(N => N.attach(nameField, {kind:named, project:ctx.project}), () => {});
-    form.prepend(el("h3", title, "ui-dialog-title"));
+    section.querySelector(".ui-section-title").textContent = title;
     check("Auto-increment", prefs().autoIncrement, v => {setPrefs({autoIncrement:v});});
-    const go = el("button", "Continue placing", "ui-button"); go.type = "submit"; go.dataset.variant = "primary";
-    const actions = el("div", null, "ui-dialog-actions sp-actions"); actions.append(go); form.append(actions);
-    form.append(el("p", "Enter continues · Space rotates · X/Y mirror", "sp-note"));
+    const go = K.button("Resume", {variant: "primary", size: "sm"}); go.type = "submit";
+    row("", go);
+    // The keys while placing, in inline keycaps: Enter resumes as the button does.
+    const hint = el("p", null, "ui-section-note"), key = k => WaffleShortcut.render(k, {variant: "inline-keycap", node: el("span")});
+    hint.append(key("Enter"), " resumes · ", key("Space"), " rotates · ", key("X"), " / ", key("Y"), " mirror");
+    section.append(hint);
     form.onsubmit = e => {e.preventDefault(); closePopover(ctx); ctx.info("Click to place. Escape or right-click ends.");};
     box.addEventListener("keydown", e => {if (e.key === "Escape") {e.preventDefault(); e.stopPropagation(); closePopover(ctx);}});
     // Tab while placing shows the floating object's properties in the Properties pane, as Tab while

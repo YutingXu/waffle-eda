@@ -114,9 +114,9 @@ function cases(page) {
         });
         await canvas.focus();
         await page.keyboard.press("x");
-        const target = dialog("Coordinate entry");
+        const target = page.getByRole("region",{name:/^Coordinate entry/});
         await target.getByRole("textbox",{name:"Command",exact:true}).waitFor();
-        assert.equal(await target.evaluate(node => node.matches(":modal")),false);
+        assert.equal(await target.evaluate(node => !!node.closest("dialog:modal")),false);
       },
     },
     {
@@ -181,8 +181,8 @@ function cases(page) {
       name:"Annotate's sheet table fits its column",
       async open() {
         const target = await open("annotate", "Annotate schematics");
-        const {scroll, nodes} = await overrun(target, ".ann-sheet-wrap", "th, .ann-suffix");
-        assert.ok(scroll <= 0.5, `The sheets table runs ${scroll} px past its column`);
+        const {scroll, nodes} = await overrun(target, ".ui-workspace-controls", ".ann-sheets th, .ann-suffix");
+        assert.ok(scroll <= 0.5, `The sheets table runs ${scroll} px past the rail`);
         assert.ok(nodes.every(right => right <= 0.5), `A column runs past the table's edge: ${nodes}`);
       },
     },
@@ -197,13 +197,14 @@ function cases(page) {
     },
     {
       // The empty stage shows its field, not the board colour, behind the empty state's ink.
-      name:"Logo Creator before an image is loaded",
+      name:"Logo creator before an image is loaded",
       async open() {
-        const target = await open("logo", "Logo Creator");
+        const target = await open("logo", "Logo creator");
         // The stage paints on the frame after the dialog opens.
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const lines = await target.evaluate(dialog => {
-          const rgb = colour => colour.match(/[\d.]+/g).slice(0, 3).map(Number);
+          // rgb() channels are 0–255; color(srgb …) channels (a colour-mixed ink) are 0–1.
+          const rgb = colour => colour.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => colour.startsWith("color(") ? v * 255 : v);
           const luminance = colour => colour.map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
             .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
           const canvas = dialog.querySelector(".logo-preview"), stage = dialog.querySelector(".logo-stage");
