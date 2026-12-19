@@ -302,6 +302,31 @@ class Authoring(unittest.TestCase):
         netlist = t("read_netlist")["untrusted_design_text"]["text"]
         self.assertIn("SIG_MIRROR", netlist)
 
+    def test_edit_of_a_channel_group_says_it_is_out_of_step(self):
+        # The editor copies a Master edit to its linked channels as part of the edit; the MCP server does not,
+        # so a proposal or a write says which group is left out of step. An edit elsewhere on the sheet says nothing.
+        path = self.dir / "Channels.waffle"
+        frame = lambda id, x: {"id": id, "kind": "textframe", "role": "frame", "x": x, "y": 0, "w": 30.48, "h": 20.32, "text": id}
+        part = lambda id, ref, x, y: {"id": id, "kind": "part", "def": "r", "ref": ref, "value": "10k", "x": x, "y": y, "angle": 0, "pinNets": {}}
+        resistor = {"id": "r", "name": "R", "prefix": "R", "symbol": {"shapes": [], "pins": [{"number": "1", "name": "1", "x": -2.54, "y": 0}, {"number": "2", "name": "2", "x": 2.54, "y": 0}]}}
+        channel = lambda id, role, n, dx, frame_id, member: {"id": id, "label": "CH%d" % n, "role": role, "ordinal": n, "dx": dx, "dy": 0,
+                                                              "frameId": frame_id, "members": {"r1": member}}
+        write_design(path, {"name": "Channels", "library": [resistor], "documents": [
+            {"id": "sch", "kind": "schematic", "name": "Amps", "grid": 1.27, "outline": [], "notes": [],
+             "items": [frame("f1", 0), frame("f2", 40.64), part("r1", "R1_CH1", 10.16, 10.16), part("r2", "R1_CH2", 50.8, 10.16), part("free", "R9", 10.16, 50.8)],
+             "channelGroups": [{"id": "g", "prefix": "CH", "channels": [channel("c1", "master", 1, 0, "f1", "r1"), channel("c2", "linked", 2, 40.64, "f2", "r2")]}]}]})
+        t = self.server(path).tool
+        edit = lambda ref, value, mode: t("run_command", {"command": "edit_components", "mode": mode,
+                                                          "args": {"document_id": "sch", "changes": [{"designator": ref, "value": value}]}})
+        planned = edit("R1_CH1", "22k", "proposal")
+        self.assertEqual(planned["changes"], 1)
+        self.assertEqual(len(planned["warnings"]), 1)
+        for text in ('Sheet "Amps"', "changed CH1", "led by CH1", "CH2 is no longer in step", "unlink and relink"):
+            self.assertIn(text, planned["warnings"][0])
+        self.assertNotIn("warnings", edit("R9", "22k", "proposal"))
+        self.assertIn("changed CH2", edit("R1_CH2", "33k", "write")["warnings"][0])
+        self.assertNotIn("warnings", edit("R9", "22k", "write"))
+
     def test_place_part_follows_sheet_snap(self):
         path = self.dir / "SnapOff.waffle"
         write_design(path, {"name": "SnapOff", "library": [], "documents": [

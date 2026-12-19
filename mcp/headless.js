@@ -1443,13 +1443,24 @@ globalThis.WaffleHeadless = (() => {
   }
 
   // ---------------------------------------------------------------- results
+  // What an edit made here leaves for the user to put right in Waffle: the inline channel groups whose
+  // linked channels the editor would have kept in step with their Master (WaffleMultichannel.unsettled).
+  function editWarnings(proposal) {
+    if (!S.work.documents.some(d => d.channelGroups?.length)) return [];
+    const changes = proposal.version === 1 ? proposal.changes.map(r => ({document:r.document, id:r.id}))
+      : proposal.ops.filter(o => o.target === "item").map(o => ({document:o.document, id:o.id ?? o.value?.id, value:o.op === "add" ? o.value : undefined}));
+    return need("WaffleMultichannel", "packages/schematic-authoring/multichannel.js").unsettled(S.work, changes).map(g =>
+      "Sheet " + JSON.stringify(g.sheet) + ": this edit changed " + g.edited.join(", ") + " of the channel group led by " + g.master +
+      ". Edits made outside Waffle are not copied between a group's channels, so " + g.channels.join(", ") + (g.channels.length > 1 ? " are" : " is") +
+      " no longer in step with " + g.master + ". In Waffle, unlink and relink each linked channel to restore it from " + g.master + ", or make the same edit there.");
+  }
   function proposal(a) {
     if (!S.work) return [{ops: 0}];
     if (!S.checkedButter) Waffle.validate(S.work);
     const built = WaffleProposal.build(S.base, S.work, {source_sha256: S.digest, tool: a.tool, summary: a.summary ?? null,
       allowV1:S.checkedButter ? false : a.allow_v1, ops:S.checkedButter?.ops});
     if (!built.proposal) return [{ops: 0}];
-    return [{ops: built.ops, version: built.proposal.version, summary: built.summary,
+    return [{ops: built.ops, version: built.proposal.version, summary: built.summary, warnings: editWarnings(built.proposal),
       owners: WaffleProposal.memberOwners(built.proposal)}, JSON.stringify(built.proposal, null, 2) + "\n"];
   }
   function saveFolder(a) {
@@ -1470,7 +1481,7 @@ globalThis.WaffleHeadless = (() => {
       if (error.code !== "read-only-revision" && error.code !== "read-only") throw error;
       return [{read_only_revision: error.message}];
     }
-    return [{ops: built.ops, summary: built.summary, incremental:!!S.checkedButter?.incremental}, JSON.stringify(plan)];
+    return [{ops: built.ops, summary: built.summary, warnings: editWarnings(built.proposal), incremental:!!S.checkedButter?.incremental}, JSON.stringify(plan)];
   }
   function commit(a) {
     if (!S.work) fail("There are no changes to keep.");
