@@ -1,0 +1,64 @@
+"use strict";
+// Findings held as columns (app/packages/drc/finding-table.js): every finding of a full check of real and
+// generated boards reads back from its table equal to itself, key for key in the same order, and gives the
+// same Problems row (checks.js fromDRC: key, text with its title, objects, points, measure). Titles of pair
+// findings ("A ↔ B") are held as their two parts and read back with the same arrow.
+// Run: node tests/checks/finding-table.cjs
+const assert = require("node:assert/strict");
+const path = require("node:path"), fs = require("node:fs");
+const {appFile} = require("../support/app-source-paths.cjs");
+if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
+globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
+for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "pcb-appearance", "pcb-pours", "polygon-pour",
+  "component-classes", "query", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "io", "connectivity", "net-intent", "signals", "rules", "import-rules",
+  "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "pcb-draw", "drc", "checks", "packages/drc/finding-table"]) require(appFile(m + ".js"));
+require("../pcb/dense-board.js");
+const R = WaffleRules, T = WaffleFindingTable, K = WaffleChecks;
+const json = v => JSON.stringify(v, (k, x) => x === undefined ? "\u0000undefined" : Number.isNaN(x) ? "\u0000NaN" : Object.is(x, -0) ? "\u0000-0" : x);
+function roundTrip(list, what) {
+  const table = T.of(list), back = T.list(table);
+  assert.equal(back.length, list.length, what + ": every finding has a row");
+  let arrows = 0;
+  for (let k = 0; k < list.length; k++) {
+    const v = list[k], w = back[k];
+    assert.deepEqual(Object.keys(w), Object.keys(v), what + ": the keys of finding " + k + " in their order");
+    assert.deepStrictEqual(w, v, what + ": finding " + k);
+    assert.equal(json(w), json(v), what + ": finding " + k + " as text");
+    if (typeof v.title === "string" && v.title.includes(T.SEP)) arrows++;
+    const a = K.fromDRC(v, "doc"), b = K.fromDRC(w, "doc");
+    assert.equal(json(b), json(a), what + ": the Problems row of finding " + k);
+    assert.deepEqual(b.keys, a.keys, what + ": the other keys (waivers) of finding " + k);
+  }
+  // A clone of the table (as postMessage makes) reads the same.
+  assert.deepStrictEqual(T.list(structuredClone(table)), list, what + ": a cloned table");
+  return {n: list.length, arrows, strings: table.strings.length, shapes: table.shapes.length, bytes: T.buffers(table).reduce((n, b) => n + b.byteLength, 0)};
+}
+const out = {};
+{
+  // The real Altium board with its imported rules, every check.
+  const DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander"), p = Waffle.project("PiDP-11 I/O Expander");
+  p.documents = []; p.library = [];
+  for (const name of ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"]) {
+    const r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+    p.documents.push(...(r.documents || [])); p.library.push(...(r.library || []));
+  }
+  WaffleImportLink.reconcile(p, p.documents);
+  const defs = new Map(p.library.map(x => [x.id, x])), doc = p.documents.find(x => x.kind === "pcb");
+  WaffleImportRules.apply(doc, p, defs);
+  const list = R.drc(doc, defs, R.stored(doc, p), {project: p, limit: 1e6}).violations;
+  out.pidp11 = roundTrip(list, "PiDP-11");
+}
+{
+  // A generated board with tight rules: many pair findings of every copper kind.
+  const {d: doc, defs} = makeWaffleBenchmarkBoard(10), NETS = ["GND", "SIG", "A", "B", "C"];
+  let k = 0;
+  for (const i of doc.items) { if (i.kind === "part") i.pinNets = {"1": NETS[k % 5], "2": NETS[(k + 1) % 5]}; else i.net = NETS[k % 5]; k++; }
+  const rules = R.migrate({format: "atrium-rules", version: 1, units: "mm", defaults: {clearance: .4, trackWidth: .3, viaDrill: .4}, nets: {}});
+  out.bench = roundTrip(R.drc(doc, defs, rules, {limit: 1e6}).violations, "benchmark board");
+}
+assert.ok(out.pidp11.n > 0 && out.bench.n > 0, "both boards have findings: " + JSON.stringify(out));
+assert.ok(out.pidp11.arrows + out.bench.arrows > 0, "pair titles with an arrow are covered: " + JSON.stringify(out));
+// An empty list, and the values a finding can carry that JSON would not keep.
+roundTrip([], "empty");
+roundTrip([{type: "width", title: "a ↔ b ↔ c", actual: -0, required: NaN, limit: undefined, at: [1, 2], otherAt: [1, 2, 3], subject: {nets: ["A"]}, warning: true, waived: null}], "odd values");
+console.log("ok - findings read back from their tables equal, with the same Problems rows: " + JSON.stringify(out));
