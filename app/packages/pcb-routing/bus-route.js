@@ -2088,7 +2088,7 @@ globalThis.WaffleBusRoute = (() => {
     };
     s.cancel = () => { current = null; cancel0(); panelSync(); };
     current = s;
-    host.startRoute(s);
+    if (host.startRoute(s) === false) return false;
     if (o.at) host.redraw?.();
     coach(); panelSync();
     return true;

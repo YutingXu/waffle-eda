@@ -1990,7 +1990,9 @@ void main(){
     canvas.addEventListener("webglcontextlost", onLost); canvas.addEventListener("webglcontextrestored", onRestored);
 
     // ---- commands (keys routed by the editor while this pane shows 3D)
-    const BLOCKED = /^(route|route-diffpair|via|label|junction|split-wire|length-tune|length-tune-pair|length-tune-skew|polygon-pour|pcb-pour-cutout|polygon-slice|polygon-combine|polygon-subtract|board-cutout-rect|board-cutout-poly|paste|place-at-pointer|select-at-pointer|cursor-step|layer-mode|layer-controls|view-config|grid|grid-next|grid-picker|grid-custom|tool-properties|pan|library|nudge|duplicate|logo|waffle-icon|waffle-typemark|waffle-lockup|waffle-icon-copper)$/;
+    // What works on the covered 2D view itself: its camera, cursor, grid and layers, and the dialogs that end in a placement
+    // there. A tool, a paste and a placement are refused where the editor starts them (only2D in editor.js), so none is listed.
+    const BLOCKED = /^(camera[:-].+|view-back|view-forward|place-at-pointer|select-at-pointer|cursor-step|nudge|lasso-select|grid|grid-next|grid-picker|grid-custom|layer-mode|layer-controls|view-config|tool-properties|polygon-pour|polygon-combine|polygon-subtract|library|logo|waffle-.+)$/;
     const EDIT = /^(move-object|rotate|rotate-ccw|rotate-cw|flip-side|view3d-move|view3d-snap-face|view3d-rotate)$/;
     // True when the 3D view answers for the command, also when it refuses it: the 2D editor must not then run it.
     function command(a, param) {
@@ -2018,7 +2020,7 @@ void main(){
         case "view3d-collisions": setCollisions(!coll.on); return true;
         case "view3d-step-preview": setPreview(!preview).catch(e => { preview = null; hud.textContent = "STEP preview failed: " + e.message; }); return true;
       }
-      if (BLOCKED.test(a)) { ctx.info?.("Press 2 to return to the 2D layout for that command."); return true; }
+      if (BLOCKED.test(a)) { ctx.info?.(ONLY_2D); return true; }
       return false;
     }
     function refresh() {
@@ -2117,6 +2119,7 @@ void main(){
   }
 
   // ---------------------------------------------------------------- module API
+  const ONLY_2D = "Press 2 to return to the 2D layout for that command.";
   function open(ctx) {
     if (!ctx?.stage) throw Error("Waffle3D.open needs a stage element.");
     if (!globalThis.WaffleSTEP) { ctx.info?.("3D needs the STEP geometry module."); return null; }
@@ -2145,7 +2148,7 @@ void main(){
   }
   function refresh() { for (const v of [...viewers.values()]) v.refresh(); }
   function stats(stage) { const v = stage === undefined ? [...viewers.values()][0] : viewers.get(stage); return v ? v.stats() : null; }
-  return Object.freeze({open, isOpen, close, command, refresh, stats, viewers,
+  return Object.freeze({open, isOpen, close, command, refresh, stats, viewers, ONLY_2D,
     math: Object.freeze({mul, invert, frame, matrices, clearanceOf, ray, project, rayBox, rayTri, boxOf,
       cameraFor, cameraFrom2D, orbit, pan, zoomAt, flipped, lerpCam, ease, TOP, BOTTOM, HOME}),
     buildScene, pick, outerCaps, createRenderer, meshFor, loadBodyMeshes, MASKS, DEFAULTS, reducedMotion});

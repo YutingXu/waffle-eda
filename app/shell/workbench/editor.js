@@ -839,14 +839,19 @@
   // o.from draws a rectangle from that corner to the pointer while picking (area selections, Arrange).
   function pickPoint(prompt,o){
     const signal=o?.signal;if(signal?.aborted)return Promise.resolve(null);
-    setTool("pick-point");pickFrom=o?.from||null;info(prompt||"Click a point.");canvas.focus();
+    if(setTool("pick-point")===false)return Promise.resolve(null);
+    pickFrom=o?.from||null;info(prompt||"Click a point.");canvas.focus();
     return new Promise(resolve=>{
       const abort=()=>{if(pickResolve===finish)setTool("select");};
       const finish=point=>{signal?.removeEventListener("abort",abort);resolve(point);};
       pickResolve=finish;signal?.addEventListener("abort",abort,{once:true});
     });
   }
-  function setTool(t){if(doc().kind==="drawing"&&t!=="select"&&t!=="pan"){info("A drawing shows views of the board. Use Place › Drawing view… and the dimension tools, or the Properties panel.");return;}if(doc().kind==="panel"&&t!=="select"&&t!=="pan"){info("A panel shows its boards. Edit them in their own layout, or change the panel with Tools › Panelize….");return;}const at=pointer;resetTools();pointer=at;useTool(t);globalThis.WaffleAdaptiveSensors?.noteTool?.(t,doc().kind);if(t!=="select"&&t!=="pick-point")single(null);info(t==="route"?(pcb()?"Click to start routing. Space changes the corner direction.":"Click a pin to start a wire. Space changes the corner direction."):t==="move-object"?"Click the object to move.":t==="measure"?"Click the first measurement point.":t==="select"?"Ready":"Escape returns to Select.");syncTools();inspect();draw();}
+  // The 3D view covers the canvas a tool, a paste or a placement would work on: says so, and true, when it is open.
+  const covered3D=()=>pcb()&&in3D(activePane);
+  function only2D(){if(!covered3D())return false;info(Waffle3D.ONLY_2D);return true;}
+  // False when the document or its view refuses the tool; the caller then starts nothing and adds no prompt.
+  function setTool(t){if(t!=="select"&&only2D())return false;if(doc().kind==="drawing"&&t!=="select"&&t!=="pan"){info("A drawing shows views of the board. Use Place › Drawing view… and the dimension tools, or the Properties panel.");return false;}if(doc().kind==="panel"&&t!=="select"&&t!=="pan"){info("A panel shows its boards. Edit them in their own layout, or change the panel with Tools › Panelize….");return false;}const at=pointer;resetTools();pointer=at;useTool(t);globalThis.WaffleAdaptiveSensors?.noteTool?.(t,doc().kind);if(t!=="select"&&t!=="pick-point")single(null);info(t==="route"?(pcb()?"Click to start routing. Space changes the corner direction.":"Click a pin to start a wire. Space changes the corner direction."):t==="move-object"?"Click the object to move.":t==="measure"?"Click the first measurement point.":t==="select"?"Ready":"Escape returns to Select.");syncTools();inspect();draw();}
   let lastToolTitleKind,lastToolTitle;
   function syncToolTitles(force=false){
     const kind=doc().kind,C=globalThis.WaffleNavCommon;
@@ -1236,6 +1241,7 @@
   const prepareSchPlacement=()=>globalThis.WaffleSchPlace?null:globalThis.WaffleLazy?.need("WaffleSchPlace");
   function beginPlace(def,other=null){
     if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return false;}
+    if(only2D())return false;
     resetTools();
     if(!pcb()){
       const ready=prepareSchPlacement();
@@ -1271,8 +1277,7 @@
       selectDocument(target.id);
     }
     if(close&&dialog?.open)dialog.close();
-    beginPlace(defs.get(def.id)||def);
-    return true;
+    return beginPlace(defs.get(def.id)||def)!==false;
   }
   function locateDocumentItem(id){
     const owner=project.documents.find(d=>d.items.some(i=>i.id===id));
@@ -1454,6 +1459,7 @@
   }
   function placePlan(plan){
     if(!plan)return;
+    if(covered3D())throw Error(Waffle3D.ONLY_2D);
     const at=pointer,refreshProperties=tool!=="select"||selectedIds.size||fieldSel;
     resetTools();single(null);paste=plan;pointer=at;useTool("paste");
     if(document.activeElement!==canvas)canvas.focus();
@@ -1493,6 +1499,7 @@
   const isCopperLayer=k=>WafflePCBAppearance.index(k)>=0;
   const firstCopper=()=>currentLayers().find(k=>!hidden.has(k))||"";
   function ensureCopperLayer(){
+    if(only2D())return false;
     if(isCopperLayer(layer)&&!hidden.has(layer))return true;
     const next=firstCopper();
     if(!next){info("Show a copper layer first.");return false;}
@@ -1738,7 +1745,7 @@
     return false;
   }
   function startMeanderRetune(meanderId,kind){
-    if(!pcb()||!globalThis.WaffleLength)return;
+    if(!pcb()||!globalThis.WaffleLength||only2D())return;
     const d=doc(),def=WaffleLength.meanderById?.(d,meanderId);
     const lockedIds=def?WaffleLength.meanderItems(d,def).map(i=>i.id):[];
     if(pcbEdit&&lockedIds.length&&!pcbEdit.guardLocked(lockedIds,"Retune meander"))return;
@@ -2211,7 +2218,7 @@
     case "length-tune":case "length-tune-pair":case "length-tune-skew":case "length-tune-phase":
       if(!globalThis.WaffleLength){if(lazyRetry(a,"WaffleLength",()=>dispatchAction(a)))break;info("This feature is unavailable in this build.");break;}
       if(!pcb()){const board=A.preferredDocument(project,"pcb",current);if(!board){info("Open a board layout first.");break;}selectDocument(board.id);}
-      setTool(a);info(a==="length-tune-phase"?"Click a track of a differential pair: bumps keep it in phase up to the cursor. 1/2 distance, 3/4 tolerance, [/] rounding, Tab properties.":"Click a track to tune its length. 1/2 amplitude, 3/4 gap, ,/. miter, [/] sawtooth rounding, Tab properties.");break;
+      if(setTool(a)!==false)info(a==="length-tune-phase"?"Click a track of a differential pair: bumps keep it in phase up to the cursor. 1/2 distance, 3/4 tolerance, [/] rounding, Tab properties.":"Click a track to tune its length. 1/2 amplitude, 3/4 gap, ,/. miter, [/] sawtooth rounding, Tab properties.");break;
     case "meander-retune":case "meander-regenerate":case "meander-remove":{
       if(!pcb()||!globalThis.WaffleLength)break;
       const d=doc(),ctxTarget=WaffleLength.takeContextTarget?.();
@@ -2273,7 +2280,7 @@
         if(layer!=="Multi"){dispatchAction("pcb-line");break;}
         if(!ensureCopperLayer())break;
       }
-      setTool(a);if(pcb())armRouter();break;
+      if(setTool(a)!==false&&pcb())armRouter();break;
     case "route-diffpair":
       if(!pcb()){const board=A.preferredDocument(project,"pcb",current);if(!board){info("Open a board layout first.");break;}selectDocument(board.id);}
       if(!ensureCopperLayer())break;
@@ -3021,7 +3028,7 @@
       case "layer-controls":if(pcb()){WafflePCBLayerBar.controls();syncTools();}return;
       case "length-key":{if(!lengthSession)return;updateTuning(pointer);const r=lengthSession.key(param);if(r?.properties){lengthProperties(r.properties);return;}if(r?.gauge?.text)info(r.gauge.text);draw();return;}
       case "view-2d":if(in3D(activePane))Waffle3D.close(activePane.stage);if(globalThis.WaffleStackup?.setPlanning)WaffleStackup.setPlanning(false);info("2D layout mode");draw();return;
-      case "view-3d":if(!pcb())return;load3D(()=>{if(pcb())Waffle3D.open(view3dCtx());});return;
+      case "view-3d":if(!pcb())return;load3D(()=>{if(!pcb())return;if(tool!=="select"||drag)setTool("select");Waffle3D.open(view3dCtx());});return;
       case "view-planning":if(!pcb())return;if(in3D(activePane))Waffle3D.close(activePane.stage);if(globalThis.WaffleStackup?.setPlanning){if(WaffleStackup.setPlanning(true)===false)info("Rigid-flex support is not loaded.");else{info("Board planning mode: regions and bend lines");draw();}}else info("Board planning mode arrives with rigid-flex support.");return;
       case "view-config":if(pcb()&&globalThis.WaffleViewConfig)WaffleViewConfig.toggle(viewConfigCtx);return;
       case "pan-hold":space=true;return;
@@ -3429,7 +3436,7 @@
       setTool(pair?"route-diffpair":"route");routeFromNet=pair?[pair.positive,pair.negative]:[net];
       setHighlight(net);armRouter();canvas.focus();info("Choose a pad or track of "+routeFromNet.join(" or ")+".");
     },
-    addRenderer(f){navRenderers.add(f);return ()=>navRenderers.delete(f);},setCursor,clearCursor,routeSessionNow:()=>routeSession,startRoute(s){const p=pointer;resetTools();pointer=p;useTool("route");routeSession=s;const sl=s?.state?.layer;if(sl&&sl!==layer){layer=sl;navEmit("layer",layer);}syncTools();draw();},
+    addRenderer(f){navRenderers.add(f);return ()=>navRenderers.delete(f);},setCursor,clearCursor,routeSessionNow:()=>routeSession,startRoute(s){if(only2D()){s.cancel();return false;}const p=pointer;resetTools();pointer=p;useTool("route");routeSession=s;const sl=s?.state?.layer;if(sl&&sl!==layer){layer=sl;navEmit("layer",layer);}syncTools();draw();},
     registerAction(id,f){navActions.set(id,f);},
     // integ-ui: the Properties panel's row helpers, so module sections look like the editor's.
     ui:inspectorHost.ui,

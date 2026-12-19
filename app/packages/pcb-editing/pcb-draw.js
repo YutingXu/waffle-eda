@@ -1096,7 +1096,7 @@ globalThis.WafflePCBDraw = (() => {
       if (def.group === "room") { const sel = new Set(H.selection?.() || []); extra = {members: H.doc().items.filter(i => i.kind === "part" && sel.has(i.id)).map(i => i.id), ...extra}; }
     }
     session = {id, def, pts: [], refs: [], angle: prefs.pad.angle || 0, cw: false, flip: false, dir: null, reflex: false, ...extra};
-    H.setTool("pcb-draw");
+    if (H.setTool("pcb-draw") === false) { session = null; return; }
     H.info(def.title + ". " + prompt(session));
     try { H.canvas().focus(); } catch {}
     H.redraw();
