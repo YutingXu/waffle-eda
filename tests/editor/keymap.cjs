@@ -176,7 +176,9 @@ const designKeys=(k,f,s,prefix)=>s&&!s.modal&&s.target!=="form"&&(prefix==="d"&&
 const historyKey=(k,f,s)=>s&&!s.modal&&s.target!=="form"&&k==="z"&&(f.ctrlKey!==f.metaKey)&&f.altKey&&!f.shiftKey;
 // The native View menu exposes Mod+0 in Classic too.
 const documentFitKey=(k,f,s)=>s&&!s.modal&&s.target!=="form"&&k==="0"&&(f.ctrlKey!==f.metaKey)&&!f.altKey&&!f.shiftKey;
-const intended=(k,f,inPrefix,s,prefix)=>documentFitKey(k,f,s)||historyKey(k,f,s)||schSimilarKey(k,f,s)||designKeys(k,f,s,prefix)||selectPrefix(k,f,s)||filterKeys(k,f,s)||schPlaceKeys(k,f,s)||(prefix==="x"&&s&&s.kind==="schematic"&&s.interactive)||drawKeys(k,f,s,prefix)||printKey(k,f,s)||schPlace(k,f,s,prefix)||navKeys(k,f,s,prefix)||added(k,f,s,prefix)||aligned(k,f,s)||pcbEditKeys(k,f,s,prefix)||(k==="s"&&f.ctrlKey&&f.metaKey)||(inPrefix&&k==="+"&&!f.shiftKey&&!f.ctrlKey&&!f.metaKey&&!f.altKey)||(k==="t"&&!f.ctrlKey&&!f.metaKey&&!f.altKey&&!f.shiftKey)||
+// New: undo, redo and zoom repeat while held; Shift that only types /, - or a digit on another layout is not part of the key.
+const heldKeys=(k,f,s)=>s&&!s.modal&&s.target!=="form"&&!f.altKey&&(f.repeat&&("zy".includes(k)&&(f.ctrlKey!==f.metaKey)||"+-".includes(k))||plain(f)&&f.shiftKey&&/^[^a-z+?]$/.test(k));
+const intended=(k,f,inPrefix,s,prefix)=>heldKeys(k,f,s)||documentFitKey(k,f,s)||historyKey(k,f,s)||schSimilarKey(k,f,s)||designKeys(k,f,s,prefix)||selectPrefix(k,f,s)||filterKeys(k,f,s)||schPlaceKeys(k,f,s)||(prefix==="x"&&s&&s.kind==="schematic"&&s.interactive)||drawKeys(k,f,s,prefix)||printKey(k,f,s)||schPlace(k,f,s,prefix)||navKeys(k,f,s,prefix)||added(k,f,s,prefix)||aligned(k,f,s)||pcbEditKeys(k,f,s,prefix)||(k==="s"&&f.ctrlKey&&f.metaKey)||(inPrefix&&k==="+"&&!f.shiftKey&&!f.ctrlKey&&!f.metaKey&&!f.altKey)||(k==="t"&&!f.ctrlKey&&!f.metaKey&&!f.altKey&&!f.shiftKey)||
   (f.altKey&&!f.ctrlKey&&!f.metaKey&&k==="f")||(f.altKey&&(f.ctrlKey!==f.metaKey)&&!f.shiftKey&&k==="s")||
   // New (split-follow): Ctrl/⌘+Alt+\ opens the schematic | board split (split-counterpart); the legacy handler ignored Alt chords.
   (f.altKey&&(f.ctrlKey!==f.metaKey)&&!f.shiftKey&&k==="\\");
@@ -449,8 +451,8 @@ KM.resetAll();assert.deepEqual(KM.conflicts(),[]);
 const store=memory();KM.useStorage(store);
 KM.setPreset("kicad");KM.addBinding("swap-components","Alt+W");KM.removeBinding("measure",0);
 const saved=JSON.parse(store.getItem("atrium-keymap-v1"));
-assert.equal(saved.preset,"kicad");assert.deepEqual(saved.bindings["swap-components"],[{key:"Alt+S"},{key:"Mod+Alt+S"},{key:"Alt+W"}]);
-assert.deepEqual(saved.bindings.measure,[]);
+assert.equal(saved.preset,"kicad");assert.deepEqual(saved.bindings["swap-components"],{add:[{key:"Alt+W"}]});
+assert.deepEqual(saved.bindings.measure,{remove:[{key:"Mod+Shift+M"}]});
 KM.useStorage(memory());assert.equal(KM.preset(),"altium");assert.equal(KM.resolve("Alt+W",pcb),null);
 KM.useStorage(store);assert.equal(KM.preset(),"kicad");assert.equal(KM.resolve("Alt+W",pcb),"swap-components");
 const text=KM.exportJSON();KM.useStorage(memory());

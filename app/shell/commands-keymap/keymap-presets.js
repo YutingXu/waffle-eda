@@ -62,6 +62,8 @@ globalThis.WaffleKeymapPresets = (() => {
       "move-object":[b("M","!placing")],deselect:[],measure:[b("Mod+Shift+M")],"measure-primitives":[],fit:[b("Home")],"fit-objects":[b("Mod+Home")],
       "zoom-in":[b("+")],"zoom-out":[b("F2"),b("-")],shortcuts:[b("Mod+F1"),b("?")],
       "grid-next":[b("N","!routing")],"grid-prev":[b("Shift+N","!routing")],"grid-picker":[],"toggle-units":[b("Mod+U")],
+      // KiCad flips with F; Classic's L stays while something is on the cursor.
+      "flip-side":[...CLASSIC.filter(r=>r[1]==="flip-side").map(([key,,when])=>b(key,when)),b("F","pcb && !view3d && (selection || placing || dragging)")],
       "swap-components":[b("Alt+S"),b("Mod+Alt+S")],cheatsheet:[b("Mod+?"),b("Mod+Shift+/")],unrouted:[],"goto-object":[],"goto-location":[],"command-palette":[b("Mod+Shift+P"),b("F1")]
     }});
   // VS Code-like: VS Code meanings everywhere, built on the Altium-style default (which already has
@@ -216,7 +218,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["Tab","tool-properties","canvas && canProperties"],
     ["1","length-amplitude-down","tuning"],["2","length-amplitude-up","tuning"],["3","length-gap-down","tuning"],["4","length-gap-up","tuning"],
     [",","length-miter-down","tuning"],[".","length-miter-up","tuning"],["Tab","length-properties","tuning"],["[","length-rounding-down","tuning"],["]","length-rounding-up","tuning"],
-    ["Shift+Space","move-corner-mode","(dragging || sticky) && !routing && !rotatable"],["Tab","move-properties","canvas && (dragging || sticky) && !canProperties && !tuning"],
+    ["Shift+Space","move-corner-mode","(dragging || sticky) && !routing && !rotatable"],["Tab","move-properties","canvas && (dragging || sticky || placing) && !canProperties && !tuning"],
     // Arrows nudge the selection (Figma), step the cursor while placing, and pan the view otherwise. Space held pans (Figma).
     ...["left","right","up","down"].flatMap(d=>{const A=d[0].toUpperCase()+d.slice(1);
       return [[A,"nudge-"+d,"canvas && "+SEL],["Shift+"+A,"nudge-"+d+"-10","canvas && "+SEL],[A,"cursor-"+d,"canvas && placing"],["Shift+"+A,"cursor-"+d+"-10","canvas && placing"],

@@ -186,7 +186,7 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `[` | Length tuning: sawtooth rounding − | While length tuning | Previous copper layer. |
 | `]` | Length tuning: sawtooth rounding + | While length tuning | Figma: ] and [ move through layers. Next copper layer (also while routing). |
 | `Shift+Space` | Corner mode while moving | Either while dragging or while objects follow the pointer, not routing, nothing to rotate | While routing: which end the corner goes on (Altium's Space; Space pans here). While dragging: corner mode. |
-| `Tab` | Properties of the moving object | Canvas focused, either while dragging or while objects follow the pointer, tool has no properties, not tuning | Properties of the active tool or the object being placed (routing width, via, component, net label, port); while length tuning, tuning properties. |
+| `Tab` | Properties of the moving object | Canvas focused, either while dragging or while objects follow the pointer or while placing, tool has no properties, not tuning | Properties of the active tool or the object being placed (routing width, via, component, net label, port); while length tuning, tuning properties. |
 | `Left` | Nudge selection left | Canvas focused, something selected, not placing | Figma: arrows nudge the selection. While placing: step the cursor. Nothing selected: pan. |
 | `Shift+Left` | Nudge selection left ×10 | Canvas focused, something selected, not placing | ×10. |
 | `Left` | Step cursor left | Canvas focused, while placing | Figma: arrows nudge the selection. While placing: step the cursor. Nothing selected: pan. |

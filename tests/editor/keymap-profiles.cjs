@@ -210,7 +210,7 @@ for (const preset of presets) {
           else if (!record.command.priority && intents.get(last)?.priority) continue;
           else problems.push(`${label}: ${record.key} (${record.id}) in ${state.kind}/${state.tool} fired ${fired.join(", ") || "nothing"}`);
         }
-        if (record.inForms && sequence.length === 1) {
+        if (record.command.reach >= keymap.REACH.fields && sequence.length === 1) {
           for (const kind of ["pcb", "schematic"]) {
             const state = states.find(s => s.kind === kind && !s.canvas && s.tool === "select");
             if (!record.test(state, false)) continue;

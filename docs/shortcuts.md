@@ -217,7 +217,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Align objects… | `E` `G` `A` | Always |
 |  | `A` `A` | On schematics |
 | Corner mode while moving | `Shift+Space` | Either while dragging or while objects follow the pointer, not routing, nothing to rotate |
-| Properties of the moving object | `Tab` | Canvas focused, either while dragging or while objects follow the pointer, tool has no properties, not tuning |
+| Properties of the moving object | `Tab` | Canvas focused, either while dragging or while objects follow the pointer or while placing, tool has no properties, not tuning |
 | Store selection in memory 1 | `Mod+1` | Always |
 | Add selection to memory 1 | `Mod+Shift+1` | Always |
 | Recall selection memory 1 (twice: fly to it) | `Alt+1` | Always |
@@ -394,6 +394,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 |  | `Mod+0` | Always |
 | Zoom in | `+` | Not on boards |
 |  | `Mod+=` | Always |
+|  | `Mod++` | Always |
 | Zoom out | `-` | Not on boards |
 |  | `Mod+-` | Always |
 | Zoom in at cursor | `PageUp` | Always |
@@ -818,7 +819,7 @@ Only the commands this preset changes are listed (176). Everything else is as in
 
 ## KiCad-like
 
-Only the commands this preset changes are listed (190). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (191). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (KiCad-like)
 
@@ -852,6 +853,8 @@ Only the commands this preset changes are listed (190). Everything else is as in
 | Distribute vertically | `Ctrl+Shift+V` | Not on boards, something selected |
 | Align to grid | `Ctrl+Shift+D` | Something selected |
 | Lasso select | `S` `L` | Not placing |
+| Flip component to other side | `L` | On boards, either while moving or with the Place tool or while dragging or in 3D view and something selected |
+|  | `F` | On boards, outside 3D view, either something selected or while placing or while dragging |
 | Swap selected components | `Alt+S` | Always |
 |  | `Mod+Alt+S` | Always |
 | Nudge selection left | `Ctrl+Left` | Canvas focused, something selected |
@@ -1204,6 +1207,7 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 | Zoom in | `F11` | Always |
 |  | `+` | Not on boards |
 |  | `Mod+=` | Always |
+|  | `Mod++` | Always |
 | Zoom out | `F12` | Always |
 |  | `-` | Not on boards |
 |  | `Mod+-` | Always |

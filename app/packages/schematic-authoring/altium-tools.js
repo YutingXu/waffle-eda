@@ -322,7 +322,7 @@ globalThis.WaffleAltiumTools = (() => {
   }
   function moveProperties() {
     const g = host.drag?.();
-    if (!g || g.kind !== "move") return;
+    if (!g || g.kind !== "move") {info(/^(?:place|paste|move-object)$/.test(host.tool()) ? "Place it first, then edit its properties." : "This tool has no properties."); return;}
     globalThis.WaffleWorkbench?.revealPanel?.("properties");
     host.select(host.selection(), g.item?.id);
     // (Properties follows a selection in the frame: brought up to date now, to take the focus.)
