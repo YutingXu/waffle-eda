@@ -416,19 +416,16 @@ async function coreSecurityAndFieldsRegressions() {
   assert.deepEqual(WaffleQuery.run(labelProj,labelSheet,"IsNetLabel").ids,["nl"]);
   assert.deepEqual(WaffleQuery.run(labelProj,labelBoard,"IsText").ids,["plbl"]);
   assert.deepEqual(WaffleQuery.run(labelProj,labelBoard,"IsNetLabel").ids,[]);
-  // text is the stored label (Altium's IsText), textframe parses, and a text frame flagged as a note
-  // (Waffle.isNoteTextFrame) is a note and nothing else: its Kind reads note, as the sheet names it.
+  // text is the stored label (Altium's IsText), textframe parses, and a note frame (Waffle.isNoteTextFrame) is also a note.
   labelSheet.items.push({id:"tf",kind:"textframe",x:0,y:0,w:20,h:10,text:"Frame"},{id:"nt",kind:"textframe",x:0,y:20,w:20,h:10,text:"Check",note:true});
-  for (const [source,expected] of [["text",["txt"]],["textframe",["tf"]],["note",["nt"]],["text where x > 5 mm",["txt"]],
-    ['object where kind = "note"',["nt"]],['object where kind = "textframe"',["tf"]],['textframe where kind != "note"',["tf"]]]) {
+  for (const [source,expected] of [["text",["txt"]],["textframe",["tf","nt"]],["note",["nt"]],["text where x > 5 mm",["txt"]]]) {
     const compiled=Q.compile(source,Q.context(labelProj,labelSheet));
     assert.ok(compiled.ok,source+" "+JSON.stringify(compiled.diagnostics));
     assert.deepEqual(labelSheet.items.filter(compiled.plan.matches).map(i=>i.id),expected,source);
     assert.equal((await Q.count(source,{project:labelProj,documentId:"ls",revision:2})).count,expected.length,source+" (indexed)");
   }
   // WaffleQuery.run (List, Filter panel) finds the same notes.
-  for (const source of ["note","note where y > 1 mm","Kind = 'note'"]) assert.deepEqual(WaffleQuery.run(labelProj,labelSheet,source).ids,["nt"],source+" (run)");
-  assert.deepEqual(WaffleQuery.run(labelProj,labelSheet,"textframe").ids,["tf"],"textframe (run)");
+  for (const source of ["note","note where y > 1 mm"]) assert.deepEqual(WaffleQuery.run(labelProj,labelSheet,source).ids,["nt"],source+" (run)");
 }
 // A pad row on a turned part: rotation is the pad's world angle as the board draws it (WaffleResolvedLand.place),
 // width and height its own size (Altium's pad rotation and X/Y size); a mirrored part turns its pads the other way.

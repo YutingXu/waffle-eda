@@ -96,8 +96,6 @@ globalThis.WaffleDesignQueryContext = (() => {
       const nk = G.Waffle.notebookItemKind?.(src);
       return nk === "widget" ? "widget" : nk === "calculation" ? "calculation" : "note";
     }
-    // A text frame flagged as a note is a note, as the sheet and the List panel name it.
-    if (G.Waffle?.isNoteTextFrame?.(src)) return "note";
     const v = folded(row.kind || row.item?.kind);
     if (row.sub && !v) return row.docKind === "schematic" ? "pin" : "pad";
     return kindAliases[v] || v;
