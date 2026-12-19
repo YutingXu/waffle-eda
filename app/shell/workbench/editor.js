@@ -3227,7 +3227,7 @@
     drag?.kind==="move"&&!drag.segment&&!drag.finishing);
   // Whether Rotate turns something now. On a board the keys' `rotatable` and the command itself both ask here.
   function canRotate(){
-    if(pcb())return (carrying()||tool==="select"&&!drag&&selectedIds.size>0)&&(!pcbEdit||pcbEdit.turns());
+    if(pcb())return (carrying()||tool==="select"&&!drag&&!liveTool()&&selectedIds.size>0)&&(!pcbEdit||pcbEdit.turns());
     if(pending||drag?.kind==="text"&&drag.t.key||fieldSel&&!drag||movingObject?.item.kind==="part"||tool==="sch-place")return true;
     if(tool!=="select"||drag||!selectedIds.size)return false;
     return doc().items.some(i=>selectedIds.has(i.id)&&(i.kind==="part"||!!globalThis.WaffleSchObjects?.rotatable(i)));

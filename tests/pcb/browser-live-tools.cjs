@@ -443,7 +443,7 @@ module.exports = async function liveTools(browser) {
   await check("dragging a via off locked tracks says they stay", async () => {
     const t = (id, p) => ({...track(id, "GND", [p, [50, 30]]), locked:true});
     await setup([t("a", [40, 30]), t("b", [50, 20]), VIA], ["v"]); await move([50, 30]); await page.mouse.down(); await move([47, 33]); await move([45, 34]); await page.mouse.up(); await wait(250);
-    assert.notEqual(await point("v"), "[50,30]"); assert.match(await status(), /2 locked tracks left behind/);
+    assert.notEqual(await point("v"), "[50,30]"); assert.match(await status(), /2 tracks left behind/);
   });
   await check("board text goes to the overlay of the active side and says so", async () => {
     await setup([VIA]); await page.evaluate(() => { WaffleNavHost.setLayer("Bottom"); WaffleNavHost.hiddenLayers().add("Bottom silk"); });
