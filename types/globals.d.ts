@@ -198,6 +198,12 @@ interface WaffleModelAPI {
     namesSide(pad: object): boolean;
     shape<T extends object>(shape: T, inner?: number): T;
     footprint<T>(footprint: T, inner?: number, legacy?: boolean): T;
+    /** A 3D body turned over to the other side with its part's pads. */
+    body<T extends object>(body: T): T;
+    /** Whether the part now stands on the other side than its body was drawn for (ownerSide). */
+    bodyFlipped(part: {layer?: string} | null | undefined, body: {ownerSide?: string}): boolean;
+    /** The body as its part now stands. */
+    bodyOn<T extends object>(part: {layer?: string} | null | undefined, body: T): T;
     placed<I extends {mirror?: boolean}, F>(item: I, footprint: F): {item: I | (Omit<I, "mirror"> & {mirror: false}); footprint: F};
     placedShape<T extends object>(shape: T): T;
   };

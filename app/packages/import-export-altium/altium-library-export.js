@@ -189,19 +189,6 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     return stripInstanceNoise(copy);
   }
   const canonSet = (list, mapFn = stripInstanceNoise) => (list || []).map(x => JSON.stringify(mapFn(x))).sort();
-  function reflectBodyX(b) {
-    const Atr = A(), refl = p => [-p[0], p[1]];
-    const flipContour = c => c.map(g => g.kind === "arc" && Atr?.transformArc ? Atr.transformArc(g, refl, 0, true) : {kind: "line", a: refl(g.a), b: refl(g.b)});
-    return {
-      ...b,
-      side: b.side === "Bottom" ? "Top" : "Bottom",
-      ownerSide: b.ownerSide === "Bottom" ? "Top" : "Bottom",
-      rings: (b.rings || []).map(r => r.map(refl)),
-      ...(b.contour ? {contour: flipContour(b.contour)} : {}),
-      at: refl([b.at?.[0] || 0, b.at?.[1] || 0]),
-      angle: mod(180 - (b.angle || 0), 360)
-    };
-  }
   function collectBoardFootprintExtras(project) {
     const byDef = new Map();
     if (!project?.documents) return byDef;
@@ -224,7 +211,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           // item.bodies3d in its pre-flip ownerSide frame (so bodyFlippedFromItem cancels isMirrored).
           const bodies3d = item.bodies3d.map(b => {
             const bodyFlippedFromItem = Boolean(b.ownerSide && b.ownerSide !== itemSide);
-            return isMirrored !== bodyFlippedFromItem ? reflectBodyX(b) : b;
+            return isMirrored !== bodyFlippedFromItem ? A().pcbMirror.body(b) : b;
           });
           byDef.set(canonId, {bodies3d, bodyModels: docModels, height: item.height ?? existing?.height, _fromMirror: isMirrored, _hasPayload: true});
         } else if (item.model3d) {

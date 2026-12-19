@@ -170,14 +170,7 @@ globalThis.WaffleView3DEdit = (() => {
     return !!(part?.model3d || def?.model3d || def?.footprint?.model3d || part?.bodies3d?.length || def?.footprint?.bodies3d?.length);
   }
 
-  function bodySideSign(part, body) {
-    const ownerSide = part?.layer === "Bottom" ? "Bottom" : "Top";
-    const bodyOwnerSide = body?.ownerSide || "Top";
-    const flipped = ownerSide !== bodyOwnerSide;
-    const rawSide = body?.side || "Top";
-    const effectiveSide = flipped ? (rawSide === "Bottom" ? "Top" : "Bottom") : rawSide;
-    return effectiveSide === "Bottom" ? -1 : 1;
-  }
+  const bodySideSign = (part, body) => (body?.side === "Bottom") !== G.Waffle.pcbMirror.bodyFlipped(part, body) ? -1 : 1;
 
   function hasOwnModel3dPayload(m3, defM3) {
     if (!m3) return false;
@@ -816,26 +809,13 @@ globalThis.WaffleView3DEdit = (() => {
   // Compute the outer placement frame matching step-export.js:648-674 for an individual bodies3d STEP body.
   function bodyPlacementFrame(item, body, def, thickness = 1.6, partCtx) {
     const ownerBottom = item.layer === "Bottom";
-    const ownerSide = body.ownerSide || "Top";
-    const flipped = (ownerBottom ? "Bottom" : "Top") !== ownerSide;
-    const sign = flipped ? -1 : 1;
-    const rawSide = body.side || "Top";
-    const side = flipped ? (rawSide === "Bottom" ? "Top" : "Bottom") : rawSide;
+    const b = G.Waffle.pcbMirror.bodyOn(item, body), side = b.side || "Top";
     const bottom = side === "Bottom";
     const originZ = (typeof partCtx?.seatingZOf === "function" ? partCtx.seatingZOf(item.id, side) : null)
       ?? (side === (ownerBottom ? "Bottom" : "Top") && partCtx?.seatingZ != null ? partCtx.seatingZ : null)
       ?? computeSeatingZ(partCtx?.doc, partCtx?.defs, item, def, thickness, side, partCtx?.geometryView);
     const theta = -(item.angle || 0) * D2R;
-    const angle = theta + sign * (+body.angle || 0) * D2R;
-    const localAt = [+(body.at?.[0]) || 0, sign * (+(body.at?.[1]) || 0)];
-    let at2D;
-    if (G.Waffle?.world) {
-      at2D = G.Waffle.world(localAt, item);
-    } else {
-      const a = (item.angle || 0) * D2R, ca = Math.cos(a), sa = Math.sin(a);
-      const u = item.mirror ? -localAt[0] : localAt[0], v = localAt[1];
-      at2D = [u * ca - v * sa + item.x, u * sa + v * ca + item.y];
-    }
+    const angle = theta + (+b.angle || 0) * D2R, at2D = G.Waffle.world(b.at || [0, 0], item);
     const axis = [0, 0, bottom ? -1 : 1];
     const rd = [Math.cos(angle), Math.sin(angle), 0];
     const yAxis = cross(axis, rd);
@@ -844,7 +824,7 @@ globalThis.WaffleView3DEdit = (() => {
       [rd[1], yAxis[1], axis[1]],
       [rd[2], yAxis[2], axis[2]]
     ];
-    return {origin: [at2D[0], -at2D[1], originZ], R, side, bottom, sign, originZ};
+    return {origin: [at2D[0], -at2D[1], originZ], R, side, bottom, flipped: b !== body, originZ};
   }
 
   // Compute exact rigid transform to snap/mate srcFace (on a component) to tgtFace (board, enclosure, or another STEP body).
@@ -1007,7 +987,7 @@ globalThis.WaffleView3DEdit = (() => {
         const rx = wTarget[0] - toX, ry = -wTarget[1] - toY;
         const u = rx * ca + ry * sa;
         const v = -rx * sa + ry * ca;
-        const newAt = [nm(item.mirror ? -u : u), nm(bf.sign * v)];
+        const newAt = [nm((item.mirror === true) !== bf.flipped ? -u : u), nm(v)];
         return {sourceRecord: b.sourceRecord, modelId: b.modelId, at: newAt, dz: newDz, rotation: newRot};
       });
       const labelTarget = tgtFace.owner?.ref || tgtFace.owner?.name || tgtFace.owner?.kind || "target";

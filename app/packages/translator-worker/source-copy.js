@@ -734,12 +734,7 @@ globalThis.WaffleSourceCopy = (() => {
       const sr = renamed.get(out.sourceRecord), sh = out.shapeRecord && renamed.get(out.shapeRecord);
       if (sr || sh) out = {...out, ...(sr && {sourceRecord: sr}), ...(sh && {shapeRecord: sh})};
     }
-    if (!flipped) return out;
-    const refl = p => [-p[0], p[1]];
-    const flipContour = c => c.map(g => g.kind === "arc" ? Waffle.transformArc(g, refl, 0, true) : {kind: "line", a: refl(g.a), b: refl(g.b)});
-    const norm = a => ((a % 360) + 360) % 360;
-    return {...out, side: out.side === "Bottom" ? "Top" : "Bottom", ownerSide: out.ownerSide === "Bottom" ? "Top" : "Bottom",
-      rings: out.rings.map(r => r.map(refl)), ...(out.contour && {contour: flipContour(out.contour)}), at: refl(out.at), angle: norm(180 - out.angle)};
+    return flipped ? Waffle.pcbMirror.body(out) : out;
   }
   function equalBodies(expected, actual, tol, angleTol=1e-9, stripSource=false) {
     if (!Array.isArray(expected) || !Array.isArray(actual) || expected.length !== actual.length) return false;

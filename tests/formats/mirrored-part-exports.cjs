@@ -284,4 +284,20 @@ for (const angle of [0, 30, 90]) {
     A.bounds(corners).forEach((v, n) => near(v, A.bounds(regionPoints.map(p => A.world(p, item)))[n], 1e-3));
   }
 }
+// ---- A part flipped to the other side: its body stays over its copper in 3D, STEP and Altium, whoever owns the body -----
+for (const mirror of [false, true]) for (const angle of [0, 30]) for (const own of [false, true]) {
+  const {project, doc, item, fp} = design(mirror, 30, angle), what = JSON.stringify({mirror, angle, own});
+  const body = {type: "extruded", layer: "Mechanical 13", side: "Top", ownerSide: "Top", minZ: .2, maxZ: 1, at: [2, 3], angle: 25, rotation: [0, 0, 0], dz: 0, contour, rings: [regionPoints], modelId: "m1"};
+  (own ? item : fp).bodies3d = [body];
+  WafflePCBEdit.transform(doc, project, ["p1"], {mirror: true});
+  // The copper region was drawn with the body's outline, so wherever the board puts it the body belongs. Places are from the part.
+  const part = doc.items[0], region = project.library.find(d => d.id === part.def).footprint.shapes[1].points;
+  const here = (p, i) => [p[0] - i.x, p[1] - i.y], onRegion = region.map(p => here(A.world(p, part), part)).map((p, k, all) => [p, all[(k + 1) % all.length]]);
+  const follows = (points, where) => { for (const p of points) assert.ok(onRegion.some(([a, b]) => WaffleGeometry.pointSegmentDistanceSquared(...p, ...a, ...b) < 4e-4), what + " " + where + ": " + p + " is off the copper"); };
+  const solid = WaffleSTEP.model(project, doc.id, {models: false}).parts.find(p => p.id === "p1"), m = solid.matrix;
+  follows(solid.body.loops[0].map(({a: [x, y]}) => here([m[0] * x + m[4] * y + m[12], -(m[1] * x + m[5] * y + m[13])], part)), "STEP");
+  assert.deepEqual([solid.side, solid.body.z0, solid.body.z1], ["Bottom", -1, -.2]);
+  const back = WafflePCB.read("flipped.pcbdoc", null, WaffleAltiumExport.exportBoard(project, doc).content).documents[0].items.find(i => i.kind === "part" && i.bodies3d), [b] = back.bodies3d;
+  follows(b.rings[0].map(p => here(A.world(p, back), back)), "Altium"); assert.deepEqual([b.side, back.layer], ["Bottom", "Bottom"]);
+}
 console.log("mirrored-part-exports: ok");

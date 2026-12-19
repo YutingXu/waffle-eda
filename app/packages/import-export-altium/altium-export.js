@@ -1220,16 +1220,15 @@ globalThis.WaffleAltiumExport = (() => {
     }
     const catalogues = new Map();
     let stepBodies = 0, missingBodyFiles = 0;
-    function componentBody(b, owner, i, source = doc) {
+    function componentBody(authored, owner, i, source = doc) {
+      const b = Atr.pcbMirror.bodyOn(i, authored);
       if (!catalogues.has(source)) catalogues.set(source, new Map((source.bodyModels || []).map(a => [a.id, a])));
       const asset = b._modelAsset || catalogues.get(source).get(b.modelId);
-      const flipped = (i?.layer === "Bottom" ? "Bottom" : "Top") !== b.ownerSide, sign = flipped ? -1 : 1;
-      const side = flipped ? (b.side === "Bottom" ? "Top" : "Bottom") : b.side;
       // world() reflects a mirrored part's local X (pcb-appearance.js); its arcs turn to 180 - angle with it.
-      const world = q => i ? Atr.world([q[0], sign * q[1]], i) : q, mirror = i?.mirror === true;
-      const turn = v => (mirror ? 180 - sign * v : sign * v) - (i?.angle || 0);
+      const world = q => i ? Atr.world(q, i) : q, mirror = i?.mirror === true;
+      const turn = v => (mirror ? 180 - v : v) - (i?.angle || 0);
       const outer = b.contour?.length ? b.contour.map(g => g.kind === "line" ? {kind: "line", a: world(g.a)} :
-        {...g, c: world(g.c), start: turn(g.start), end: turn(g.end), ccw: flipped !== mirror ? !g.ccw : g.ccw}) :
+        {...g, c: world(g.c), start: turn(g.start), end: turn(g.end), ccw: mirror ? !g.ccw : g.ccw}) :
         (b.rings?.[0] || []).map(q => ({kind: "line", a: world(q)}));
       const holes = (b.rings || []).slice(1);
       const fields = [["RECORD", "ComponentBody"], ["COMPONENT", owner], ["LAYER", layerOf(b.layer) || b.layer],
@@ -1237,10 +1236,10 @@ globalThis.WaffleAltiumExport = (() => {
         ["ISSHAPEBASED", "TRUE"], ["MAINCONTOURVERTEXCOUNT", outer.length], ...contourFields(outer), ["HOLECOUNT", holes.length],
         ["MODEL.MODELTYPE", b.type === "step" ? 1 : b.type === "extruded" ? 0 : b.modelType], ["MODELID", b.modelId],
         ["WAFFLE.SOURCERECORD", b.sourceRecord], ["WAFFLE.SHAPERECORD", b.shapeRecord],
-        ["BODYPROJECTION", side === "Bottom" ? 1 : 0], ["IDENTIFIER", (b.identifier || "").split("").map(c => c.charCodeAt(0)).join(",")],
+        ["BODYPROJECTION", b.side === "Bottom" ? 1 : 0], ["IDENTIFIER", (b.identifier || "").split("").map(c => c.charCodeAt(0)).join(",")],
         ["STANDOFFHEIGHT", mil(b.minZ)], ["OVERALLHEIGHT", mil(b.maxZ)],
         ["BODYCOLOR3D", b.color], ["BODYOPACITY3D", b.opacity], ...XY("MODEL.2D.X", "MODEL.2D.Y", world(b.at)),
-        ["MODEL.2D.ROTATION", n4((mirror && b.type !== "step" ? -sign : sign) * b.angle - (i?.angle || 0))], ["MODEL.3D.DZ", mil(b.dz)],
+        ["MODEL.2D.ROTATION", n4((mirror && b.type !== "step" ? -1 : 1) * b.angle - (i?.angle || 0))], ["MODEL.3D.DZ", mil(b.dz)],
         ...["ROTX", "ROTY", "ROTZ"].map((k, n) => ["MODEL.3D." + k, b.rotation[n]])];
       if (b.type === "extruded") fields.push(["MODEL.EXTRUDED.MINZ", mil(b.minZ)], ["MODEL.EXTRUDED.MAXZ", mil(b.maxZ)]);
       if (b.type === "step") {

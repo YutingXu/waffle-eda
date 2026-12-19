@@ -947,6 +947,13 @@ globalThis.Waffle = (() => {
     function footprint(fp,inner=0,legacy=false,side=layer){
       return fp && {...clone(fp),pads:(fp.pads||[]).map(p=>pad(p,inner,legacy,side)),shapes:(fp.shapes||[]).map(s=>shape(s,inner,side,legacy))};
     }
+    // A 3D body says which side of the board its part was on when it was drawn (ownerSide). A flip leaves the body as it
+    // is: its readers ask for it as the part now stands, and a part on the other side has it turned over with its pads.
+    const bodyFlipped=(part,b)=>(part?.layer==="Bottom"?"Bottom":"Top")!==(b.ownerSide||"Top");
+    const body=b=>({...b,side:b.side==="Bottom"?"Top":"Bottom",ownerSide:b.ownerSide==="Bottom"?"Top":"Bottom",
+      ...(b.rings&&{rings:b.rings.map(r=>r.map(reflect))}),...(b.contour&&{contour:contour(b.contour)}),
+      at:reflect(b.at||[0,0]),angle:angle(180-(b.angle||0))});
+    const bodyOn=(part,b)=>bodyFlipped(part,b)?body(b):b;
     // A PCB part's own `mirror` flag reflects its footprint about the local Y axis and keeps every
     // layer (pcb-appearance.js padTurn, drillCore). Writers that place footprint-local geometry
     // use the reflected footprint in an unmirrored frame, which puts every pad, slot and outline
@@ -954,7 +961,7 @@ globalThis.Waffle = (() => {
     function placed(item,fp){
       return item?.mirror===true && fp ? {item:{...item,mirror:false},footprint:footprint(fp,0,false,keep)} : {item,footprint:fp};
     }
-    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,placed,placedShape:s=>shape(s,0,keep)};
+    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,placed,placedShape:s=>shape(s,0,keep)};
   })();
   // A symbol pin's drawn art, derived from the pin (shape.pinArt): its line from the connection
   // point `tip` towards the body, an inversion bubble (pin.inverted) at the body end and a clock

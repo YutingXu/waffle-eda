@@ -653,23 +653,18 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       if (ownerMirror && records.some(b => b.type === "step")) note("Component models of mirrored parts are placed at their mirrored position without mirroring the model.");
       const ownerPlacement = placement([owner.x, -owner.y, seatingZ(ownerBottom ? "Bottom" : "Top", i, footprint)], [0, 0, ownerBottom ? -1 : 1], [Math.cos(ownerAngle), Math.sin(ownerAngle), 0]);
       for (const raw of records) {
-        // Outlines (extruded bodies, and STEP bodies drawn as envelopes) reflect; a model keeps raw.at and raw.angle.
-        const b = ownerMirror ? {...raw, rings: raw.rings?.map(r => r.map(X)), contour: raw.contour?.map(g => g.kind === "arc" ?
-          {...g, c: X(g.c), start: 180 - g.start, end: 180 - g.end, ccw: !g.ccw} : {kind: "line", a: X(g.a), b: X(g.b)})} : raw;
-        const flipped = (ownerBottom ? "Bottom" : "Top") !== b.ownerSide, sign = flipped ? -1 : 1;
-        const side = flipped ? (b.side === "Bottom" ? "Top" : "Bottom") : b.side;
-        const bottom = side === "Bottom", originZ = seatingZ(side, i, footprint), theta = -(owner.angle || 0) * D2R;
+        // Outlines (extruded bodies, and STEP bodies drawn as envelopes) reflect; a model keeps its place and angle.
+        const on = globalThis.Waffle.pcbMirror.bodyOn(owner, raw);
+        const b = ownerMirror ? {...on, rings: on.rings?.map(r => r.map(X)), contour: on.contour?.map(g => g.kind === "arc" ?
+          {...g, c: X(g.c), start: 180 - g.start, end: 180 - g.end, ccw: !g.ccw} : {kind: "line", a: X(g.a), b: X(g.b)})} : on;
+        const side = b.side, bottom = side === "Bottom", originZ = seatingZ(side, i, footprint), theta = -(owner.angle || 0) * D2R;
         const dir = a => [Math.cos(a), Math.sin(a), 0];
         const color = b.color == null ? COLORS.dark : [b.color & 255, b.color >>> 8 & 255, b.color >>> 16 & 255].map(v => v / 255);
         const common = {...base, side, opacity: b.opacity, ownerPlacement, bodyName: b.identifier || b.sourceRecord, bodyRecord: b.sourceRecord, color, bodyId: b.modelId};
         const envelope = o.bodyEnvelopes && b.type === "step" && (bodyAssets.has(b.modelId) || !!fallbackAssets?.has(b.modelId));
         if (b.type === "extruded" || envelope) {
-          const rings = (b.rings || []).map(r => polyLoop(r.map(p => [p[0], -sign * p[1]])));
-          if (b.contour?.length && rings.length) {
-            const mirror = p => [p[0], sign * p[1]];
-            rings[0] = shapeLoop(flipped ? b.contour.map(g => g.kind === "arc" ?
-              {...g, c: mirror(g.c), start: -g.start, end: -g.end, ccw: !g.ccw} : {kind: "line", a: mirror(g.a), b: mirror(g.b)}) : b.contour);
-          }
+          const rings = (b.rings || []).map(r => polyLoop(r.map(p => [p[0], -p[1]])));
+          if (b.contour?.length && rings.length) rings[0] = shapeLoop(b.contour);
           if (!rings.length || rings.some(r => !r) || !(b.maxZ > b.minZ)) { note("A 3D body without a closed outline or positive thickness was omitted."); continue; }
           const pl = placement([owner.x, -owner.y, originZ], [0, 0, 1], dir(theta));
           parts.push({...common, source: envelope ? "envelope" : "extruded", height: b.maxZ - b.minZ, placement: pl, matrix: pl.matrix,
@@ -687,7 +682,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         }
         const a = canonicalAsset(target, assetOwnerId);
         if (!a) { note("Unresolved STEP body " + (target?.file || b.modelId) + " was omitted."); continue; }
-        const angle = theta + sign * b.angle * D2R, at = globalThis.Waffle.world([b.at[0], sign * b.at[1]], owner);
+        const angle = theta + b.angle * D2R, at = globalThis.Waffle.world(b.at, owner);
         const pl = placement([at[0], -at[1], originZ], [0, 0, bottom ? -1 : 1], dir(angle));
         const inner = eulerPlacement([0, 0, b.dz], b.rotation);
         let decoded = null;
