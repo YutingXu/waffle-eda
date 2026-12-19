@@ -353,6 +353,13 @@ module.exports = async function panelsMenu(browser) {
       const after = tab(await centres(), PCB_LIST_MODULE);
       assert.ok(await open(page, PCB_LIST_MODULE) && after?.selected, "a click on the tight tab's centre" + (rest ? " after a hover" : "") + " selects it: " + JSON.stringify(after));
     }
+    // A double-click on it while another tab is selected selects it too: the second click lands where the ×
+    // has just appeared, and is still for the tab.
+    await page.mouse.move(600, 500);
+    await page.evaluate(() => WaffleDock.reveal("nets")); await settle();
+    const twice = tab(await centres(), PCB_LIST_MODULE);
+    await page.mouse.dblclick(twice.x, twice.y); await settle();
+    assert.ok(await open(page, PCB_LIST_MODULE) && tab(await centres(), PCB_LIST_MODULE)?.selected, "a double-click on the tight tab's centre selects it and leaves it open");
     // Selected, the tight tab shows its × on hover, and that × closes it.
     let selectedShort = tab(await centres(), PCB_LIST_MODULE);
     assert.ok(selectedShort.close, "hover shows the selected tight tab's ×");

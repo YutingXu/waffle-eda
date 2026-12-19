@@ -321,7 +321,7 @@ class Authoring(unittest.TestCase):
         planned = edit("R1_CH1", "22k", "proposal")
         self.assertEqual(planned["changes"], 1)
         self.assertEqual(len(planned["warnings"]), 1)
-        for text in ('Sheet "Amps"', "changed CH1", "led by CH1", "CH2 is no longer in step", "unlink and relink"):
+        for text in ('Sheet "Amps"', "changed CH1", "led by CH1", "CH2 may no longer be in step", "unlink and relink"):
             self.assertIn(text, planned["warnings"][0])
         self.assertNotIn("warnings", edit("R9", "22k", "proposal"))
         self.assertIn("changed CH2", edit("R1_CH2", "33k", "write")["warnings"][0])

@@ -1584,7 +1584,13 @@ globalThis.WaffleDock = (() => {
   // ---- tabs: click, keys, close
   function tabClick(e) {
     const x = e.target.closest?.("[data-dock-close]");
-    if (x) {e.stopPropagation(); closePanel(x.dataset.dockClose); return;}
+    if (x) {
+      e.stopPropagation();
+      // A tight tab's close appears over its centre once the tab is selected, so the second click of a
+      // double-click that selected it would land there: that click is still for the tab.
+      if (!(e.detail > 1 && x.closest("[data-tight]"))) closePanel(x.dataset.dockClose);
+      return;
+    }
     const more = e.target.closest?.(".dock-tab-more");
     if (more) {e.stopPropagation(); overflowMenu(more); return;}
     const hidden = e.target.closest?.(".dock-tab-hidden-button");

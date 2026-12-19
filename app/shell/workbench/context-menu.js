@@ -9,7 +9,6 @@
 //   track / net   Select Net, Highlight Net, Length Tune, Net Properties, Delete Net Copper, Constraints
 //   via / pad     Properties, Via Stack, Select Net, Highlight Net, Via Fence
 //   pour          Repour (this pour), Repour All, Edit Outline, Pour Properties, Polygon Manager, Live Pours
-//   room          Move Room, Fit Rooms, Lock Rooms, Copy Room Formats
 //   DRC marker    Fix, Explain, Ignore Until Next Check, Waive… (saved with the board), Show in Messages, Rules
 //   empty canvas  Paste, Place ▸, View ▸ (with the overlay toggles checked), Select All
 //   every object and the canvas end with Add Comment (Annotate mode's composer on what was clicked)

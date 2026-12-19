@@ -1451,8 +1451,8 @@ globalThis.WaffleHeadless = (() => {
       : proposal.ops.filter(o => o.target === "item").map(o => ({document:o.document, id:o.id ?? o.value?.id, value:o.op === "add" ? o.value : undefined}));
     return need("WaffleMultichannel", "packages/schematic-authoring/multichannel.js").unsettled(S.work, changes).map(g =>
       "Sheet " + JSON.stringify(g.sheet) + ": this edit changed " + g.edited.join(", ") + " of the channel group led by " + g.master +
-      ". Edits made outside Waffle are not copied between a group's channels, so " + g.channels.join(", ") + (g.channels.length > 1 ? " are" : " is") +
-      " no longer in step with " + g.master + ". In Waffle, unlink and relink each linked channel to restore it from " + g.master + ", or make the same edit there.");
+      ". Edits made outside Waffle are not copied between a group's channels, so " + g.channels.join(", ") +
+      " may no longer be in step with " + g.master + ". In Waffle, unlink and relink each linked channel to restore it from " + g.master + ", or make the same edit there.");
   }
   function proposal(a) {
     if (!S.work) return [{ops: 0}];
