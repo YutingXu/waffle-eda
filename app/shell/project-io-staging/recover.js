@@ -128,7 +128,8 @@ globalThis.WaffleRecover = (() => {
           row.tabIndex = 0;
           return row;
         });
-        nodes.push(K.section(list[0].name + (s === A.slot() ? " (open)" : "") + (list[0].path ? " — " + list[0].path : ""), {quiet: true}, K.list(rows)));
+        const title = list[0].name + (s === A.slot() ? " (open)" : "") + (list[0].path ? " — " + list[0].path : "");
+        nodes.push(K.section(title, {quiet: true}, K.list(rows, {label: title})));
       }
       let est = null;
       try { est = await navigator.storage?.estimate?.(); } catch { /* unsupported */ }
