@@ -213,35 +213,6 @@ globalThis.WaffleView3DEdit = (() => {
     };
   }
 
-  // Compute a rotation plan for one or more parts.
-  function rotatePlan(doc, defs, ids, deltaDeg, opts = {}) {
-    const parts = selectedParts(doc, ids);
-    if (!parts.length) return {about: "each", delta: 0, parts: []};
-    const absolute = !!opts.absolute;
-    const about = opts.about || (parts.length > 1 && !absolute ? "center" : "each");
-    const delta = +deltaDeg || 0;
-    let cx = 0, cy = 0;
-    if (about === "center" && parts.length > 1) {
-      const xs = parts.map(p => p.x), ys = parts.map(p => p.y);
-      cx = (Math.min(...xs) + Math.max(...xs)) / 2;
-      cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-    }
-    const rad = delta * D2R, c = Math.cos(rad), s = Math.sin(rad);
-    return {
-      about, delta: deg4(delta), absolute, center: [nm(cx), nm(cy)],
-      parts: parts.map(p => {
-        const toAngle = absolute ? normAngle(delta) : normAngle((p.angle || 0) + delta);
-        let toX = p.x, toY = p.y;
-        if (about === "center" && parts.length > 1 && !absolute) {
-          const rx = p.x - cx, ry = p.y - cy;
-          toX = nm(cx + rx * c - ry * s);
-          toY = nm(cy + rx * s + ry * c);
-        }
-        return {id: p.id, ref: p.ref, from: {x: p.x, y: p.y, angle: p.angle || 0}, to: {x: toX, y: toY, angle: toAngle}};
-      })
-    };
-  }
-
   // ------------------------------------------------------------------ model 3D offset helpers
   function hasAdjustable3DModel(part, def) {
     return !!(part?.model3d || def?.model3d || def?.footprint?.model3d || part?.bodies3d?.length || def?.footprint?.bodies3d?.length);
@@ -418,7 +389,7 @@ globalThis.WaffleView3DEdit = (() => {
           if (!changed.includes(p)) changed.push(p);
         }
       }
-      if (typeof ctx.afterFlip === "function") changed.push(...(ctx.afterFlip(liveParts.map(p => p.id)) || []));
+      changed.push(...(ctx.followDesignators?.(liveParts.map(p => p.id)) || []));
       moved = changed;
     }, opts.label || "Move parts in 3D", () => state.bodyModelsChanged ? undefined : [{doc, items: moved, library: false}]);
     return {ok: !!ok, changed: moved, dx: ddx, dy: ddy, dz: ddz};
@@ -446,51 +417,21 @@ globalThis.WaffleView3DEdit = (() => {
     return {ok: !!ok && updated > 0, updated, changed};
   }
 
-  function rotateParts(ctx, ids, deltaDeg, opts = {}) {
-    const doc = docOf(ctx), defs = defsOf(ctx);
-    const plan = rotatePlan(doc, defs, ids, deltaDeg, opts);
-    if (!plan.parts.length) return {ok: false, changed: [], message: "Select components to rotate."};
-    if (!guardLocked(ctx, doc, plan.parts.map(p => p.id), "Rotate in 3D")) return {ok: false, changed: [], locked: true};
-    let moved = [];
+  // Rotate or flip the selected objects, as on the 2D board (pcb-edit.js).
+  function transformParts(ctx, ids, op, label) {
+    const doc = docOf(ctx), project = projectOf(ctx), defs = defsOf(ctx), PE = G.WafflePCBEdit;
+    const plan = PE.transformPlan(doc, defs, ids, op);
+    if (plan.problem || !plan.steps.length) return {ok: false, changed: [], message: PE.transformText(doc, plan)};
+    if (!guardLocked(ctx, doc, ids, label)) return {ok: false, changed: [], locked: true};
+    let changed = [];
     const ok = runEdit(ctx, () => {
-      const changed = [];
-      for (const step of plan.parts) {
-        const p = doc.items.find(i => i.id === step.id);
-        if (!p) continue;
-        changed.push(...transformPartInDoc(doc, defs, p, {x: step.to.x, y: step.to.y, angle: step.to.angle}));
-      }
-      if (typeof ctx.afterFlip === "function") changed.push(...(ctx.afterFlip(plan.parts.map(p => p.id)) || []));
-      moved = changed;
-    }, opts.label || "Rotate parts in 3D", () => [{doc, items: moved, library: false}]);
-    return {ok: !!ok, changed: moved, plan};
+      changed = PE.applyTransform(doc, project, plan, defs);
+      changed.push(...(ctx.followDesignators?.(plan.parts) || []));
+    }, label, () => [PE.hintOf(doc, changed, plan)]);
+    return {ok: !!ok, changed, plan, message: ok ? PE.transformText(doc, plan) : ""};
   }
-
-  function flipParts(ctx, ids, opts = {}) {
-    const doc = docOf(ctx), project = projectOf(ctx), defs = defsOf(ctx);
-    const parts = selectedParts(doc, ids);
-    if (!parts.length) return {ok: false, changed: [], message: "Select components to flip."};
-    if (!guardLocked(ctx, doc, parts.map(p => p.id), "Flip in 3D")) return {ok: false, changed: [], locked: true};
-    const PE = G.WafflePCBEdit;
-    let changed = [], side = null;
-    const ok = runEdit(ctx, () => {
-      if (PE?.flipPlan && PE?.applyFlip) {
-        const plan = PE.flipPlan(doc, defs, parts.map(p => p.id), opts);
-        const flipped = PE.applyFlip(doc, project, plan, defs);
-        side = plan.parts[0]?.to.side || null;
-        changed = flipped.concat(ctx.afterFlip?.(flipped.map(p => p.id)) || []);
-      } else {
-        const live = selectedParts(doc, parts.map(p => p.id));
-        for (const p of live) {
-          const toBottom = p.layer !== "Bottom";
-          if (toBottom) p.layer = "Bottom"; else delete p.layer;
-          p.angle = normAngle(-(p.angle || 0));
-          if (!side) side = toBottom ? "Bottom" : "Top";
-          changed.push(p);
-        }
-      }
-    }, opts.label || "Flip parts in 3D", () => [{doc, items: changed, library: true}]);
-    return {ok: !!ok, changed, side};
-  }
+  const rotateParts = (ctx, ids, turn) => transformParts(ctx, ids, {turn}, "Rotate in 3D");
+  const flipParts = (ctx, ids) => transformParts(ctx, ids, {mirror: true}, "Flip in 3D");
 
   // ------------------------------------------------------------------ STEP planar face extraction
   const vkey = (x, y, z) => Math.round(x * Q) + "," + Math.round(y * Q) + "," + Math.round(z * Q);
@@ -1206,22 +1147,15 @@ globalThis.WaffleView3DEdit = (() => {
       return {ok: false, changed: [], message: plan.message || "No 3D transform to apply."};
     }
     if (!guardLocked(ctx, doc, [part.id], "Snap face in 3D")) return {ok: false, locked: true};
-    let changed = [], libraryChanged = false;
+    let changed = [], library = false;
     const state = {bodyModelsChanged: false};
     const ok = runEdit(ctx, () => {
       const live = doc.items.find(i => i.id === plan.partId);
       if (!live) return;
       if (plan.flipSide) {
-        const PE = G.WafflePCBEdit;
-        if (PE?.flipPlan && PE?.applyFlip) {
-          const fpPlan = PE.flipPlan(doc, defs, [live.id], {about: "each"});
-          changed.push(...PE.applyFlip(doc, project, fpPlan, defs));
-          libraryChanged = true;
-        } else {
-          if (live.layer === "Bottom") delete live.layer; else live.layer = "Bottom";
-          live.angle = normAngle(-(live.angle || 0));
-          changed.push(live);
-        }
+        const PE = G.WafflePCBEdit, flip = PE.transformPlan(doc, defs, [live.id], {mirror: true});
+        changed.push(...PE.applyTransform(doc, project, flip, defs));
+        library = flip.library;
       }
       if (plan.to && (live.x !== plan.to.x || live.y !== plan.to.y || (live.angle || 0) !== plan.to.angle)) {
         changed.push(...transformPartInDoc(doc, defs, live, {x: plan.to.x, y: plan.to.y, angle: plan.to.angle}));
@@ -1249,8 +1183,8 @@ globalThis.WaffleView3DEdit = (() => {
           }
         }
       }
-      if (typeof ctx.afterFlip === "function") changed.push(...(ctx.afterFlip([live.id]) || []));
-    }, plan.summary || "Snap STEP face in 3D", () => state.bodyModelsChanged ? undefined : [{doc, items: changed, library: libraryChanged}]);
+      changed.push(...(ctx.followDesignators?.([live.id]) || []));
+    }, plan.summary || "Snap STEP face in 3D", () => state.bodyModelsChanged ? undefined : [{doc, items: changed, library}]);
     return {ok: !!ok, changed, plan};
   }
 
@@ -1414,47 +1348,21 @@ globalThis.WaffleView3DEdit = (() => {
       return sel ? [...sel] : [];
     }
 
-    function ensurePCBEditLoaded() {
-      if (G.WafflePCBEdit) return Promise.resolve(G.WafflePCBEdit);
-      return G.WaffleLazy?.need?.("WafflePCBEdit").catch(() => null) || Promise.resolve(null);
-    }
-
     function ensureContextMenuLoaded() {
       if (G.WaffleContextMenu?.popup) return Promise.resolve(G.WaffleContextMenu);
       return G.WaffleLazy?.need?.("WaffleContextMenu").then(() => G.WaffleContextMenu, () => null) || Promise.resolve(null);
     }
 
-    function doRotate(deltaDeg, opts = {}) {
-      if (!guardEditable("3D rotation")) return false;
-      const ids = selectedIds();
-      if (!ids.length) { ctx.info?.("Select a component in 3D to rotate."); return false; }
+    function doTransform(act, label) {
+      if (!guardEditable("3D " + label)) return false;
       if (dragState) cancelDrag(true);
-      const r = rotateParts(ctx, ids, deltaDeg, opts);
-      if (r.ok) {
-        ctx.info?.("Rotated " + ids.length + (ids.length === 1 ? " component" : " components") + " by " + deg4(deltaDeg) + "°");
-        viewer.refresh?.();
-      }
+      const r = act(selectedIds());
+      if (r.message) ctx.info?.(r.message);
+      if (r.ok) viewer.refresh?.();
       return r.ok;
     }
-
-    function doFlip() {
-      if (!guardEditable("3D flip")) return false;
-      const ids = selectedIds();
-      if (!ids.length) { ctx.info?.("Select a component in 3D to flip."); return false; }
-      if (dragState) cancelDrag(true);
-      const run = () => {
-        if (disposed || !guardEditable("3D flip")) return false;
-        const r = flipParts(ctx, ids);
-        if (r.ok) {
-          ctx.info?.("Flipped " + ids.length + (ids.length === 1 ? " component" : " components") + (r.side ? " to " + r.side : ""));
-          viewer.refresh?.();
-        }
-        return r.ok;
-      };
-      if (G.WafflePCBEdit) return run();
-      ensurePCBEditLoaded().then(run);
-      return true;
-    }
+    const doRotate = turn => doTransform(ids => rotateParts(ctx, ids, turn), "rotation");
+    const doFlip = () => doTransform(ids => flipParts(ctx, ids), "flip");
 
     function doSetStandoff(ids, standoffMm, opts = {}) {
       if (!guardEditable("3D standoff")) return {ok: false};
@@ -1469,6 +1377,7 @@ globalThis.WaffleView3DEdit = (() => {
       return r;
     }
 
+    // True when the command is a 3D one, whether it changed something or was refused.
     function command(action, param) {
       switch (action) {
         case "move-object":
@@ -1492,16 +1401,10 @@ globalThis.WaffleView3DEdit = (() => {
           }
           return true;
         }
-        case "rotate":
-          return doRotate(typeof param === "number" ? param : 90);
-        case "rotate-ccw":
-          return doRotate(typeof param === "number" ? param : -90);
-        case "rotate-cw":
-          return doRotate(typeof param === "number" ? param : 90);
-        case "view3d-rotate":
-          return doRotate(typeof param === "number" ? param : customAngle);
-        case "flip-side":
-          return doFlip();
+        case "rotate": case "rotate-cw": doRotate(typeof param === "number" ? param : 90); return true;
+        case "rotate-ccw": doRotate(typeof param === "number" ? param : -90); return true;
+        case "view3d-rotate": doRotate(typeof param === "number" ? param : customAngle); return true;
+        case "flip-side": doFlip(); return true;
         case "escape":
           if (dragState) { cancelDrag(true); ctx.info?.("3D move cancelled."); return true; }
           if (snapState && snapState.step === 2) {
@@ -2030,7 +1933,6 @@ globalThis.WaffleView3DEdit = (() => {
     rotationBetween,
     computeMovePlan,
     computeZMovePlan,
-    rotatePlan,
     extractPlanarFaces,
     extractPlanarFacesFromStep,
     pickFace,
