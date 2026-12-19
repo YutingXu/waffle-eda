@@ -2190,7 +2190,7 @@ globalThis.WafflePCBDraw = (() => {
       const shape = add({label: "Shape", value: item.shape || "round", set: v => set("shape", v), type: "select", values: SHAPES.map(x => [x, x])});
       shown.push(() => { designator._put(item.number || ""); shape._put(item.shape || "round"); });
       const rounded = item.shape === "roundrect";
-      if (rounded) { const corner = add(cornerField(item,r=>edit(()=>{item.roundrectRadiusRatio=r;}))); shown.push(() => corner._put(cornerField(item).value)); }
+      if (rounded) { const corner = add(cornerField(item,r=>set("roundrectRadiusRatio",r))); shown.push(() => corner._put(cornerField(item).value)); }
       const docId=H.doc().id;
       const address=key=>({scope:"item",documentId:docId,itemId:item.id,path:[key]});
       const numeric=(input,spec)=>{wired.push(()=>globalThis.WaffleLazy?.numericField?.(input,spec()));};

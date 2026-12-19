@@ -102,7 +102,7 @@ globalThis.WafflePCBList = (() => {
   }
   // Sets a column on `ids` from typed text. Returns {changed, skipped: [{id, reason}], notes} (applyField) and
   // errors: why the text itself was refused.
-  function apply(doc, defs, ids, field, text, {unit = "mm", layers = null, touched = null} = {}) {
+  function apply(doc, defs, ids, field, text, {unit = "mm", touched = null} = {}) {
     const E = globalThis.WafflePCBEdit, f = FIELD[field], U = A().units, want = new Set(ids), res = {changed: 0, skipped: [], notes: [], errors: []};
     const err = m => { res.errors.push(m); return res; };
     if (!f?.edit || !fieldAllowed(f, doc)) return err("“" + (f?.label || field) + "” cannot be edited.");
@@ -132,14 +132,14 @@ globalThis.WafflePCBList = (() => {
       const validCK = globalThis.WaffleSchObjects?.COMPONENT_KINDS || ["standard", "mechanical", "graphical", "netTie", "netTieNoBom", "standardNoBom", "jumper"];
       if (!validCK.includes(raw)) return err("Component type must be one of: " + validCK.join(", ") + ".");
     }
-    if (field === "layer" && layers && !layers.includes(raw)) return err("Unknown layer “" + raw + "”. Use one of: " + layers.join(", ") + ".");
     if ((field === "name" || field === "schNet") && !raw) return err(field === "schNet" ? "Enter a net name." : "Enter a designator or text.");
 
     const value = num ?? boolVal ?? (field === "io" ? raw.toLowerCase() : raw), byKey = new Map(), S = globalThis.WaffleSchObjects;
     const styles = i => i.kind === "power" ? Object.keys(S.POWER) : S.NOERC_SYMBOLS;
     for (const i of doc.items) {
       if (!want.has(i.id)) continue;
-      if (!editable(field, i, doc) || field === "style" && !styles(i).includes(raw)) { res.skipped.push({id: i.id, reason: E.NOT_HERE}); continue; }
+      const why = !editable(field, i, doc) ? E.NOT_HERE : field === "style" && !styles(i).includes(raw) ? "Use one of: " + styles(i).join(", ") + "." : "";
+      if (why) { res.skipped.push({id: i.id, reason: why}); continue; }
       const key = keyOf(field, i);
       if (!byKey.has(key)) byKey.set(key, []);
       byKey.get(key).push(i.id);
@@ -439,7 +439,7 @@ globalThis.WafflePCBList = (() => {
           const row = list[activeR + k]; if (!row) return;
           const d = docs.get(row.docId) || host.doc();
           let t = touchedByDoc.get(d); if (!t) touchedByDoc.set(d, t = new Set());
-          const r = apply(d, host.defs(), [row.id], f.key, v, {unit: host.units(), touched: t, layers: f.key === "layer" ? layerChoices(row.item) : null});
+          const r = apply(d, host.defs(), [row.id], f.key, v, {unit: host.units(), touched: t});
           res.changed += r.changed; res.skipped.push(...r.skipped); res.notes.push(...r.notes); if (r.errors.length) failed++;
         });
         if (!res.changed) throw Object.assign(Error(told() || "Nothing pasted."), {quiet: true});

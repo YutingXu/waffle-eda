@@ -244,7 +244,7 @@ globalThis.WaffleNumericFields = (() => {
     }
     const result = convert(raw,spec,span);
     if (!result.ok) return result;
-    const destination=spec.target?.path?.length===1 && ["drill","slotLength","slotAngle"].includes(spec.target.path[0]) && locate(project,spec.target);
+    const destination=spec.target?.path?.length===1 && ["slotLength","slotAngle"].includes(spec.target.path[0]) && locate(project,spec.target);
     if(destination?.owner?.kind==="pad") {
       const field=spec.target.path[0], next=G.Waffle.padDimensions(destination.owner,field,result.value);
       result.value=next[field] ?? 0;

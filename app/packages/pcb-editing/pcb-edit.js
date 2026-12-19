@@ -399,8 +399,7 @@ globalThis.WafflePCBEdit = (() => {
     const Rr = globalThis.WaffleRules;
     if (!Rr?.resolver || !Number.isFinite(value) || !["width", "diameter", "drill"].includes(key)) return out;
     let q; try { q = Rr.resolver(doc, {project}); } catch { return out; }
-    const VS = globalThis.WaffleViaStack, defs = new Map(project.library.map(d => [d.id, d]));
-    const land = via => VS ? VS.minDiameter(via, VS.keysOf(doc, via, defs)) : via.diameter || 0;
+    const layers = boardLayers(doc, new Map(project.library.map(d => [d.id, d])));
     const EPS = 1e-9, flag = (i, what, required, limit, rule, fix) => { out.issues.push({id: i.id, what, actual: value, required, limit, rule}); out.values.set(i.id, fix); };
     for (const i of doc.items) {
       if (!s.has(i.id)) continue;
@@ -413,7 +412,7 @@ globalThis.WafflePCBEdit = (() => {
         const st = q("viaStyle", {net}), ring = q("annularRing", {net})?.min || 0, RING = "Minimum Annular Ring";
         const limits = key === "diameter"
           ? [[st?.diameterMin, "min", "Via diameter", st?.ruleName], [(i.drill || 0) + 2 * ring, "min", "Annular ring", RING], [st?.diameterMax, "max", "Via diameter", st?.ruleName]]
-          : [[st?.holeMin, "min", "Via hole", st?.ruleName], [st?.holeMax, "max", "Via hole", st?.ruleName], [land(i) - 2 * ring, "max", "Annular ring", RING]];
+          : [[st?.holeMin, "min", "Via hole", st?.ruleName], [st?.holeMax, "max", "Via hole", st?.ruleName], [smallestLand(i, layers) - 2 * ring, "max", "Annular ring", RING]];
         let fix = value, first = null;
         for (const [lim, kind, what, rule] of limits) {
           if (lim == null || !Number.isFinite(lim) || (kind === "min" ? fix >= lim - EPS : fix <= lim + EPS)) continue;
@@ -428,6 +427,31 @@ globalThis.WafflePCBEdit = (() => {
   const NOT_HERE = "The object does not have this property.";
   const setOrDelete = (i, key, value) => { if (value) i[key] = value; else delete i[key]; };
   const quarterTurn = v => norm(Math.round(v / 90) * 90);
+  // The board's layers, read when first asked for and once per edit: without a stored stack-up they are derived
+  // from every object. key: the board's name for a layer, null when the board has no such layer.
+  function boardLayers(doc, defs) {
+    let copper = null, drawn = null; const keys = new Map();
+    const read = () => copper ??= globalThis.WaffleStackup ? WaffleStackup.copperLayers(doc, defs) : globalThis.WaffleCanvas?.routingLayers(doc, defs) || ["Top", "Bottom"];
+    const others = () => drawn ??= new Set(doc.items.flatMap(i => {
+      const f = defs.get(i.def)?.footprint;
+      return [i, ...f?.shapes || [], ...f?.pads || []].map(x => x.layer).filter(l => !isCopper(l));
+    }));
+    const find = name => globalThis.WafflePCBAppearance.canonicalLayer(name, read()) ?? (others().has(name) ? name : null);
+    return {get copper() { return read(); }, key(name) { if (!keys.has(name)) keys.set(name, find(name)); return keys.get(name); }};
+  }
+  // A via's smallest land.
+  const smallestLand = (via, layers) => via.stackMode && globalThis.WaffleViaStack ? WaffleViaStack.minDiameter(via, layers.copper) : via.diameter || 0;
+  // The rows of a pad with a size or shape per layer.
+  const padRows = p => p.stackMode && p.stackMode !== "simple" ? Object.values(p.padStack || {}) : [];
+  // How far a pad's hole reaches past its smallest land. A layer with a land of no size has none.
+  const overhang = p => p.drill - Math.min(...[p, ...padRows(p)].map(r => Math.min(r.w ?? p.w, r.h ?? p.h)).filter(s => s > 0));
+  // A plated hole keeps a ring on every layer; one that is not plated may be as large as its land.
+  const unplated = p => p.plated === false || !!p.holeOnly;
+  const holeFits = p => !(p.drill > 0) || (unplated(p) ? overhang(p) <= 1e-9 : overhang(p) < -1e-9);
+  // Grows every land of a via or pad that is smaller than `size`, on each layer that has one.
+  function raiseLands(i, size) {
+    for (const row of [i, ...Object.values(i.padStack || {})]) for (const k of ["diameter", "w", "h"]) if (row[k] > 0 && row[k] < size) row[k] = size;
+  }
   // A part moves, turns and mirrors through the model, which carries a sheet's wires along.
   function poseOf(c, i, pose) {
     const {doc, defs} = c;
@@ -438,31 +462,44 @@ globalThis.WafflePCBEdit = (() => {
     for (const o of moved) c.touched?.add(o);
   }
   function viaSize(c, i, key, value) {
-    const VS = i.stackMode ? globalThis.WaffleViaStack : null, keys = VS?.keysOf(c.doc, i, c.defs);
     if (key === "drill") {
       if (!(value > 0)) return "A via needs a drill size above 0.";
-      if (!(value < (VS ? VS.minDiameter(i, keys) : i.diameter))) return "Drill size must be smaller than the smallest land.";
+      if (!(value < smallestLand(i, c.layers))) return "Drill size must be smaller than the smallest land.";
+      if (value > i.drill && A().backdrillsOf(i).some(b => b.diameter <= value)) return "Drill size must be smaller than the back-drill.";
       i.drill = value;
     } else {
       if (!(value > (i.drill || 0))) return "Diameter must exceed drill size.";
       // The largest lands take the new size; a smaller one stays, unless it would be the larger now.
       for (const row of Object.values(i.padStack || {})) if (!(row.diameter < Math.min(value, i.diameter))) row.diameter = value;
       i.diameter = value;
-      VS?.sync(i, keys);
     }
     delete i.template;
   }
   function padSize(i, change) {
     let next = {...i, ...change};
-    if (next.drill > Math.min(next.w, next.h) + 1e-9) return "The hole must fit inside the pad.";
+    // The largest lands take the new size, as a via's do.
+    if (padRows(i).length) next.padStack = A().clone(i.padStack);
+    for (const row of padRows(next)) for (const k of ["w", "h"]) if (k in change && row[k] != null && !(row[k] < Math.min(change[k], i[k]))) row[k] = change[k];
+    // A pad whose hole already does not fit takes an edit that makes that no worse, so it can be repaired.
+    if (!holeFits(next) && (holeFits(i) || overhang(next) > overhang(i) + 1e-9)) return unplated(next) ? "The hole must fit inside the pad." : "The hole must fit inside the pad, with a ring on every layer.";
+    const {drill} = next;
     for (const key of /** @type {any[]} */ (Object.keys(change))) next = A().padDimensions(next, key, change[key]);
-    for (const key of [...Object.keys(change), ...globalThis.WafflePCBAppearance.PAD_DIM_FIELDS]) if (Object.hasOwn(next, key)) i[key] = next[key]; else delete i[key];
+    if (drill > next.drill) next.drill = drill;
+    for (const key of [...Object.keys(change), "padStack", ...globalThis.WafflePCBAppearance.PAD_DIM_FIELDS]) if (Object.hasOwn(next, key)) i[key] = next[key]; else delete i[key];
   }
-  function setLayer(c, i, value) {
+  // A pad's shape or corner, on every layer that has the one the pad shows.
+  function padOutline(i, key, value) {
+    const was = i[key] ?? (key === "shape" ? "round" : undefined);
+    for (const row of padRows(i)) if (row[key] != null && row[key] === was) row[key] = value;
+    i[key] = value;
+  }
+  function setLayer(c, i, name) {
+    const value = c.layers.key(name);
+    if (!value) return "The board has no layer “" + name + "”.";
     if (isKeepout(i)) {
-      const all = !value || value === "all" || /^keep-?out/i.test(value);
+      const all = value === "Keepout";
       if (!all && !isCopper(value)) return "A keep-out covers copper layers only.";
-      i.layer = all ? "Keepout" : value;
+      i.layer = value;
       if (all) delete i.keepout; else i.keepout = true;
       delete i.net;
       return;
@@ -472,6 +509,7 @@ globalThis.WafflePCBEdit = (() => {
     // A plane pour takes its new layer's internal plane number, or turns positive off a plane layer.
     if (i.kind === "polygon" && i.powerPlane) setOrDelete(i, "powerPlane", globalThis.WafflePolygonPour?.planeOnLayer(c.doc, i, value, c.defs));
     i.layer = value;
+    if (i.keepout) delete i.keepout;
     if (i.kind === "graphic" && !isCopper(value)) delete i.net;
   }
   // Sets one property of one object. Returns why it could not be set.
@@ -506,6 +544,8 @@ globalThis.WafflePCBEdit = (() => {
         if (!(value > 0)) return "Enter a size above 0.";
         if (i.kind === "sheetsymbol" || i.kind === "harnessconnector") { for (const o of globalThis.WaffleSchObjects.resizeBox(doc, defs, i, key, value)) c.touched?.add(o); return; }
         break;
+      case "minLand": raiseLands(i, value); delete i.template; return;
+      case "shape": case "roundrectRadiusRatio": if (i.kind === "pad") return padOutline(i, key, value); break;
       case "layer": return setLayer(c, i, value);
       case "net": if (sheet && i.kind === "graphic") return NOT_HERE; setOrDelete(i, "net", value); return;
       case "text":
@@ -549,7 +589,7 @@ globalThis.WafflePCBEdit = (() => {
   /**
    * The one writer of object properties: sets `key` to `value` on `ids` (call inside edit()). Properties, the
    * List, Find and Replace and the MCP commands all come here. Returns {changed, skipped: [{id, reason}],
-   * notes: [what else changed]}. Locked objects are skipped, except to lock or unlock them.
+   * notes: [what else changed]}. "minLand" grows the lands of a via or pad that are smaller. Locked objects are skipped, except to lock or unlock them.
    * o.values: per-object values (Map id → value) that replace `value`. o.touched: a Set that receives every
    * object changed. o.library: a list that receives the mirrored footprints a side change made or regenerated.
    * o.includeLocked: write locked objects too. o.wires: {moved, beforePolys} of a batch that finishes its
@@ -580,7 +620,7 @@ globalThis.WafflePCBEdit = (() => {
       return {changed, skipped, notes: []};
     }
     const WE = !o.wires && doc.kind === "schematic" && ["pose", "x", "y", "angle", "mirror"].includes(key) ? globalThis.WaffleWireEdit : null;
-    const c = {doc, defs, notes, touched: o.touched, wires: o.wires || {moved: [], beforePolys: WE?.wireSnapshot(doc, defs, items.filter(i => i.kind === "part")) || []}};
+    const c = {doc, defs, layers: boardLayers(doc, defs), notes, touched: o.touched, wires: o.wires || {moved: [], beforePolys: WE?.wireSnapshot(doc, defs, items.filter(i => i.kind === "part")) || []}};
     const refused = key === "ref" ? setRefs(c, items, valueOf) : null;
     for (const i of items) {
       const reason = refused ? refused.get(i) : setOne(c, i, key, valueOf(i));
@@ -1263,6 +1303,6 @@ globalThis.WafflePCBEdit = (() => {
 
   return Object.freeze({mirrorLayer, mirrorFootprint, mirrorPad, mirrorShape, counterpart, refreshMirrors, innerCount, previewDef, flipPlan, applyFlip, flip, settle, recorded,
     isLocked, lockedIn, lockPlan, applyLock, guardLocked, unionPlan, applyUnion, isUnion, unionOf, mates,
-    KINDS, SCH_KINDS, kindOf, filter, filters, setFilter, allows, VARIES, FIELDS, sharedFields, applyField, resultText, NOT_HERE, setField, ruleCheck,
+    KINDS, SCH_KINDS, kindOf, filter, filters, setFilter, allows, VARIES, FIELDS, sharedFields, applyField, raiseLands, resultText, NOT_HERE, setField, ruleCheck,
     similarProps, findSimilar, snapPrefs, setSnap, objectSnap, hudLines, nearestViolation, install});
 })();
