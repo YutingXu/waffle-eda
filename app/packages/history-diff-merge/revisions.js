@@ -267,7 +267,7 @@ globalThis.WaffleRevisions = (() => {
     if (!w && !src) return start(p, opts);
     if (w && w.status === "draft" && !w.legacy && !opts.replaceDraft) {
       fail(src ? "Rev " + w.letter + " is a draft with unreleased edits. Starting from Rev " + src.letter + " replaces them (confirm to continue)."
-        : "Rev " + w.letter + " is still a draft: keep editing it, or release it first.");
+        : "Rev " + w.letter + " is still a draft: keep editing it.");
     }
     const letter = checkLetter(p, opts.letter || (w?.status === "draft" && !w.legacy && opts.replaceDraft ? w.letter : nextLetter(p)));
     if (src) {

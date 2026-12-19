@@ -65,18 +65,13 @@ async function revisions(page) {
   const dialog = page.getByRole("dialog", {name: "Board revisions", exact: true});
   await step(page, "start a revision", () => dialog.getByRole("button", {name: /^Start Rev/}).click());
   await step(page, "revision notes", () => dialog.getByLabel("Revision notes").evaluate(n => { n.value = "First build"; n.dispatchEvent(new Event("change")); }));
-  // Release without outputs: the checks run, failures are overridden with a reason, the design freezes.
-  await dialog.getByRole("button", {name: /^Release Rev A…/}).click();
-  await dialog.locator("#rev-outputs").uncheck();
-  await dialog.getByRole("button", {name: "Run checks"}).click();
-  await dialog.getByRole("button", {name: "Run checks again"}).waitFor();
-  for (const why of await dialog.getByRole("textbox", {name: /^Reason to release despite/}).all()) await why.fill("Driver project");
-  await step(page, "release a revision", async () => {
-    await dialog.getByRole("button", {name: "Release Rev A", exact: true}).click();
-    await page.waitForFunction(() => WaffleNavHost.project().revisions?.length === 1);
-  });
-  if (await dialog.getByRole("button", {name: "Back", exact: true}).count()) await dialog.getByRole("button", {name: "Back", exact: true}).click();
-  await step(page, "mark a revision obsolete", () => dialog.getByRole("button", {name: /^Mark Rev A obsolete/}).click());
+  // Releasing and marking obsolete are refused in this version (tests/project/browser-release-refused.cjs). A frozen
+  // revision held in memory, as a project converted from 1.x holds one before its first save, is still a source.
+  assert.ok(await dialog.getByRole("button", {name: "Release Rev A…", exact: true}).isDisabled(), "Release is refused");
+  await step(page, "a frozen revision held in memory", () => page.evaluate(() => WaffleRevisions.allow(() => WaffleNavHost.edit(() =>
+    WaffleRevisions.freeze(WaffleNavHost.project(), {letter: "A"}), "Frozen revision", [{fields: ["revision", "revisions", "revisionStore"]}]))));
+  await act(page, "revisions");
+  assert.ok(await dialog.getByRole("button", {name: "Mark Rev A obsolete", exact: true}).isDisabled(), "Obsolete is refused");
   // The design replaced by a stored one (the library as a whole with it): the project's keys are taken out
   // and put back, and undo and redo put them back in their order too.
   await step(page, "start the next revision from a released one", async () => {
