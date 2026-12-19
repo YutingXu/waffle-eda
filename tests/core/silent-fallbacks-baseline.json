@@ -204,7 +204,6 @@
   "packages/history-diff-merge/merge-ui.js|dependency": 1,
   "packages/history-diff-merge/project-history-data.js|.catch": 1,
   "packages/history-diff-merge/project-history-data.js|catch": 5,
-  "packages/history-diff-merge/revisions-ui.js|catch": 1,
   "packages/history-diff-merge/revisions-ui.js|dependency": 2,
   "packages/history-diff-merge/revisions.js|.catch": 1,
   "packages/history-diff-merge/revisions.js|catch": 1,
