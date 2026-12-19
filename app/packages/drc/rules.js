@@ -2753,8 +2753,9 @@ globalThis.WaffleRules = (() => {
           const regions=new Map(),only=options.thermalPolygons;let cx=null;
           for(const g of doc.pcbDrawing.pours)if(g.polygon!=null)(regions.get(g.polygon)||regions.set(g.polygon,[]).get(g.polygon)).push(g);
           const targets=thermalTargets(doc,defs,doc===scopeDoc?(netIdx??=itemNetIndex(scopeDoc)):itemNetIndex(doc));
-          for(const polygon of doc.items){
-            if(polygon.kind!=="polygon"||!regions.has(polygon.id)||only&&!only.has(polygon.id))continue;
+          // (in pour order, as thermals() walks the board's polygons)
+          const order=doc.items.filter(i=>i.kind==="polygon"&&regions.has(i.id)&&(!only||only.has(i.id))).map(i=>[P.settings(i).pourIndex,i]).sort((a,b)=>a[0]-b[0]);
+          for(const [,polygon] of order){
             const start=violations.length,view={...doc,items:[polygon,...targets(P.settings(polygon).net)],pcbDrawing:{...doc.pcbDrawing,pours:regions.get(polygon.id)}};
             for(const t of P.thermals(view,defs,{project:options.project,compiled,connect:cx??=P.connectContext(doc,defs,{project:options.project,compiled})})){
               const r=R.first("polygonConnect",{net:t.net,layer:t.layer,span:sideSpan(t.layer),component:t.component});if(!r)continue;

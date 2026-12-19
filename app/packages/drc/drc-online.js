@@ -647,7 +647,7 @@ globalThis.WaffleDRCOnline = (() => {
       initState(doc, defs, rules, rulesSig, deps, {
         compiled, reader, issues: compiled.measurementIssues.size, ...indexBoard(doc, bounds), revision: hint?.geometry?.revision, floor: hint?.floor,
         violations: r.violations, netWide: nw, netIndex, reads: R().outsideReads?.(doc, hint?.project) ?? null, at, print: hint ? outerPrint(doc, hint.project) : null,
-        thermals: {by: thermals, regions: thermals.state === "current" ? regionsBy(doc) : null, due: {polygons: new Set(), nets: new Set()}, shown: true, state: thermals.state, geometry: deps.geometry, defs: deps.defs, rulesSig},
+        thermals: {by: thermals, regions: thermals.state === "current" ? regionsBy(doc) : null, due: {polygons: new Set(), nets: new Set()}, state: thermals.state, geometry: deps.geometry, defs: deps.defs, rulesSig},
         pourRegions: regionsBy(doc),
         capped: overCap(r.rules, doc), pairs: pairTracks(doc, compiled),
         content: hint?.library == null ? (({geometry, copper}) => ({geometry, copper}))(hint?.outer != null ? dependencies(doc, defs, rules, null) : deps) : null
@@ -812,16 +812,18 @@ globalThis.WaffleDRCOnline = (() => {
         }
         const by = new Map();
         runDrc(doc, defs, rules, state.compiled, hint?.project, ["polygonConnect"], {...geo, netIndex: state.netIndex, thermalsBy: by, ...(ids ? {thermalPolygons: ids} : null)});
-        const shown = new Set(held?.shown ? [...held.by.values()].flat() : []), keys = {geometry: deps.geometry, defs: deps.defs, rulesSig};
-        const rest = violations.filter(v => held ? !shown.has(v) : !starved(v));
+        // The list's starved thermals are this check's alone: any finding of the type another pass put there (a
+        // Manual DRC's seed, a whole-board pass) is replaced, by type, not by object.
+        const keys = {geometry: deps.geometry, defs: deps.defs, rulesSig}, rest = violations.filter(v => !starved(v));
+        if (!ids) state.capped.delete("polygonConnect");
         if (by.state !== "current") {
-          state.thermals = kept ? {...held, ...keys, due: {polygons: ids, nets}, shown: false, state: by.state} : {by: new Map(), regions: null, due: noneDue(), shown: false, state: by.state, ...keys};
+          state.thermals = kept ? {...held, ...keys, due: {polygons: ids, nets}, state: by.state} : {by: new Map(), regions: null, due: noneDue(), state: by.state, ...keys};
           return rest;
         }
         const next = kept ? new Map(held.by) : new Map();
         if (ids) for (const id of ids) next.delete(id);
         for (const [id, list] of by) next.set(id, list);
-        state.thermals = {by: next, regions, due: noneDue(), shown: true, state: by.state, ...keys};
+        state.thermals = {by: next, regions, due: noneDue(), state: by.state, ...keys};
         return rest.concat([...next.values()].flat());
       };
       // Poured copper under a keep-out (Clearance) reads the copper: after a refill, re-check the poured
@@ -869,8 +871,10 @@ globalThis.WaffleDRCOnline = (() => {
         return violations.filter(v => { const pn = pairWideFinding(v) ? pairOfFinding(v, c, null, P.of) : true; return pn === true || (pn != null && !due.has(pn)); }).concat(fresh);
       };
       // The types with a rule past the limit, on the whole board: those known, then any the edits took there.
+      // (Polygon Connect is not among them: thermalChecks checks it polygon by polygon, every polygon after a seed.)
       const boardWide = violations => {
         let wide = new Set(state.capped), checked = new Set(types(doc));
+        wide.delete("polygonConnect"); checked.delete("polygonConnect");
         for (let round = 0; round < 3; round++) {
           if (wide.size) {
             const r = runDrc(doc, defs, rules, state.compiled, hint?.project, [...wide]);
