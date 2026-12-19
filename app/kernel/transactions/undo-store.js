@@ -478,6 +478,10 @@ globalThis.WaffleUndoStore = (() => {
 
   // ---- shadow --------------------------------------------------------------------------------------
   // Container depth: the project 0, a document 1, a document's object fields 2.
+  // Project fields outside the history: the frozen revisions' chunks (revisions.js) are immutable and named by their
+  // content, so the store only grows; undo and redo move the revisions that name them, never a copy of the chunks.
+  const UNTRACKED = new Set(["revisionStore"]);
+  const untracked = (n, k) => n.depth === 0 && UNTRACKED.has(k);
   function shape(v, depth, key) {
     if (Array.isArray(v)) return depth === 0 && key === "documents" ? "l" : depth <= 2 ? "a" : "";
     return depth <= 1 && plain(v) ? "o" : "";
@@ -709,7 +713,7 @@ globalThis.WaffleUndoStore = (() => {
       n.kids = new Map();
       for (const k of Object.keys(v)) {
         const x = v[k];
-        if (skip(x)) continue;
+        if (skip(x) || depth === 0 && UNTRACKED.has(k)) continue;
         const s = shape(x, depth, k), was = old?.t === "o" ? old.kids.get(k) : undefined;
         if (s) { const c = build(x, s, s === "o" ? depth + 1 : depth, childPath(n, k), n.doc, typeof was === "object" ? was : null); n.kids.set(k, c); n.bytes += c.bytes; }
         else { let j = js(x); if (j === was) j = was; n.kids.set(k, j); n.bytes += size(j); }
@@ -762,7 +766,7 @@ globalThis.WaffleUndoStore = (() => {
     const order = [];
     for (const k of Object.keys(o)) {
       const x = o[k];
-      if (skip(x)) continue;
+      if (skip(x) || untracked(n, k)) continue;
       order.push(k);
       const kid = n.kids.get(k), s = shape(x, n.depth, k);
       if (kid !== undefined) seen++;
@@ -787,7 +791,7 @@ globalThis.WaffleUndoStore = (() => {
       if (j !== kid) added += setKid(n, k, j, out, kid);
     }
     if (seen + added !== n.kids.size) {
-      const live = new Set(Object.keys(o).filter(k => !skip(o[k])));
+      const live = new Set(Object.keys(o).filter(k => !skip(o[k]) && !untracked(n, k)));
       for (const k of [...n.kids.keys()]) if (!live.has(k)) { const was = n.kids.get(k); if (typeof was === "object") gone(n, k, was, out); setKid(n, k, undefined, out, was); }
     }
     keyOrder(n, order, out);
@@ -1231,7 +1235,7 @@ globalThis.WaffleUndoStore = (() => {
   function orderKeys(n, ks) {
     const o = n.ref;
     if (!ks) return;
-    const cur = Object.keys(o).filter(k => !skip(o[k]));
+    const cur = Object.keys(o).filter(k => !skip(o[k]) && !untracked(n, k));
     if (!(cur.length === ks.length && cur.every((k, i) => k === ks[i]))) {
       const vals = {}; for (const k of Object.keys(o)) vals[k] = o[k];
       for (const k of Object.keys(o)) delete o[k];
@@ -2010,8 +2014,7 @@ globalThis.WaffleUndoStore = (() => {
    * @param {() => void} fn
    * @param {{doc?: WaffleDocument, library?: boolean | Array<object | string>, structureChanged?: boolean}} [options]
    */
-  // fields: project fields the outside change set (the frozen revisions' chunks read on demand).
-  function reconcile(project, fn, {doc, library = false, structureChanged = false, fields} = {}) {
+  function reconcile(project, fn, {doc, library = false, structureChanged = false} = {}) {
     const documentsOnly = structureChanged && !doc && !library;
     // Until an edit or history reader needs a baseline, a disk load is already the live state.
     // The first edit or history reader can capture that state after this owner is installed.
@@ -2040,11 +2043,6 @@ globalThis.WaffleUndoStore = (() => {
           try { visitA(list, out); } finally { only = keep; }
         }
       }
-    }
-    if (fields) {
-      const keep = only;
-      only = {docs: new Map(), library: false, tableCells: new Map(), fields: new Map([[null, new Set(fields)]]), rest: false, orders: null, libraryOrder: false};
-      try { visitO(root, out); } finally { only = keep; }
     }
     const documents = root.kids.get("documents");
     if (structureChanged && documents?.t === "l") {

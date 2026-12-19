@@ -286,10 +286,6 @@ globalThis.WaffleFolderProjectUI = (() => {
         installDefinitions(project,apply,ids) {
           if (ctx.project() === project) U.reconcile(project,apply,{library:ids ?? true}); else apply();
         },
-        // The frozen revisions' chunks read on demand: the saved state, not an edit.
-        installRevisions(project,apply) {
-          if (ctx.project() === project) U.reconcile(project,apply,{fields:["revisionStore"]}); else apply();
-        },
         // Documents removed outside Waffle leave the editor's project as an outside change enters it. When the
         // shown document is one of them, the first open tab left, else the first document, shows instead.
         uninstall(project,apply,ids) {

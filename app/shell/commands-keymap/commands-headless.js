@@ -664,6 +664,8 @@ globalThis.WaffleCommandsHeadless = (() => {
     variant_bom: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("variant_bom", p, a, {page}); }},
     compare_revisions: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("compare_revisions", p, a); }},
     new_revision: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("new_revision", p, a); }},
+    switch_revision: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("switch_revision", p, a); }},
+    delete_revision: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("delete_revision", p, a); }},
     release_revision: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("release_revision", p, a); }},
     set_revision_status: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("set_revision_status", p, a); }},
     variant_edit: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("variant_edit", p, a); }},

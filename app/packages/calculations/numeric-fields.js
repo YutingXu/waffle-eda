@@ -94,7 +94,7 @@ globalThis.WaffleNumericFields = (() => {
   }
   function writeAllowed(project, owner, doc, host) {
     return !project.readOnly && !project.atriumCompat?.readOnly && !G.WaffleRevisions?.locked?.(project) &&
-      !["released","obsolete"].includes(project.revision?.status) && !doc.readOnly && !doc.locked && !owner.readOnly && !owner.locked &&
+      !doc.readOnly && !doc.locked && !owner.readOnly && !owner.locked &&
       host?.folderProject?.()?.canEdit?.(doc.id) !== false && host?.canEdit?.(doc.id) !== false &&
       !G.WaffleCollabLock?.manager?.()?.blocked?.(doc.id) && !G.WaffleCollabLive?.objectsBlocked([owner.id]);
   }

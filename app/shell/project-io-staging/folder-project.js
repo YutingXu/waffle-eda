@@ -1236,7 +1236,7 @@ globalThis.WaffleFolderProject = (() => {
       return receipt;
     }
     // The frozen revisions' chunks, read on demand: every pack the manifest lists, each checked against its digest, joined
-    // to the chunks already in memory (a revision frozen before the read). An outside change, not an edit (installRevisions).
+    // to the chunks already in memory (a revision frozen before the read).
     function revisionStore() {
       if (packIndex && (project.revisionStore || !revisionPacks.length)) return Promise.resolve(project.revisionStore);
       return revisionLoad ||= (async () => {
@@ -1248,12 +1248,8 @@ globalThis.WaffleFolderProject = (() => {
           if (refs !== revisionPacks) return revisionStore();
           packIndex = read.packs;
           const store = {...read.store,...project.revisionStore};
-          if (refs.length || project.revisionStore) {
-            const sorted = {};
-            for (const h of Object.keys(store).sort()) sorted[h] = store[h];
-            const apply = () => { project.revisionStore = sorted; };
-            if (o.installRevisions) o.installRevisions(project,apply); else apply();
-          }
+          // The chunks are outside the undo journal (undo-store.js UNTRACKED): reading them is no edit.
+          if (refs.length || project.revisionStore) project.revisionStore = store;
           return project.revisionStore;
         } finally { revisionLoad = null; }
       })();
@@ -1383,7 +1379,7 @@ globalThis.WaffleFolderProject = (() => {
             // Packs saved by someone else: the chunks read from the old list are read again from the new one.
             if (JSON.stringify(next.revisionPacks) !== JSON.stringify(revisionPacks)) {
               revisionPacks = next.revisionPacks || []; packIndex = null;
-              if (project.revisionStore) o.installRevisions?.(project, () => { delete project.revisionStore; });
+              delete project.revisionStore;
             }
             await unlist(leaving, refs, outcome);
             formatDiagnostic = next.formatDiagnostic;

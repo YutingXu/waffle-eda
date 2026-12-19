@@ -72,7 +72,9 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(RV.nextLetter(p), "A");
   assert.deepEqual(RV.fields(p), {});
   RV.start(p, {notes: "First board", date});
-  assert.deepEqual(RV.working(p), {letter: "A", status: "draft", date: "2026-11-19", notes: "First board"});
+  const {id: openId, ...open} = RV.working(p);
+  assert.ok(openId, "the open draft has its own id");
+  assert.deepEqual(open, {letter: "A", status: "draft", date: "2026-11-19", notes: "First board"});
   assert.throws(() => RV.start(p), /started already/);
   assert.equal(RV.fields(p).Revision, "A");
   assert.equal(RV.fields(p).RevisionStatus, "Draft");
@@ -108,7 +110,6 @@ require("../support/async-suite.cjs")(async () => {
   const b = RV.newFrom(p, null, {notes: "Swap R2", date});
   assert.deepEqual({letter: b.letter, status: b.status, from: b.from}, {letter: "B", status: "draft", from: "A"});
   assert.equal(RV.locked(p), false, "the next revision is editable");
-  assert.throws(() => RV.newFrom(p), /still a draft/);
   const boardR2 = part(p.documents[1], "R2"), sheetR2 = part(p.documents[0], "R2");
   boardR2.x += 2.54;
   sheetR2.value = "4.7k";
@@ -149,12 +150,14 @@ require("../support/async-suite.cjs")(async () => {
   RV.newFrom(p, null, {date});
   assert.equal(RV.working(p).letter, "C");
   part(p.documents[0], "R1").value = "draft edit";
-  assert.throws(() => RV.newFrom(p, "A"), /draft with unreleased edits/);
-  RV.newFrom(p, "A", {replaceDraft: true, date});
-  assert.deepEqual([RV.working(p).letter, RV.working(p).from], ["C", "A"], "the draft restarts from Rev A");
+  // A new draft from Rev A parks Rev C with its edit; nothing is discarded.
+  RV.newFrom(p, "A", {date});
+  assert.deepEqual([RV.working(p).letter, RV.working(p).from], ["D", "A"], "a new draft starts from Rev A");
   assert.equal(part(p.documents[0], "R1").value, part(example().documents[0], "R1").value, "Rev A's design is back");
   assert.equal(part(p.documents[0], "R2").value, part(example().documents[0], "R2").value);
-  assert.equal(RV.list(p).length, 2, "history is kept");
+  assert.equal(RV.find(p, "C").status, "draft", "Rev C is parked");
+  assert.equal(part(RV.designOf(p, "C").documents[0], "R1").value, "draft edit", "with its edit");
+  assert.equal(RV.list(p).length, 3, "history is kept");
   A.validate(p);
   assert.equal(RV.gc(p), 0, "nothing unreferenced");
   {
@@ -164,7 +167,7 @@ require("../support/async-suite.cjs")(async () => {
   {
     const q = A.clone(p); delete q.revisionStore;
     RV.validate(q);
-    for (const f of [() => RV.designOf(q, "A"), () => RV.compare(q, "A"), () => RV.newFrom(q, "A", {replaceDraft: true}), () => RV.freeze(q), () => RV.packPlan(q)])
+    for (const f of [() => RV.designOf(q, "A"), () => RV.compare(q, "A"), () => RV.newFrom(q, "A"), () => RV.newFrom(q), () => RV.switchTo(q, "C"), () => RV.freeze(q), () => RV.packPlan(q)])
       assert.throws(f, /not loaded yet/);
   }
   // What a save writes: the chunks no kept pack holds; a pack less than half live is dropped and its live chunks rewritten.
@@ -189,6 +192,80 @@ require("../support/async-suite.cjs")(async () => {
     // A chunk a revision reaches but the store lacks: nothing is planned, so no manifest names a revision no pack holds.
     const broken = A.clone(p); delete broken.revisionStore[RV.list(p)[0].root];
     assert.throws(() => RV.packPlan(broken, [saved]), /missing a chunk/);
+  }
+
+  // ------------------------------------------------------------ several drafts at once
+  {
+    const q = example();
+    RV.start(q, {letter: "1", date}); RV.freeze(q, {date});
+    // A save after every operation (folder-project.js revisionPlan): the packs it lists hold every chunk a revision
+    // needs, also after an undo (the entries go back; the chunks, outside the undo journal, stay).
+    let packs = [];
+    const save = () => {
+      const plan = RV.packPlan(q, packs), keep = new Set(plan.keep.map(r => r.sha256));
+      packs = packs.filter(x => keep.has(x.ref.sha256));
+      if (plan.chunks.length) packs.push({ref: {sha256: RV.sha256(plan.chunks.map(([h]) => h).join()) + RV.sha256("x"), mediaType: "application/vnd.waffle.revision-chunks",
+        byteLength: plan.chunks.reduce((n, [h, t]) => n + h.length + t.length + 2, 0)}, hashes: plan.chunks.map(([h]) => h)});
+      const saved = new Set(packs.flatMap(x => x.hashes)), store = Object.fromEntries([...saved].map(h => [h, q.revisionStore[h]]));
+      for (const r of RV.list(q)) RV.reach(store, r.root, new Set(), true);
+      for (const r of RV.list(q)) RV.designOf({...q, revisionStore: store}, r.id);
+      RV.validate(q);
+    };
+    save();
+    const r1 = part(q.documents[0], "R1"), value = () => part(q.documents[0], "R1").value;
+    RV.newFrom(q, null, {date}); r1.value = "two"; save();
+    const two = RV.working(q).id;
+    RV.newFrom(q, null, {date}); save();
+    assert.deepEqual([RV.working(q).letter, RV.find(q, "2").status, value()], ["3", "draft", "two"], "a new draft parks the open one and copies its design");
+    part(q.documents[0], "R1").value = "three";
+    const sheet = q.documents[0], untouched = part(sheet, "R2");
+    q.name = "Renamed board";
+    const before = A.clone(q);
+    RV.switchTo(q, "2"); save();
+    assert.deepEqual([RV.working(q).letter, RV.working(q).id, value()], ["2", two, "two"], "the parked draft opens with its own design and id");
+    assert.deepEqual([RV.find(q, "3").status, part(RV.designOf(q, "3").documents[0], "R1").value], ["draft", "three"], "and the other is parked with its edit");
+    assert.equal(q.name, "Renamed board", "the project keeps its own name");
+    assert.equal(q.id, before.id);
+    assert.ok(q.documents[0] === sheet && part(sheet, "R2") === untouched, "what did not change stays the same object (the undo journal records the difference)");
+    assert.equal(RV.nextLetter(q), "4");
+    assert.throws(() => RV.switchTo(q, "1"), /not a draft/);
+    assert.throws(() => RV.relabel(q, "working", "3"), /already exists/);
+    RV.relabel(q, "working", "2.1"); assert.equal(RV.working(q).letter, "2.1");
+    RV.relabel(q, "3", "3.1"); assert.equal(RV.find(q, "3.1").status, "draft"); RV.relabel(q, "3.1", "3"); RV.relabel(q, "working", "2");
+    assert.throws(() => RV.relabel(q, "1", "9"), /not a draft/);
+    // Compare two drafts, and a draft with a released revision.
+    const c = RV.compare(q, "3", "working");
+    assert.deepEqual([part(c.before.documents[0], "R1").value, part(c.after.documents[0], "R1").value, c.from.startsWith("Rev 3 · Draft"), c.to], ["three", "two", true, "Rev 2 (open draft)"]);
+    assert.ok(!WaffleDiff.compare(RV.designOf(q, "1"), RV.designOf(q, "3"), {validate: false}).summary.identical);
+    // An undo of the switch: the entries and the open draft go back; the store keeps its chunks.
+    const undone = A.clone(before); undone.revisionStore = q.revisionStore; Object.assign(q, undone);
+    for (const k of Object.keys(q)) if (!(k in undone)) delete q[k];
+    save();
+    assert.deepEqual([RV.working(q).letter, value()], ["3", "three"]);
+    RV.switchTo(q, "2"); save();
+    // Release a parked draft where it is (its own design), then the open one; delete a draft.
+    RV.newFrom(q, null, {date}); save();
+    assert.equal(RV.working(q).letter, "4");
+    const r3 = RV.freezeEntry(q, "3", {date, notes: "Bench"}); save();
+    assert.deepEqual([r3.status, r3.notes, RV.designOf(q, "3").revision.status, part(RV.designOf(q, "3").documents[0], "R1").value], ["released", "Bench", "released", "three"]);
+    assert.throws(() => RV.freezeEntry(q, "3"), /not a draft/);
+    assert.throws(() => RV.remove(q, "3"), /not a draft/);
+    assert.equal(RV.remove(q, "2").letter, "2"); save();
+    assert.throws(() => RV.switchTo(q, "2"), /no revision 2/);
+    RV.freeze(q, {date}); save();
+    assert.deepEqual(RV.list(q).map(r => r.letter + " " + r.status), ["1 released", "3 released", "4 released"]);
+    assert.equal(RV.nextLetter(q), "5");
+    // The same through the headless commands (MCP run_command).
+    RV.headless("new_revision", q, {});
+    assert.deepEqual(RV.headless("new_revision", q, {notes: "Second"}), {before: "5 (draft)", working: "6", status: "draft", from: "5", parked: "5"});
+    assert.deepEqual(RV.headless("switch_revision", q, {revision: "5"}), {working: "5", status: "draft", parked: "6"});
+    assert.deepEqual(RV.headless("list_revisions", q, {}).revisions.filter(r => r.status === "draft").map(r => r.letter), ["6"]);
+    assert.deepEqual(RV.headless("delete_revision", q, {revision: "6"}), {deleted: "6"});
+    RV.headless("new_revision", q, {});
+    const rel = RV.headless("release_revision", q, {revision: "5", overrides: []});
+    assert.deepEqual([rel.revision, rel.status, RV.working(q).letter], ["5", "released", "6"],
+      "a parked draft is released where it is and the open one stays open; a deleted draft's label, never released, is free again");
+    save();
   }
 
   // ------------------------------------------------------------ validation

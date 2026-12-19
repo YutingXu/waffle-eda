@@ -151,7 +151,8 @@ Open **Sharing** or **Live**, then **Version history**. The timeline on your com
 - Shared restore needs the host; a guest that fell behind the bounded history while the host was away waits for the host to return.
 - A guest keeps its own edits for the host up to 40,000 changes or 32 MB. Past that, its copy no longer catches the session up; it says so and offers Save As and the host's copy. If such a guest was connected directly to other guests while the host was away, those guests can keep a few of its edits the host never gets.
 - In a session shared on this network, a host that leaves ends the session; another person cannot take over the relay.
-- **Release revision** is refused in a live session: the frozen revisions' chunks are one shared value, which a session cannot carry past 1 MB. Leave the session to release.
+- **Board revisions in a live session.** Release revision, New draft, opening (switching to) a parked draft and deleting one are refused: the frozen revisions' chunks are one shared value a session cannot carry past 1 MB, and switching would replace the design of everyone in the session. Leave the session to do them. Editing the open draft is shared as usual.
+- **Drafts are not merged.** One draft's edits cannot be brought into another; start a new draft from one and repeat the other's edits, or compare the two to see them.
 - Not yet checked on real networks: Wi-Fi hand-overs, sleep and wake, and two computers. The checks run on one computer with a relay that is stopped, killed and resumed.
 - Guests can use **Save As** to keep a project file. Hosts can use **Save** to write everyone’s edits to the shared project’s file.
 - It is not merged with document locks.

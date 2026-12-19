@@ -244,8 +244,9 @@ COMMANDS = {
     "set_variant": cmd("Switch the active assembly variant (null: the base design).", "edit", (),
                        dict(variant={"type": ["string", "null"], "maxLength": 300}), ["variant"], allows_locked_revision=True, group="revisions and variants"),
     # board revisions and assembly variants (app/packages/history-diff-merge/revisions.js)
-    "list_revisions": cmd("List board revisions: the working revision (letter, status Draft/Released/Obsolete, notes, read-only), the frozen revisions "
-                          "(Rev A, B... with date, status, notes, checks and stored size), the store size and the next letter.", "read", (), {}),
+    "list_revisions": cmd("List board revisions: the working revision, the open draft or a released one (letter, status Draft/Released/Obsolete, "
+                          "notes, read-only), the other revisions (Rev A, B... with date, status, notes, checks and stored size: released and obsolete "
+                          "ones, and parked drafts with status draft), the store size and the next letter.", "read", (), {}),
     "variant_bom": cmd("Bill of materials of an assembly variant (omitted: the active variant; null or \"\": the base design), optionally of a frozen "
                        "revision: grouped lines (designators, quantity, comment, footprint, MPN, manufacturer) and the parts not fitted.", "read", ("bom",),
                        dict(variant={"type": ["string", "null"], "maxLength": 300}, revision=S(80, description="Revision letter or ID; omitted: the working design."), **PAGE)),
@@ -253,15 +254,23 @@ COMMANDS = {
                              "severity, the leading change sentences, or a Markdown report.", "read", ("diff",),
                              dict(before=S(80, minLength=1, description="Revision letter or ID."), after=S(80, description="Revision letter or ID, or working (default)."),
                                   format={"enum": ["summary", "markdown"]}), ["before"]),
-    "new_revision": cmd("Start the next board revision as an editable draft (Project > Start a new revision...): from the released working design, or from an older "
-                        "frozen revision (its design replaces the working one; a draft is replaced only with replace_draft).", "edit", (),
-                        dict({"from": S(80, description="Revision letter or ID to start from; omitted: the working design.")}, letter=S(8), notes=S(4000), replace_draft=BOOL),
+    "new_revision": cmd("Start a new board revision as an editable draft (Project > Start a new revision...): from the working design, or from "
+                        "another revision (its design replaces the working one). An open draft is parked first, with its edits: switch_revision opens it again.",
+                        "edit", (), dict({"from": S(80, description="Revision letter or ID to start from; omitted: the working design.")}, letter=S(8), notes=S(4000)),
                         allows_locked_revision=True, group="revisions and variants"),
-    "release_revision": cmd("Release the working revision. It runs the job set's checks (DRC, ERC, BOM, variants), refuses on a failed check without an override, "
+    "switch_revision": cmd("Open a parked draft as the working design. The open draft is parked first, with its edits; the project keeps its id and name.",
+                           "edit", (), dict(revision=S(80, minLength=1, description="Letter or ID of a parked draft.")), ["revision"],
+                           allows_locked_revision=True, group="revisions and variants"),
+    "delete_revision": cmd("Delete a parked draft (a draft that is not open). Released and obsolete revisions are never deleted.",
+                           "edit", (), dict(revision=S(80, minLength=1, description="Letter or ID of a parked draft.")), ["revision"],
+                           allows_locked_revision=True, group="revisions and variants"),
+    "release_revision": cmd("Release the open draft, or with revision a parked draft where it is (its checks run on its own design; the open draft stays open). "
+                            "It runs the job set's checks (DRC, ERC, BOM, variants), refuses on a failed check without an override, "
                             "then freezes the design as a read-only snapshot (stored content-addressed in the project). Its outputs come from the release tool "
                             "with the arguments returned under outputs (output_dir <project>-outputs/<rev>).", "edit", ("release",),
                             dict(notes=S(4000), job=S(80, description="Output job set whose checks gate the release (default: the first saved one, else Generic fab + assembly)."),
                                  variants={"enum": ["active", "base", "all"]}, letter=S(8),
+                                 revision=S(80, description="Letter or ID of a parked draft to release; omitted: the open draft."),
                                  overrides={"type": "array", "maxItems": 10, "items": {"type": "object", "additionalProperties": False, "required": ["check", "reason"],
                                             "properties": {"check": {"enum": ["drc", "erc", "bom", "variants", "outputs"]}, "reason": S(500, minLength=3)}}}),
                             allows_locked_revision=True, group="revisions and variants"),
@@ -912,7 +921,7 @@ def tool_named(automation, tool, a):
 
 # Commands that read or freeze a frozen revision's chunks, which a folder project reads on demand (automation.revision_store),
 # with the argument that makes them do so (None: always).
-REVISION_READERS = {"compare_revisions": None, "release_revision": None, "new_revision": "from", "variant_bom": "revision"}
+REVISION_READERS = {"compare_revisions": None, "release_revision": None, "new_revision": None, "switch_revision": None, "variant_bom": "revision"}
 
 
 def run_command(automation, a):

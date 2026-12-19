@@ -595,6 +595,28 @@ class HeadlessToolTests(HeadlessFixture):
         described = self.tool("list_commands", {"command": "release_revision"})["commands"][0]["description"]
         self.assertNotIn("refused", described)
 
+    def test_folder_project_keeps_several_drafts(self):
+        """Issue 586: several drafts at once through MCP. new_revision parks the open draft, switch_revision opens a
+        parked one, release_revision {revision} releases a parked draft where it is, delete_revision deletes one; each
+        write is read back from the folder."""
+        self.start("--allow-write")
+        write = lambda command, **args: self.tool("run_command", {"command": command, "mode": "write", "source_sha256": revision(self.path), "args": args}, timeout=120)
+        listed = lambda: self.tool("run_command", {"command": "list_revisions"})["untrusted_design_text"]
+        drafts = lambda: (listed()["working"]["letter"], [(r["letter"], r["status"]) for r in listed()["revisions"]])
+        write("new_revision", letter="A")
+        self.assertEqual(write("new_revision")["untrusted_design_text"]["parked"], "A")
+        self.assertEqual(drafts(), ("B", [("A", "draft")]))
+        write("new_revision", letter="C")
+        self.assertEqual(write("switch_revision", revision="A")["untrusted_design_text"], {"working": "A", "status": "draft", "parked": "C"})
+        self.assertEqual(drafts(), ("A", [("B", "draft"), ("C", "draft")]))
+        overrides = [{"check": c, "reason": "issue 586"} for c in ("drc", "erc", "bom", "variants", "outputs")]
+        released = write("release_revision", revision="B", overrides=overrides)["untrusted_design_text"]
+        self.assertEqual((released["revision"], released["status"]), ("B", "released"))
+        self.assertEqual(write("delete_revision", revision="C")["untrusted_design_text"], {"deleted": "C"})
+        self.assertEqual(drafts(), ("A", [("B", "released")]), "the open draft stays open")
+        self.assertTrue(self.tool("run_command", {"command": "compare_revisions", "args": {"before": "B"}}, timeout=120)["identical"] is not None)
+        self.assertIn('"key":"revisionEntries"', self.path.read_text(encoding="utf-8"))
+
     def test_add_items_accepts_the_items_it_describes(self):
         """Closed beta 0.8.5, B3: the smallest item of every kind, as add_items' own description gives it, is accepted."""
         import commands

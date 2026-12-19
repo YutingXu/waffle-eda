@@ -6,16 +6,20 @@ if (!globalThis.WaffleSHA256 && typeof require === "function") require("../../sh
 // DOM-free: the editor (revisions-ui.js), the MCP run_command commands and tests use it.
 //
 // Data (all optional; format 1.2, app/compat.js; validated by model.js through validate()):
-//   project.revision      = {letter, status: "draft"|"released"|"obsolete", date?, notes?, from?}
-//                           the revision the working design is. output-jobs.js and release.js
+//   project.revision      = {id?, letter, status: "draft"|"released"|"obsolete", date?, notes?, from?}
+//                           the revision the working design is (the open draft). output-jobs.js and release.js
 //                           already read project.revision.letter for {rev} and package names;
 //                           title blocks read =Revision, =RevisionStatus, =RevisionDate, =RevisionNotes.
-//   project.revisions     = [{id, letter, status: "released"|"obsolete", date, notes?, from?, root,
+//   project.revisions     = [{id, letter, status: "released"|"obsolete"|"draft", date, notes?, from?, root,
 //                             released (ISO time), stored: {chunks, bytes}, checks?, overrides?, outputs?, release?}]
+//                           a "draft" entry is a parked draft: its root is its design as it was last parked. The open
+//                           draft is project.revision and has no entry; opening a parked draft takes its entry out.
 //   project.revisionStore = {"<hash>": "<chunk text>"}   content-addressed chunks, shared by every revision. A folder
 //                           project loads it on demand (folder-project.js revisionStore): until then it is absent,
 //                           and reading or freezing a revision says so (NOT_LOADED). Saved as chunk packs
-//                           (format-2-model.js), what packPlan says a save writes.
+//                           (format-2-model.js), what packPlan says a save writes. Chunks are immutable and named by
+//                           their content, so the store only grows in a session: the undo journal leaves it out
+//                           (undo-store.js UNTRACKED) and an undo leaves the chunks it no longer needs, which no save writes.
 //
 // Storage (efficient, not full copies). A snapshot is a Merkle tree. Small fields of an object are
 // one chunk; big arrays (document items, the library, pours) are cut into content-defined chunks
@@ -29,8 +33,11 @@ if (!globalThis.WaffleSHA256 && typeof require === "function") require("../../sh
 //   working(p) / list(p) / find(p, ref) / locked(p) / nextLetter(p)
 //   start(p, {letter, notes})            begin revision tracking: Rev A (or letter) as a draft
 //   freeze(p, {date, notes, checks, overrides, outputs, release, encoded}) -> entry   release the working draft
-//   newFrom(p, ref?, {letter, notes, replaceDraft}) -> working   the next revision as a draft, from the
-//                                        working (released) design or from an older revision's snapshot
+//   newFrom(p, ref?, {letter, notes}) -> working   a new draft, from the working design or from a revision's snapshot;
+//                                        an open draft is parked first (it keeps its label and its edits)
+//   switchTo(p, ref) -> working          park the open draft and open a parked one (the project keeps its own id and name)
+//   remove(p, ref) / relabel(p, ref, letter)   delete a parked draft / change a draft's label ("working": the open one)
+//   freezeEntry(p, ref, opts) -> entry   release a parked draft where it is (MCP release_revision {revision})
 //   setStatus(p, ref, "released"|"obsolete") / setNotes(p, notes)   (notes: the working draft only)
 //   encode(design) -> {root, chunks: Map}   designOf(p, ref) -> design   ("working" or a revision)
 //   compare(p, a, b) -> {before, after, from, to}   pairs for WaffleDiff / the visual diff
@@ -191,10 +198,13 @@ globalThis.WaffleRevisions = (() => {
     }
     return letterAt(0);
   }
+  // except: the entry (or "working", the open revision) whose own label this is.
   function checkLetter(p, letter, except) {
     const l = clean(letter).toUpperCase();
     if (!l || l.length > LIMIT.letter || !/^[A-Z0-9][A-Z0-9.\-]*$/.test(l)) fail("A revision is a short label such as A, B or 2 (letters, digits, '.' or '-').");
+    const w = working(p);
     const taken = list(p).some(r => r.letter.toUpperCase() === l && r !== except) ||
+      except !== "working" && !!w && !w.legacy && w.letter.toUpperCase() === l ||
       (Array.isArray(p?.releaseDescriptors) && p.releaseDescriptors.some(r => str(r?.letter) && r.letter.trim().toUpperCase() === l));
     if (taken) fail("Rev " + l + " already exists. Revisions are never reused; choose the next one (" + nextLetter(p) + ").");
     return l;
@@ -235,8 +245,8 @@ globalThis.WaffleRevisions = (() => {
   // ------------------------------------------------------------ editing (in place; callers wrap in one undo step)
   function start(p, {letter, notes, date} = {}) {
     if (working(p) && !working(p).legacy) fail("Revision tracking has started already: this is Rev " + working(p).letter + ".");
-    const l = checkLetter(p, letter || (working(p)?.legacy ? working(p).letter : null) || nextLetter(p));
-    p.revision = {letter: l, status: "draft", date: today(date)};
+    const l = checkLetter(p, letter || (working(p)?.legacy ? working(p).letter : null) || nextLetter(p), "working");
+    p.revision = {id: newId(), letter: l, status: "draft", date: today(date)};
     if (clean(notes)) p.revision.notes = String(notes).slice(0, LIMIT.notes);
     return p.revision;
   }
@@ -260,50 +270,138 @@ globalThis.WaffleRevisions = (() => {
     let w = working(p);
     if (!w || w.legacy) w = start(p, {letter: opts.letter || (w?.legacy ? w.letter : undefined), date: opts.date});
     if (w.status !== "draft") fail("Rev " + w.letter + " is already " + statusLabel(w.status).toLowerCase() + ". Start the next revision first.");
-    checkLetter(p, w.letter);
+    checkLetter(p, w.letter, "working");
     if (opts.notes != null) setNotes(p, opts.notes);
     const date = today(opts.date);
     const design = frozenDesign(p, date);
-    const store = plain(p.revisionStore) ? p.revisionStore : {};
-    const enc = encode(design, store);
+    const enc = store(p, design);
     if (opts.encoded && opts.encoded.root !== enc.root) fail("The design changed while the release was being made. Release again.");
-    let bytes = 0;
-    for (const [h, t] of enc.chunks) { store[h] = t; bytes += t.length; }
-    p.revisionStore = sortStore(store);
-    p.revision = {...design.revision};
-    const entry = {id: newId(), letter: w.letter, status: "released", date, released: new Date(opts.time || Date.now()).toISOString(), root: enc.root,
-      stored: {chunks: enc.chunks.size, bytes}};
+    p.revision = {...design.revision, id: w.id || newId()};
+    const entry = released({id: p.revision.id, letter: w.letter, date, root: enc.root, stored: enc.stored}, opts);
     if (p.revision.notes) entry.notes = p.revision.notes;
     if (w.from) entry.from = w.from;
-    if (Array.isArray(opts.checks) && opts.checks.length) entry.checks = opts.checks.map(c => ({id: String(c.id), status: String(c.status), summary: String(c.summary || "").slice(0, 300)}));
-    if (Array.isArray(opts.overrides) && opts.overrides.length) entry.overrides = opts.overrides.map(o => ({check: String(o.check), reason: String(o.reason).slice(0, 500)}));
-    if (str(opts.outputs)) entry.outputs = opts.outputs;
-    if (str(opts.release)) entry.release = opts.release;
     if (!Array.isArray(p.revisions)) p.revisions = [];
     p.revisions.push(entry);
     return entry;
   }
-  const sortStore = s => { const out = {}; for (const k of Object.keys(s).sort()) out[k] = s[k]; return out; };
-  // The next revision as a draft. ref: a revision (id or letter) to start from; omitted, the working design.
+  // A released entry's record: its status, time, checks, overrides, outputs and release.
+  function released(entry, opts) {
+    Object.assign(entry, {status: "released", released: new Date(opts.time || Date.now()).toISOString()});
+    if (Array.isArray(opts.checks) && opts.checks.length) entry.checks = opts.checks.map(c => ({id: String(c.id), status: String(c.status), summary: String(c.summary || "").slice(0, 300)}));
+    if (Array.isArray(opts.overrides) && opts.overrides.length) entry.overrides = opts.overrides.map(o => ({check: String(o.check), reason: String(o.reason).slice(0, 500)}));
+    if (str(opts.outputs)) entry.outputs = opts.outputs;
+    if (str(opts.release)) entry.release = opts.release;
+    return entry;
+  }
+  // Add a design's new chunks to the store (immutable, named by content: the store only grows). Returns its root and
+  // what it added.
+  function store(p, design) {
+    if (!plain(p.revisionStore)) p.revisionStore = {};
+    const enc = encode(design, p.revisionStore);
+    let bytes = 0;
+    for (const [h, t] of enc.chunks) { p.revisionStore[h] = t; bytes += t.length; }
+    return {root: enc.root, stored: {chunks: enc.chunks.size, bytes}};
+  }
+  // The project's own fields a design from a revision leaves as they are: its history and session state (META), its
+  // identity, format stamp and name, the releases an older Waffle saved, and the revision record, which is set apart.
+  const KEEP = new Set([...META, "id", "name", "format", "version", "formatVersion", "releaseDescriptors", "revision"]);
+  // Put a revision's design in place of the working one. Objects that did not change stay the same objects (documents,
+  // library definitions and items by id), so the undo journal records what differs, not a second copy of the design.
+  function adopt(p, design) {
+    for (const k of Object.keys(p)) if (!KEEP.has(k) && !(k in design)) delete p[k];
+    for (const k of Object.keys(design)) if (!KEEP.has(k)) p[k] = k === "documents" || k === "library" || k === "layoutBlocks" ? owners(p[k], design[k]) : same(p[k], design[k]) ? p[k] : design[k];
+    if (p.activeVariant != null && !(p.variants || []).some(v => v?.id === p.activeVariant)) delete p.activeVariant;
+  }
+  const same = (a, b) => a === b || canon(a) === canon(b);
+  function owners(old, next) {
+    if (!Array.isArray(old) || !Array.isArray(next)) return next;
+    const byId = new Map(old.filter(o => plain(o) && str(o.id)).map(o => [o.id, o]));
+    return next.map(n => {
+      const o = plain(n) && byId.get(n.id);
+      if (!o) return n;
+      for (const k of Object.keys(o)) if (!(k in n)) delete o[k];
+      for (const k of Object.keys(n)) if (k === "items" && Array.isArray(o.items) && Array.isArray(n.items)) o.items = items(o.items, n.items);
+        else if (!same(o[k], n[k])) o[k] = n[k];
+      return o;
+    });
+  }
+  function items(old, next) {
+    const byId = new Map(old.filter(i => plain(i) && str(i.id)).map(i => [i.id, i]));
+    const out = next.map(n => { const o = plain(n) && byId.get(n.id); return o && same(o, n) ? o : n; });
+    return out.length === old.length && out.every((x, i) => x === old[i]) ? old : out;
+  }
+  const isDraft = w => !!w && !w.legacy && w.status === "draft";
+  // Park the open draft: its design becomes its entry's root (replaced each time it is parked). Nothing else changes.
+  function park(p) {
+    const w = working(p);
+    if (!isDraft(w)) return null;
+    loaded(p);
+    const {revision, ...rest} = designPart(p); void revision;
+    const rec = {...w, id: w.id || newId(), status: "draft"};
+    const enc = store(p, {...rest, revision: rec});
+    const entry = {id: rec.id, letter: rec.letter, status: "draft", date: rec.date || today(), root: enc.root, stored: enc.stored};
+    if (rec.notes) entry.notes = rec.notes;
+    if (rec.from) entry.from = rec.from;
+    if (!Array.isArray(p.revisions)) p.revisions = [];
+    p.revisions = p.revisions.filter(r => r.id !== entry.id).concat(entry);
+    return entry;
+  }
+  const draftOf = (p, ref) => {
+    const r = find(p, ref) || fail("There is no revision " + ref + ".");
+    if (r.status !== "draft") fail("Rev " + r.letter + " is " + statusLabel(r.status).toLowerCase() + ", not a draft. Start a new draft from it instead.");
+    return r;
+  };
+  // Open a parked draft: the open draft is parked first. One step for the caller's undo.
+  function switchTo(p, ref) {
+    const target = draftOf(p, ref), design = decode(loaded(p).revisionStore, target.root);
+    park(p);
+    adopt(p, design);
+    p.revisions = p.revisions.filter(r => r.id !== target.id);
+    p.revision = {id: target.id, letter: target.letter, status: "draft", date: target.date};
+    if (target.notes) p.revision.notes = target.notes;
+    if (target.from) p.revision.from = target.from;
+    return p.revision;
+  }
+  // A new draft. ref: a revision (id or letter) to start from; omitted, the working design. An open draft is parked.
   function newFrom(p, ref, opts = {}) {
     const w = working(p), src = ref == null || ref === "" || ref === "working" ? null : find(p, ref) || fail("There is no revision " + ref + ".");
     if (!w && !src) return start(p, opts);
-    if (w && w.status === "draft" && !w.legacy && !opts.replaceDraft) {
-      fail(src ? "Rev " + w.letter + " is a draft with unreleased edits. Starting from Rev " + src.letter + " replaces them (confirm to continue)."
-        : "Rev " + w.letter + " is still a draft: keep editing it.");
-    }
-    const letter = checkLetter(p, opts.letter || (w?.status === "draft" && !w.legacy && opts.replaceDraft ? w.letter : nextLetter(p)));
-    if (src) {
-      const design = decode(loaded(p).revisionStore, src.root);
-      for (const k of Object.keys(p)) if (!META.has(k)) delete p[k];
-      for (const k of Object.keys(design)) if (!META.has(k)) p[k] = design[k];
-      if (p.activeVariant != null && !(p.variants || []).some(v => v?.id === p.activeVariant)) delete p.activeVariant;
-    }
+    const design = src ? decode(loaded(p).revisionStore, src.root) : null;
+    const parked = park(p);
+    const letter = checkLetter(p, opts.letter || nextLetter(p), parked ? undefined : "working");
+    if (design) adopt(p, design);
     const from = src ? src.letter : w && !w.legacy ? w.letter : undefined;
-    p.revision = {letter, status: "draft", date: today(opts.date)};
+    p.revision = {id: newId(), letter, status: "draft", date: today(opts.date)};
     if (from) p.revision.from = from;
     if (clean(opts.notes)) p.revision.notes = String(opts.notes).slice(0, LIMIT.notes);
     return p.revision;
+  }
+  // Delete a parked draft. Its chunks stay in this session's store (an undo may need them); no save writes them.
+  function remove(p, ref) {
+    const r = draftOf(p, ref);
+    p.revisions = p.revisions.filter(x => x !== r);
+    return r;
+  }
+  // A draft's label, open ("working") or parked, while it is a draft.
+  function relabel(p, ref, letter) {
+    const w = working(p);
+    if (ref === "working" || ref == null) {
+      if (!isDraft(w)) fail("Only a draft's label can change.");
+      p.revision = {...w, letter: checkLetter(p, letter, "working")};
+      return p.revision;
+    }
+    const r = draftOf(p, ref);
+    r.letter = checkLetter(p, letter, r);
+    return r;
+  }
+  // Release a parked draft where it is: its snapshot, marked released, replaces its root.
+  function freezeEntry(p, ref, opts = {}) {
+    const r = draftOf(p, ref), date = today(opts.date), design = decode(loaded(p).revisionStore, r.root);
+    if (opts.notes != null) { const text = String(opts.notes).slice(0, LIMIT.notes); if (text.trim()) r.notes = text; else delete r.notes; }
+    design.revision = {id: r.id, letter: r.letter, status: "released", date, ...(r.notes ? {notes: r.notes} : {}), ...(r.from ? {from: r.from} : {})};
+    const enc = store(p, design);
+    Object.assign(r, {date, root: enc.root, stored: enc.stored});
+    return released(r, opts);
   }
   // Released <-> Obsolete. A released snapshot never changes; only its status label does.
   function setStatus(p, ref, status) {
@@ -357,7 +455,7 @@ globalThis.WaffleRevisions = (() => {
     return decode(loaded(p).revisionStore, r.root);
   }
   const labelOf = (p, ref) => {
-    if (ref === "working" || ref == null) { const w = working(p); return w ? "Rev " + w.letter + (w.status === "draft" ? " (working draft)" : " (working)") : "Working design"; }
+    if (ref === "working" || ref == null) { const w = working(p); return w ? "Rev " + w.letter + (w.status === "draft" ? " (open draft)" : " (working)") : "Working design"; }
     const r = find(p, ref); return r ? "Rev " + r.letter + " · " + statusLabel(r.status) + " " + r.date : String(ref);
   };
   // Two sides for WaffleDiff.compare / WaffleDiffView.start: older first unless told otherwise.
@@ -461,17 +559,28 @@ globalThis.WaffleRevisions = (() => {
           headline: res.summary.headline, bySeverity: res.summary.bySeverity, ...(a.format === "markdown" ? {markdown: D.toMarkdown(res, {title: "Revision comparison", from: c.from, to: c.to, limit: 200})} : {})};
       }
       case "new_revision": {
-        const before = working(p);
-        const w = newFrom(p, a.from, {letter: a.letter, notes: a.notes, replaceDraft: a.replace_draft === true});
-        return {before: before ? before.letter + " (" + before.status + ")" : null, working: w.letter, status: w.status, from: w.from || null};
+        const before = working(p), parked = isDraft(before);
+        const w = newFrom(p, a.from, {letter: a.letter, notes: a.notes});
+        return {before: before ? before.letter + " (" + before.status + ")" : null, working: w.letter, status: w.status, from: w.from || null,
+          ...(parked ? {parked: before.letter} : {})};
       }
+      case "switch_revision": {
+        const before = working(p), parked = isDraft(before), w = switchTo(p, a.revision);
+        return {working: w.letter, status: w.status, ...(parked ? {parked: before.letter} : {})};
+      }
+      case "delete_revision": { const r = remove(p, a.revision); return {deleted: r.letter}; }
       case "release_revision": {
-        const pre = checksOf(p, a);
+        // revision: a parked draft, released where it is; its checks run on its own design. Omitted: the open draft.
+        const named = a.revision == null || a.revision === "" ? null : find(p, a.revision) || fail("There is no revision " + a.revision + ".");
+        const parked = named && named.id !== working(p)?.id && named.status === "draft" ? named : null;
+        if (named && !parked && named.status !== "draft") fail("Rev " + named.letter + " is already " + statusLabel(named.status).toLowerCase() + ".");
+        const pre = checksOf(parked ? designOf(p, parked.id) : p, a);
         const R = G.WaffleRelease;
         const blocked = R && pre.ran ? R.blocking(pre.checks, a.overrides || []) : [];
         if (blocked.length) fail("Release blocked by failed checks: " + blocked.map(c => c.label + " (" + c.summary + ")").join("; ") + ". Fix them or pass overrides with a reason.");
-        const w = working(p), letter = w && !w.legacy ? w.letter : a.letter || nextLetter(p);
-        const entry = freeze(p, {notes: a.notes, letter, checks: pre.checks, overrides: a.overrides, outputs: outputsFolder(p, letter) + "/"});
+        const w = working(p), letter = parked ? parked.letter : w && !w.legacy ? w.letter : a.letter || nextLetter(p);
+        const opts = {notes: a.notes, letter, checks: pre.checks, overrides: a.overrides, outputs: outputsFolder(p, letter) + "/"};
+        const entry = parked ? freezeEntry(p, parked.id, opts) : freeze(p, opts);
         return {revision: entry.letter, status: entry.status, date: entry.date, stored: entry.stored, checks: pre.checks.map(c => ({id: c.id, status: c.status, summary: c.summary})),
           checks_ran: pre.ran, outputs: {tool: "release", args: {job: pre.job || "Generic fab + assembly", revision: entry.letter, output_dir: String(entry.letter).replace(/[^\w.-]+/g, "_"), mode: "write"},
             note: "output_dir is relative to <project>-outputs/, so the files land in <project>-outputs/" + entry.letter + "/."}};
@@ -509,7 +618,7 @@ globalThis.WaffleRevisions = (() => {
   if (typeof document !== "undefined") G.WaffleNavCommon?.ready?.(install);
 
   return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, canon, encode, decode, reach, working, list, find, locked, statusLabel, nextLetter, letterAt,
-    validate, start, setNotes, frozenDesign, freeze, newFrom, setStatus, gc, packPlan, NOT_LOADED, storeStats, designOf, labelOf, compare, fields, bom, summary, outputsFolder,
+    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, setStatus, gc, packPlan, NOT_LOADED, storeStats, designOf, labelOf, compare, fields, bom, summary, outputsFolder,
     allow, guard, message, headless});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisions;
