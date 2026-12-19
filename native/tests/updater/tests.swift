@@ -51,6 +51,7 @@ private let fm = FileManager.default
         try locations(work, key: key)
         try swaps(work)
         try await workers(work)
+        try keeping(work)
         try tidying(work)
         print("RESULT ok")
     }
@@ -171,6 +172,8 @@ private let fm = FileManager.default
         try require(refusal(link)?.contains("can't replace itself") == true, "a link to the app offers Download")
         let volume = work.appendingPathComponent("read-only/Waffle.app")
         try require(refusal(volume)?.contains("read-only volume") == true, "a read-only volume offers Download: \(refusal(volume) ?? "")")
+        let fat = work.appendingPathComponent("fat/Waffle.app")
+        try require(refusal(fat)?.contains("in one step") == true, "a volume without a one-rename swap offers Download: \(refusal(fat) ?? "")")
         let translocated = work.appendingPathComponent("AppTranslocation/X/d/Waffle.app")
         try install(work, at: translocated)
         try require(refusal(translocated)?.contains("temporary location") == true, "a translocated copy offers Download")
@@ -196,6 +199,8 @@ private let fm = FileManager.default
         var refusedRequest = request
         refusedRequest["data"] = zip.prefix(zip.count - 10).base64EncodedString()
         try refuses("wrong size") { _ = try MacUpdate.stage(refusedRequest, app: installed) }
+        refusedRequest["data"] = (zip + Data(count: 3 << 20)).base64EncodedString()
+        try refuses("wrong size") { _ = try MacUpdate.stage(refusedRequest, app: installed) }   // refused before decoding
         refusedRequest = request
         refusedRequest["signature"] = signature(body, Curve25519.Signing.PrivateKey())
         try refuses("signature is not valid") { _ = try MacUpdate.stage(refusedRequest, app: installed) }
@@ -240,10 +245,12 @@ private let fm = FileManager.default
         print("PASS atomic swap and swap back")
     }
 
-    /// The worker, out of process: a commit once the new version reports ready, and a restore when it exits first.
+    /// The worker, out of process: a commit once the new version reports ready, a restore when it exits first, and
+    /// a prompt restore (stopped with SIGTERM) when it reports a failed start.
     static func workers(_ work: URL) async throws {
-        for succeeds in [true, false] {
-            let parent = work.appendingPathComponent(succeeds ? "Commit" : "Rollback", isDirectory: true)
+        for (name, fixture) in [("Commit", "Ready.app"), ("Rollback", "New.app"), ("Failed", "Failing.app")] {
+            let succeeds = name == "Commit", started = ProcessInfo.processInfo.systemUptime
+            let parent = work.appendingPathComponent(name, isDirectory: true)
             let installed = parent.appendingPathComponent("Waffle.app", isDirectory: true)
             try install(work, at: installed)
             let executable = installed.appendingPathComponent("Contents/MacOS/Waffle")
@@ -255,7 +262,7 @@ private let fm = FileManager.default
             let original = UpdateStamp.read(installed)!
             let staged = StagedUpdate(directory: directory, original: original, version: "1.2.0")
             try fm.createDirectory(at: staged.candidate.deletingLastPathComponent(), withIntermediateDirectories: false)
-            try fm.copyItem(at: work.appendingPathComponent(succeeds ? "Ready.app" : "New.app"), to: staged.candidate)
+            try fm.copyItem(at: work.appendingPathComponent(fixture), to: staged.candidate)
             let new = UpdateStamp.read(staged.candidate)
             let editor = try UpdateRestart.launch(installed, arguments: ["--fixture-handoff", directory.lastPathComponent])
             let rollback = parent.appendingPathComponent("rollback"), workerError = parent.appendingPathComponent("worker-error")
@@ -272,8 +279,28 @@ private let fm = FileManager.default
                 let told = (try? String(contentsOf: rollback, encoding: .utf8)) ?? ""
                 try require(told.contains("previous version was restored"), "the previous version reopens and says why: \(told)")
             }
+            if name == "Failed" {
+                try require(ProcessInfo.processInfo.systemUptime - started < 20, "a failed start is restored at once, not after the ready deadline")
+            }
         }
-        print("PASS out-of-process hand-off, commit after ready, restore and reopen when the new version fails to start")
+        print("PASS out-of-process hand-off, commit after ready, restore and reopen when the new version exits or reports a failed start")
+    }
+
+    /// A swap that can't be undone: the previous app leaves the update folder, which the next launch removes.
+    static func keeping(_ work: URL) throws {
+        let parent = work.appendingPathComponent("Keep", isDirectory: true), app = parent.appendingPathComponent("Waffle.app")
+        try install(work, at: app)
+        var template = parent.appendingPathComponent(StagedUpdate.prefix + "XXXXXX").path.utf8CString
+        _ = template.withUnsafeMutableBufferPointer { mkdtemp($0.baseAddress!) }
+        let directory = URL(fileURLWithPath: template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) })
+        let staged = StagedUpdate(directory: directory, original: UpdateStamp.read(app)!, version: "1.2.0")
+        try fm.createDirectory(at: staged.candidate.deletingLastPathComponent(), withIntermediateDirectories: false)
+        try fm.copyItem(at: work.appendingPathComponent("New.app"), to: staged.candidate)
+        try fm.createDirectory(at: parent.appendingPathComponent("Waffle (previous).app"), withIntermediateDirectories: false)
+        let kept = UpdateRestart.keepPrevious(staged, beside: app)
+        try require(kept.lastPathComponent == "Waffle (previous 2).app" && UpdateStamp.read(kept) != nil && !fm.fileExists(atPath: directory.path),
+                    "the previous app is kept beside the installed one, outside the folder a launch removes: \(kept.path)")
+        print("PASS the previous app kept when a swap can't be undone")
     }
 
     static func tidying(_ work: URL) throws {

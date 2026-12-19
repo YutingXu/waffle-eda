@@ -590,6 +590,7 @@ final class EditorWebView: WKWebView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if Desktop.inputLocked { return [] }   // locked for Install update: nothing may change the project
         notifyHover("enter", sender)
         if dropSource(sender) != nil { return .copy }
         guard let urls = fileDrop(sender) else { return super.draggingEntered(sender) }
@@ -597,6 +598,7 @@ final class EditorWebView: WKWebView {
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if Desktop.inputLocked { return [] }
         notifyHover("over", sender)
         if dropSource(sender) != nil { return .copy }
         guard let urls = fileDrop(sender) else { return super.draggingUpdated(sender) }
@@ -615,6 +617,7 @@ final class EditorWebView: WKWebView {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if Desktop.inputLocked { return false }
         notifyHover("leave", nil)
         if let source = dropSource(sender), let offer = offerTypedDrop {
             let point = convert(sender.draggingLocation,from:nil)
@@ -895,6 +898,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             "WebAutomaticTextReplacementEnabled": false, "WebAutomaticLinkDetectionEnabled": false,
             "WebGrammarCheckingEnabled": false
         ])
+        if Self.updateReadyFile != nil { Self.lockInput() }
         createEditorWindow()
         // The worker restored this version after an update failed (Updater.swift) and says why.
         if let detail = Self.updateFailure, let window {
@@ -1112,12 +1116,13 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
               // The host waits for WebKit to present the settled frame before revealing the window.
               window.webkit.messageHandlers.atriumHost.postMessage('{"action":"launchReady"}');
               // A launch that Install update started (Updater.swift): the worker keeps it only once the workbench
-              // itself has started, whatever the launch shows, the start page included. A failed preparation
-              // reports nothing, so the previous version is restored. As bridge.js does for Windows.
-              const workbench = globalThis.WaffleNavHost;
-              if (window.__waffleUpdateReady && !failed && typeof workbench?.prepareWorkbench === 'function')
-                Promise.resolve().then(() => workbench.prepareWorkbench())
-                  .then(() => { window.webkit.messageHandlers.atriumHost.postMessage('{"action":"updateReady"}'); }, () => {});
+              // itself has started, whatever the launch shows, the start page included, as bridge.js does for
+              // Windows. A failed start says so at once, so the previous version is back before anyone works here.
+              const workbench = globalThis.WaffleNavHost, report = failure => window.webkit.messageHandlers.atriumHost
+                .postMessage(JSON.stringify({action: 'updateReady', ...(failure ? {failed: true} : {})}));
+              if (!window.__waffleUpdateReady) return;
+              if (failed || typeof workbench?.prepareWorkbench !== 'function') report(true);
+              else Promise.resolve().then(() => workbench.prepareWorkbench()).then(() => report(false), () => report(true));
             };
             if (dialog?.matches('.sp-dialog.sp-launch') || !editor?.prepareLaunch) post();
             else Promise.resolve(editor.prepareLaunch()).then(post, error => {failed = true; editor.info?.(error.message); post();});
@@ -1174,7 +1179,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         inject("window.__waffleHostAccent = \(systemAccent())")
         // Help › Check for updates… › Install update (Updater.swift); the ready report only in a launch the worker started.
         inject("window.__waffleUpdateInstall = true")
-        if revealTimer != nil, !isWorkspacePeer, Self.updateReadyFile != nil, !Self.updateReadyReported { inject("window.__waffleUpdateReady = true") }
+        // A launch the worker started takes no input until it reports, so the worker can stop it without losing anything.
+        if revealTimer != nil, !isWorkspacePeer, Self.updateReadyFile != nil, !Self.updateReadyReported {
+            inject("window.__waffleUpdateReady = true; document.documentElement.inert = true")
+        }
         inject(EditorWebView.wheelNotchScript)
         inject(bridgeSource)
         let view = EditorWebView(frame: .zero, configuration: config)
@@ -1351,6 +1359,13 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     // File › Open recent lists the remembered projects each time it opens.
+    /// While locked for Install update, the app's own menu commands are unavailable (their key equivalents too).
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard Self.inputLocked, item.target === self || item.target == nil && item.action == #selector(menuCommand(_:)) else { return true }
+        return ![#selector(menuCommand(_:)), #selector(closeWindow(_:)), #selector(openRecentProject(_:)), #selector(clearRecentProjects(_:)),
+                 #selector(pauseExtensions(_:))].contains(item.action)
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === openRecentMenu else { return }
         menu.removeAllItems()
@@ -1368,6 +1383,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     @objc private func openRecentProject(_ sender: NSMenuItem) {
+        if Self.inputLocked { NSSound.beep(); return }
         guard let url = try? recent.allowed(sender.representedObject) else {
             NSSound.beep(); return
         }
@@ -1434,6 +1450,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     // A keyboard equivalent follows the active keymap. Clicking a menu item still runs the action on its label.
     private func webKeyboardEquivalent(_ sender: NSMenuItem, unhandled: @escaping () -> Void) -> Bool {
+        if Self.inputLocked { NSSound.beep(); return true }
         let modifiers: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
         let equivalent = sender.keyEquivalent.lowercased()
         guard initialPageReady, window.attachedSheet == nil, NSApp.keyWindow === window,
@@ -1472,6 +1489,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     @objc private func menuCommand(_ sender: NSMenuItem) {
+        if Self.inputLocked { NSSound.beep(); return }
         if let editor = Self.frontEditor, editor !== self { editor.menuCommand(sender); return }
         guard let action = sender.representedObject as? String else { return }
         let editing = ["cut":"cut:", "copy":"copy:", "paste":"paste:", "select-all":"selectAll:", "undo":"undo:", "redo":"redo:"]
@@ -1494,7 +1512,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     private func issue(_ action: String) {
-        guard initialPageReady, !Self.updateInputLocked, !Self.updateHandoff else { return }
+        guard initialPageReady, !Self.inputLocked else { return }
         let script = """
         if (openingFile) globalThis.__waffleOpeningProject = true;
         if (['undo','redo'].includes(action) && document.activeElement?.matches('input, textarea, [contenteditable=true]')) {
@@ -1507,8 +1525,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     func application(_ sender: NSApplication, openFiles filenames: [String]) {
-        // Opening a file cancels an update that hasn't been handed off; after the hand-off Waffle is quitting.
-        if Self.updateHandoff { sender.reply(toOpenOrPrint: .failure); return }
+        // Opening a file cancels an update that isn't being handed off (it ends at once and unlocks the windows, so the
+        // open goes through); from the hand-off on Waffle is quitting.
+        if Self.updateHandoff || Self.pendingUpdate?.handingOff == true { sender.reply(toOpenOrPrint: .failure); return }
         Self.cancelUpdate()
         let editor = Self.frontEditor ?? self
         editor.queueOpen(filenames.map { URL(fileURLWithPath: $0) })
@@ -1521,7 +1540,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     func application(_ sender: NSApplication, open urls: [URL]) {
-        if Self.updateHandoff { return }
+        if Self.updateHandoff || Self.pendingUpdate?.handingOff == true { return }
         Self.cancelUpdate()
         for url in urls where url.scheme == "waffle" {
             let text = url.absoluteString
@@ -2004,7 +2023,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         // Locked for the restart, or quitting into the update: nothing closes on its own.
-        if Self.updateInputLocked || Self.updateHandoff { NSSound.beep(); return false }
+        if Self.inputLocked { NSSound.beep(); return false }
         // Closing the window that asked cancels the update that hasn't been handed off, then closes as usual.
         if Self.pendingUpdate?.owner === self { Self.cancelUpdate() }
         if let group = workspaceGroup, group.writer === self,
@@ -2031,11 +2050,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             Self.editors.forEach { $0.finishWindowWrites() }
             return .terminateNow
         }
-        // Quit cancels an update that hasn't been handed off and doesn't quit; during the hand-off Waffle quits anyway.
-        if let pending = Self.pendingUpdate {
-            if !pending.handingOff { Self.cancelUpdate() }
-            return .terminateCancel
-        }
+        // During the hand-off Waffle quits by itself in a moment. Before it, Quit (or a logout) cancels the update,
+        // which ends at once, and then quits as it always does.
+        if Self.pendingUpdate?.handingOff == true { return .terminateCancel }
+        Self.cancelUpdate()
         if Self.reviewingQuit { return .terminateCancel }
         guard Self.editors.contains(where: { $0.needsSaveReview }) else {
             Self.editors.forEach { $0.finishWindowWrites() }
@@ -2119,12 +2137,27 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         var lock: UpdateLock?
         var question: NSAlert?
         weak var questionSheet: NSWindow?   // still attached while its answer runs
+        var handedOff = false               // the worker owns the folder
         var cancelled = false, handingOff = false
         init(owner: Desktop, id: Int) { self.owner = owner; self.id = id }
     }
     private static var pendingUpdate: PendingUpdate?
     private static var updateHandoff = false
+    // Input locked: from Save All's success until the lock ends or Waffle quits, and in a launch the worker started
+    // until it reports. Keys and clicks in the windows' content, menu commands, key equivalents and drops stop here.
     private static var updateInputLocked = false
+    private static var updateInputMonitor: Any?
+    fileprivate static var inputLocked: Bool { updateInputLocked || updateHandoff }
+    private static func lockInput() {
+        updateInputLocked = true
+        guard updateInputMonitor == nil else { return }
+        updateInputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
+            guard let w = event.window, editors.contains(where: { $0.window === w || $0.toolWindows.values.contains { $0.panel === w } }),
+                  event.type == .keyDown || event.type == .keyUp || w.contentLayoutRect.contains(event.locationInWindow) else { return event }
+            if event.type == .keyDown || event.type == .leftMouseDown { NSSound.beep() }
+            return nil
+        }
+    }
     private static let updateReadyFile = UpdateRestart.readyFile(arguments: CommandLine.arguments, app: Bundle.main.bundleURL)
     private static var updateReadyReported = false
     private static var tidiedUpdates = false
@@ -2152,20 +2185,26 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         }
     }
 
-    /// Answers the page once and ends the install. The staged folder goes too, unless the worker has it.
+    /// Ends the install and answers the page once. The staged folder goes, unless the worker has it; a step that
+    /// finishes after a cancel lands here too and only removes what it staged.
     private static func finishUpdate(_ pending: PendingUpdate, _ value: Any = NSNull(), error: String? = nil) {
+        guard !pending.handedOff else { return }
+        pending.staged?.discard()
+        pending.staged = nil
+        pending.lock = nil
         guard pendingUpdate === pending else { return }
         pendingUpdate = nil
         if updateInputLocked { unlockForUpdate() }
-        pending.staged?.discard()
-        pending.lock = nil
         pending.owner?.reply(pending.id, value, error: error)
     }
 
+    /// Window close, Quit, a logout or a file open before the hand-off: the install ends now, the windows unlock, and
+    /// Quit, Close and logout work again at once.
     private static func cancelUpdate() {
         guard let pending = pendingUpdate, !pending.handingOff else { return }
         pending.cancelled = true
         if let question = pending.question, let window = pending.owner?.window { window.endSheet(question.window, returnCode: .cancel) }
+        finishUpdate(pending, ["outcome": "cancelled"])
     }
 
     private func askToRestart(_ pending: PendingUpdate, _ staged: Result<(StagedUpdate, UpdateLock), Error>) {
@@ -2245,19 +2284,22 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     /// and every folder write applied, before the hand-off. A save still finishing is waited for, up to 10 s.
     private func lockForUpdate(_ pending: PendingUpdate, attempt: Int = 0) {
         let editors = Self.editors
-        Self.updateInputLocked = true
-        var answers: [(Desktop, [String: Any]?)] = [], remaining = editors.count
+        Self.lockInput()
+        var answers: [(Desktop, [String: Any]?)] = [], remaining = editors.count, over = false
         let script = """
             const update = await window.WaffleLazy?.need?.("WaffleUpdate").catch(() => null);
             return update?.lockForRestart?.() ?? {loading: true};
             """
         let settled = {
+            guard !over else { return }
+            over = true
             guard !pending.cancelled, Self.pendingUpdate === pending else { Self.finishUpdate(pending, ["outcome": "cancelled"]); return }
             for (editor, answer) in answers {
                 let name = editor.updateName
                 if let cause = editor.notReadyForUpdate() { Self.refuseUpdate(pending, editor, cause); return }
                 if answer?["locked"] as? Bool == true || answer?["saving"] != nil { continue }
                 if let title = answer?["dialog"] as? String { Self.refuseUpdate(pending, editor, "Close “\(title.prefix(80))” in \(name)"); return }
+                if let held = answer?["unsaved"] as? String { Self.refuseUpdate(pending, editor, "Save or close \(held.prefix(80)) in \(name)"); return }
                 if answer?["unsaved"] != nil { Self.refuseUpdate(pending, editor, "Save your changes in \(name)"); return }
                 Self.refuseUpdate(pending, editor, "Wait for \(name) to finish opening"); return
             }
@@ -2279,12 +2321,20 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                 answers.append((editor, nil)); remaining -= 1; continue
             }
             web.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
+                guard !over else { return }
                 if case .success(let value) = result { answers.append((editor, value as? [String: Any])) } else { answers.append((editor, nil)) }
                 remaining -= 1
                 if remaining == 0 { settled() }
             }
         }
         if remaining == 0 { settled() }
+        // A page that never answers (busy, or a promise that never settles) ends the round: every window unlocks.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+            guard !over, Self.pendingUpdate === pending else { return }
+            over = true
+            let silent = editors.first { editor in !answers.contains { $0.0 === editor } }
+            Self.refuseUpdate(pending, silent, "Wait for \(silent?.updateName ?? "every window") to respond")
+        }
     }
 
     private func handOffUpdate(_ pending: PendingUpdate, _ editors: [Desktop], _ finished: Bool) {
@@ -2297,7 +2347,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             let editor = editors.first { !$0.applyingFolders.isEmpty }
             Self.refuseUpdate(pending, editor, "Wait for \(editor?.updateName ?? "Waffle") to finish saving"); return
         }
-        guard !UpdateRestart.otherInstance(Bundle.main.bundleURL), let executable = Bundle.main.executableURL else {
+        guard !UpdateRestart.otherInstance(Bundle.main.bundleURL), let executable = Bundle.main.executableURL, !pending.cancelled else {
             Self.refuseUpdate(pending, nil, "Quit the other copy of Waffle"); return
         }
         pending.handingOff = true
@@ -2306,6 +2356,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             DispatchQueue.main.async {
                 if case .failure(let error) = worker { Self.finishUpdate(pending, error: error.localizedDescription); return }
                 // The worker has the folder and waits for this process to exit. The windows stay locked.
+                pending.handedOff = true
                 Self.updateHandoff = true
                 Self.pendingUpdate = nil
                 pending.owner?.reply(pending.id, ["outcome": "restarting"])
@@ -2316,14 +2367,21 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     private static func unlockForUpdate() {
         updateInputLocked = false
-        for editor in editors { editor.web?.evaluateJavaScript("document.documentElement.inert = false", completionHandler: nil) }
+        if let monitor = updateInputMonitor { NSEvent.removeMonitor(monitor); updateInputMonitor = nil }
+        // The editor and its torn-off tool windows (WaffleUpdate.unlockRestart).
+        for editor in editors {
+            editor.web?.evaluateJavaScript("globalThis.WaffleUpdate ? WaffleUpdate.unlockRestart() : document.documentElement.inert = false; void 0",
+                                           completionHandler: nil)
+        }
     }
 
-    /// The page of a launch the worker started reports that its workbench has started: the worker keeps this version.
-    private func reportUpdateReady() {
+    /// The page of a launch the worker started reports its start: ready (the worker keeps this version, and the
+    /// windows take input) or failed (the worker restores the previous version at once).
+    private func reportUpdateReady(failed: Bool) {
         guard !isWorkspacePeer, let file = Self.updateReadyFile, !Self.updateReadyReported else { return }
         Self.updateReadyReported = true
-        try? Data(String(getpid()).utf8).write(to: file, options: .atomic)
+        try? Data((failed ? "failed" : String(getpid())).utf8).write(to: file, options: .atomic)
+        if !failed { Self.unlockForUpdate() }
     }
 
     /// Once a launch has settled: update folders nothing holds (a quit, a crash or a stopped worker left them).
@@ -3481,7 +3539,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
               let request = (try? JSONSerialization.jsonObject(with: data)) as? [String:Any],
               let action = request["action"] as? String else { return }
         if action == "launchReady" { revealAfterPresentation(); Self.tidyUpdates(); return }
-        if action == "updateReady" { reportUpdateReady(); return }
+        if action == "updateReady" { reportUpdateReady(failed: request["failed"] as? Bool == true); return }
         if action == "workspaceLaunchFailed" { workspaceLaunchFailed(); return }
         if action == "butterDropEnabled" {
             guard let view = web as? EditorWebView else { return }

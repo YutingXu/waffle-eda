@@ -412,10 +412,27 @@ struct UpdateLocation {
               access(parent.path, W_OK | X_OK) == 0, access(app.path, W_OK) == 0 else {
             return "Waffle can't replace itself in “\(parent.lastPathComponent)”. Download the update and install it yourself."
         }
+        guard Self.swapsInOneRename(volume) else {
+            return "This copy of Waffle is on a volume that can't swap it for the new version in one step, such as a FAT disk or a network share. Download the update and install it yourself."
+        }
         guard let leaf = pins.leaf, UpdateCode.signed(app, leaf: leaf) else {
             return "This build isn't signed with Waffle's release identity, so it can't install updates. Download the update and install it yourself."
         }
         return nil
+    }
+
+    /// The volume swaps two folders in one rename (RENAME_SWAP): APFS and HFS+ do; FAT, exFAT and most network shares
+    /// don't, so an install there would save and quit only to fail at the swap.
+    static func swapsInOneRename(_ volume: statfs) -> Bool {
+        var root = volume, list = attrlist()
+        list.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+        list.volattr = attrgroup_t(ATTR_VOL_INFO) | attrgroup_t(ATTR_VOL_CAPABILITIES)
+        struct Reply { var length: UInt32; var capabilities: vol_capabilities_attr_t }
+        var reply = Reply(length: 0, capabilities: vol_capabilities_attr_t())
+        let mount = withUnsafePointer(to: &root.f_mntonname) { $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) } }
+        guard getattrlist(mount, &list, &reply, MemoryLayout<Reply>.size, 0) == 0 else { return false }
+        let bit = UInt32(VOL_CAP_INT_RENAME_SWAP)
+        return reply.capabilities.valid.1 & bit != 0 && reply.capabilities.capabilities.1 & bit != 0
     }
 
     static func version(_ app: URL) -> String? {
@@ -594,7 +611,11 @@ enum MacUpdate {
         let offer = try UpdateOffer.verified(manifest: decoded(request["manifest"], cap: UpdateManifest.maxBytes),
                                              signature: request["signature"] as? String, key: key,
                                              installed: UpdateLocation.version(app) ?? "")
-        let data = try decoded(request["data"], cap: 2_000_000_000)
+        // A payload whose base64 can't decode to the signed size is refused before it is decoded.
+        guard (request["data"] as? String)?.utf8.count == (Int(offer.size) + 2) / 3 * 4 else {
+            throw UpdateError.failed("The downloaded update has the wrong size, so nothing was installed.")
+        }
+        let data = try decoded(request["data"], cap: Int(offer.size))
         try offer.check(data)
         if let reason = location.refusal(pins: pins) { throw UpdateError.refused(reason) }
         return try StagedUpdate.prepare(offer, data: data, at: location, leaf: pins.leaf!)
@@ -623,22 +644,52 @@ enum UpdateRestart {
         return process
     }
 
-    /// The new editor writes its pid to the ready file once its workbench has started (main.swift, updateReady).
+    /// The new editor writes its pid to the ready file once its workbench has started, or "failed" at once when its
+    /// start failed (main.swift, updateReady). It takes no input until then, so stopping one that never reports loses
+    /// nothing typed in it.
     static func awaitReady(_ process: Process, at readyFile: URL, timeout: TimeInterval = readyTimeout) throws {
         let deadline = ProcessInfo.processInfo.systemUptime + timeout, expected = Data(String(process.processIdentifier).utf8)
         while process.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
-            if (try? Data(contentsOf: readyFile)) == expected, process.isRunning { return }
+            let report = try? Data(contentsOf: readyFile)
+            if report == expected, process.isRunning { return }
+            if report == Data("failed".utf8) { break }
             Thread.sleep(forTimeInterval: 0.05)
         }
-        if process.isRunning { kill(process.processIdentifier, SIGKILL); process.waitUntilExit() }
+        stop(process)
         throw UpdateError.failed("The new version of Waffle didn't start, so the previous version was restored.")
     }
 
-    /// Another Waffle running from this app, other than this process.
-    static func otherInstance(_ app: URL) -> Bool {
+    /// SIGTERM, then SIGKILL after 5 s.
+    static func stop(_ process: Process, grace: TimeInterval = 5) {
+        guard process.isRunning else { return }
+        kill(process.processIdentifier, SIGTERM)
+        let until = ProcessInfo.processInfo.systemUptime + grace
+        while process.isRunning && ProcessInfo.processInfo.systemUptime < until { Thread.sleep(forTimeInterval: 0.05) }
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        process.waitUntilExit()
+    }
+
+    /// Another Waffle running from this app, other than this process and `editor` (the one that just quit, which
+    /// LaunchServices may list a moment longer).
+    static func otherInstance(_ app: URL, besides editor: Int32 = 0) -> Bool {
         NSRunningApplication.runningApplications(withBundleIdentifier: UpdatePins.identifier).contains {
-            $0.processIdentifier != getpid() && !$0.isTerminated && $0.bundleURL?.standardizedFileURL.path == app.standardizedFileURL.path
+            $0.processIdentifier != getpid() && $0.processIdentifier != editor && !$0.isTerminated &&
+                $0.bundleURL?.standardizedFileURL.path == app.standardizedFileURL.path
         }
+    }
+
+    /// After a swap that can't be undone, the previous app moves out of the update folder, which the next launch
+    /// removes, to "Waffle (previous).app" beside the installed one. -> where it is now.
+    static func keepPrevious(_ staged: StagedUpdate, beside app: URL) -> URL {
+        let parent = app.deletingLastPathComponent()
+        for n in 1...99 {
+            let target = parent.appendingPathComponent(n == 1 ? "Waffle (previous).app" : "Waffle (previous \(n)).app", isDirectory: true)
+            if UpdateStamp.info(target) == nil, rename(staged.candidate.path, target.path) == 0 {
+                staged.discard()
+                return target
+            }
+        }
+        return staged.candidate
     }
 
     /// --waffle-update-worker <folder> <version> <device> <inode> <editor pid>. Returns the exit status.
@@ -668,7 +719,7 @@ enum UpdateRestart {
             let held = open(location.app.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             defer { if held >= 0 { close(held) } }
             guard held >= 0, flock(held, LOCK_EX | LOCK_NB) == 0 else { throw UpdateError.failed("Another copy of Waffle is installing an update.") }
-            guard !otherInstance(location.app) else { throw UpdateError.failed("Another copy of Waffle opened while the update was installing.") }
+            let opened = UpdateError.failed("Another copy of Waffle opened while the update was installing.")
             let pins = UpdatePins.read(location.app)
             guard let leaf = pins.leaf, let installed = UpdateLocation.version(location.app).flatMap(UpdateText.version),
                   let offered = UpdateText.version(staged.version), UpdateText.newer(offered, than: installed) else {
@@ -679,14 +730,18 @@ enum UpdateRestart {
             guard UpdateStamp.read(location.app) == staged.original, let replacement = UpdateStamp.read(staged.candidate) else {
                 throw UpdateError.failed("The installed Waffle changed before the update could be installed.")
             }
+            // Checked last before the swap (the verification above takes seconds) and again after it: a copy opened
+            // from the Dock meanwhile would run from a bundle that moves away and is deleted.
+            guard !otherInstance(location.app, besides: editor) else { throw opened }
             try staged.swap(location.app)
             swapped = true
             do {
+                guard !otherInstance(location.app, besides: editor) else { throw opened }
                 let process = try launch(location.app, arguments: ["--waffle-update-ready", directory.lastPathComponent])
                 try awaitReady(process, at: staged.readyFile)
             } catch {
                 guard UpdateStamp.read(location.app) == replacement, UpdateStamp.read(staged.candidate) == staged.original else {
-                    throw UpdateError.failed("The installed Waffle changed during the restart. The previous version is at \(staged.candidate.path).")
+                    throw UpdateError.failed("The installed Waffle changed during the restart.")
                 }
                 try staged.swap(location.app)
                 swapped = false
@@ -695,10 +750,11 @@ enum UpdateRestart {
             staged.discard()
             return 0
         } catch {
-            if !swapped { staged.discard() }
-            if !swapped, !otherInstance(location.app),
-               (try? launch(location.app, arguments: ["--waffle-update-failed", error.localizedDescription])) != nil { return 1 }
-            if let reportFailure { reportFailure(error.localizedDescription) } else { presentFailure(error.localizedDescription) }
+            var detail = error.localizedDescription
+            if swapped { detail += " The previous version is at \(keepPrevious(staged, beside: location.app).path)." } else { staged.discard() }
+            if !swapped, !otherInstance(location.app, besides: editor),
+               (try? launch(location.app, arguments: ["--waffle-update-failed", detail])) != nil { return 1 }
+            if let reportFailure { reportFailure(detail) } else { presentFailure(detail) }
             return 1
         }
     }

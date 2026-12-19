@@ -9,11 +9,11 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/waffle-updater-test.XXXXXX")
 home="$work/home"
 keychain="$work/signing.keychain-db"
-volume="$work/read-only"
+volume="$work/read-only" fat="$work/fat"
 mkdir -p "$home"
 sec() { HOME="$home" security "$@"; }
 cleanup() {
-    if [ -d "$volume" ]; then hdiutil detach -quiet -force "$volume" >/dev/null 2>&1 || true; fi
+    for v in "$volume" "$fat"; do if [ -d "$v" ]; then hdiutil detach -quiet -force "$v" >/dev/null 2>&1 || true; fi; done
     if [ -f "$keychain" ]; then sec delete-keychain "$keychain" >/dev/null 2>&1 || true; fi
     chmod -R u+w "$work" 2>/dev/null || true
     rm -rf "$work"
@@ -57,6 +57,29 @@ int main(int argc, char **argv) {
 }
 C
 
+# A new version whose start fails: it reports so at once, then keeps running until it is stopped (SIGTERM).
+cat > "$work/failing.c" <<'C'
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    if (argc != 3 || strcmp(argv[1], "--waffle-update-ready")) return 1;
+    char parent[PATH_MAX], marker[PATH_MAX];
+    if (!realpath(argv[0], parent)) return 2;
+    for (int i = 0; i < 4; ++i) *strrchr(parent, '/') = 0;
+    snprintf(marker, sizeof(marker), "%s/%s/ready", parent, argv[2]);
+    FILE *file = fopen(marker, "w");
+    if (!file) return 3;
+    fputs("failed", file);
+    fclose(file);
+    sleep(100);
+    return 0;
+}
+C
+
 identity() {
     printf '%s\n' '[req]' 'distinguished_name=dn' 'x509_extensions=ext' 'prompt=no' '[dn]' "CN=$1" '[ext]' \
         'basicConstraints=critical,CA:false' 'keyUsage=critical,digitalSignature' 'extendedKeyUsage=critical,codeSigning' > "$work/$2.cnf"
@@ -80,6 +103,7 @@ public=$(openssl pkey -inform DER -in "$work/update-key.der" -pubout -outform DE
 
 bundle New.app 1.2.0
 bundle Ready.app 1.2.0 "$work/ready.c"
+bundle Failing.app 1.2.0 "$work/failing.c"
 bundle Installed.app 1.1.0
 # The installed build's own pins: its page's key line and its signing leaf.
 mkdir -p "$work/Installed.app/Contents/Resources/app/shell/workbench"
@@ -91,6 +115,7 @@ ditto "$work/New.app" "$work/OtherRequirement.app"
 ditto "$work/Installed.app" "$work/Unsigned.app"
 sign "Waffle Updater Test" New.app
 sign "Waffle Updater Test" Ready.app
+sign "Waffle Updater Test" Failing.app
 sign "Waffle Updater Test" Installed.app
 sign "Waffle Updater Other" Other.app
 sign - AdHoc.app
@@ -106,6 +131,10 @@ done
 mkdir "$work/volume" && ditto "$work/Installed.app" "$work/volume/Waffle.app"
 hdiutil create -quiet -srcfolder "$work/volume" -format UDZO "$work/volume.dmg"
 hdiutil attach -quiet -readonly -nobrowse -mountpoint "$volume" "$work/volume.dmg"
+# The installed copy on a writable volume that can't swap two folders in one rename (FAT).
+hdiutil create -quiet -size 20m -fs MS-DOS -volname WAFFLEFAT "$work/fat.dmg"
+hdiutil attach -quiet -nobrowse -mountpoint "$fat" "$work/fat.dmg"
+ditto "$work/Installed.app" "$fat/Waffle.app"
 
 xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos13.0" -module-cache-path "$work/module-cache" \
     "$root/native/macos/Updater.swift" "$root/native/tests/updater/tests.swift" -o "$work/tests"
