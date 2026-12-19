@@ -451,10 +451,11 @@ def harvest(cat):
     return uses, shell
 
 
-# Local plural helpers that route through WaffleI18n.plural (i18n-core.js): each call with literal
+# Local plural helpers that route through WaffleI18n.plural (i18n-core.js), called directly where the
+# file's closure always loads it, or behind ?. where it may be absent: each call with literal
 # words becomes "plural.<slug>": "{count, plural, one {# word} other {# words}}". The slug matches
 # the JS one in i18n-core.js (lower case, runs of other characters become "_").
-PLURAL_HELPER = re.compile(r"(?:const|let)\s+(\w+)\s*=\s*\(([^)]*)\)\s*=>\s*globalThis\.WaffleI18n\?\.plural\?\.")
+PLURAL_HELPER = re.compile(r"(?:const|let)\s+(\w+)\s*=\s*\(([^)]*)\)\s*=>\s*globalThis\.WaffleI18n\??\.plural(?:\?\.)?\(")
 
 
 def plural_key(one):

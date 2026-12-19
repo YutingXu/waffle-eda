@@ -5,7 +5,7 @@
 // Built strictly from WaffleUIKit (.ui-list, .ui-row, .ui-tree-row, .ui-row-icons, .ui-badge, .ui-count, .ui-dot).
 globalThis.WaffleLibraryRows = (() => {
   const K = () => globalThis.WaffleUIKit;
-  const plural = (n, w) => globalThis.WaffleI18n?.plural?.(n, w) ?? n + " " + w + (n === 1 ? "" : "s");
+  const plural = (n, w) => globalThis.WaffleI18n.plural(n, w);
   const closedNodes = new Set();
   const openFamilies = new WeakMap();
   let branchIds = 0;
