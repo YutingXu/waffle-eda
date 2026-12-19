@@ -433,6 +433,7 @@ globalThis.WaffleInspectorHost = (() => {
         }
         const bound = fn => { const f = formBuilding; if (!f) { fn(); return; } const n = f.binders.length; fn(); if (f.binders.length === n) f.ok = false; };
         const editItem = (fn, label, touched) => h.edit(fn, label, touched ?? [item]);
+        const set = (key, v) => navHost.setField([item], key, v, {doc: d});
         const s = section(panel, title);
         const order = board ? ["Placement", "Show on board", "3D body", "Parameters", "Web links"] : item.kind === "part" ? ["Web links"] : pcb && item.kind === "track" ? ["Mask expansion"] : [];
         const at = {};
@@ -447,12 +448,8 @@ globalThis.WaffleInspectorHost = (() => {
           const activeFp = board ? A.placedFootprint(defs, item, d) : null;
           const lib = board ? ["Footprint", activeFp?.name || def.name] : ["Symbol", def.name];
           if (!board) row(s, ...lib);
-          field(s, "Designator", item.ref, v => {
-            const share = A.canShareDesignator ? A.canShareDesignator(h.doc(), item, v, defs) : {ok: !h.doc().items.some(i => i !== item && i.kind === "part" && i.ref === v), link: null};
-            if (!share.ok) { h.info("This designator is already in use."); inspect(); return; }
-            editItem(() => { item.ref = v; if (share.link) item.link = share.link; });
-          }, {key: "ref"});
-          field(s, "Comment", item.value, v => editItem(() => { item.value = v; }), {
+          field(s, "Designator", item.ref, v => set("ref", v), {key: "ref"});
+          field(s, "Comment", item.value, v => set("value", v), {
             allowEmpty: true, key: "value", valueUnit: true,
             numericUnit: () => ({R: "Ω", C: "F", L: "H"})[String(defs.get(item.def)?.prefix || item.ref || "").charAt(0).toUpperCase()]
           });
@@ -516,13 +513,13 @@ globalThis.WaffleInspectorHost = (() => {
           } else if (!pcb) G.WaffleSchObjects.inspector(s, item, h.schCtx(editItem));
         } else if (board && formBuilding) formBuilding.ok = false;
         if (item.kind === "label" && pcb && G.WafflePCBText) bound(() => G.WafflePCBText.inspector(s, item, fn => editItem(() => fn(item)), h.unit(), {info: h.info}));
-        else if (item.kind === "label" || item.kind === "netlabel") { if (formBuilding) formBuilding.ok = false; field(s, "Text", item.text, v => editItem(() => { item.text = v; if (item.autoName) delete item.autoName; })); }
+        else if (item.kind === "label" || item.kind === "netlabel") { if (formBuilding) formBuilding.ok = false; field(s, "Text", item.text, v => set("text", v)); }
         if (!pcb) G.WaffleSchObjects?.directives?.(s, item, h.schCtx(editItem));
         if ("x" in item) {
           const p = group("Placement");
           for (const k of ["x", "y"]) field(p, h.unitLabel(k.toUpperCase()), item[k], v => {
             if (pcbEdit && !pcbEdit.guardLocked([item.id], "Move")) { inspect(); return; }
-            item.kind === "part" ? h.editTransform(item, {[k]: v}) : G.WaffleSchObjects?.isFrame(item) ? h.nudgeSelection(k === "x" ? v - item.x : 0, k === "y" ? v - item.y : 0) : editItem(() => { item[k] = v; });
+            item.kind === "part" ? h.editTransform(item, {[k]: v}) : G.WaffleSchObjects?.isFrame(item) ? h.nudgeSelection(k === "x" ? v - item.x : 0, k === "y" ? v - item.y : 0) : set(k, v);
           }, {length: true, key: k});
           if (item.kind === "part") field(p, "Rotation (°)", item.angle || 0, v => {
             if (pcbEdit && !pcbEdit.guardLocked([item.id], "Rotate")) { inspect(); return; }

@@ -289,22 +289,26 @@ module.exports = async function propertiesKeep(browser) {
       await to(["ft6"], false, "a keep-out drawn as a track: a form of its own"); await to(["ft1"], true, "and the tracks' form is put back after it");
       r = await run(async () => {
         const h = WaffleNavHost, d = h.doc(), by = id => d.items.find(i => i.id === id), panel = document.getElementById("inspector");
-        h.select(["ft2"]); h.flushChrome(); await __quiet();
-        const width = [...panel.querySelectorAll("input")].find(i => i._shows === "width"), before = JSON.stringify(by("ft1"));
-        width.value = String(Waffle.units.value(.5, Waffle.units.normal(h.project().units))); width.dispatchEvent(new Event("change", {bubbles: true})); h.flushChrome(); await __quiet();
-        const out = {width: by("ft2").width, untouched: JSON.stringify(by("ft1")) === before};
+        const widen = async id => {
+          h.select([id]); h.flushChrome(); await __quiet();
+          const width = [...panel.querySelectorAll("input")].find(i => i._shows === "width");
+          width.value = String(Waffle.units.value(.5, Waffle.units.normal(h.project().units))); width.dispatchEvent(new Event("change", {bubbles: true})); h.flushChrome(); await __quiet();
+          return by(id).width;
+        };
+        const before = JSON.stringify(by("ft1")), out = {locked: await widen("ft2"), width: await widen("ft3")};
+        out.untouched = JSON.stringify(by("ft1")) === before;
         // The vertices are built when asked for, for the track shown now; a form with them built is not kept.
-        const kept = __mark(); h.select(["ft3"]); h.flushChrome(); await __quiet();
+        const kept = __mark(); h.select(["ft1"]); h.flushChrome(); await __quiet();
         const vertices = [...panel.querySelectorAll("details")].find(x => x.querySelector("summary")?.textContent === "Vertices");
         vertices.open = true; vertices.dispatchEvent(new Event("toggle")); await __quiet();
         out.vertices = vertices.querySelectorAll("input").length; out.stayed = __mark() === kept;
         vertices.open = false; vertices.dispatchEvent(new Event("toggle")); await __quiet();
-        const first = __mark(); h.select(["ft1"]); h.flushChrome(); await __quiet();
+        const first = __mark(); h.select(["ft3"]); h.flushChrome(); await __quiet();
         out.rebuiltAfterVertices = __mark() !== first;
         h.act("undo"); h.flushChrome(); await __quiet();
         return out;
       });
-      assert.deepEqual(r, {width: .5, untouched: true, vertices: 4, stayed: true, rebuiltAfterVertices: true}, "a kept track form changes the track it shows; built vertices end its keeping");
+      assert.deepEqual(r, {locked: .35, width: .5, untouched: true, vertices: 4, stayed: true, rebuiltAfterVertices: true}, "a kept track form changes the track it shows, unless it is locked; built vertices end its keeping");
       // The overview and the forms wait while another is shown.
       await to([], null, "nothing selected");
       r = await to(["fv1"], true, "a via after the overview: its form is put back");
@@ -661,7 +665,7 @@ module.exports = async function propertiesKeep(browser) {
         items.push({id: "fpd1", kind: "pad", x: 30, y: 20, w: 1, h: 1.2, shape: "rect", layer: "Top", net: nets[0], number: "1"}, {id: "fpd2", kind: "pad", x: 32, y: 20, w: 1.6, h: 1.6, shape: "round", layer: "Multi", drill: .8, net: nets[1], number: "2"},
           // Pads of the make-up of the first two that differ in every value they show, and pads of other make-ups:
           // a slotted hole, a rounded rectangle, a surface pad without paste, one on an inner layer.
-          {id: "fpd3", kind: "pad", x: 30, y: 22, w: 2, h: .6, shape: "oval", layer: "Bottom", net: nets[1], angle: 90, maskExpansion: .05, pasteExpansion: -.02, locked: true},
+          {id: "fpd3", kind: "pad", x: 30, y: 22, w: 2, h: .6, shape: "oval", layer: "Bottom", net: nets[1], angle: 90, maskExpansion: .05, pasteExpansion: -.02},
           {id: "fpd4", kind: "pad", x: 32, y: 22, w: 2.4, h: 1.6, shape: "oval", layer: "Multi", drill: .8, slotLength: 1.6, slotAngle: 30, net: nets[0], number: "4"},
           {id: "fpd5", kind: "pad", x: 30, y: 24, w: 1, h: 1, shape: "roundrect", roundrectRadiusRatio: .2, layer: "Top", number: "5"},
           {id: "fpd6", kind: "pad", x: 32, y: 24, w: 1, h: 1, shape: "rect", layer: "Top", noPaste: true, number: "6"},
@@ -772,7 +776,7 @@ module.exports = async function propertiesKeep(browser) {
       assert.deepEqual(r, {taken: Array(28).fill(true), layer: ["Bottom", "Silk"], net: ["DRAWN", true], width: [.5, .15], lock: [true, false], rejected: true, radius: [2, 1], keepLayer: ["Top", "Keepout"], keeps: [true],
         name: ["Cut B", "Cut A"], cutLayer: ["Bottom", "Top"], pourLock: [false, false], text: ["Typed", "One"], height: [2, 1], textX: [30, 26],
         textSame: ["Typed", "One"], heightSame: [2, 1], boldSame: [false, false], justifySame: ["bottom-left", null], textRejected: true, barcode: [.4, .2],
-        padNumber: ["P3", "1"], padSize: [3, 1], padMask: [.2, null], padPaste: [true, false], padLayer: ["Top", "Top"], padPlated: [true, true], padLock: [false, false], padRejected: true, padWired: true,
+        padNumber: ["P3", "1"], padSize: [3, 1], padMask: [.2, null], padPaste: [true, false], padLayer: ["Top", "Top"], padPlated: [true, true], padLock: [true, false], padRejected: true, padWired: true,
         back: true}, "the fields of kept forms change the drawn object they show, and no other");
 
       // The names offered under a net field are the board's, filled when the field takes the focus.
