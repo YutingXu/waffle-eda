@@ -114,6 +114,24 @@ async function sharedDocumentSettings() {
     assert.throws(malformed.cli,/extension value requires/);
     await assert.rejects(malformed.plan(),/extension value requires/);
     assert.equal(savedFiles.get(path).header.sheet.size,"A4","a refused edit keeps the owned bytes");
+    // Issue 577: no folder save keeps a frozen revision or a changed project identity (folder-save.js unsaved). The planner
+    // refuses them with the code and message headless.js gives a plan, proposal or review of the same edit; the working
+    // revision new_revision starts is a project setting it saves.
+    if (!useCRLF) {
+      const before=project(rollback.doc), root="0".repeat(32);
+      const frozen={revisions:[{id:"rev-d",letter:"D",status:"released",date:"2026-12-19",root}],revisionStore:{[root]:"v{}"}};
+      const refusals=[[{...before,revision:{letter:"D",status:"released",date:"2026-12-19"},...frozen},/frozen revision/],
+        [{...before,revisionStore:frozen.revisionStore},/frozen revision/],[{...before,id:"another-project"},/id, format/],
+        [{...before,formatVersion:"9.9"},/id, format/]];
+      for (const [after,wanted] of refusals) {
+        const ops=P.diff(before,after), message=S.unsaved(ops);
+        assert.match(message,wanted);
+        assert.throws(()=>S.plan(saved,before,after,manifestPath,ops),error=>error.code==="read-only-revision" && error.message===message);
+      }
+      const draft={...before,revision:{letter:"E",status:"draft",date:"2026-12-19"}}, ops=P.diff(before,draft);
+      assert.equal(S.unsaved(ops),null);
+      assert.deepEqual(S.plan(saved,before,draft,manifestPath,ops).map(entry=>entry.path),[manifestPath]);
+    }
   }
   console.log("desktop and MCP share sheet/header/metadata and table writes, with exact LF/CRLF recovery");
 }

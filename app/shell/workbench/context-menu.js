@@ -9,7 +9,6 @@
 //   track / net   Select Net, Highlight Net, Length Tune, Net Properties, Delete Net Copper, Constraints
 //   via / pad     Properties, Via Stack, Select Net, Highlight Net, Via Fence
 //   pour          Repour (this pour), Repour All, Edit Outline, Pour Properties, Polygon Manager, Live Pours
-//   room          Move Room, Fit Rooms, Lock Rooms, Copy Room Formats
 //   DRC marker    Fix, Explain, Ignore Until Next Check, Waive… (saved with the board), Show in Messages, Rules
 //   empty canvas  Paste, Place ▸, View ▸ (with the overlay toggles checked), Select All
 //   every object and the canvas end with Add Comment (Annotate mode's composer on what was clicked)
@@ -168,11 +167,6 @@ globalThis.WaffleContextMenu = (() => {
       // A frame of a channel group opens that group's card (channels.js), so the entry says so.
       ["Repeat frame as channels…", "sch-repeat-channels", {kind:"schematic", label:ctx => tx(globalThis.WaffleSchChannels?.repeatLabel?.(ctx.doc, ctx.defs, ctx.sel.length ? ctx.sel : [ctx.item.id], {frame:true}) ?? "Repeat frame as channels…")}],
       ["Convert frame to sheet", "sch-convert-frame", {kind:"schematic", run:convertFrame}],
-      ...EDIT, ...TAIL
-    ],
-    room: [
-      ["Move room", "room-move", {kind:"pcb"}], ["Fit rooms to components", "rooms-fit", {kind:"pcb"}], ["Lock / unlock rooms", "rooms-lock", {kind:"pcb"}],
-      ["Copy room formats…", "room-replicate", {kind:"pcb"}], ["Component classes…", "component-classes", {kind:"pcb"}],
       ...EDIT, ...TAIL
     ],
     wire: [
@@ -362,7 +356,6 @@ globalThis.WaffleContextMenu = (() => {
     if (k === "via" || k === "pad") return "via";
     if (k === "polygon") return "pour";
     if (k === "region" || k === "fill" || k === "keepout") return "region";
-    if (k === "room") return "room";
     if (k === "wire" || k === "bus" || globalThis.Waffle.isNetTag(item)) return "wire";
     return "object";
   }
@@ -380,7 +373,7 @@ globalThis.WaffleContextMenu = (() => {
     const R = globalThis.WaffleRules;
     if (ctx.type === "marker") {const v = ctx.marker; return t("ctx.head_drc", {rule:v.ruleName || R?.types?.[v.type]?.title || v.type});}
     if (ctx.type === "canvas") return tx(ctx.kind === "pcb" ? "Board" : "Sheet");
-    const i = ctx.item, names = {frame:"Frame", part:ctx.kind === "pcb" ? "Component" : "Part", track:"Track", via:i?.kind === "pad" ? "Pad" : "Via", pour:i?.cutout ? "Polygon pour cutout" : "Polygon pour", region:"Region", room:"Room", wire:globalThis.Waffle.isNetTag(i) ? globalThis.WaffleSchObjects.kindLabel(i.kind, "title") : "Wire", object:ctx.sel.length + (ctx.sel.length === 1 ? " Object" : " Objects")};
+    const i = ctx.item, names = {frame:"Frame", part:ctx.kind === "pcb" ? "Component" : "Part", track:"Track", via:i?.kind === "pad" ? "Pad" : "Via", pour:i?.cutout ? "Polygon pour cutout" : "Polygon pour", region:"Region", wire:globalThis.Waffle.isNetTag(i) ? globalThis.WaffleSchObjects.kindLabel(i.kind, "title") : "Wire", object:ctx.sel.length + (ctx.sel.length === 1 ? " Object" : " Objects")};
     return tx(names[ctx.type] || "Object") + (ctx.type === "frame" ? " " + i.text : i?.ref ? " " + i.ref : i?.name ? " " + i.name : "") + (ctx.net ? " · " + ctx.net : "");
   }
 
@@ -657,7 +650,7 @@ globalThis.WaffleContextMenu = (() => {
     const ctx = {host, project, projectId, doc:doc || (active ? host.doc() : project.documents[0]), item:null};
     const menu = popup(ctx, resolve(actions, ctx), doc?.name || (starter ? "Untitled" : project.name), x, y,
       opts.returnFocus === undefined ? target : opts.returnFocus, false, false, !!opts.pointer, target);
-    if (target.matches?.("[data-doc], [data-tab], summary")) {marked = target; target.setAttribute("data-context-target", "");}
+    if (menu && target.matches?.("[data-doc], [data-tab], summary")) {marked = target; target.setAttribute("data-context-target", "");}
     return menu;
   }
   // The File menu's project commands (same actions, so the same shortcuts and handlers).
@@ -831,6 +824,8 @@ globalThis.WaffleContextMenu = (() => {
   // from their element, so they never take the inset.
   const POINTER_INSET = 2;
   function popup(ctx, list, heading, x, y, focus, dropdown = false, above = false, pointer = false, anchor = focus) {
+    // A context menu dismissed with Escape while it was still loading does not open after all (workbench.js).
+    if (globalThis.WaffleWorkbench.consumeContextRequest(docOf(anchor || focus) || document)) return null;
     // A menu opens over the page as the last action left it: the views an action still owes (the selection a
     // right press made) are drawn first, so the frame after it does not redraw what the menu stands on.
     (ctx?.host || globalThis.WaffleNavHost)?.flushChrome?.();

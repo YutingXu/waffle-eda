@@ -220,8 +220,9 @@ globalThis.WaffleKeymapEditor = (() => {
       }
       for(const [w,rec] of contexts){
         const expr=api.contextOf(cmd.when,w),words=api.describeWhen(expr);
-        const b=K.button(words||"Always",{variant:"quiet",size:"sm",title:"Edit the context of "+api.display(rec.key,true)+": "+(expr||"always"),run:()=>editWhen(whenCell,cmd,rec)});
-        b.classList.add("km-ctx");whenWrap.append(b);
+        const label="Edit the context of "+api.display(rec.key,true)+": "+(expr||"always");
+        const b=K.button(words||"Always",{variant:"quiet",size:"sm",title:label,run:()=>editWhen(whenCell,cmd,rec)});
+        b.setAttribute("aria-label",label);b.classList.add("km-ctx");whenWrap.append(b);
       }
       whenCell.append(whenWrap);
       // + shows on hover and keyboard focus (always on touch); a modified command keeps its User badge and reset in view.

@@ -499,8 +499,6 @@ body > .statusbar {order:2}
 /* A vertex's X and Y rows side by side, each with a caption only as wide as "X12". */
 .vertex-row {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;--ui-prop-label:max-content}
 
-.dialog-heading {display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;padding:0 4px 0 12px;height:calc(30px + var(--d-bar));background:var(--panel-head);border-bottom:1px solid var(--rule)}
-.dialog-heading h2 {font-size:var(--fs-12);line-height:1.4;font-weight:600}
 .library-name {display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
 .library-name strong,.library-name small {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .library-name strong {font-weight:600;font-size:var(--fs-12)}
@@ -509,7 +507,6 @@ body > .statusbar {order:2}
 .message-dialog form {display:block}
 .message-dialog input:not([type=checkbox],[type=radio]) {width:100%}
 .message-dialog textarea {width:100%;min-height:100px;font-variant-numeric:tabular-nums;margin:var(--s-8) 0}
-#new-library-component {margin-left:auto}
 
 /* Collapsible sections (wired by shell.js). The header button carries the state
    so headings keep their place in the document outline. */

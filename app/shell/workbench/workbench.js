@@ -145,6 +145,11 @@ globalThis.WaffleWorkbench = (() => {
     return true;
   }
   const docCleanups = new WeakMap();
+  // A context menu (a right-click, the menu key) opens after its module loads, a promise later. An Escape pressed in
+  // between dismisses it before it appears: it must not open afterwards and stay open (context-menu.js asks here).
+  // The request ends at the next press or any other key, so a menu opened by those is never refused.
+  const contextRequests = new WeakMap();
+  const consumeContextRequest = d => { const request = contextRequests.get(d); contextRequests.delete(d); return !!request?.dismissed; };
   onDoc(({type, doc: d, win: w}) => {
     if (!d?.addEventListener) return;
     const win = w || d.defaultView || G;
@@ -154,6 +159,16 @@ globalThis.WaffleWorkbench = (() => {
       return;
     }
     if (docCleanups.has(d)) return;
+    const onRequest = () => contextRequests.set(d, {dismissed:false});
+    const onIntent = event => {
+      const request = contextRequests.get(d);
+      if (!request) return;
+      if (event.type === "keydown" && event.key === "Escape") request.dismissed = true;
+      else if (event.type === "pointerdown" || !["Shift", "Control", "Alt", "Meta"].includes(event.key)) contextRequests.delete(d);
+    };
+    win.addEventListener?.("contextmenu", onRequest, true);
+    win.addEventListener?.("keydown", onIntent, true);
+    win.addEventListener?.("pointerdown", onIntent, true);
     const onMotion = event => motionInput(event, d);
     // Classify the input before the editor handles canvas events at window capture.
     for (const ev of ["keydown", "click", "pointerdown", "wheel"]) win.addEventListener?.(ev, onMotion, {capture:true, passive:true});
@@ -179,6 +194,9 @@ globalThis.WaffleWorkbench = (() => {
     win.addEventListener?.("contextmenu", onWinContext);
     d.addEventListener("keydown", onDocKey);
     docCleanups.set(d, () => {
+      win.removeEventListener?.("contextmenu", onRequest, true);
+      win.removeEventListener?.("keydown", onIntent, true);
+      win.removeEventListener?.("pointerdown", onIntent, true);
       for (const ev of ["keydown", "click", "pointerdown", "wheel"]) win.removeEventListener?.(ev, onMotion, {capture:true});
       win.removeEventListener?.("contextmenu", onWinContext);
       d.removeEventListener("keydown", onDocKey);
@@ -676,5 +694,5 @@ globalThis.WaffleWorkbench = (() => {
     if (side && document.body.classList.contains("hide-" + side)) globalThis.WaffleNavHost?.act?.("toggle-" + side);
     return !!side;
   }
-  return {sync,syncExplorer,wholePixels,fitMenu:fit,revealPanel,reviewScope:(...args)=>globalThis.WaffleProjectTree?.reviewScope(...args),dismiss:()=>dismiss(),onOpen:f=>{opened.add(f);return ()=>opened.delete(f);}};
+  return {sync,syncExplorer,wholePixels,consumeContextRequest,fitMenu:fit,revealPanel,reviewScope:(...args)=>globalThis.WaffleProjectTree?.reviewScope(...args),dismiss:()=>dismiss(),onOpen:f=>{opened.add(f);return ()=>opened.delete(f);}};
 })();

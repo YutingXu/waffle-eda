@@ -14,6 +14,19 @@ globalThis.WaffleMCPFolderSave = (() => {
   const writable = (key, value) => scalar.has(key) ? value == null || ["string", "boolean"].includes(typeof value) || Number.isSafeInteger(value) :
     coordinates.has(key) && Array.isArray(value) && (vector(value) || value.every(vector));
   const readOnly = () => new F.FormatError("read-only-revision", "This edit needs the Waffle version that saved the project.");
+  // Project fields no folder save keeps an edit of. Frozen revisions: format-2-model.js stores project.revisions and
+  // revisionStore in no file an incremental save writes, and its reader restores neither (a release record gives only
+  // releaseDescriptors). The project's identity and format are the manifest header's own. headless.js refuses a plan,
+  // proposal or review that holds one with this message, as plan() refuses its write.
+  function unsaved(ops) {
+    const fields = new Set(ops.filter(op => op?.target === "project" && Array.isArray(op.path)).map(op => op.path[0]));
+    if (fields.has("revisions") || fields.has("revisionStore"))
+      return "A folder project cannot save a frozen revision yet: release_revision and set_revision_status are refused, in plan " +
+        "and proposal too. Nothing was changed. new_revision still starts an editable draft.";
+    if (["id", "format", "formatVersion"].some(field => fields.has(field)))
+      return "An edit cannot change the project's id, format or format version. Nothing was changed.";
+    return null;
+  }
 
   function checkWritable(file) {
     const diagnostic = file && F.unsupportedMessage(file);
@@ -111,9 +124,8 @@ globalThis.WaffleMCPFolderSave = (() => {
     checkWritable(root);
     if (!saved.version) throw readOnly();
     const additive = root.newer;
-    if (ops.some(op => op.target === "project" && ["id", "format", "formatVersion", "revisions", "revisionStore"].includes(op.path[0]))) {
-      throw Error("This command needs a native frozen-revision or format editor.");
-    }
+    const refused = unsaved(ops);
+    if (refused) throw new F.FormatError("read-only-revision", refused);
     const originalRefs = new Map(saved.manifest.members.map(ref => [ref.id, root.get(ref.id)]));
     const refs = new Map(originalRefs), plan = [], touched = new Map();
     const encoded = {payloads:new Map(),models:new Map(),residuals:[],modelDiagnostics:[],trackResiduals:false};
@@ -288,5 +300,5 @@ globalThis.WaffleMCPFolderSave = (() => {
     return plan;
   }
 
-  return Object.freeze({plan});
+  return Object.freeze({plan, unsaved});
 })();

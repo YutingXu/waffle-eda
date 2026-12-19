@@ -53,11 +53,14 @@
         this.encoding = e; this.fatal = !!options.fatal; this.ignoreBOM = !!options.ignoreBOM;
       }
       decode(input) {
-        const b = bytesOf(input), n = b.length, parts = [];
-        let units = [], i = 0;
+        // One reused code-unit buffer. A new array per chunk left JavaScriptCore holding several
+        // bytes of garbage per decoded byte: a 95 MB import payload peaked 600 MB higher.
+        const b = bytesOf(input), n = b.length, parts = [], units = new Uint16Array(8192);
+        let k = 0, i = 0;
+        const flush = () => { parts.push(String.fromCharCode.apply(null, units.subarray(0, k))); k = 0; };
         const push = c => {
-          if (c > 0xffff) { c -= 0x10000; units.push(0xd800 + (c >> 10), 0xdc00 + (c & 1023)); } else units.push(c);
-          if (units.length >= 8192) { parts.push(String.fromCharCode.apply(null, units)); units = []; }
+          if (k >= units.length - 1) flush();
+          if (c > 0xffff) { c -= 0x10000; units[k++] = 0xd800 + (c >> 10); units[k++] = 0xdc00 + (c & 1023); } else units[k++] = c;
         };
         const bad = () => { if (this.fatal) throw TypeError("The encoded data was not valid."); push(0xfffd); };
         if (this.encoding === "utf-8") {
@@ -80,14 +83,10 @@
         } else {
           const le = this.encoding === "utf-16le";
           if (!this.ignoreBOM && n >= 2 && (le ? b[0] === 0xff && b[1] === 0xfe : b[0] === 0xfe && b[1] === 0xff)) i = 2;
-          for (; i + 1 < n; i += 2) {
-            const c = le ? b[i] | b[i + 1] << 8 : b[i] << 8 | b[i + 1];
-            units.push(c);
-            if (units.length >= 8192) { parts.push(String.fromCharCode.apply(null, units)); units = []; }
-          }
+          for (; i + 1 < n; i += 2) push(le ? b[i] | b[i + 1] << 8 : b[i] << 8 | b[i + 1]);
           if (i < n) bad();
         }
-        parts.push(String.fromCharCode.apply(null, units));
+        flush();
         return parts.join("");
       }
     };
@@ -1246,8 +1245,18 @@ globalThis.WaffleHeadless = (() => {
     delete_items: ({removed, where, ...r}) => ({removed: removed.map(({ref, ...x}) => x), ...r,
       untrusted_design_text: {designators: Object.fromEntries(removed.filter(x => x.ref).map(x => [x.id, x.ref])), ...(where ? {where} : {})}})
   };
-  // The number of changes a validated copy holds against the saved project: what a plan reports.
-  const planned = copy => { Waffle.validate(copy); return WaffleProposal.build(S.base, copy, {allowV1: false}).ops || 0; };
+  // An edit the folder project cannot save (folder-save.js unsaved) ends a plan, proposal or review as its write does:
+  // {read_only_revision} and nothing of the edit's own result.
+  const unsaved = ops => {
+    const refused = need("WaffleMCPFolderSave", "folder-save.js").unsaved(ops);
+    return refused ? {read_only_revision: refused} : null;
+  };
+  // What a plan reports: the number of changes a validated copy holds against the saved project.
+  function planned(copy) {
+    Waffle.validate(copy);
+    const built = WaffleProposal.build(S.base, copy, {allowV1: false});
+    return built.ops ? unsaved(built.proposal.ops) || {changes: built.ops} : {changes: 0};
+  }
   function author(fn, op, rename = {}) {
     return ({plan, ...a}) => {
       // A plan runs on a throwaway copy and reports the change count (planned).
@@ -1256,7 +1265,8 @@ globalThis.WaffleHeadless = (() => {
       for (const [k, v] of Object.entries(a)) args[rename[k] || AUTHOR_KEYS[k] || k] = v;
       const r = W[fn](p, args), out = UNTRUSTED[op] ? UNTRUSTED[op](r) : r;
       if (!plan) { touched(); return out; }
-      return {...out, changes: planned(p)};
+      const result = planned(p);
+      return result.read_only_revision ? result : {...out, ...result};
     };
   }
   function updatePcb(a) {
@@ -1313,7 +1323,10 @@ globalThis.WaffleHeadless = (() => {
     const wrap = (out, extra) => Array.isArray(out) ? [{result: out[0], kind, ...extra}, out[1]] : {result: out, kind, ...extra};
     if (kind === "read") return wrap(C.run(project(), a.command, a.args));
     const copy = JSON.parse(JSON.stringify(project())), out = C.run(copy, a.command, a.args);
-    if (a.plan) return wrap(out, {changes: planned(copy)});
+    if (a.plan) {
+      const result = planned(copy);
+      return result.read_only_revision ? result : wrap(out, result);
+    }
     Waffle.validate(copy);
     S.work = copy; touched();
     return wrap(out);
@@ -1443,13 +1456,26 @@ globalThis.WaffleHeadless = (() => {
   }
 
   // ---------------------------------------------------------------- results
+  // What an edit made here leaves for the user to put right in Waffle: the inline channel groups whose
+  // linked channels the editor would have kept in step with their Master (WaffleMultichannel.unsettled).
+  function editWarnings(proposal) {
+    if (!S.work.documents.some(d => d.channelGroups?.length)) return [];
+    const changes = proposal.version === 1 ? proposal.changes.map(r => ({document:r.document, id:r.id}))
+      : proposal.ops.filter(o => o.target === "item").map(o => ({document:o.document, id:o.id ?? o.value?.id, value:o.op === "add" ? o.value : undefined}));
+    return need("WaffleMultichannel", "packages/schematic-authoring/multichannel.js").unsettled(S.work, changes).map(g =>
+      "Sheet " + JSON.stringify(g.sheet) + ": this edit changed " + g.edited.join(", ") + " of the channel group led by " + g.master +
+      ". Edits made outside Waffle are not copied between a group's channels, so " + g.channels.join(", ") +
+      " may no longer be in step with " + g.master + ". In Waffle, unlink and relink each linked channel to restore it from " + g.master + ", or make the same edit there.");
+  }
   function proposal(a) {
     if (!S.work) return [{ops: 0}];
     if (!S.checkedButter) Waffle.validate(S.work);
     const built = WaffleProposal.build(S.base, S.work, {source_sha256: S.digest, tool: a.tool, summary: a.summary ?? null,
       allowV1:S.checkedButter ? false : a.allow_v1, ops:S.checkedButter?.ops});
     if (!built.proposal) return [{ops: 0}];
-    return [{ops: built.ops, version: built.proposal.version, summary: built.summary,
+    const refused = built.proposal.version === 1 ? null : unsaved(built.proposal.ops);
+    if (refused) return [refused];
+    return [{ops: built.ops, version: built.proposal.version, summary: built.summary, warnings: editWarnings(built.proposal),
       owners: WaffleProposal.memberOwners(built.proposal)}, JSON.stringify(built.proposal, null, 2) + "\n"];
   }
   function saveFolder(a) {
@@ -1470,7 +1496,7 @@ globalThis.WaffleHeadless = (() => {
       if (error.code !== "read-only-revision" && error.code !== "read-only") throw error;
       return [{read_only_revision: error.message}];
     }
-    return [{ops: built.ops, summary: built.summary, incremental:!!S.checkedButter?.incremental}, JSON.stringify(plan)];
+    return [{ops: built.ops, summary: built.summary, warnings: editWarnings(built.proposal), incremental:!!S.checkedButter?.incremental}, JSON.stringify(plan)];
   }
   function commit(a) {
     if (!S.work) fail("There are no changes to keep.");
@@ -1500,6 +1526,8 @@ globalThis.WaffleHeadless = (() => {
   function applyProposal(a, body) {
     const proposal = JSON.parse(body), P = WaffleProposal, p = project();
     if (proposal.source_sha256 !== S.digest) fail("The saved project changed since this proposal was drafted. Generate a fresh proposal.");
+    const refused = proposal.version !== 1 && Array.isArray(proposal.ops) ? unsaved(proposal.ops) : null;
+    if (refused) return refused;
     if (a.write) {
       const copy = JSON.parse(JSON.stringify(p)), defs = defsOf(copy);
       P.applyChecked(copy, proposal, {validate:Waffle.validate, trial:false, transform:(d, i, props) => Waffle.transformPart(d, i, defs.get(i.def), props)});

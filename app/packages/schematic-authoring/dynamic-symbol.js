@@ -91,13 +91,16 @@ globalThis.WaffleDynamicSymbol = (() => {
       dynamic: {body: [r6(-w / 2), r6(-h / 2), r6(w / 2), r6(h / 2)], rows, pitch: G, pins: []}};
     return rebuild(def);
   }
+  // Where a connector or one of its parts lands: on the sheet's snap grid, or at p with snap off. As in
+  // Altium Designer, the snap grid places the part and the symbol keeps its own (2.54 mm) sizes, so a
+  // 1.27 mm grid keeps the body edges, and so the pins wired to them, on the grid.
+  const sheetPoint = (doc, p) => { const g = A().snapStep(doc); return [A().snap(p?.[0] ?? 0, g), A().snap(p?.[1] ?? 0, g)]; };
   // Place a new dynamic connector (its own definition) at p on a schematic. Returns {def, part}.
   function place(project, doc, p, o = {}) {
     if (doc?.kind !== "schematic") fail("Dynamic connectors go on a schematic sheet.");
     const def = make(o);
     project.library.push(def);
-    const at = [A().snap(p?.[0] ?? 0, G), A().snap(p?.[1] ?? 0, G)];
-    const part = A().instantiate(project, def, at, o.angle || 0);
+    const part = A().instantiate(project, def, sheetPoint(doc, p), o.angle || 0);
     doc.items.push(part);
     return {def, part};
   }
@@ -200,7 +203,7 @@ globalThis.WaffleDynamicSymbol = (() => {
       if (ungated.length) touched?.push({doc: d, items: ungated});
     }
     rebuild(def);
-    const part = A().instantiate(project, def, [A().snap(p?.[0] ?? 0, G), A().snap(p?.[1] ?? 0, G)], 0, first);
+    const part = A().instantiate(project, def, sheetPoint(doc, p), 0, first);
     part.unit = dyn.parts;
     doc.items.push(part);
     touched?.push({doc, items: [part]}, {library: [def]});

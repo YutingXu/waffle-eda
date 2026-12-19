@@ -29,6 +29,9 @@ async function check(browser, {theme, touch = false, rtl = false}) {
       host.select([pcb.items.find(item => item.ref === "U1").id]);
     },{theme,rtl,name:className});
     await designator.waitFor();
+    // Measure the settled panel: after the theme's cross-fade, and a frame after the rebuild the edit and selection start.
+    await page.waitForFunction(() => !document.documentElement.hasAttribute("data-theme-fading"));
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const session = await page.context().newCDPSession(page);
     const geometry = await fields(page,session,inspector);
     const filter = geometry.find(row => row.name === "Component class filter");

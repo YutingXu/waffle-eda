@@ -18,15 +18,3 @@
   .cc-map-band {display:none}
   .cc-search {flex:1 1 100%}
 }
-
-/* Dynamic connector pins (dynamic-symbol.js). */
-.ds-help {margin:0 0 8px;color:var(--muted);font-size:var(--fs-12)}
-.ds-side {color:var(--muted);font-size:var(--fs-11)}
-.ds-empty {margin:8px;color:var(--muted)}
-.ds-status {min-height:1.2em;margin:8px 0 0;color:var(--muted)}
-.ds-dialog {width:min(520px,calc(100vw - 32px))}
-.ds-head {margin:0 0 6px;font-weight:600}
-.ds-pins {display:flex;flex-direction:column;gap:4px;max-height:46vh;overflow:auto}
-.ds-row {display:grid;grid-template-columns:3em 1fr 4em auto auto;gap:6px;align-items:center}
-.ds-number {text-align:right;font-variant-numeric:tabular-nums}
-.ds-rows {display:flex;align-items:center;gap:6px;margin-top:8px}

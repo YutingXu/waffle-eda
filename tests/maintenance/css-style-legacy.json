@@ -177,9 +177,6 @@
     [".wl-mock-side b", "border-radius", "2px"],
     [".wl-state", "border-radius", "50%"]
   ],
-  "app/shell/workbench/workflows.css": [
-    [".symbol-previews canvas", "box-shadow", "inset 0 0 0 1px var(--preview-edge)"]
-  ],
   "brand/tools/sheet.css": [
     [".black", "background", "#000"],
     [".black", "color", "#ddd"],
