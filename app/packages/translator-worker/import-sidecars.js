@@ -486,10 +486,15 @@ globalThis.WaffleImportSidecars = (() => {
     // Until its first draft binds them, an import's residuals are its provenance's precision (translator-adapters.js settle).
     const {precision:quantized,...provenance}=entry.provenance||{};
     const rows=entry.residuals ?? entry.binding?.residuals ?? quantized?.rows ?? [];
+    // Exact values left out at import ride on the group as the note every output repeats (exportNotes).
+    const lacking=entry.omitted?.exactValues ? {exactNote:t("import_bindings.exportOmitted",{file:entry.names?.[0] ?? entry.scopeId,
+      count:String(entry.omitted.exactValues)}),exactDocuments:entry.documents || []} : {};
     // An import with a source grid has exact values even without rows (format-2-model.js exactValue).
-    if(!rows.length && !provenance.exactGrid)return entry.provenance;
-    return {...provenance,precision:{version:1,scopeId:entry.scopeId,documents:entry.documents,rows}};
+    if(!rows.length && !provenance.exactGrid)return entry.omitted ? {...entry.provenance,...lacking} : entry.provenance;
+    return {...provenance,...lacking,precision:{version:1,scopeId:entry.scopeId,documents:entry.documents,rows}};
   }
+  // An import record the project opened without, as a group that holds only that note.
+  const unreadableGroup = lost => ({exactNote:t("import_bindings.exportUnreadable",{path:lost.path}),exactDocuments:lost.documents});
   // Manufacturing uses the verified numeric bindings. The input files and translator
   // metadata stay with the import report instead of crossing into the plot worker.
   function manufacturingProvenance(groups, documentId) {
@@ -497,6 +502,8 @@ globalThis.WaffleImportSidecars = (() => {
     for (const group of Array.isArray(groups) ? groups : [groups]) {
       const scope = group?.precision;
       const reduced={};
+      if (group?.exactNote && (!documentId || !group.exactDocuments?.length || group.exactDocuments.includes(documentId)))
+        Object.assign(reduced,{exactNote:group.exactNote,exactDocuments:group.exactDocuments});
       if (scope?.version === 1 && Array.isArray(scope.documents) && Array.isArray(scope.rows)) {
         const documents = scope.documents.filter(id => !documentId || id === documentId);
         const owners = new Set(documents);
@@ -516,7 +523,7 @@ globalThis.WaffleImportSidecars = (() => {
             Number.isSafeInteger(row[1]) && row[1]>=0) marks.push([row[0],row[1]]);
         if (marks.length) (reduced.drillDrawings ||= []).push({documentId:drawing.documentId,size:drawing.size,marks});
       }
-      if (reduced.precision || reduced.drillDrawings) result.push(reduced);
+      if (reduced.precision || reduced.drillDrawings || reduced.exactNote) result.push(reduced);
     }
     return result;
   }
@@ -559,11 +566,10 @@ globalThis.WaffleImportSidecars = (() => {
   const unreadableNote = u => ({level:u.limit ? "info" : "warning",
     text:t(u.limit ? "import_bindings.tooLarge" : "import_bindings.unreadable",{path:u.path,reason:u.reason})});
   // What an output says about exact values it lacks: left out at import (the record's omitted count) or unreadable.
-  function exportNotes(entries, unreadables, documents) {
-    const concerns = ids => !documents || !ids.length || ids.some(id => documents.has(id));
-    return [...entries.filter(e => e.omitted?.exactValues && concerns(e.documents || [])).map(e =>
-      t("import_bindings.exportOmitted",{file:e.names?.[0] ?? e.scopeId,count:String(e.omitted.exactValues)})),
-      ...unreadables.filter(u => concerns(u.documents)).map(u => t("import_bindings.exportUnreadable",{path:u.path}))];
+  // What an output of these documents says about exact values its export groups lack (exportProvenance, unreadableGroup).
+  function exportNotes(groups, documents) {
+    const concerns = ids => !documents || !ids?.length || ids.some(id => documents.has(id));
+    return groups.filter(g => g?.exactNote && concerns(g.exactDocuments)).map(g => g.exactNote);
   }
-  return Object.freeze({FORMAT,HEADER_KIND,IGNORE,ignoreText,prepare,prepareSync,parse,probe,unreadable,unreadableNote,exportNotes,restore,exportProvenance,manufacturingProvenance,dependencies,originalFiles,removed,grant,retainCopy,sha,verified,pathName,cmp,canonical,logical});
+  return Object.freeze({FORMAT,HEADER_KIND,IGNORE,ignoreText,prepare,prepareSync,parse,probe,unreadable,unreadableNote,unreadableGroup,exportNotes,restore,exportProvenance,manufacturingProvenance,dependencies,originalFiles,removed,grant,retainCopy,sha,verified,pathName,cmp,canonical,logical});
 })();

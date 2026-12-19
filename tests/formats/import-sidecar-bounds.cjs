@@ -33,10 +33,12 @@ assert.equal(reread.metadata.residuals, undefined, "no exact values were written
 assert.deepEqual(reread.metadata.omitted, {exactValues:1000}, "the record says how many were left out");
 assert.deepEqual(reread.metadata.report.notes, ["Imported.", kept.notes[0]], "the saved report says what was left out");
 // Later outputs from the project repeat it, for its own documents only.
-const restored = S.restore(reread);
-assert.deepEqual(S.exportNotes([restored], [], new Set(["doc-1"])),
-  ["Board.PcbDoc: 1000 exact source values were left out when it was imported. This output uses them rounded to 1 nm."]);
-assert.deepEqual(S.exportNotes([restored], [], new Set(["doc-2"])), []);
+const restored = S.restore(reread), groups = [S.exportProvenance(restored)];
+const leftOut = "Board.PcbDoc: 1000 exact source values were left out when it was imported. This output uses them rounded to 1 nm.";
+assert.deepEqual(S.exportNotes(groups, new Set(["doc-1"])), [leftOut]);
+assert.deepEqual(S.exportNotes(groups, new Set(["doc-2"])), []);
+assert.deepEqual(S.manufacturingProvenance(groups, "doc-1").map(g => g.exactNote), [leftOut], "fabrication outputs of the board say so too");
+assert.deepEqual(S.manufacturingProvenance(groups, "doc-2"), []);
 assert.deepEqual(record(S.prepareSync([restored])).metadata.omitted, {exactValues:1000}, "a later save keeps the marker");
 
 // Exactly at the limit, the values are written and read back.
@@ -131,7 +133,7 @@ async function main() {
   assert.ok(plan.members.some(m => m.path === S.logical(sha256) && m.sha256 === sha256));
   // A save before the reports load installs the unreadable record with the readable ones, so its note is not lost.
   await U.sidecarPlan({host:{info(){}, fileSession:() => "session"}, prior:[overRef, again.refs[0]], read});
-  assert.deepEqual(installed.at(-1).lost.map(u => u.path), [overRef.path]);
+  assert.deepEqual(installed.at(-1).lost.map(g => g.exactNote), [S.unreadableGroup(lost).exactNote]);
 
   // MCP: an import past the limit says so (notes), counts only the inputs it kept, and later outputs repeat it.
   const mini = Waffle.project("Mini"), board = mini.documents.find(d => d.kind === "pcb");

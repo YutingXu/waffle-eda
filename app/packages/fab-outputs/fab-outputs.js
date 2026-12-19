@@ -416,6 +416,9 @@ globalThis.WaffleFabOutputs = (() => {
     const film = options?.provenance && globalThis.WaffleTranslatorPrecision?.forExport(project, options.provenance, "gerber");
     const retainedDrill = doc.sourceDrillDrawing && options?.provenance && globalThis.WaffleTranslatorProvenance?.drillDrawing(options.provenance,doc.id);
     const notes = new Map(), note = (m, n = 1) => notes.set(m, (notes.get(m) || 0) + n);
+    // Exact source values the project lacks for this board (import-sidecars.js exportNotes).
+    for (const group of Array.isArray(options?.provenance) ? options.provenance : [])
+      if (group?.exactNote && (!group.exactDocuments?.length || group.exactDocuments.includes(doc.id))) note(group.exactNote);
     const cu = outputCopper(project, doc, defs, options);
     const {physical, stack, pours, missing, layerIssues} = admitCopper(doc, defs, cu);
     const material = globalThis.WaffleGeometryMaterial, stackIndex = new Map(stack.map((l, i) => [l, i]));

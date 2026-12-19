@@ -37,7 +37,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
     }
     // A new import can be added before the existing reports have ever been opened.
     if(!entries && (was.length || kept.length) && !R.capture()?.loadedRetained)
-      R.installRetained(host.fileSession(),was.map(S.restore),kept.map(k=>k.lost));
+      R.installRetained(host.fileSession(),was.map(S.restore),kept.map(k=>S.unreadableGroup(k.lost)));
     // Persist authorized input bytes. Repository membership is never part of a save plan.
     const prepared=await S.prepare(entries || R.retained(),{signal});
     for(const note of prepared.notes)host?.info?.(note);
@@ -94,7 +94,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
       if(binding)entries.push(S.restore(binding));else notes.push(lost);
     }
     if(host.fileSession()!==session)throw Error("The project changed while loading import reports.");
-    R.installRetained(session,entries,notes);
+    R.installRetained(session,entries,notes.map(S.unreadableGroup));
     await announce(host,notes.filter(lost=>!announced.has(lost.path)));
   }
   // At open (folder-project-ui.js): the records a project opens without, told once (restoreSidecars tells the rest).
