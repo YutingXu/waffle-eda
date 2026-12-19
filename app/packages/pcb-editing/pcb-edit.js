@@ -1255,7 +1255,7 @@ globalThis.WafflePCBEdit = (() => {
     };
     syncSnapButton();
     installedGuardLocked = guardLocked;
-    return {act, snap, pointerMove, pointerDown, guardLocked, pose, commitHeld, turns, reset, inspectItem, inspectMulti, filterBar, settle: settleNow, recorded: () => recorded(ctx.doc(), ctx.project(), ctx.defs()), beforeOutput, mates,
+    return {act, transform: transformSelection, snap, pointerMove, pointerDown, guardLocked, pose, commitHeld, turns, reset, inspectItem, inspectMulti, filterBar, settle: settleNow, recorded: () => recorded(ctx.doc(), ctx.project(), ctx.defs()), beforeOutput, mates,
       selectable: i => ctx.pcb() ? allows(i, filters.pcb, "pcb") : allows(i, filters.schematic, "schematic"), sync: syncSnapButton, paint: paintOverlay, state: st, snapPrefs};
   }
   let installedGuardLocked = null;

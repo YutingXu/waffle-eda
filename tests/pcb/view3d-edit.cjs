@@ -117,54 +117,94 @@ function buildWorldScene(project, doc) {
   assert.equal(E.snapToGrid(3.62, 0.5, false), 3.62);
 }
 
-// ---- 2. 3D Move plan (Y-up -> Y-down, grid snap, Alt free, multi-part, undo/redo) --------
+// ---- 2. A drag: the editor moves the objects, the view draws the parts where they then stand ------------
 {
   const {project, doc, ctx} = makeBoardFixture();
-  const r1 = doc.items.find(i => i.kind === "part" && i.ref === "R1");
-  const c1 = doc.items.find(i => i.kind === "part" && i.ref === "C1");
-  assert.ok(r1 && c1, "fixture has R1 and C1");
-  const origR1 = [r1.x, r1.y], origC1 = [c1.x, c1.y];
+  const r1 = doc.items.find(i => i.kind === "part" && i.ref === "R1"), c1 = doc.items.find(i => i.kind === "part" && i.ref === "C1");
+  r1.angle = 30;
+  const PE = WafflePCBEdit, calls = [], said = [], start = JSON.stringify(doc.items);
+  let hooks, point = [0, 0], locked = false, refreshed = 0, sel = new Set([r1.id, c1.id]), built = buildWorldScene(project, doc);
+  const put = items => { doc.items = items; hooks.moved({lastDelta: point}); };
+  ctx.info = m => said.push(m);
+  ctx.pick = id => [id];
+  // The part of editor.js drag3D that a view sees, on plain copies.
+  ctx.drag = {
+    begin(item, p, h) { hooks = h; calls.push(["begin", item.ref, ...p]); },
+    lift() { calls.push(["lift"]); if (locked) hooks.ended(); return !locked; },
+    move(p, free) { calls.push(["move", ...p.map(v => +v.toFixed(6)), free]); point = p; const was = JSON.parse(start); put(doc.items.map((i, k) => ({...i, x: was[k].x + p[0], y: was[k].y + p[1]}))); },
+    turn(op) { calls.push(["turn", op]); PE.applyTransform(doc, project, PE.transformPlan(doc, ctx.defsOf(), [...sel], op), ctx.defsOf()); put(doc.items); },
+    change(run) { const {items} = run(); calls.push(["change", items.length]); put(doc.items); },
+    end(cancel) { calls.push(["end", cancel]); if (cancel) doc.items = JSON.parse(start); hooks.ended(); }
+  };
+  let at = [0, 0], hit = null, upright = false;
+  const canvas = {classList: {toggle() {}, remove() {}}, ownerDocument: {createElement: () => ({})}, focus() {}};
+  const ray = () => upright ? {o: [0, -50, 3.1], d: [0, 1, 0]} : {o: [at[0], at[1], 50], d: [0, 0, -1]};
+  const ctrl = E.attach({ctx, canvas, scene: () => built.scene, camera: () => ({target: [0, 0, 0], dist: 50, yaw: -90, pitch: 0, fov: 30}), selected: () => sel, select: ids => { sel = new Set(ids); },
+    pickAt: () => ({inst: hit, point: hit && [at[0], at[1], 1.6], ray: ray()}), rayAt: ray, recolor() {}, invalidate() {}, hudText() {}, refresh() { refreshed++; }});
+  const ev = (type, o) => ({type, button: 0, pointerId: 1, preventDefault() {}, stopPropagation() {}, ...o});
+  const press = () => { hit = built.scene.parts.find(i => i.id === r1.id); at = [0, 0]; return ctrl.onPointerDown(ev("pointerdown"), [0, 0]); };
+  const pull = (x, y, o) => { at = [x, y]; ctrl.onPointerMove(ev("pointermove", o), [x * 10, y * 10]); };
+  const instances = id => built.scene.batches.flatMap(b => b.instances).filter(i => i.id === id);
+  const matchesRebuild = what => {
+    const now = buildWorldScene(project, doc).scene.batches.flatMap(b => b.instances);
+    for (const id of sel) { const want = now.filter(i => i.id === id); assert.ok(want.length); instances(id).forEach((i, k) => vnear([...i.matrix], [...want[k].matrix], 1e-3, what + " " + id)); }
+  };
 
-  // Move in 3D: +2.3 mm in +X_3d and +1.7 mm in +Y_3d -> PCB (+2.3, -1.7), snapped to 0.5 mm grid
-  const planSnapped = E.computeMovePlan(doc, ctx.defsOf(), [r1.id, c1.id], [0, 0, 1.6], [2.3, 1.7, 1.6], {anchorId: r1.id});
-  near(planSnapped.items[0].toX % 0.5, 0, 1e-6, "anchor X snapped to 0.5 mm grid");
-  near(planSnapped.items[0].toY % 0.5, 0, 1e-6, "anchor Y snapped to 0.5 mm grid");
-  // Relative spacing preserved across multi-selection
-  near(planSnapped.items[1].toX - planSnapped.items[0].toX, origC1[0] - origR1[0], 1e-6, "multi-select X spacing preserved");
-  near(planSnapped.items[1].toY - planSnapped.items[0].toY, origC1[1] - origR1[1], 1e-6, "multi-select Y spacing preserved");
+  ctrl.command("view3d-move");
+  assert.equal(press(), true);
+  pull(.1, .1);
+  assert.deepEqual(calls, [["begin", "R1", 0, -0]], "a press that has not moved yet lifts nothing");
+  pull(3, 2);
+  assert.deepEqual(calls.slice(1), [["lift"], ["move", 3, -2, undefined]], "3D +Y is the board's -Y");
+  matchesRebuild("moved");
+  assert.match(ctrl.hudText(), /2 parts: ΔX \+3\.00 mm · ΔY -2\.00 mm/);
+  pull(4, 2, {altKey: true});
+  assert.deepEqual(calls.at(-1), ["move", 4, -2, true], "Alt frees it from the grid");
+  // Space and L turn what is held (#609), and the press of a second button starts nothing.
+  for (const [command, op] of [["rotate-cw", {turn: 90}], ["view3d-rotate", {turn: 45}]]) {
+    assert.equal(ctrl.command(command), true);
+    assert.deepEqual(calls.at(-1), ["turn", op]);
+    matchesRebuild(command);
+  }
+  ctrl.command("flip-side");
+  assert.deepEqual(calls.at(-1), ["turn", {mirror: true}]);
+  // A flip turns the body about a line in the board: the same solid, seen from the other side.
+  for (const id of sel) for (const i of instances(id)) near(i.box[5], 0, .2, "the body hangs below the board");
+  assert.equal(ctrl.isDragging(), true);
+  ctrl.onPointerUp(ev("pointerup"));
+  assert.deepEqual(calls.at(-1), ["end", false]);
+  assert.equal(ctrl.isDragging(), false); assert.equal(refreshed, 1);
 
-  // Free move (Alt override) preserves exact sub-grid delta with Y-up -> Y-down conversion
-  const planFree = E.computeMovePlan(doc, ctx.defsOf(), [r1.id], [10, -5, 1.6], [11.37, -3.22, 1.6], {free: true});
-  near(planFree.dx, 1.37, 1e-6);
-  near(planFree.dy, -1.78, 1e-6, "3D +Y movement decreases 2D PCB Y");
-
-  // Commit move undoably and verify 3D scene + Undo/Redo sync
-  const res = E.moveParts(ctx, [r1.id, c1.id], planSnapped.dx, planSnapped.dy);
-  assert.equal(res.ok, true);
-  near(r1.x, planSnapped.items[0].toX, 1e-6);
-  near(r1.y, planSnapped.items[0].toY, 1e-6);
-  const movedScene = buildWorldScene(project, doc).scene;
-  const movedInst = movedScene.parts.find(p => p.id === r1.id);
-  near(movedInst.matrix[12], r1.x, 1e-5, "3D instance X matches moved PCB X");
-  near(movedInst.matrix[13], -r1.y, 1e-5, "3D instance Y matches -moved PCB Y");
-
-  // Undo reverts both parts and 3D scene
-  ctx.undo();
-  near(r1.x, origR1[0], 1e-6, "undo restored R1.x");
-  near(r1.y, origR1[1], 1e-6, "undo restored R1.y");
-  near(c1.x, origC1[0], 1e-6, "undo restored C1.x");
-  near(c1.y, origC1[1], 1e-6, "undo restored C1.y");
-
-  // Redo re-applies move
-  ctx.redo();
-  near(r1.x, planSnapped.items[0].toX, 1e-6, "redo re-applied R1.x");
-
-  // Locked part cannot be moved
-  r1.locked = true;
-  const lockedRes = E.moveParts(ctx, [r1.id], 5, 0);
-  assert.equal(lockedRes.ok, false);
-  assert.equal(lockedRes.locked, true);
-  delete r1.locked;
+  // Escape, a lost pointer and an end from elsewhere leave the picture as it was.
+  doc.items = JSON.parse(start); built = buildWorldScene(project, doc);
+  for (const stop of [() => ctrl.command("escape"), () => ctrl.onPointerUp(ev("pointercancel")), () => { doc.items = JSON.parse(start); hooks.ended(); }]) {
+    press(); pull(5, 5); stop();
+    assert.equal(ctrl.isDragging(), false);
+    matchesRebuild("cancelled");
+  }
+  // Locked: the editor refuses the lift, and the drag is over.
+  locked = true; press(); pull(5, 5);
+  assert.equal(ctrl.isDragging(), false); assert.equal(calls.at(-1)[0], "lift");
+  locked = false;
+  // A standoff joins the drag's step, and a generated box has none to give.
+  ctrl.onKeyDown(ev("keydown", {key: "z"}));
+  const def = ctx.defsOf().get(r1.def);
+  for (const model of [null, {stepText: boxStep(-1, -1, 0, 1, 1, 1)}]) {
+    for (const d of project.library) { delete d.model3d; delete d.footprint?.model3d; delete d.footprint?.bodies3d; }
+    if (model) def.model3d = model;
+    built = buildWorldScene(project, doc);
+    calls.length = said.length = 0; press();
+    upright = true; // seen from the side, the pointer's ray meets the upright drag plane 1.5 mm higher
+    ctrl.onPointerMove(ev("pointermove"), [40, 40]);
+    upright = false;
+    ctrl.onPointerUp(ev("pointerup"));
+    if (model) {
+      assert.deepEqual(calls.slice(-2), [["change", 1], ["end", false]]);
+      assert.match(said.at(-1), /ΔZ \+1\.5/);
+      near(doc.items.find(i => i.id === r1.id).model3d.offset[2], 1.5, 1e-6);
+    } else { assert.deepEqual(calls.at(-1), ["end", true]); assert.match(said.at(-1), /3D model or STEP body/); }
+  }
+  ctrl.dispose();
 }
 
 // ---- 3. 3D Rotate (90 deg CCW/CW, arbitrary angle, multi-part centroid, undo/redo) -------
@@ -696,12 +736,6 @@ function buildWorldScene(project, doc) {
   delete defR1.model3d; delete defR1.footprint.model3d; delete defR1.footprint.bodies3d;
   U.record(project);
   const histBefore = ctx.history.length;
-
-  // Z-only moveParts on generated box is rejected with no undo entry
-  const zMoveRes = E.moveParts(ctx, [r1.id], 0, 0, {dz: 1.5});
-  assert.equal(zMoveRes.ok, false, "Z-only move on generated box rejected");
-  assert.match(zMoveRes.message, /3D model|STEP body/i);
-  assert.equal(ctx.history.length, histBefore, "no no-op undo entry from Z-only move");
 
   // setPartStandoff on generated box is rejected with no undo entry
   const zSetRes = E.setPartStandoff(ctx, [r1.id], 2.0);

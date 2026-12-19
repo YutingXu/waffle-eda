@@ -1350,6 +1350,7 @@ void main(){
       if (!d || d.kind !== "pcb") { close(); return; }
       if (force) sceneDirty = true;
       if (!visible()) return;
+      if (editCtrl?.isDragging()) return;   // the drag draws its parts itself and refreshes when it ends
       if (previewPending) { const apply = previewPending; previewPending = null; apply(); }
       if (preview && !force) { if (built.doc === d && built.project === project) return; preview = null; }
       const same = built.doc === d && built.project === project;
@@ -1707,14 +1708,13 @@ void main(){
       progressFrame = requestAnimationFrame(() => { progressFrame = 0; if (!v.closed) hudText(); });
     }
     function clickSelect(x, y, additive) {
-      const h = pickAt(x, y, false).inst, id = h?.id || null;
-      let ids;
-      if (additive) { ids = new Set(selected); if (id) { if (ids.has(id)) ids.delete(id); else ids.add(id); } ids = [...ids]; }
-      else ids = id ? [id] : [];
+      const h = pickAt(x, y, false).inst, id = h?.id, press = !id ? [] : ctx.pick ? ctx.pick(id) : [id];
+      let ids = press;
+      if (additive) { ids = new Set(selected); for (const i of press) if (selected.has(id)) ids.delete(i); else ids.add(i); ids = [...ids]; }
       if (ctx.select) ctx.select(ids);
       else { selected = new Set(ids); }
       syncSelection(); colorsDirty = true; invalidate();
-      if (h) ctx.info?.(h.ref + " selected in 3D");
+      if (press.length) ctx.info?.(h.ref + " selected in 3D");
     }
 
     // ---- measure

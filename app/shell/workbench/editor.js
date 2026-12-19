@@ -1407,10 +1407,16 @@
       {frameOnly,detach,query:b=>view.query(doc(),defs,b)});
   }
   function nudgeSelection(dx,dy){
-    if(!selectedIds.size)return;
+    if(!selectedIds.size||drag||movingObject)return; // what the pointer holds goes where it goes
     if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Nudge",()=>nudgeSelection(dx,dy)))return;
     const items=selectedItems();
-    let moved=[];edit(()=>{const d=doc(),t=makeTranslation(false,false,items);const beforePolys=schSnapshot(d,t.affected);t.apply(dx,dy);t.finish();const schAuto=schWireFinish(d,t.affected,!drag,beforePolys);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
+    let moved=[];edit(()=>{const d=doc(),t=makeTranslation(false,false,items);const beforePolys=schSnapshot(d,t.affected);t.apply(dx,dy);t.finish();const schAuto=schWireFinish(d,t.affected,true,beforePolys);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
+  }
+  // The ids a press on an object selects: the object with the rest of its group and union, those allowed(item) lets through.
+  function picked(item,allowed=selectable){
+    if(!item||!allowed(item))return [];
+    const mates=!item.groupId&&!item.unionId?[item]:pcbEdit?pcbEdit.mates(doc(),item):doc().items.filter(i=>i===item||i.groupId&&i.groupId===item.groupId);
+    return mates.filter(i=>allowed(i)).map(i=>i.id);
   }
   // What smart guides read at the start of a drag: the selected objects in list order (by the journal's places for
   // them) and the objects near the view (the spatial index), not the whole list; nothing when the journal
@@ -2483,7 +2489,7 @@
     const clickedMeander=pcb()&&hit.kind==="track"&&doc().lengthTuning?.meanders?.length?globalThis.WaffleLength?.meanderOfItem?.(doc(),hit,p,true):null;
     if(!selectedIds.has(hit.id)){
       activeMeanderId=clickedMeander;
-      if(hit.groupId||hit.unionId){assignSelection((pcbEdit?.mates?pcbEdit.mates(doc(),hit):doc().items.filter(i=>i.groupId===hit.groupId)).filter(i=>selectable(i)).map(i=>i.id),hit.id);chromeLater("selection");draw();}
+      if(hit.groupId||hit.unionId){assignSelection(picked(hit),hit.id);chromeLater("selection");draw();}
       else choose(hit.id);
     }
     else {selected=hit.id;if(clickedMeander&&clickedMeander!==activeMeanderId){activeMeanderId=clickedMeander;chromeLater("selection");}else{chromeTools=true;viewsLater();}if(highlight&&highlightSelectionVersion===selectionVersion){highlightSelectionVersion=-1;navEmit("selection");}}
@@ -2544,6 +2550,31 @@
     if(e.button!==3&&e.button!==4)return;e.preventDefault();e.stopPropagation();
     if(t==="pointerup"&&!document.querySelector("dialog:modal"))executeKey(e.button===3?"view-back":"view-forward");
   },true);
+  // The grid a drag keeps its anchor on, 0 with grid snap off; how far it then moves for the pointer at p; and the move.
+  const moveStep=()=>pcbEdit&&pcb()&&!pcbEdit.snapPrefs.grid?0:A.snapStep(doc());
+  const gridDelta=(d,p,step)=>d.anchor.map((v,k)=>A.snap(v+p[k]-d.origin[k],step)-v);
+  function shiftDrag(d,delta){
+    const moved=!d.lastDelta||delta[0]!==d.lastDelta[0]||delta[1]!==d.lastDelta[1];
+    if(moved){if(!d.slide)invalidateViews(doc(),d.translation.apply(...delta));d.lastDelta=delta;}
+    moveReroute(d,delta);
+    if(moved||d.reroute)navEmit("move-preview",d);
+  }
+  // A drag the 3D view starts and steers (view3d-edit.js). It is the 2D drag in all but its pointer: p is a board point,
+  // moved() follows each step, ended() comes once, also when something else ends it.
+  let drag3DEnded=null;
+  const drag3D={
+    begin(item,p,{moved,ended}){
+      installPCBEdit();
+      const offs=[navHost.on("move-preview",moved),navHost.on("move-end",()=>drag3DEnded?.())];
+      drag3DEnded=()=>{drag3DEnded=null;for(const off of offs)off();ended();};
+      beginMoveDrag({kind:"move",id:"3d",item,start:p,origin:p,anchor:WaffleEditSelection.originOf(item).slice(),segment:null,before:null,shift:false});
+    },
+    lift(){if(liftDrag())return true;drag3DEnded?.();return false;},
+    move:(p,free)=>shiftDrag(drag,gridDelta(drag,p,free?0:moveStep())),
+    turn:op=>pcbEdit.transform(op),
+    change:run=>pcbEditContext.turnDrag(run),
+    end:endDrag
+  };
   function move(e){
     if(drag?.finishing){
       const s=screen(e),p=view.screenToWorld(s);pointer=p;keyboardPoint=false;showCoords(p);pcbEdit?.pointerMove(p);if(pointerArtwork())drawPointer();return;
@@ -2603,20 +2634,15 @@
         navEmit("move-preview",drag);
       }else{
         const freeCards=!pcb()&&!e.shiftKey&&drag.translation.affected.length>0&&drag.translation.affected.every(x=>x.kind==="textframe"||x.kind==="image");
-        const snapGrid=freeCards?0:A.snapStep(doc()),gridStep=touchFree()||(pcbEdit&&pcb()&&!pcbEdit.snapPrefs.grid)?0:snapGrid;
-        let d=drag.anchor.map((v,k)=>A.snap(v+p[k]-drag.origin[k],gridStep)-v);
+        const gridStep=freeCards||touchFree()?0:moveStep();
+        let d=gridDelta(drag,p,gridStep);
         // Smart guides override the grid on the axis they snap; Ctrl/Cmd suspends them.
-        guideResult=guideSession&&!touchFree()?guideSession.snap([p[0]-drag.origin[0],p[1]-drag.origin[1]],{scale:view.scale(),threshold_px:6,grid:snapGrid,anchor:drag.anchor,suspend:e.ctrlKey||e.metaKey,gridOnly:!pcb()&&!freeCards}):null;
+        guideResult=guideSession&&!touchFree()?guideSession.snap([p[0]-drag.origin[0],p[1]-drag.origin[1]],{scale:view.scale(),threshold_px:6,grid:gridStep,anchor:drag.anchor,suspend:e.ctrlKey||e.metaKey,gridOnly:!pcb()&&!freeCards}):null;
         const osnap=!touchFree()&&pcbEdit&&pcb()&&!(e.ctrlKey||e.metaKey)?pcbEdit.snap([drag.anchor[0]+p[0]-drag.origin[0],drag.anchor[1]+p[1]-drag.origin[1]],{exclude:selectedIds}):null;
         if(osnap){d=[osnap[0]-drag.anchor[0],osnap[1]-drag.anchor[1]];guideResult=null;}
         else if(guideResult)d=guideResult.delta;
         if(e.pointerType==="touch")drag.touchPoint=p.map((_,k)=>drag.origin[k]+d[k]);
-        const deltaMoved=!drag.lastDelta||d[0]!==drag.lastDelta[0]||d[1]!==drag.lastDelta[1];
-        if(deltaMoved){
-          if(!drag.slide)invalidateViews(doc(),drag.translation.apply(...d));drag.lastDelta=d;
-        }
-        moveReroute(drag,d);
-        if(deltaMoved||drag.reroute)navEmit("move-preview",drag);
+        shiftDrag(drag,d);
       }
     }
     pcbEdit?.pointerMove(p);
@@ -2956,7 +2982,7 @@
     return {doc:doc(),defs,defsOf:()=>defs,project:owner,stage:p.stage||$("canvas-stage"),info,revision:()=>revision,document:()=>paneDoc()||null,currentProject:()=>project,units:unit,
       alive:()=>panes.includes(p)&&project===owner,holdIdle:editPipeline?.holdIdle,view2d:()=>p.view?.camera(),folder:()=>project===owner?folder():ownerFolder,activate:()=>{if(p!==activePane&&panes.includes(p))activatePane(p);},closed:()=>draw(),exportFile:WaffleIO.exportFile,
       edit:(fn,label,touched)=>{if(p!==activePane&&panes.includes(p))activatePane(p);return edit(fn,label,touched);},
-      followDesignators,
+      followDesignators,drag:drag3D,
       guardLocked:(ids,label)=>{
         const d=paneDoc();if(!d)return false;
         const set=ids instanceof Set?ids:new Set(ids||[]);
@@ -2967,6 +2993,8 @@
         return false;
       },
       selection:()=>{const d=paneDoc();return !d?[]:p===activePane?[...selectedIds]:linkedIds(d,doc(),selectedIds);},
+      // What a press on an object selects in 3D. The filter counts; the layers hidden in 2D do not.
+      pick:id=>{if(p!==activePane&&panes.includes(p))activatePane(p);installPCBEdit();return picked(doc().items.find(i=>i.id===id),i=>!pcbEdit||pcbEdit.selectable(i));},
       select:ids=>{if(p!==activePane&&panes.includes(p))activatePane(p);const have=new Set(doc().items.map(i=>i.id));assignSelection(ids.filter(id=>have.has(id)));inspect();syncTools();draw();}};
   }
   let keyEvent=null;
