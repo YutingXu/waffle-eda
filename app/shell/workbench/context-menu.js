@@ -832,7 +832,7 @@ globalThis.WaffleContextMenu = (() => {
   const POINTER_INSET = 2;
   function popup(ctx, list, heading, x, y, focus, dropdown = false, above = false, pointer = false, anchor = focus) {
     // A context menu dismissed with Escape while it was still loading does not open after all (workbench.js).
-    if (globalThis.WaffleWorkbench?.consumeContextRequest?.(docOf(anchor || focus) || document)) return null;
+    if (globalThis.WaffleWorkbench.consumeContextRequest(docOf(anchor || focus) || document)) return null;
     // A menu opens over the page as the last action left it: the views an action still owes (the selection a
     // right press made) are drawn first, so the frame after it does not redraw what the menu stands on.
     (ctx?.host || globalThis.WaffleNavHost)?.flushChrome?.();
