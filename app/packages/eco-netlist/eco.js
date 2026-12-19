@@ -592,6 +592,9 @@ globalThis.WaffleECO = (() => {
         const before=own(bpp,k)?String(bpp[k]):null,after=String(sp[k]);
         if(before!==after)add({...t,action:"param",id:changeId("param",bp.id,k),object:c.ref+" "+k,key:k,before,after});
       }
+      // A parameter no gate of the schematic part has leaves the board part too (after null).
+      for(const k of Object.keys(bpp).sort(cmp))if(!c.gates.some(g=>own(g.p.parameters,k)))
+        add({...t,action:"param",id:changeId("param",bp.id,k),object:c.ref+" "+k,key:k,before:String(bpp[k]),after:null});
       pads(c,bp,fp,null,bp.id,fpId);
     }
     // opts.layout false: the changes only (the status bar counts them); new parts get no positions or clusters.
@@ -631,10 +634,8 @@ globalThis.WaffleECO = (() => {
     }
     for(const r of pinRows){
       if(r.before===r.after)continue;
-      // Disconnecting a pad is ticked only when its old net goes away anyway.
-      const vanishing=r.before&&(renames.has(r.before)||removed.has(r.before));
       const ch=add({action:"padNet",id:changeId("padNet",r.existing?r.partId:"new:"+r.c.key,r.n),object:r.c.ref+"-"+r.n,component:r.c.ref,targetId:r.partId,pin:r.n,
-        sheet:r.c.sheet.id,sheetName:r.c.sheet.name,document:board.name,before:r.before,after:r.after,selected:!!r.after||!r.existing||!!vanishing});
+        sheet:r.c.sheet.id,sheetName:r.c.sheet.name,document:board.name,before:r.before,after:r.after});
       const requires=[r.addId,r.fpId,r.after&&addNets.get(r.after)].filter(Boolean);
       if(requires.length)ch.requires=requires;
       const ren=r.before&&renames.get(r.before);
@@ -1094,6 +1095,7 @@ globalThis.WaffleECO = (() => {
       const bp=boardPart(env,c.targetId);
       expect((own(bp.parameters,c.key)?String(bp.parameters[c.key]):null)===c.before);
       bp.parameters={...(bp.parameters||{}),[c.key]:c.after};
+      if(c.after==null){delete bp.parameters[c.key];if(!Object.keys(bp.parameters).length)delete bp.parameters;}
     },
     channel(env,c){
       const bp=boardPart(env,c.targetId);
@@ -1378,7 +1380,7 @@ globalThis.WaffleECO = (() => {
       case "ref":return "Rename "+b+" → "+a;
       case "value":return c.object+": comment "+b+" → "+a;
       case "footprint":return c.object+": footprint "+b+" → "+a;
-      case "param":return c.component+": "+c.key+" "+(c.before==null?"(none)":b)+" → "+a;
+      case "param":return c.component+": "+c.key+" "+(c.before==null?"(none)":b)+" → "+(c.after==null?"(none)":a);
       case "channel":return c.object+": channel "+(c.before?b+" → ":"")+a;
       case "padNet":return !c.before?pin+": connect to "+a:!c.after?pin+": disconnect from "+b:pin+": net "+b+" → "+a;
       case "addNet":return "Add net "+c.object+(c.pins?" ("+c.pins+" pin"+(c.pins===1?"":"s")+")":"");
