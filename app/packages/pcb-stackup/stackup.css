@@ -82,7 +82,7 @@
 .stk-warn {color:var(--accent-text)}
 .stk-imp-form {display:flex;flex-wrap:wrap;gap:var(--s-12) var(--s-16);align-items:flex-end;margin:var(--s-4) 0 var(--s-12)}
 .stk-field {display:grid;gap:var(--s-4);font-size:var(--fs-12);color:var(--muted)}
-.stk-field > span:first-child {font-size:var(--fs-11)}
+.stk-field > span:first-child {font-size:var(--fs-11);line-height:round(var(--lh) * 1em,1px)}
 .stk-field-box .stk-unit {margin-inline-start:0;align-self:center}
 .stk-imp-values {display:grid;grid-template-columns:minmax(150px,max-content) 1fr;gap:var(--s-4) var(--s-16);margin:0;font-size:var(--fs-12)}
 .stk-imp-values dt {color:var(--muted)}
