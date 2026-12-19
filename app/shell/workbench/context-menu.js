@@ -657,7 +657,7 @@ globalThis.WaffleContextMenu = (() => {
     const ctx = {host, project, projectId, doc:doc || (active ? host.doc() : project.documents[0]), item:null};
     const menu = popup(ctx, resolve(actions, ctx), doc?.name || (starter ? "Untitled" : project.name), x, y,
       opts.returnFocus === undefined ? target : opts.returnFocus, false, false, !!opts.pointer, target);
-    if (target.matches?.("[data-doc], [data-tab], summary")) {marked = target; target.setAttribute("data-context-target", "");}
+    if (menu && target.matches?.("[data-doc], [data-tab], summary")) {marked = target; target.setAttribute("data-context-target", "");}
     return menu;
   }
   // The File menu's project commands (same actions, so the same shortcuts and handlers).
@@ -831,6 +831,8 @@ globalThis.WaffleContextMenu = (() => {
   // from their element, so they never take the inset.
   const POINTER_INSET = 2;
   function popup(ctx, list, heading, x, y, focus, dropdown = false, above = false, pointer = false, anchor = focus) {
+    // A context menu dismissed with Escape while it was still loading does not open after all (workbench.js).
+    if (globalThis.WaffleWorkbench.consumeContextRequest(docOf(anchor || focus) || document)) return null;
     // A menu opens over the page as the last action left it: the views an action still owes (the selection a
     // right press made) are drawn first, so the frame after it does not redraw what the menu stands on.
     (ctx?.host || globalThis.WaffleNavHost)?.flushChrome?.();
