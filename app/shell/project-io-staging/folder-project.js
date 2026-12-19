@@ -20,9 +20,11 @@ globalThis.WaffleFolderProject = (() => {
     const file = error?.path || path, message = error?.message || String(error);
     return file && !message.startsWith(file) ? file + ": " + message : message;
   };
-  // A project's own settings, the manifest's share of it: everything but its documents, library and blobs.
+  // A project's own settings, the manifest's share of it: everything but its documents, library and blobs, and the
+  // frozen revisions' chunks, which a save writes as chunk packs (revisionPlan) and a private draft keeps only as far
+  // as no pack holds them (draftCursor).
   function projectSettings(project) {
-    const {documents, library, blobs, ...settings} = project; void documents; void library; void blobs;
+    const {documents, library, blobs, revisionStore, ...settings} = project; void documents; void library; void blobs; void revisionStore;
     return JSON.parse(JSON.stringify(settings));
   }
   const paused = () => globalThis.document?.visibilityState === "hidden" || globalThis.WafflePower?.visible?.() === false ||
@@ -91,6 +93,9 @@ globalThis.WaffleFolderProject = (() => {
     let idle, background, foreground, activeDoc, sharedEdit, offPower = null, lastEvent = -1, latestRead = Promise.resolve(), closureRequests = 0;
     let manifestHash, newer = false, refreshQueued = false, overflow = false, sidecarsDirty = 0, idleCallbacks = 0;
     let viewWrite, viewVersion = 0, drafts;
+    // The frozen revisions' chunk packs as saved (revisionPacks) and, once read, the chunks each holds (packIndex).
+    // The chunks are read when a revision is first read or frozen, or a save needs them (revisionStore).
+    let revisionPacks = [], packIndex = null, revisionLoad = null;
     const savedSequences = new Map(), acknowledgedHashes = new Map();
     const changedPaths = new Set();
     const notify = (kind, detail) => {
@@ -823,7 +828,8 @@ globalThis.WaffleFolderProject = (() => {
         const read = async path => (await reader.read([path],{signal,optional:true}))[0];
         const ignore = await read(".waffle/.gitignore");
         const sidecars = copySidecars ? await o.prepareSidecars({grant,prior:importIndexes(),read,signal}) : null;
-        const stagedPlan = await worker.run("plan",{changes,attachments,manifest:settings,importIndexes:sidecars?.refs});
+        if (settings && project.revisionStore) await revisionStore();
+        const stagedPlan = await worker.run("plan",{changes,attachments,manifest:settings,importIndexes:sidecars?.refs,revisions:revisionPlan(settings)});
         try {
           const plan = [];
           const copiedHashes = new Map(original.members.map(file => [file.path,file.sha256]));
@@ -856,7 +862,8 @@ globalThis.WaffleFolderProject = (() => {
     function draftCursor() {
       const hashOf = id => saved.get(id)?.sha256 || acknowledgedHashes.get(id) || null;
       const rows = [...dirty.values()].map(row => ({...row,baseHash:hashOf(row.id)}));
-      const settings = sharedEdit && {seq:sharedEdit.seq,value:sharedEdit.value,baseHash:manifestHash};
+      const chunks = sharedEdit && unsavedChunks();
+      const settings = sharedEdit && {seq:sharedEdit.seq,value:chunks ? {...sharedEdit.value,revisionStore:chunks} : sharedEdit.value,baseHash:manifestHash};
       const attachments = [...staged.values()], base = manifestHash;
       return {rows,settings,attachments,covered:(id,seq) => savedSequences.get(id) >= seq,
         current:() => !closed && base === manifestHash && rows.every(r => hashOf(r.id) === r.baseHash)};
@@ -939,7 +946,10 @@ globalThis.WaffleFolderProject = (() => {
         const index = await worker.run("manifest",{record:root,install:false});
         if (index.project.id !== project.id || index.readOnly || index.newer || bundle.rows.some(r => r.newer || r.nativeCopy))
           throw Error("A newer Waffle version is needed to open a separate recovery copy without losing records. The private draft is still available.");
-        const copyProject = index.project, binary = new Map();
+        const copyProject = index.project, binary = new Map(), packs = index.revisionPacks || [];
+        // A copy has no folder to read its frozen revisions from later: it takes their chunks now.
+        if (packs.length) copyProject.revisionStore = (await worker.run("revisionPacks",
+          {refs:packs,records:await reader.read(packs.map(ref => "assets/" + ref.sha256))})).store;
         for (const a of bundle.originals) binary.set("assets/"+a.assetRef.sha256,a.data || globalThis.WaffleFolderDrafts.base64(a.bytes));
         const refs = new Map(index.members.map(r => [r.id,r])), seen = new Set(bundle.rows.map(r => r.id));
         const extra = [], pending = bundle.rows.filter(r => !r.deleted);
@@ -1102,9 +1112,11 @@ globalThis.WaffleFolderProject = (() => {
         // still private, and a refusal must discard its token before the next queued write.
         const ownership = locks?.active() ? locks.beforeSave(api,selected).catch(error => ({error})) : null;
         const sidecars = sidecarEdit ? await takeSidecars(readAbort.signal) : null;
+        if (projectEdit && project.revisionStore) await revisionStore();
         let slice = stamp();
+        const revisions = revisionPlan(projectEdit?.value);
         const changes = capture(true), message={changes,attachments,upgradeOwnerId:activeUpgrade,
-          manifest:projectEdit?.value,importIndexes:sidecars?.refs};
+          manifest:projectEdit?.value,importIndexes:sidecars?.refs,revisions};
         const preparing = worker.run("plan",message);
         editorMs += stamp() - slice;
         let pending;
@@ -1152,6 +1164,11 @@ globalThis.WaffleFolderProject = (() => {
           timing = null;
           for (const {doc,stamp} of copper.values()) savedCopper.set(doc,stamp);
           manifestHash = reply.hashes?.[manifestPath] || manifestHash;
+          if (revisions) {
+            const kept = new Set(revisions.keep.map(ref => ref.sha256)), added = pending.revisionPack;
+            revisionPacks = [...revisions.keep,...(added ? [added] : [])];
+            packIndex = [...packIndex.filter(pack => kept.has(pack.ref.sha256)),...(added ? [{ref:added,hashes:revisions.chunks.map(([h]) => h)}] : [])];
+          }
           const upgradedOwner = saved.get(pending.upgraded);
           if (upgradedOwner && reply.hashes?.[upgradedOwner.path]) upgradedOwner.upgradePending = false;
           for (const row of pending.membership) {
@@ -1217,6 +1234,46 @@ globalThis.WaffleFolderProject = (() => {
       }).finally(schedule);
       writeQueue = write;
       return receipt;
+    }
+    // The frozen revisions' chunks, read on demand: every pack the manifest lists, each checked against its digest, joined
+    // to the chunks already in memory (a revision frozen before the read). An outside change, not an edit (installRevisions).
+    function revisionStore() {
+      if (packIndex && (project.revisionStore || !revisionPacks.length)) return Promise.resolve(project.revisionStore);
+      return revisionLoad ||= (async () => {
+        try {
+          const refs = revisionPacks;
+          const read = refs.length ? await withLease({purpose:"revisions"},async reader =>
+            worker.run("revisionPacks",{refs,records:await reader.read(refs.map(ref => "assets/" + ref.sha256))})) : {store:{},packs:[]};
+          if (closed) throw stopped();
+          if (refs !== revisionPacks) return revisionStore();
+          packIndex = read.packs;
+          const store = {...read.store,...project.revisionStore};
+          if (refs.length || project.revisionStore) {
+            const sorted = {};
+            for (const h of Object.keys(store).sort()) sorted[h] = store[h];
+            const apply = () => { project.revisionStore = sorted; };
+            if (o.installRevisions) o.installRevisions(project,apply); else apply();
+          }
+          return project.revisionStore;
+        } finally { revisionLoad = null; }
+      })();
+    }
+    // What Save all writes of the frozen revisions in settings (its saved revisions list): revisions.js packPlan, or null
+    // when the saved packs stay as they are (no chunk was read or added in this session, or none is new or dropped).
+    function revisionPlan(settings) {
+      const R = globalThis.WaffleRevisions;
+      if (!settings || !project.revisionStore || !packIndex || !R) return null;
+      const plan = R.packPlan({revisions:settings.revisions,revisionStore:project.revisionStore},packIndex);
+      return plan.chunks.length || plan.drop.length ? plan : null;
+    }
+    // The chunks a private draft keeps: those no saved pack holds.
+    function unsavedChunks() {
+      const store = project.revisionStore;
+      if (!store) return null;
+      const saved = new Set(packIndex?.flatMap(pack => pack.hashes)), out = {};
+      let any = false;
+      for (const h in store) if (!saved.has(h)) { out[h] = store[h]; any = true; }
+      return any ? out : null;
     }
     function metrics() {
       return {reads:readTrace.slice(),active:activeDoc,loaded:[...owners.keys()],firstPresented,pendingSave:pendingSave>0,lastSave,
@@ -1323,6 +1380,11 @@ globalThis.WaffleFolderProject = (() => {
               else if (ref.path !== prior.path || ref.name !== prior.name || prior.unlisted) wanted.add(ref.path);
             }
             membership = refs; manifestHash = record.sha256; newer = next.newer; readOnly ||= next.readOnly;
+            // Packs saved by someone else: the chunks read from the old list are read again from the new one.
+            if (JSON.stringify(next.revisionPacks) !== JSON.stringify(revisionPacks)) {
+              revisionPacks = next.revisionPacks || []; packIndex = null;
+              if (project.revisionStore) o.installRevisions?.(project, () => { delete project.revisionStore; });
+            }
             await unlist(leaving, refs, outcome);
             formatDiagnostic = next.formatDiagnostic;
             if (formatDiagnostic) notify("diagnostic",{path:manifestPath,message:formatDiagnostic});
@@ -1485,7 +1547,7 @@ globalThis.WaffleFolderProject = (() => {
       offPower?.(); listeners.clear();
       await host.folderClose?.({grant});
     }
-    const api = {ensureDocument,activate,focus,presented,record,save,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,archiveSaved,metrics,close,setView,setParked,
+    const api = {ensureDocument,activate,focus,presented,record,save,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,archiveSaved,metrics,close,setView,setParked,revisionStore,
       importIndexes,hasImportIndexes:() => retainedImportIndexes().length > 0,markSidecarsDirty,discardDocument,discardRemoved,restoreMissing,resolveGitOwner,prepareNativeCopy,
       listDrafts:() => drafts?.list() || Promise.resolve([]),
       workspaceDocuments,
@@ -1524,6 +1586,7 @@ globalThis.WaffleFolderProject = (() => {
         const [info,state] = await Promise.all([worker.run("manifest",{record}),restore]);
         local = state?.state || state || folder.localState || {};
         project = info.project; manifestPath = info.manifestPath; manifestHash = info.sha256;
+        revisionPacks = info.revisionPacks || [];
         newer = info.newer; readOnly ||= info.readOnly;
         formatDiagnostic = info.formatDiagnostic;
         if (formatDiagnostic) notify("diagnostic",{path:manifestPath,message:formatDiagnostic});

@@ -116,6 +116,7 @@ globalThis.WaffleAIProvidersDesktop = (() => {
           }
           case "compare_revisions": {
             await need(["WaffleRevisions","WaffleDiff"]);
+            await host.requireRevisions?.();
             const comparison = G.WaffleRevisions.headless("compare_revisions",project,args);
             return [{kind:"revision-comparison", identical:comparison.identical}];
           }

@@ -2010,7 +2010,8 @@ globalThis.WaffleUndoStore = (() => {
    * @param {() => void} fn
    * @param {{doc?: WaffleDocument, library?: boolean | Array<object | string>, structureChanged?: boolean}} [options]
    */
-  function reconcile(project, fn, {doc, library = false, structureChanged = false} = {}) {
+  // fields: project fields the outside change set (the frozen revisions' chunks read on demand).
+  function reconcile(project, fn, {doc, library = false, structureChanged = false, fields} = {}) {
     const documentsOnly = structureChanged && !doc && !library;
     // Until an edit or history reader needs a baseline, a disk load is already the live state.
     // The first edit or history reader can capture that state after this owner is installed.
@@ -2039,6 +2040,11 @@ globalThis.WaffleUndoStore = (() => {
           try { visitA(list, out); } finally { only = keep; }
         }
       }
+    }
+    if (fields) {
+      const keep = only;
+      only = {docs: new Map(), library: false, tableCells: new Map(), fields: new Map([[null, new Set(fields)]]), rest: false, orders: null, libraryOrder: false};
+      try { visitO(root, out); } finally { only = keep; }
     }
     const documents = root.kids.get("documents");
     if (structureChanged && documents?.t === "l") {

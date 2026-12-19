@@ -3264,6 +3264,8 @@
     authoredRevision:()=>authoredRevision,afterWorkspaceGesture,
     folderProject:folder,saveAll:o=>save({...o,all:true}),savedWritePending:()=>folderPending,
     requireProjectClosure:o=>folder()?.requireClosure(o)||Promise.resolve(project),
+    // The frozen revisions' chunks, which a folder project reads on demand (folder-project.js revisionStore).
+    requireRevisions:()=>folder()?.revisionStore?.()||Promise.resolve(project.revisionStore),
     selection:()=>[...selectedIds],selectedItems,fieldFocus,tool:()=>tool,
     // The tool buttons' pressed, disabled, hidden and named states, as after an action (bars.js redraws the Active Bar).
     syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks,units:unit,info,edit,act,executeKey,revealInspector,prepareWorkbench,

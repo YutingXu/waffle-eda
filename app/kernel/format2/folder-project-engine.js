@@ -134,7 +134,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         for (const ref of indexed) members.set(ref.id,ref);
         project = projection.project; manifest = item;
       }
-      return {project:projection.project,members:indexed,entry:projection.entryDocument,
+      return {project:projection.project,members:indexed,entry:projection.entryDocument,revisionPacks:projection.revisionPacks,
         newer: !!item.file.newer, readOnly: !!(item.file.readOnly || projection.readOnly),
         unsupportedFeatures:item.file.unsupportedFeatures ?? [], formatDiagnostic:codec.unsupportedMessage?.(item.file),
         manifestPath: item.path, sha256: item.sha256};
@@ -255,7 +255,14 @@ globalThis.WaffleFolderProjectEngine = (() => {
       const requirements = new Map();
       const encoded = {payloads:new Map(),models:new Map(),residuals:[],modelDiagnostics:[],trackResiduals:false};
       let rowsEncoded = 0, stagedBytes = 0;
-      const manifestEdit = message.manifest ? model.manifestEdits(manifest.file, message.manifest) : null;
+      // The frozen revisions (message.revisions, the editor's revisions.js packPlan): one new pack of the chunks no kept
+      // pack holds, written in this save's transaction before the manifest that lists it. A pack it drops leaves the list
+      // only: its file stays, as every asset does (no host deletes one without a project-wide reachability check), so no
+      // save, finished or not, removes a pack a revision needs.
+      const revisions = message.revisions, newPack = revisions?.chunks.length ? model.stageRevisionPack(encoded, revisions.chunks) : null;
+      const revisionPacks = revisions && [...revisions.keep, ...(newPack ? [newPack] : [])];
+      const manifestEdit = message.manifest || revisions ?
+        model.manifestEdits(manifest.file, message.manifest || model.manifest(manifest.file).project, {revisionPacks}) : null;
       let tail, upgraded;
       function retainAsset(ownerId, asset, knownAssets) {
         const requested = requirements.get(asset.sha256), grant = grantedAssets.get(asset.sha256);
@@ -383,6 +390,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
           if (manifest.file.get(id) && codec.canonical(manifest.file.get(id)) === codec.canonical(row)) importChanges.delete(id);
       }
       const put = [...(manifestEdit?.put || []), ...membership, ...importChanges.values()];
+      // A kept pack must still be on disk as it was read (the read granted it): no manifest names a pack it lacks.
+      for (const ref of revisions?.keep || []) retainAsset(manifest.file.header.id,ref,[]);
       for (const row of manifestEdit?.put ?? []) if (row.kind === "datasheetRef" && row.value.asset) {
         const prior = manifest.file.get(row.id)?.value?.asset;
         retainAsset(manifest.file.header.id,row.value.asset,prior ? [prior] : []);
@@ -434,7 +443,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         total + (entry.data?.length || 0) + (entry.splice?.edits || []).reduce((n,row)=>n+utf8.encode(row.insert).length,0), 0);
       for (const {assetRef} of message.attachments) if (assets.has(assetRef.sha256)) stagedBytes += assetRef.byteLength;
       for (const {bytes} of payloads.values()) stagedBytes += bytes.length;
-      return {token,plan,membership,dropped,upgraded,textRepairs:codec.textRepairs() - repairedBefore,payloads:[...payloads].map(([path,{sha256}]) => ({path,sha256})),
+      return {token,plan,membership,dropped,upgraded,revisionPack:newPack,textRepairs:codec.textRepairs() - repairedBefore,payloads:[...payloads].map(([path,{sha256}]) => ({path,sha256})),
         existingAssets:[...existingAssets.values()].filter(r => !assets.has(r.sha256)),
         metrics:{rowsEncoded,unrelatedVisits:0,stagedBytes,transferBytes}};
     }
@@ -612,6 +621,18 @@ globalThis.WaffleFolderProjectEngine = (() => {
           return {bytes, assetRef: m.asset};
         }
         case "invalidateAsset": return grantedAssets.delete(m.sha256);
+        // The frozen revisions' chunk packs, each checked against its reference: {store, packs: [{ref, hashes}]}.
+        case "revisionPacks": {
+          const store = {}, packs = [];
+          for (const [i, ref] of m.refs.entries()) {
+            const chunks = model.revisionPackChunks(bytesOf(m.records[i]), ref), hashes = Object.keys(chunks);
+            for (const h of hashes) store[h] = chunks[h];
+            packs.push({ref, hashes});
+            if (grantedAssets.get(ref.sha256) && !sameAsset(grantedAssets.get(ref.sha256),ref)) assetConflict();
+            grantedAssets.set(ref.sha256,ref);
+          }
+          return {store, packs};
+        }
         case "readModel": {
           const ref = model.modelRef(m.modelRef);
           const record = await m.read(model.modelPath(ref));

@@ -14,15 +14,10 @@ globalThis.WaffleMCPFolderSave = (() => {
   const writable = (key, value) => scalar.has(key) ? value == null || ["string", "boolean"].includes(typeof value) || Number.isSafeInteger(value) :
     coordinates.has(key) && Array.isArray(value) && (vector(value) || value.every(vector));
   const readOnly = () => new F.FormatError("read-only-revision", "This edit needs the Waffle version that saved the project.");
-  // Project fields no folder save keeps an edit of. Frozen revisions: format-2-model.js stores project.revisions and
-  // revisionStore in no file an incremental save writes, and its reader restores neither (a release record gives only
-  // releaseDescriptors). The project's identity and format are the manifest header's own. headless.js refuses a plan,
-  // proposal or review that holds one with this message, as plan() refuses its write.
+  // Project fields no folder save keeps an edit of: the project's identity and format are the manifest header's own.
+  // headless.js refuses a plan, proposal or review that holds one with this message, as plan() refuses its write.
   function unsaved(ops) {
     const fields = new Set(ops.filter(op => op?.target === "project" && Array.isArray(op.path)).map(op => op.path[0]));
-    if (fields.has("revisions") || fields.has("revisionStore"))
-      return "A folder project cannot save a frozen revision yet: release_revision and set_revision_status are refused, in plan " +
-        "and proposal too. Nothing was changed. new_revision still starts an editable draft.";
     if (["id", "format", "formatVersion"].some(field => fields.has(field)))
       return "An edit cannot change the project's id, format or format version. Nothing was changed.";
     return null;
@@ -133,6 +128,7 @@ globalThis.WaffleMCPFolderSave = (() => {
     const docs = owners(after.documents), library = owners(after.library);
     const metadataFields = new Set();
     let membershipChanged = false, tableTransition = false, layoutBlocksChanged = false;
+    let revisionsChanged = false;
     for (const op of ops) {
       if (op.target === "project") {
         const field = op.path[0];
@@ -140,6 +136,8 @@ globalThis.WaffleMCPFolderSave = (() => {
           layoutBlocksChanged = true;
           continue;
         }
+        if (field === "revisionStore") { revisionsChanged = true; continue; }
+        if (field === "revisions") revisionsChanged = true;
         if (additive && (root.header.formatVersion !== "2.1" || !M.optionalProjectField(field))) throw readOnly();
         metadataFields.add(field);
         continue;
@@ -254,14 +252,35 @@ globalThis.WaffleMCPFolderSave = (() => {
         }
       }
     }
-    if (metadataFields.size || membershipChanged) {
+    // The frozen revisions: one new chunk pack, written before the manifest that lists it, as revisions.js packPlan says. A
+    // pack it drops leaves the list only; its file stays, as every asset does. The packs and the session's chunks were read together
+    // (folder-project.js revision_pack); without them no revision's chunks can have changed.
+    let revisionPacks, packWrite = null;
+    if (revisionsChanged) {
+      const index = saved.packIndex ?? (saved.manifest.revisionPacks.length ? null : []);
+      if (after.revisionStore && index) {
+        const R = globalThis.WaffleRevisions;
+        if (!R) throw Error("Load the revisions module before saving a frozen revision.");
+        const packPlan = R.packPlan(after, index);
+        if (packPlan.chunks.length || packPlan.drop.length) {
+          const ref = packPlan.chunks.length ? M.stageRevisionPack(encoded, packPlan.chunks) : null;
+          revisionPacks = [...packPlan.keep, ...(ref ? [ref] : [])];
+          if (ref) packWrite = {path: M.assetPath(ref), data: globalThis.WaffleBase64.encode(encoded.payloads.get(M.assetPath(ref)).bytes)};
+        }
+      } else {
+        const savedRoots = new Set((saved.manifest.project.revisions || []).map(r => r.root));
+        if ((after.revisions || []).some(r => !savedRoots.has(r.root)))
+          throw Error("Read the frozen revisions before freezing one (the session has not loaded their chunks).");
+      }
+    }
+    if (metadataFields.size || membershipChanged || revisionPacks) {
       let edits = {put:[],remove:[]};
-      if (metadataFields.size) {
+      if (metadataFields.size || revisionPacks) {
         // Headless validation can supply editor defaults. Only pass the authored
         // fields to the desktop metadata planner, based on the saved projection.
         const metadata = {...saved.manifest.project};
         for (const field of metadataFields) metadata[field] = after[field];
-        edits = M.manifestEdits(root, metadata);
+        edits = M.manifestEdits(root, metadata, {revisionPacks});
       }
       if (additive && !tableTransition) {
         if (edits.header || edits.put.some(row => !F.isOptionalManifestKind(row.kind)) ||
@@ -290,6 +309,7 @@ globalThis.WaffleMCPFolderSave = (() => {
       if (membershipChanged) F.manifestMembers(delta.file);
       if (delta.changedRows || delta.headerChanged) plan.push(changed(manifestPath, delta));
     }
+    if (packWrite) plan.unshift(packWrite);
     if (encoded.models.size) {
       const modelWrites = [...encoded.models.values()].map(model => {
         const bytes = globalThis.WaffleFormat2Models.encode(model.raw);

@@ -12,7 +12,10 @@ if (!globalThis.WaffleSHA256 && typeof require === "function") require("../../sh
 //                           title blocks read =Revision, =RevisionStatus, =RevisionDate, =RevisionNotes.
 //   project.revisions     = [{id, letter, status: "released"|"obsolete", date, notes?, from?, root,
 //                             released (ISO time), stored: {chunks, bytes}, checks?, overrides?, outputs?, release?}]
-//   project.revisionStore = {"<hash>": "<chunk text>"}   content-addressed chunks, shared by every revision
+//   project.revisionStore = {"<hash>": "<chunk text>"}   content-addressed chunks, shared by every revision. A folder
+//                           project loads it on demand (folder-project.js revisionStore): until then it is absent,
+//                           and reading or freezing a revision says so (NOT_LOADED). Saved as chunk packs
+//                           (format-2-model.js), what packPlan says a save writes.
 //
 // Storage (efficient, not full copies). A snapshot is a Merkle tree. Small fields of an object are
 // one chunk; big arrays (document items, the library, pours) are cut into content-defined chunks
@@ -33,7 +36,7 @@ if (!globalThis.WaffleSHA256 && typeof require === "function") require("../../sh
 //   compare(p, a, b) -> {before, after, from, to}   pairs for WaffleDiff / the visual diff
 //   bom(p, {variant, revision}) -> lines        guard(p) / allow(fn)   the editor's read-only gate
 //   fields(p) -> {Revision, RevisionStatus, RevisionDate, RevisionNotes}
-//   validate(p) / gc(p) / storeStats(p) / summary(p) / headless(name, p, args, host?)
+//   validate(p) / gc(p) / packPlan(p, packs) / storeStats(p) / summary(p) / headless(name, p, args, host?)
 globalThis.WaffleRevisions = (() => {
   const G = globalThis;
   const LIMIT = {revisions: 500, notes: 4000, letter: 8, chunks: 2000000, chunk: 4 * 1048576};
@@ -121,12 +124,13 @@ globalThis.WaffleRevisions = (() => {
     }
     return node(root);
   }
-  // Every chunk reachable from a root (gc, size accounting).
-  function reach(store, root, into = new Set()) {
+  // Every chunk reachable from a root (gc, size accounting). strict: a missing chunk is an error, not skipped.
+  function reach(store, root, into = new Set(), strict = false) {
     const stack = [root];
     while (stack.length) {
       const h = stack.pop();
-      if (into.has(h) || !str(store?.[h])) continue;
+      if (into.has(h)) continue;
+      if (!str(store?.[h])) { if (strict) fail("The revision store is missing a chunk (" + String(h).slice(0, 12) + "). The frozen revisions can't be saved."); continue; }
       into.add(h);
       const t = store[h], tag = t[0];
       if (tag === "a" || tag === "l") stack.push(...JSON.parse(t.slice(1)));
@@ -136,6 +140,9 @@ globalThis.WaffleRevisions = (() => {
   }
 
   // ------------------------------------------------------------ the model
+  // A folder project reads its frozen revisions' chunks when a revision is first read or frozen (folder-project.js).
+  const NOT_LOADED = "The frozen revisions are not loaded yet. Open Board revisions, or try again.";
+  const loaded = p => list(p).length && !plain(p?.revisionStore) ? fail(NOT_LOADED) : p;
   const designPart = p => { const out = {}; for (const k of Object.keys(p || {})) if (!META.has(k) && p[k] !== undefined) out[k] = p[k]; return out; };
   function working(p) {
     const w = p?.revision;
@@ -214,13 +221,14 @@ globalThis.WaffleRevisions = (() => {
         if (r.notes != null && (!str(r.notes) || r.notes.length > LIMIT.notes)) bad("Rev " + r.letter + " notes are too long.");
       }
     }
+    // No store with revisions: not loaded yet (a folder project loads it on demand). A store is all of it or nothing.
     if (p?.revisionStore != null) {
       if (!plain(p.revisionStore)) bad("project.revisionStore must be an object.");
       const keys = Object.keys(p.revisionStore);
       if (keys.length > LIMIT.chunks) bad("the revision store is too large.");
       for (const k of keys) if (!/^[0-9a-f]{32}$/.test(k) || !str(p.revisionStore[k]) || p.revisionStore[k].length > LIMIT.chunk) bad("the revision store has an invalid chunk.");
       for (const r of p.revisions || []) if (plain(r) && str(r.root) && !Object.prototype.hasOwnProperty.call(p.revisionStore, r.root)) bad("Rev " + r.letter + "'s snapshot is missing from the store.");
-    } else if (Array.isArray(p?.revisions) && p.revisions.length) bad("the revision store is missing.");
+    }
     return p;
   }
 
@@ -248,6 +256,7 @@ globalThis.WaffleRevisions = (() => {
   // Release the working draft: snapshot it, mark it released (read-only from now on).
   // opts.encoded: the encode() of frozenDesign() made before outputs ran (the root must match).
   function freeze(p, opts = {}) {
+    loaded(p);
     let w = working(p);
     if (!w || w.legacy) w = start(p, {letter: opts.letter || (w?.legacy ? w.letter : undefined), date: opts.date});
     if (w.status !== "draft") fail("Rev " + w.letter + " is already " + statusLabel(w.status).toLowerCase() + ". Start the next revision first.");
@@ -285,7 +294,7 @@ globalThis.WaffleRevisions = (() => {
     }
     const letter = checkLetter(p, opts.letter || (w?.status === "draft" && !w.legacy && opts.replaceDraft ? w.letter : nextLetter(p)));
     if (src) {
-      const design = decode(p.revisionStore, src.root);
+      const design = decode(loaded(p).revisionStore, src.root);
       for (const k of Object.keys(p)) if (!META.has(k)) delete p[k];
       for (const k of Object.keys(design)) if (!META.has(k)) p[k] = design[k];
       if (p.activeVariant != null && !(p.variants || []).some(v => v?.id === p.activeVariant)) delete p.activeVariant;
@@ -304,6 +313,26 @@ globalThis.WaffleRevisions = (() => {
     const w = working(p);
     if (w && !w.legacy && w.letter === r.letter && w.status !== "draft") p.revision = {...w, status};
     return r;
+  }
+  // What a save keeps of the frozen revisions. packs: the saved chunk packs, [{ref, hashes}] (the hashes each holds).
+  // Returns {chunks: [[hash, text]] for one new pack (sorted), keep: refs, drop: refs}. A pack less than half of whose
+  // bytes some revision still reaches is dropped from the list (its file stays: no host deletes an asset), and its live
+  // chunks go into the new pack, so reading the revisions never reads mostly dead chunks. Every chunk a revision reaches must be in the store, else this fails and nothing is saved: a
+  // saved manifest never names a revision whose chunks no pack holds.
+  function packPlan(p, packs = []) {
+    const entries = list(p), live = new Set();
+    if (entries.length) loaded(p);
+    for (const r of entries) reach(p.revisionStore, r.root, live, true);
+    const lineBytes = h => h.length + p.revisionStore[h].length + 2;
+    const keep = [], drop = [], covered = new Set();
+    for (const pack of packs) {
+      let bytes = 0;
+      for (const h of pack.hashes) if (live.has(h)) bytes += lineBytes(h);
+      if (bytes && 2 * bytes >= pack.ref.byteLength) { keep.push(pack.ref); for (const h of pack.hashes) covered.add(h); }
+      else drop.push(pack.ref);
+    }
+    const chunks = [...live].filter(h => !covered.has(h)).sort().map(h => [h, p.revisionStore[h]]);
+    return {chunks, keep, drop};
   }
   // Drop chunks no revision uses (after an undo or a hand edit). Returns the count removed.
   function gc(p) {
@@ -325,7 +354,7 @@ globalThis.WaffleRevisions = (() => {
   function designOf(p, ref = "working") {
     if (ref === "working" || ref == null) return JSON.parse(JSON.stringify(designPart(p)));
     const r = find(p, ref) || fail("There is no revision " + ref + ".");
-    return decode(p.revisionStore, r.root);
+    return decode(loaded(p).revisionStore, r.root);
   }
   const labelOf = (p, ref) => {
     if (ref === "working" || ref == null) { const w = working(p); return w ? "Rev " + w.letter + (w.status === "draft" ? " (working draft)" : " (working)") : "Working design"; }
@@ -480,7 +509,7 @@ globalThis.WaffleRevisions = (() => {
   if (typeof document !== "undefined") G.WaffleNavCommon?.ready?.(install);
 
   return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, canon, encode, decode, reach, working, list, find, locked, statusLabel, nextLetter, letterAt,
-    validate, start, setNotes, frozenDesign, freeze, newFrom, setStatus, gc, storeStats, designOf, labelOf, compare, fields, bom, summary, outputsFolder,
+    validate, start, setNotes, frozenDesign, freeze, newFrom, setStatus, gc, packPlan, NOT_LOADED, storeStats, designOf, labelOf, compare, fields, bom, summary, outputsFolder,
     allow, guard, message, headless});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisions;

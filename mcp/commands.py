@@ -257,8 +257,7 @@ COMMANDS = {
                         "frozen revision (its design replaces the working one; a draft is replaced only with replace_draft).", "edit", (),
                         dict({"from": S(80, description="Revision letter or ID to start from; omitted: the working design.")}, letter=S(8), notes=S(4000), replace_draft=BOOL),
                         allows_locked_revision=True, group="revisions and variants"),
-    "release_revision": cmd("Release the working revision: refused for now (read_only_revision in plan, proposal and write), as a folder project cannot "
-                            "save a frozen revision yet. It runs the job set's checks (DRC, ERC, BOM, variants), refuses on a failed check without an override, "
+    "release_revision": cmd("Release the working revision. It runs the job set's checks (DRC, ERC, BOM, variants), refuses on a failed check without an override, "
                             "then freezes the design as a read-only snapshot (stored content-addressed in the project). Its outputs come from the release tool "
                             "with the arguments returned under outputs (output_dir <project>-outputs/<rev>).", "edit", ("release",),
                             dict(notes=S(4000), job=S(80, description="Output job set whose checks gate the release (default: the first saved one, else Generic fab + assembly)."),
@@ -266,8 +265,7 @@ COMMANDS = {
                                  overrides={"type": "array", "maxItems": 10, "items": {"type": "object", "additionalProperties": False, "required": ["check", "reason"],
                                             "properties": {"check": {"enum": ["drc", "erc", "bom", "variants", "outputs"]}, "reason": S(500, minLength=3)}}}),
                             allows_locked_revision=True, group="revisions and variants"),
-    "set_revision_status": cmd("Mark a frozen revision obsolete or released again: refused for now (read_only_revision), as a folder project cannot save "
-                               "a frozen revision yet. Its snapshot never changes.", "edit", (),
+    "set_revision_status": cmd("Mark a frozen revision obsolete or released again. Its snapshot never changes.", "edit", (),
                                dict(revision=S(80, minLength=1), status={"enum": ["released", "obsolete"]}), ["revision", "status"],
                                allows_locked_revision=True, group="revisions and variants"),
     "variant_edit": cmd("Edit assembly variants (Variant Management): create, rename or delete a variant, or set parts in one: fitted true/false, an "
@@ -912,6 +910,11 @@ def tool_named(automation, tool, a):
             raise ValueError('steps[%d].tool "%s" is a command, not a tool: give it as {"tool": "run_command", "args": {"command": "%s", "args": {...}}}.' % (i, name, name))
 
 
+# Commands that read or freeze a frozen revision's chunks, which a folder project reads on demand (automation.revision_store),
+# with the argument that makes them do so (None: always).
+REVISION_READERS = {"compare_revisions": None, "release_revision": None, "new_revision": "from", "variant_bom": "revision"}
+
+
 def run_command(automation, a):
     from automation import refused, validate
     name, args = a["command"], a.get("args", {})
@@ -957,6 +960,8 @@ def run_command(automation, a):
             return dict(saved, command=name, document_id=head["details"]["document_id"], entities=head["details"]["entities"],
                         output_dir=str(folder), file_revision=automation.server.digest, report=head["report"], untrusted_design_text=True)
     plan = mode == "plan" and spec["kind"] == "edit"
+    if name in REVISION_READERS and (REVISION_READERS[name] is None or js_args.get(REVISION_READERS[name])):
+        automation.revision_store()
     try:
         head, body = automation.js("command", {"command": name, "args": js_args, "plan": plan},
                                    modules=spec["modules"] + (WHERE_MODULES if uses_where(js_args) else ()) + (("folder-save-mcp",) if plan else ()))

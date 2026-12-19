@@ -85,6 +85,12 @@ that automatic junctioning placed, so it is pruned when its wires no longer need
 is manual, as every imported junction is. A 2.0 reader without the field keeps it as an ordinary item value and
 treats the junction as manual. [Physical project](../tests/fixtures/format-2/auto-junctions) · [Junctions](../app/packages/schematic-authoring/wire-edit.js)
 
+## Board revisions
+
+Board revisions are two project settings, `revisionEntries` and `revisionPacks`, and the chunk packs they list ([Board revisions](format-2.md#board-revisions)). They need no new record kind and leave the manifest at 2.0, so every released reader and native host writes the project. Releases 0.8.0 to 0.8.7 keep both settings as they are through their own edits and carry the packs in a ZIP; they show no frozen revision. A release those versions saved is a `release` row with a snapshot asset: readers keep it byte for byte, read its letter only, never convert it, and no new revision takes its letter.
+
+The immutable `revisions` project has Rev A and Rev B released, each with its own chunk pack (B's holds only the chunks A's lacks), and Rev C as the working draft. The independent reader rebuilds both designs from the packs. [Physical project](../tests/fixtures/format-2/revisions)
+
 ## Butter optional project metadata
 
 Saved queries, saved views, slides, links, link anchors, datasheet references

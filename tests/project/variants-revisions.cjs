@@ -160,6 +160,36 @@ require("../support/async-suite.cjs")(async () => {
   {
     const q = A.clone(p); q.revisions.pop(); assert.ok(RV.gc(q) > 0, "gc drops chunks only Rev B used"); RV.designOf(q, "A");
   }
+  // A folder project reads the chunks on demand: until then the revisions are valid, and reading or freezing one says so.
+  {
+    const q = A.clone(p); delete q.revisionStore;
+    RV.validate(q);
+    for (const f of [() => RV.designOf(q, "A"), () => RV.compare(q, "A"), () => RV.newFrom(q, "A", {replaceDraft: true}), () => RV.freeze(q), () => RV.packPlan(q)])
+      assert.throws(f, /not loaded yet/);
+  }
+  // What a save writes: the chunks no kept pack holds; a pack less than half live is dropped and its live chunks rewritten.
+  {
+    const line = (q, h) => h.length + q.revisionStore[h].length + 2;
+    const packOf = (q, hashes) => ({ref: {sha256: RV.sha256(hashes.join()), mediaType: "application/vnd.waffle.revision-chunks",
+      byteLength: hashes.reduce((n, h) => n + line(q, h), 0)}, hashes});
+    const first = RV.packPlan(p);
+    const live = new Set(); for (const r of RV.list(p)) RV.reach(p.revisionStore, r.root, live);
+    assert.deepEqual(first.chunks.map(([h]) => h), [...live].sort());
+    assert.deepEqual([first.keep, first.drop], [[], []]);
+    const saved = packOf(p, first.chunks.map(([h]) => h));
+    assert.deepEqual(RV.packPlan(p, [saved]), {chunks: [], keep: [saved.ref], drop: []}, "nothing new: the pack stays and nothing is written");
+    // Rev B goes (its chunks die): the saved pack keeps more than half its bytes live, so it stays.
+    const q = A.clone(p); q.revisions.pop(); RV.gc(q);
+    assert.deepEqual(RV.packPlan(q, [saved]), {chunks: [], keep: [saved.ref], drop: []});
+    // A pack that is mostly dead goes, and its live chunks move into the save's new pack.
+    const extra = Object.keys(p.revisionStore).slice(0, 3), mostlyDead = {...packOf(p, extra), ref: {...packOf(p, extra).ref, byteLength: 10 ** 7}};
+    const plan = RV.packPlan(p, [mostlyDead]);
+    assert.deepEqual([plan.keep, plan.drop], [[], [mostlyDead.ref]]);
+    assert.deepEqual(plan.chunks.map(([h]) => h), [...live].sort(), "every live chunk is in the new pack");
+    // A chunk a revision reaches but the store lacks: nothing is planned, so no manifest names a revision no pack holds.
+    const broken = A.clone(p); delete broken.revisionStore[RV.list(p)[0].root];
+    assert.throws(() => RV.packPlan(broken, [saved]), /missing a chunk/);
+  }
 
   // ------------------------------------------------------------ validation
   for (const bad of [
@@ -168,7 +198,6 @@ require("../support/async-suite.cjs")(async () => {
     q => { q.revisions[0].root = "nope"; },
     q => { q.revisions[1].id = q.revisions[0].id; },
     q => { q.revisionStore = []; },
-    q => { delete q.revisionStore; },
     q => { q.revisionStore[q.revisions[0].root] = 5; },
   ]) { const q = A.clone(p); bad(q); assert.throws(() => RV.validate(q), /Board revisions/); }
   const integrated = String(A.validationSteps || A.validate).includes("WaffleRevisions") || /WaffleRevisions/.test(require("node:fs").readFileSync(__dirname + "/../../app/kernel/model/model.js", "utf8"));

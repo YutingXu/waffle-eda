@@ -149,10 +149,12 @@ globalThis.WaffleFolderProjectUI = (() => {
   }
   function installDraft(project,bundle,separate) {
     if (bundle.header.settings) {
-      const structural = new Set(["documents","library","blobs","layoutBlocks"]);
+      // A draft keeps only the frozen revisions' chunks no saved pack holds: they join the store the folder read.
+      const structural = new Set(["documents","library","blobs","layoutBlocks","revisionStore"]);
       const next = bundle.header.settings.value;
       for (const k of Object.keys(project)) if (!structural.has(k) && !(k in next)) delete project[k];
       for (const [k,v] of Object.entries(next)) if (!structural.has(k)) project[k] = v;
+      if (next.revisionStore) project.revisionStore = Object.fromEntries(Object.entries({...project.revisionStore,...next.revisionStore}).sort(([a],[b]) => a < b ? -1 : 1));
       // A draft can contain a full layout block list in settings. Explicit owner rows then apply over it.
       if (Array.isArray(next.layoutBlocks)) project.layoutBlocks = clone(next.layoutBlocks);
     }
@@ -175,6 +177,8 @@ globalThis.WaffleFolderProjectUI = (() => {
     if (ctx.session() !== session) return false;
     const host = ctx.host();
     if (!separate) {
+      if (bundle.header.settings?.value?.revisionStore) await session.revisionStore();
+      if (ctx.session() !== session) return false;
       atomicEdit(session,() => host.edit(() => installDraft(session.project,bundle,false),"Restore private draft",host.touchedAll));
       return true;
     }
@@ -281,6 +285,10 @@ globalThis.WaffleFolderProjectUI = (() => {
         restoreDraft:options => restoreDraft(ctx,options),
         installDefinitions(project,apply,ids) {
           if (ctx.project() === project) U.reconcile(project,apply,{library:ids ?? true}); else apply();
+        },
+        // The frozen revisions' chunks read on demand: the saved state, not an edit.
+        installRevisions(project,apply) {
+          if (ctx.project() === project) U.reconcile(project,apply,{fields:["revisionStore"]}); else apply();
         },
         // Documents removed outside Waffle leave the editor's project as an outside change enters it. When the
         // shown document is one of them, the first open tab left, else the first document, shows instead.

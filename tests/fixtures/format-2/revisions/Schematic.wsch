@@ -1,0 +1,3 @@
+{"kind":"schematic","formatVersion":"2.0","id":"01a28fc3-a769-7237-8129-ae1c86705ca5","requires":[]}
+{"kind":"netlabel","id":"01a28fc3-a769-7237-8129-ae1c86705ca8","at":[10160000,5080000],"order":"V","text":"SENSE"}
+{"kind":"documentSettings","id":"01a28fc3-a76f-7bf9-8244-09a68115fe65","value":{"grid":1270000,"notes":[],"outline":[]}}

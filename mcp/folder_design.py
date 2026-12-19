@@ -75,6 +75,7 @@ class FolderProject:
         self.files = files
         self.runner = runner
         self.last = None
+        self.revisions_read = False  # the engine's reader holds the bound version's chunk pack index (revision_store)
 
     def run(self, action, data=None, **args):
         encoded = base64.b64encode(data) if data is not None else None
@@ -83,6 +84,7 @@ class FolderProject:
 
     def start(self, read, **args):
         raw = read(self.files.path.name)
+        self.revisions_read = False
         return self.run("start", raw, **args)[0]
 
     def list_documents(self):
@@ -186,6 +188,16 @@ class FolderProject:
         self.last = {**head, "read_set": read_set, "local_members": local, "loaded_models": models}
         return body, head["source_sha256"]
 
+    def revision_store(self, packs):
+        """Feed the verified version's frozen revision chunk packs to the engine, each as it was when the version was read."""
+        with self.files.snapshot() as (read, seen):
+            for ref in packs:
+                raw = read(ref["path"])
+                if seen[ref["path"]] != self.last["read_set"].get(ref["path"]):
+                    raise FolderError("The saved project changed since it was read. Read it again and retry.", "conflict", [ref["path"]])
+                self.run("revision_pack", raw, sha256=ref["sha256"])
+        self.revisions_read = True
+
     def unchanged(self, source, models, *, writing=False):
         """Check the previous complete disk closure under a fresh native lease."""
         last = self.last
@@ -234,6 +246,7 @@ class FolderProject:
         return head["source_sha256"], body
 
     def project_bytes(self, manifest, read, models=False):
+        self.revisions_read = False
         part = self.run("start", manifest, full=True, models=models)[0]
         raw = None
         while part.get("request"):

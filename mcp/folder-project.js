@@ -131,8 +131,20 @@ globalThis.WaffleMCPFolder = (() => {
       ...(modelDiagnostics.size && {model_diagnostics: [...modelDiagnostics]}),
       ...(formatDiagnostics.length && {format_diagnostics:formatDiagnostics}),
       opaque_documents: manifest.members.filter(ref => ref.kind === "opaque").map(({id, fileKind, name}) => ({id, kind: fileKind, name, read_only: true})),
+      ...(manifest.revisionPacks.length && {revision_packs: manifest.revisionPacks.map(ref => ({...ref, path: M.assetPath(ref)}))}),
       ...(version && {members: opened.members.map(({path, sha256}) => [path, sha256]),
         manifest_sha256: F.sha256(F.serialize(opened.root))})}, JSON.stringify(result)];
+  }
+  // The frozen revisions' chunk packs, read on demand (automation.py revision_store): one pack per call, checked against
+  // the manifest's reference. Their chunks wait in revisionStore until the session adopts them (headless.js
+  // adopt_revision_store); the chunks each pack holds stay as packIndex, which the folder writer plans against.
+  function revisionPack({sha256}, body) {
+    const ref = opened?.manifest.revisionPacks.find(pack => pack.sha256 === sha256);
+    if (!ref) throw Error("The saved project lists no such revision chunk pack.");
+    const chunks = M.revisionPackChunks(bytes(body), ref), hashes = Object.keys(chunks);
+    opened.revisionStore = Object.assign(opened.revisionStore || {}, chunks);
+    opened.packIndex = [...(opened.packIndex || []).filter(pack => pack.ref.sha256 !== sha256), {ref, hashes}];
+    return [{chunks: hashes.length}];
   }
 
   // After the native transaction, only installed bytes with their actual
@@ -214,7 +226,7 @@ globalThis.WaffleMCPFolder = (() => {
     return [{}, JSON.stringify(project)];
   }
 
-  const actions = {start, feed, owner, project, refresh, version:()=>({source_sha256:opened?.version}),
+  const actions = {start, feed, owner, project, refresh, revision_pack: revisionPack, version:()=>({source_sha256:opened?.version}),
     read_rules: readRules, export_provenance: exportProvenance, initial, template};
   function run(args, body) {
     const action = actions[args.action];

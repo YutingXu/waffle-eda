@@ -441,6 +441,7 @@ class Automation:
         self.loaded = None  # (digest, worker generation) held by the engine
         self.calculation_documents = set()
         self.loaded_models = False
+        self.revisions_loaded = None  # self.loaded when the frozen revisions' chunks joined the engine's project
         self.source_revision = None
         self.pipeline = None
         self.butter_enabled = getattr(server, "butter_enabled", frozenset())
@@ -1609,6 +1610,17 @@ class Automation:
         base = env("ATRIUM_MCP_TIMEOUT_S", 60, 600)
         from board_runner import MEMORY_MB_MAX, MemoryLimit
         return min(600, max(base, self.SLOW_OPS.get(op, 0))), MemoryLimit(int(env("ATRIUM_MCP_MEMORY_MB", 2048, MEMORY_MB_MAX)) << 20)
+
+    def revision_store(self):
+        """Read the bound folder project's frozen revision chunk packs into the engine's project, once per loaded version:
+        only a command that reads or freezes a revision needs them (folder-project.js revision_pack)."""
+        folder = self.server.folder
+        packs = ((folder and folder.last) or {}).get("revision_packs") or []
+        if not packs or self.revisions_loaded == self.loaded and folder.revisions_read:
+            return
+        folder.revision_store(packs)
+        self.runner().headless("adopt_revision_store", {"digest": self.server.digest})
+        self.revisions_loaded = self.loaded
 
     def js(self, op, args=None, body=None, modules=()):
         timeout, memory = self.limits(op)
@@ -3182,6 +3194,9 @@ class Automation:
             raise ToolError("The proposal file changed since review. Review the new file.", "stale_proposal")
         if proposal.get("format2_base") != self.server.folder.proposal_base():
             raise ToolError("The proposal's saved folder base changed. Review a fresh proposal.", "stale_source")
+        if any(isinstance(op, dict) and op.get("target") == "project" and (op.get("path") or [None])[0] in ("revisions", "revisionStore")
+               for op in proposal.get("ops") or []):
+            self.revision_store()
         result = refused(self.js("apply_proposal", {"write": write, "offset": a.get("offset", 0), "limit": a.get("limit", 50)}, data,
                                  modules=("folder-save-mcp",))[0])
         if write:

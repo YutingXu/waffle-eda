@@ -208,6 +208,51 @@ class IndependentReader(unittest.TestCase):
         junctions = [(record, raw) for record, raw in records.values() if record["kind"] == "junction"]
         self.assertEqual([record.get("auto") for record, _ in junctions], [True, None])
 
+    def test_board_revisions(self):
+        # Board revisions: the revisionEntries setting lists each revision and its chunk root; the revisionPacks setting
+        # lists immutable chunk packs (assets) of "<32 hex> <chunk>" lines, sorted and unique. A chunk's name is the first
+        # 128 bits of its text's SHA-256; every chunk a root reaches is in a listed pack; the manifest stays 2.0.
+        folder = ROOT / "revisions"
+        header, _, project, issues = read_file(folder / "Revisions.waffle")
+        self.assertFalse(issues)
+        self.assertEqual(header["formatVersion"], "2.0")
+        settings = {record["key"]: record["value"] for record, _ in project.values() if record["kind"] == "projectSetting"}
+        self.assertNotIn("revisions", settings)
+        chunks = {}
+        for ref in settings["revisionPacks"]:
+            raw = (folder / "assets" / ref["sha256"]).read_bytes()
+            self.assertEqual((ref["mediaType"], ref["byteLength"], hashlib.sha256(raw).hexdigest()),
+                             ("application/vnd.waffle.revision-chunks", len(raw), ref["sha256"]))
+            previous = ""
+            for line in raw.decode("utf-8").split("\n")[:-1]:
+                name, text = line[:32], line[33:]
+                self.assertRegex(line, r"^[0-9a-f]{32} [valo]")
+                self.assertGreater(name, previous)
+                self.assertEqual(hashlib.sha256(text.encode("utf-8")).hexdigest()[:32], name)
+                chunks[previous := name] = text
+
+        def node(name):
+            tag, body = chunks[name][0], chunks[name][1:]
+            if tag == "v":
+                return json.loads(body)
+            if tag == "a":
+                return [item for part in json.loads(body) for item in json.loads(chunks[part][1:])]
+            if tag == "l":
+                return [node(part) for part in json.loads(body)]
+            value = json.loads(body)
+            return {**node(value["r"]), **{key: node(part) for key, part in value["k"].items()}}
+
+        entries = settings["revisionEntries"]
+        self.assertEqual([(r["letter"], r["status"]) for r in entries], [("A", "released"), ("B", "released")])
+        self.assertEqual(settings["revision"]["letter"], "C")
+        widths = []
+        for entry in entries:
+            design = node(entry["root"])
+            self.assertEqual((design["revision"]["letter"], design["revision"]["status"]), (entry["letter"], "released"))
+            board = next(doc for doc in design["documents"] if doc["kind"] == "pcb")
+            widths.append(board["items"][0]["width"])
+        self.assertEqual(widths, [0.2, 0.4], "Rev B keeps its own widened track")
+
     def test_capabilities_are_checked_before_body(self):
         header = b'{"kind":"pcb","formatVersion":"2.0","id":"p","requires":["continuation-parts-v1"]}\n'
         stream = io.BytesIO(header + b"\xff")

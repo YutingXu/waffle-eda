@@ -158,7 +158,7 @@ globalThis.WaffleRevisionsUI = (() => {
       const quiet = (label, fn, title) => K.button(label, {variant: "quiet", size: "sm", run: fn, title});
       const why = T("revisions.release_unavailable"), lost = w.status !== "draft" && !w.legacy && !R.find(p, w.letter);
       const acts = [w.status === "draft" ? refused(K.button("Release Rev " + w.letter + "…", {variant: "quiet", size: "sm", title: why, disabled: true}), why)
-        : quiet("New revision from " + w.letter, () => { newFrom(ctx, null); paint(); })];
+        : quiet("New revision from " + w.letter, () => newFrom(ctx, null).then(paint))];
       if (revs.length) acts.push(quiet("Compare with a revision…", () => compareWith(ctx)));
       const notes = K.el("textarea", "ui-field");
       notes.rows = 3;
@@ -194,7 +194,7 @@ globalThis.WaffleRevisionsUI = (() => {
         const checks = !r.checks?.length ? "—" : fails ? (over ? plural(over, "override") : plural(fails, "failure")) : "Passed";
         const action = (label, fn, title) => { const b = K.button(label, {size: "sm", run: fn, title}); b.setAttribute("aria-label", title); return b; };
         const cmp = action("Compare", () => startDiff(ctx, r.id, "working"), "Compare Rev " + r.letter + " with the working design");
-        const from = action("Start from", () => { newFrom(ctx, r.id); paint(); }, "Start the next revision from Rev " + r.letter);
+        const from = action("Start from", () => newFrom(ctx, r.id).then(paint), "Start the next revision from Rev " + r.letter);
         const kept = T("revisions.status_unavailable"), flip = refused(K.button(r.status === "obsolete" ? "Reinstate" : "Obsolete", {size: "sm", title: kept, disabled: true}), kept);
         flip.setAttribute("aria-label", r.status === "obsolete" ? "Mark Rev " + r.letter + " released again" : "Mark Rev " + r.letter + " obsolete");
         const cell = (content, cls) => { const td = K.el("td", cls); td.append(content); return td; };
@@ -225,10 +225,12 @@ globalThis.WaffleRevisionsUI = (() => {
   }
 
   // ------------------------------------------------------------ actions
-  function newFrom(ctx = {}, ref) {
+  async function newFrom(ctx = {}, ref) {
     const c = ctxOf(ctx), R = RV(), p = c.live(), w = R.working(p);
     if (ref === undefined) return pick(ctx, "Start a new revision", "Start the next revision from", true, r => newFrom(ctx, r === "working" ? null : r));
     const src = ref ? R.find(p, ref) : null;
+    // A frozen revision's design is in its chunks, which a folder project reads on demand.
+    if (src) try { await host?.requireRevisions?.(); } catch (e) { c.info(e.message); return null; }
     let replace = false;
     if (w?.status === "draft" && !w.legacy) {
       if (!src) { c.info("Rev " + w.letter + " is still a draft: keep editing it."); return null; }
@@ -243,10 +245,10 @@ globalThis.WaffleRevisionsUI = (() => {
       return r;
     } catch (e) { c.info(e.message); return null; }
   }
-  function startDiff(ctx, a, b) {
+  async function startDiff(ctx, a, b) {
     const c = ctxOf(ctx), R = RV(), p = c.live();
     let pair;
-    try { pair = R.compare(p, a, b); } catch (e) { c.info(e.message); return; }
+    try { await host?.requireRevisions?.(); pair = R.compare(p, a, b); } catch (e) { c.info(e.message); return; }
     document.querySelectorAll("dialog.revisions-dialog").forEach(d => d.close());
     const after = b === "working" ? {project: p, label: pair.to, working: true} : {project: pair.after, label: pair.to};
     const L = G.WaffleLazy;

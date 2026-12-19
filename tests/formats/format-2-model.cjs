@@ -491,11 +491,40 @@ async function main() {
     }
   }
 
-  const release = M.manifest(root.manifest).releases[0];
-  const frozenRoot = M.parse(read(M.assetPath(release.snapshot)), {kind: "snapshot"});
-  const frozen = M.snapshot(frozenRoot);
-  assert.ok(frozen.members.some(member => member.fileKind === "pcb"));
-  assert.ok(verified.members.some(member => member.kind === "snapshot"));
+  // A frozen revision is its entry (root included) in the revisionEntries setting and its chunks in one pack the
+  // revisionPacks setting lists; the manifest stays 2.0, the pack is in the closure, and the reader gives the pack list
+  // beside the project, not in it.
+  {
+    const read = M.manifest(root.manifest), entry = project.revisions[0];
+    const settings = [...root.manifest.records()].filter(row => row.kind === "projectSetting").map(row => row.key);
+    assert.equal(root.manifest.header.formatVersion, "2.0", "revisions leave the manifest at 2.0");
+    assert.ok(settings.includes("revisionEntries") && settings.includes("revisionPacks") && !settings.includes("revisions"), settings.join());
+    assert.deepEqual(read.project.revisions, [entry]);
+    assert.ok(!("revisionPacks" in read.project) && !("revisionStore" in read.project));
+    assert.equal(read.releases.length, 0, "a new save writes no release snapshot");
+    const [pack] = read.revisionPacks, path = M.assetPath(pack);
+    assert.equal(pack.mediaType, "application/vnd.waffle.revision-chunks");
+    assert.ok(verified.members.some(member => member.path === path), "the closure holds the pack");
+    const chunks = M.revisionPackChunks(root.assets.find(a => a.path === path).bytes, pack);
+    assert.deepEqual(Object.keys(chunks), Object.keys(project.revisionStore).sort(), "the pack holds every chunk the revision reaches");
+    assert.equal(WaffleRevisions.canon(WaffleRevisions.designOf({...read.project, revisionStore: chunks}, entry.id)),
+      WaffleRevisions.canon(WaffleRevisions.designOf(project, entry.id)), "the saved revision reads back as frozen");
+    const bytes = root.assets.find(a => a.path === path).bytes;
+    for (const damaged of [bytes.slice(0, -1), Uint8Array.from([...bytes].map((b, i) => i === 40 ? b ^ 1 : b))])
+      assert.throws(() => M.revisionPackChunks(damaged, pack), /does not match/);
+    assert.throws(() => M.revisionPackChunks(new TextEncoder().encode("b".repeat(32) + " v1\n" + "a".repeat(32) + " v2\n")), /damaged/);
+  }
+  // A release an older Waffle saved with its own frozen copy reads as its letter only and stays as it is.
+  {
+    const dir = require("node:path").join(__dirname, "../fixtures/format-2/instrument"), fs = require("node:fs");
+    const legacy = M.parse(fs.readFileSync(dir + "/Instrument.waffle")), read = M.manifest(legacy);
+    assert.deepEqual(M.releaseDescriptors(read.releases).map(r => r.letter), ["A"]);
+    assert.deepEqual([read.project.revisions, read.revisionPacks], [undefined, []]);
+    const frozen = M.snapshot(M.parse(fs.readFileSync(dir + "/" + M.assetPath(read.releases[0].snapshot)), {kind: "snapshot"}));
+    assert.ok(frozen.members.some(member => member.fileKind === "pcb"));
+    const edit = M.manifestEdits(legacy, {...read.project, revision: {...read.project.revision, notes: "edited"}});
+    assert.ok(edit.put.every(row => row.kind === "projectSetting") && !edit.remove.length, "an edit keeps the release row as it is");
+  }
   const working = root.files.find(member => member.file === board);
   {
     const library = root.files.find(member => member.file.header.kind === "library");
@@ -528,7 +557,7 @@ async function main() {
   files.set(working.path, F.serialize(current));
   const moved = await C.verify(root.manifest, read, {verifyModel: bytes => bytes});
   assert.notEqual(moved.sha256, verified.sha256);
-  for (const member of frozen.members) assert.equal(F.sha256(read(member.path)), member.sha256);
+  for (const pack of M.manifest(root.manifest).revisionPacks) assert.equal(F.sha256(read(M.assetPath(pack))), pack.sha256, "a working edit leaves the chunk pack as it is");
   const futureRef = {kind: "document", id: "wave", docKind: "waveform", name: "Scope", path: "Scope.wwave"};
   const futureManifest = F.create({...root.manifest.header, formatVersion: "2.1"}, [...root.manifest.records(), futureRef]);
   const opaqueBytes = utf8('{"kind":"waveform","formatVersion":"2.1","id":"wave"}\n{"kind":"trace","id":"future"}\n');

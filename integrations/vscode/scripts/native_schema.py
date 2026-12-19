@@ -616,6 +616,16 @@ def project_shapes(suffixes, optional):
             "name": STRING, "rules": obj({"list": seq(r("ruleValue"))}),
         }, ["name"]))})})),
         when("key", choices("signals", "review", "projectExtensions"), obj({"value": obj()})),
+        # Board revisions (revisions.js): each entry and its chunk root; the chunks live in the packs revisionPacks lists.
+        when("key", const("revisionEntries"), obj({"value": seq(obj({
+            "id": ID, "letter": STRING, "status": STRING, "date": TEXT, "released": TEXT, "notes": TEXT, "from": TEXT,
+            "root": {**TEXT, "pattern": "^[0-9a-f]{32}$"}, "stored": obj({"chunks": NAT, "bytes": NAT}),
+            "checks": seq(obj({"id": STRING, "status": STRING, "summary": TEXT}, ["id", "status"])),
+            "overrides": seq(obj({"check": STRING, "reason": TEXT}, ["check", "reason"])), "outputs": TEXT, "release": TEXT,
+        }, ["id", "letter", "status", "root"]))})),
+        when("key", const("revisionPacks"), obj({"value": seq(with_fields(r("assetRef"), {
+            "mediaType": const("application/vnd.waffle.revision-chunks")}), uniqueItems=True)},
+            description="Immutable chunk packs, each an asset: one line per chunk, a 32-hex hash, a space and the chunk text.")),
     ])
     member = {"path": r("portablePath")}
     output = obj({"kind": STRING, "enabled": BOOL, "folder": TEXT, "format": TEXT, "options": obj({

@@ -68,5 +68,10 @@
     "directory": "auto-junctions",
     "manifest": "Auto Junctions.waffle",
     "sha256": "3730aed42ef2200d724e46c9b7398109f89e082695c27aa93dd84107dd38dfe3"
+  },
+  {
+    "directory": "revisions",
+    "manifest": "Revisions.waffle",
+    "sha256": "92413ba34dc3240d02c007f3c1df0b10199eb55e585bc04f974283582e7228a6"
   }
 ]

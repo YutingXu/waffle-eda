@@ -6858,6 +6858,164 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "key"
+                ],
+                "properties": {
+                  "key": {
+                    "const": "revisionEntries"
+                  }
+                }
+              },
+              "then": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "letter",
+                        "status",
+                        "root"
+                      ],
+                      "properties": {
+                        "id": {
+                          "$ref": "#/$defs/id"
+                        },
+                        "letter": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "status": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "date": {
+                          "type": "string"
+                        },
+                        "released": {
+                          "type": "string"
+                        },
+                        "notes": {
+                          "type": "string"
+                        },
+                        "from": {
+                          "type": "string"
+                        },
+                        "root": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{32}$"
+                        },
+                        "stored": {
+                          "type": "object",
+                          "properties": {
+                            "chunks": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "bytes": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          }
+                        },
+                        "checks": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "status"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "status": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "summary": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "overrides": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "check",
+                              "reason"
+                            ],
+                            "properties": {
+                              "check": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "reason": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "outputs": {
+                          "type": "string"
+                        },
+                        "release": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "key"
+                ],
+                "properties": {
+                  "key": {
+                    "const": "revisionPacks"
+                  }
+                }
+              },
+              "then": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "allOf": [
+                        {
+                          "$ref": "#/$defs/assetRef"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mediaType": {
+                              "const": "application/vnd.waffle.revision-chunks"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "uniqueItems": true
+                  }
+                },
+                "description": "Immutable chunk packs, each an asset: one line per chunk, a 32-hex hash, a space and the chunk text."
+              }
             }
           ]
         }

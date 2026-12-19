@@ -1498,6 +1498,17 @@ globalThis.WaffleHeadless = (() => {
     }
     return [{ops: built.ops, summary: built.summary, warnings: editWarnings(built.proposal), incremental:!!S.checkedButter?.incremental}, JSON.stringify(plan)];
   }
+  // The frozen revisions' chunks the folder reader read on demand (folder-project.js revision_pack) join the session's
+  // project as its saved state, not an edit: the working copy and the saved base share them.
+  function adoptRevisionStore(a) {
+    const folder = need("WaffleMCPFolder", "shell/project-io-staging/folder-project.js").saved();
+    if (!S.base || folder?.version !== S.digest || a.digest !== S.digest) fail("The folder snapshot differs from the current edit base.");
+    const read = folder.revisionStore || {};
+    folder.revisionStore = null;
+    for (const p of [S.base, S.work]) if (p) p.revisionStore = Object.fromEntries(Object.entries({...read, ...p.revisionStore}).sort(([x], [y]) => x < y ? -1 : 1));
+    S.baseCache.clear(); touched();
+    return {chunks: Object.keys(S.base.revisionStore).length};
+  }
   function commit(a) {
     if (!S.work) fail("There are no changes to keep.");
     S.base = S.work; S.work = null; S.digest = a.digest; S.baseCache.clear(); touched();
@@ -1889,7 +1900,7 @@ globalThis.WaffleHeadless = (() => {
     route, autoroute, fanout, replicate_layout: replicateLayout, extract_layout_block: extractLayoutBlock, transplant_layout_block: transplantLayoutBlock, command: editorCommand,
     butter_command:butterCommand, butter_result:butterResult, butter_record:butterRecord,
     ...AUTHOR_OPS, notebook_modules:a=>({names:WaffleNotebook.required([project()],{docId:a.document_id,itemId:a.item_id}).map(row=>row.name)}),
-    list_notebook: listNotebook, notebook_widgets: notebookWidgets, translate, translated_file: translatedFile, render, export_pdf: exportPdf, export_drawing: exportDrawing, drawing_edit: drawingEdit, proposal, save_folder: saveFolder, commit, commit_butter:commitButter, reset, release, export: exportProject, adopt, apply_proposal:applyProposal, check_proposal: checkProposal};
+    list_notebook: listNotebook, notebook_widgets: notebookWidgets, translate, translated_file: translatedFile, render, export_pdf: exportPdf, export_drawing: exportDrawing, drawing_edit: drawingEdit, proposal, save_folder: saveFolder, adopt_revision_store: adoptRevisionStore, commit, commit_butter:commitButter, reset, release, export: exportProject, adopt, apply_proposal:applyProposal, check_proposal: checkProposal};
 
   const calculationReads=new Map();
   let nextCalculation=0;
