@@ -818,7 +818,7 @@ globalThis.WaffleKeymap = (() => {
     // Avoid showing another preset's binding while a saved preset is loading.
     if(!PRESETS[presetName])return "";
     const t=table(),list=t.byCommand.get(action)||[];
-    const s=IDLE[kind]||IDLE.schematic;
+    const idle=IDLE[kind]||IDLE.schematic,s=idle.kind==="pcb"&&globalThis.WaffleNavHost?.in3D?.()?{...idle,view3d:true}:idle;
     for(const rec of [...list,...(t.byAction.get(action)||[]).filter(r=>r.id!==action)]){
       const focus=rec.command.focus;
       if(focus){

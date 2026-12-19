@@ -2271,7 +2271,8 @@
     case "fit-objects":case "fit-document":executeKey(a);break;
     case "duplicate":beginPaste(WaffleEditSelection.capture(doc(),defs,selectedIds,false,project.blobs,project));break;
     case "select-all":assignSelection(doc().items.filter(item=>selectable(item)).map(i=>i.id));inspect();syncTools();draw();break;
-    case "layer-mode":if(pcb()){layerMode=({all:"dim",dim:"single",single:"all"})[layerMode];pruneSelection();inspect();syncTools();draw();info(({all:"All layers",dim:"Other layers dimmed",single:"Active layer only"})[layerMode]);}break;
+    case "layer-mode":if(pcb()){const had=selectedIds.size;layerMode=({all:"dim",dim:"single",single:"all"})[layerMode];pruneSelection();inspect();syncTools();draw();
+      const gone=had-selectedIds.size;info(({all:"All layers",dim:"Other layers dimmed",single:"Active layer only"})[layerMode]+(gone?". "+gone+(gone===1?" hidden object":" hidden objects")+" no longer selected.":""));}break;
     case "junction":case "split-wire":if(!pcb())setTool(a);break;
     case "start-wire":{
       if(doc().kind!=="schematic")break;

@@ -1894,20 +1894,22 @@ void main(){
       // Keep the 3D pixel-wheel convention when the host supplies no device signal.
       const packet = globalThis.WaffleCamera.wheelPacket(e, 40, true);
       if (!packet) return;
-      const {steps, detent} = packet, modified = e.ctrlKey || e.metaKey, speed = e.ctrlKey ? 0.01 : 0.0015;
-      if (steps?.length > 1 && (modified || !e.shiftKey)) {
+      const {steps, detent, pinch} = packet, modified = e.ctrlKey || e.metaKey, prefs = globalThis.WaffleCamera.cfg;
+      const speed = (e.ctrlKey ? 0.01 : 0.0015) * (pinch ? 1 : prefs["mouse.zoomSpeed"] * (prefs["mouse.invertZoom"] ? -1 : 1));
+      const at = pinch || prefs["mouse.zoomAt"] !== "centre" ? pos(e) : size().map(v => v / 2);
+      const zooms = modified || detent && !e.shiftKey && prefs["mouse.wheel"] === "zoom";
+      if (steps?.length > 1 && zooms) {
         // Each signed notch clamps around the pointer at its own camera, even when the DOM total is zero.
-        const [x, y] = pos(e);
         cameraInput();
-        for (const step of steps) zoomCamera(Math.exp(step.deltaY * speed), x, y);
+        for (const step of steps) zoomCamera(Math.exp(step.deltaY * speed), ...at);
         anim = null; invalidate();
         return;
       }
       const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
       const dx = e.deltaX * k, dy = e.deltaY * k;
       if (!dx && !dy) return;
-      if (modified || detent && !e.shiftKey && dy) {
-        zoom(Math.exp((dy || dx) * speed), ...pos(e));
+      if (modified || zooms && dy) {
+        zoom(Math.exp((dy || dx) * speed), ...at);
       } else {
         const h = size()[1];
         cameraInput(); anim = null;
@@ -2005,11 +2007,12 @@ void main(){
       switch (a) {
         case "view3d-top": goTo(cameraFor(visibleBox(), aspect(), TOP, cam.fov)); return true;
         case "view3d-bottom": goTo(cameraFor(visibleBox(), aspect(), BOTTOM, cam.fov)); return true;
-        case "view3d-flip": goTo(flipped(cam)); return true;
+        case "view3d-flip": case "flip-board": goTo(flipped(cam)); return true;
         case "view3d-home": goTo(cameraFor(visibleBox(), aspect(), HOME, cam.fov)); return true;
         case "fit": case "fit-objects": case "fit-document": fit(); return true;
-        case "zoom-in": case "zoom-out": case "zoom-in-pointer": case "zoom-out-pointer": {
-          const f = /in/.test(a) ? 0.8 : 1.25, [w, h] = size(), p = /pointer/.test(a) && pointer ? pointer : [w / 2, h / 2]; zoom(f, p[0], p[1]); return true;
+        case "zoom-in": case "zoom-out": case "zoom-at": {
+          const f = a === "zoom-at" ? 1 / param : a === "zoom-in" ? 0.8 : 1.25, p = a === "zoom-at" && pointer || size().map(v => v / 2);
+          zoom(f, p[0], p[1]); return true;
         }
         case "measure": toggleMeasure(); return true;
         case "escape": if (editCtrl?.command("escape")) return true; if (measure) { toggleMeasure(false); return true; } if (!pop.hidden) { togglePop(false); return true; } return false;
