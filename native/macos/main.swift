@@ -2118,6 +2118,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         var staged: StagedUpdate?
         var lock: UpdateLock?
         var question: NSAlert?
+        weak var questionSheet: NSWindow?   // still attached while its answer runs
         var cancelled = false, handingOff = false
         init(owner: Desktop, id: Int) { self.owner = owner; self.id = id }
     }
@@ -2186,6 +2187,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             return nil
         }
         pending.question = alert
+        pending.questionSheet = alert.window
         alert.beginSheetModal(for: window) { response in
             escape.map(NSEvent.removeMonitor)
             pending.question = nil
@@ -2199,12 +2201,17 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         alert.window.defaultButtonCell = cancel.cell as? NSButtonCell
     }
 
-    /// Why `editor` can't be part of the restart yet, as the start of one sentence, or nil.
+    /// The window as the update's refusals name it: its project, or the Waffle window when it shows none.
+    private var updateName: String { hasProject ? "“\(displayName)”" : "the Waffle window" }
+
+    /// Why this window can't be part of the restart yet, as the start of one sentence, or nil.
     private func notReadyForUpdate() -> String? {
-        let name = "“\(displayName)”"
-        if !webProcessAvailable { return "\(name) stopped responding: reload or close it" }
-        if !initialPageReady || openingProject { return "Wait for \(name) to finish opening" }
-        if closePrompt != nil || closeSave != nil || closeWhenClean != nil || window.attachedSheet != nil { return "Answer the open question in \(name)" }
+        if !webProcessAvailable { return "\(updateName.prefix(1).uppercased() + updateName.dropFirst()) stopped responding: reload or close it" }
+        if !initialPageReady || openingProject { return "Wait for \(updateName) to finish opening" }
+        let sheet = window.attachedSheet
+        if closePrompt != nil || closeSave != nil || closeWhenClean != nil || sheet != nil && sheet !== Self.pendingUpdate?.questionSheet {
+            return "Answer the open question in \(updateName)"
+        }
         return nil
     }
 
@@ -2218,7 +2225,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     /// only those marked edited, so the page's own unsaved state decides; a window with nothing unsaved answers at once.
     private func saveAllForUpdate(_ pending: PendingUpdate) {
         if let imported = Self.editors.first(where: { $0.needsSaveReview && $0.foreignImportID != nil }) {
-            Self.refuseUpdate(pending, imported, "Save or close “\(imported.displayName)”, which was imported from another program"); return
+            Self.refuseUpdate(pending, imported, "Save or close \(imported.updateName), which was imported from another program"); return
         }
         var queue = Self.editors.filter { !$0.isWorkspacePeer }
         func next() {
@@ -2247,7 +2254,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         let settled = {
             guard !pending.cancelled, Self.pendingUpdate === pending else { Self.finishUpdate(pending, ["outcome": "cancelled"]); return }
             for (editor, answer) in answers {
-                let name = "“\(editor.displayName)”"
+                let name = editor.updateName
                 if let cause = editor.notReadyForUpdate() { Self.refuseUpdate(pending, editor, cause); return }
                 if answer?["locked"] as? Bool == true || answer?["saving"] != nil { continue }
                 if let title = answer?["dialog"] as? String { Self.refuseUpdate(pending, editor, "Close “\(title.prefix(80))” in \(name)"); return }
@@ -2255,7 +2262,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                 Self.refuseUpdate(pending, editor, "Wait for \(name) to finish opening"); return
             }
             if let (saving, _) = answers.first(where: { $0.1?["saving"] != nil }) {
-                guard attempt < 40 else { Self.refuseUpdate(pending, saving, "Wait for “\(saving.displayName)” to finish saving"); return }
+                guard attempt < 40 else { Self.refuseUpdate(pending, saving, "Wait for \(saving.updateName) to finish saving"); return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.lockForUpdate(pending, attempt: attempt + 1) }
                 return
             }
@@ -2288,7 +2295,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         if let editor = editors.first(where: { $0.notReadyForUpdate() != nil }) { Self.refuseUpdate(pending, editor, editor.notReadyForUpdate()!); return }
         if !finished || editors.contains(where: { !$0.applyingFolders.isEmpty }) {
             let editor = editors.first { !$0.applyingFolders.isEmpty }
-            Self.refuseUpdate(pending, editor, "Wait for “\(editor?.displayName ?? "Waffle")” to finish saving"); return
+            Self.refuseUpdate(pending, editor, "Wait for \(editor?.updateName ?? "Waffle") to finish saving"); return
         }
         guard !UpdateRestart.otherInstance(Bundle.main.bundleURL), let executable = Bundle.main.executableURL else {
             Self.refuseUpdate(pending, nil, "Quit the other copy of Waffle"); return
