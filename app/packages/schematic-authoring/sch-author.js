@@ -360,7 +360,7 @@ globalThis.WaffleSchAuthor = (() => {
       const targets = d.items.filter(i => ids.has(i.id)), CH = d.channelGroups?.length ? globalThis.WaffleSchChannels : null;
       if (!targets.length) continue;
       const own = CH?.linkedOwners(d, targets)[0];
-      if (own) fail(own.channel.label + " is a linked channel and follows its master. Delete the object in the master channel, or unlink " + own.channel.label + " in the editor first.");
+      if (own) fail(own.channel.label + " is a linked channel and follows its master. Delete the object in the master channel. Only the editor can unlink " + own.channel.label + ".");
       CH?.prepareSettle(d);
       const {pruned} = globalThis.WaffleEditSelection.remove(p, d, defs, targets);
       globalThis.WafflePCBEdit.settle(d, p, defs);

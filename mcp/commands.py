@@ -205,7 +205,8 @@ COMMANDS = {
     "sync_sheet_entries": cmd("Synchronize Sheet Entries and Ports of a sheet symbol with its child sheet's ports.", "edit", (),
                               dict(document_id=DOC, id=S()), ["id"], group="place and edit items"),
     "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt, designator_height, show_ref). "
-                           "component_id, designator or where selects the component; ref renames it. "
+                           "component_id, designator or where selects the component; ref renames it, and is refused when another part has "
+                           "that designator after all the changes (two parts trade names in one call). mirror is for schematics; on a board set layer. "
                            "Positions " + FIELD_AT + "; null puts the text back in its default place. designator_height (PCB components) sets the board designator's "
                            "text height in mm, its stroke following the height (a designator not yet placed is placed where the board draws it now); "
                            "show_ref shows or hides the designator. Refuses locked parts unless include_locked is true. "
