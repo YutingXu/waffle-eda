@@ -1857,7 +1857,10 @@ class Automation:
         done = self.finish(tool, args, result)
         # A tool's own warnings stay beside the ones the edit as a whole earned.
         both = list(result.get("warnings") or []) + list(done.get("warnings") or [])
-        return dict(result, **done, **({"warnings": both} if both else {}))
+        out = dict(result, **done)
+        if both:
+            out["warnings"] = both
+        return out
 
     # Board revisions (app/packages/history-diff-merge/revisions.js): a released or obsolete working revision is read-only. Only
     # the revision operations and the active-variant switch may change it.
