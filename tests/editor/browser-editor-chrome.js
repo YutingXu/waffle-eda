@@ -978,6 +978,61 @@ async function selectionAndSnap(page) {
   await menu.waitFor({state:"hidden"});
 }
 
+// Touch: Insert at pointer and the minimap share the canvas's bottom-right corner. While the minimap is open, Insert
+// sits above it, 8 px clear, and both take every press inside them; closed, Insert is back in its corner. The move is a
+// transition of the library's motion (--motion-base, --ease-standard) and is instant under Reduced motion.
+async function insertClearOfMinimap(page) {
+  const problems = [];
+  const check = (condition,label,data) => {if (!condition) problems.push(`${label}${data === undefined ? "" : " " + JSON.stringify(data)}`);};
+  const state = () => page.evaluate(() => {
+    const insert = document.querySelector("#editor-panes > .palette-insert-launch"), map = [...document.querySelectorAll(".cam-minimap")].find(n => !n.hidden);
+    const panes = document.getElementById("editor-panes").getBoundingClientRect();
+    // Points on a 9 × 9 grid inside the control (inside its circle for the round Insert): the share that reach it.
+    const reach = (node, round) => {
+      if (!node) return null;
+      const r = node.getBoundingClientRect(); let hits = 0, points = 0;
+      for (let i = 1; i <= 9; i++) for (let j = 1; j <= 9; j++) {
+        if (round && (i / 10 - .5) ** 2 + (j / 10 - .5) ** 2 > .25) continue;
+        const hit = document.elementFromPoint(r.left + r.width * i / 10, r.top + r.height * j / 10);
+        points++; if (hit === node || node.contains(hit)) hits++;
+      }
+      return hits + "/" + points;
+    };
+    const r = insert.getBoundingClientRect(), m = map?.getBoundingClientRect(), css = getComputedStyle(insert);
+    const at = css.transitionProperty.split(",").map(s => s.trim()).indexOf("translate");
+    const list = text => text.split(/,(?![^(]*\))/).map(s => s.trim()); // commas between entries, not inside a curve
+    return {insert:reach(insert, true), map:reach(map), gap:m && Math.round(m.top - r.bottom), right:Math.round(panes.right - r.right), bottom:Math.round(panes.bottom - r.bottom),
+      duration:at < 0 ? null : list(css.transitionDuration)[at], easing:at < 0 ? null : list(css.transitionTimingFunction)[at],
+      base:getComputedStyle(document.documentElement).getPropertyValue("--motion-base").trim(), standard:getComputedStyle(document.documentElement).getPropertyValue("--ease-standard").trim(),
+      moving:insert.getAnimations().some(a => a.transitionProperty === "translate")};
+  });
+  const every = share => !!share && share.split("/")[0] === share.split("/")[1];
+  const show = on => page.evaluate(async on => {await WaffleLazy.need("WaffleMinimap"); WaffleMinimap.show(on); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));}, on);
+  for (const kind of ["pcb","schematic"]) {
+    await switchTo(page,kind,true);
+    await show(true);
+    const open = await state();
+    check(every(open.insert) && open.map === "81/81" && open.gap === 8 && open.right === 12, kind+" with the minimap open, Insert sits 8 px above it and both take every press inside them", open);
+    check(open.duration === "0s" && !open.moving, kind+" under Reduced motion, Insert moves at once", open);
+    await show(false);
+    const closed = await state();
+    check(every(closed.insert) && closed.right === 12 && closed.bottom === 12, kind+" with the minimap closed, Insert is back in its corner", closed);
+  }
+  // Full motion: the move is a translate transition over --motion-base on --ease-standard.
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  try {
+    await show(true);
+    const moving = await state();
+    const curve = text => String(text?.match(/[\d.]+/g)?.map(Number));
+    check(moving.moving && moving.duration === (parseFloat(moving.base) / 1000) + "s" && curve(moving.easing) === curve(moving.standard), "Insert slides above the minimap with the library's motion", moving);
+    await page.waitForTimeout(400);
+    check((await state()).gap === 8, "the slide ends 8 px above the minimap");
+    await show(false);
+    check((await state()).moving, "Insert slides back to its corner");
+  } finally {await page.emulateMedia({reducedMotion:"reduce"});}
+  return problems;
+}
+
 module.exports = async function editorChrome(browser,{report} = {}) {
   const results = [];
   const failures = [];
@@ -1036,6 +1091,7 @@ module.exports = async function editorChrome(browser,{report} = {}) {
           tested.actions=["Search","Open","Save","Undo","Redo","Share","Preferences","Selection chip","Snap","PCB layers","Zero problems"];
         }
         if (theme==="light" && !touch) tested.nativeSearch=await verifyNativeSearch(browser,{width,height},errors);
+        if (touch) failures.push(...(await insertClearOfMinimap(page)).map(line=>title+" "+line));
       } catch (error) {failures.push(`${title} ${error.message}`);}
       finally {
         failures.push(...errors.map(message=>title+" browser error "+message));

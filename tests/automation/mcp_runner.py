@@ -622,6 +622,67 @@ class ScriptSandboxTests(unittest.TestCase):
         self.assertRaisesRegex(ToolLimit, "memory limit", context.run, (b"x",), "Grow", 30, 200 << 20)
         self.assertEqual(context.run((b"x",), "Ok", 5, 1 << 30), "x!")
 
+    @unittest.skipUnless(load_jsc(), "JavaScriptCore is required")
+    def test_configured_memory_limit_says_how_to_raise_it(self):
+        from board_runner import JavaScriptCore, MemoryLimit
+        context = JavaScriptCore(load_jsc(), ())
+        self.addCleanup(context.close)
+        context.evaluate("globalThis.Grow = function () { const a = []; for (;;) a.push(new Array(1e5).fill(1)); };")
+        with self.assertRaises(ToolLimit) as raised:
+            context.run((b"x",), "Grow", 30, MemoryLimit(200 << 20))
+        self.assertIn("set ATRIUM_MCP_MEMORY_MB (megabytes, now 200, at most 16384), for example to 400.", str(raised.exception))
+        self.assertEqual(MemoryLimit(16384 << 20).hint(), "")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "Signals.PcbDoc"
+            shutil.copy2(ROOT / "tests/fixtures/altium/signals-ascii/Signals.PcbDoc", path)
+            server = Server(path)
+            self.addCleanup(server.close)
+            with patch.dict(os.environ, {"ATRIUM_MCP_MEMORY_MB": "3072"}):
+                self.assertIn("now 3072", server.automation.limits("import")[1].hint())
+
+    @unittest.skipUnless(load_jsc(), "JavaScriptCore is required")
+    def test_text_decoder_polyfill_decodes_every_label_across_chunks(self):
+        from board_runner import JavaScriptCore
+        context = JavaScriptCore(load_jsc(), ("headless",))
+        self.addCleanup(context.close)
+        context.evaluate("globalThis.DecodeCases = json => JSON.stringify(JSON.parse(json).map(([label, options, bytes]) => {"
+                         "try { return new TextDecoder(label, options).decode(new Uint8Array(bytes)); } catch (e) { return '!' + e.name; } }));")
+        text = "a" * 8191 + "\U0001f600" + "\u00e9" * 9000 + "\u4e2d" + "\U0001f600" * 5000
+        undefined_1252 = (0x81, 0x8d, 0x8f, 0x90, 0x9d)
+        cases = [
+            ("utf-8", {}, b"", ""),
+            ("utf-8", {"fatal": True}, bytes(range(32, 127)) * 300, bytes(range(32, 127)).decode() * 300),
+            ("utf-8", {"fatal": True}, text.encode(), text),
+            ("utf-8", {}, b"\xef\xbb\xbfhi", "hi"),
+            ("utf-8", {"ignoreBOM": True}, b"\xef\xbb\xbfhi", "\ufeffhi"),
+            ("utf-8", {}, b"a\xffb\xed\xa0\x80c", "a\ufffdb\ufffd\ufffd\ufffdc"),
+            ("utf-8", {"fatal": True}, b"a\xffb", "!TypeError"),
+            ("utf-16le", {}, b"\xff\xfe" + text.encode("utf-16-le") + b"\x00", text + "\ufffd"),
+            ("utf-16be", {}, text.encode("utf-16-be"), text),
+            ("windows-1252", {}, bytes(range(256)) * 40,
+             "".join(chr(b) if b in undefined_1252 else bytes([b]).decode("cp1252") for b in range(256)) * 40),
+        ]
+        got = json.loads(context.run((json.dumps([[label, options, list(data)] for label, options, data, _ in cases]).encode(),), "DecodeCases"))
+        for (label, options, _, expected), value in zip(cases, got):
+            self.assertEqual(value, expected, (label, options))
+
+    @unittest.skipUnless(load_jsc(), "JavaScriptCore is required")
+    def test_text_decoder_polyfill_memory_stays_near_its_output(self):
+        # A new array per 8192-unit chunk held about six bytes per decoded byte in JavaScriptCore,
+        # which pushed a 95 MB import payload over the default MCP memory limit. The output string
+        # takes two bytes per character and the input one, so 64 MB stays well under 300 MB.
+        script = ("import resource, sys; sys.path.insert(0, %r)\n"
+                  "from board_runner import JavaScriptCore, load_jsc\n"
+                  "c = JavaScriptCore(load_jsc(), ('headless',))\n"
+                  "c.evaluate(\"globalThis.Decode = n => String(new TextDecoder('utf-8', {fatal: true}).decode(new Uint8Array(+n).fill(97)).length);\")\n"
+                  "base = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss\n"
+                  "length = c.run((b'67108864',), 'Decode')\n"
+                  "scale = 1 if sys.platform == 'darwin' else 1024\n"
+                  "print(length, (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - base) * scale >> 20)\n") % str(ROOT / "mcp")
+        out = subprocess.run([sys.executable, "-I", "-c", script], capture_output=True, text=True, timeout=300, check=True).stdout.split()
+        self.assertEqual(out[0], str(64 << 20))
+        self.assertLess(int(out[1]), 300)
+
     def test_child_processes_are_killed_at_the_deadline(self):
         from board_runner import _run_child
         started = time.monotonic()

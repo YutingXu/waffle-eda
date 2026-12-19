@@ -53,11 +53,14 @@
         this.encoding = e; this.fatal = !!options.fatal; this.ignoreBOM = !!options.ignoreBOM;
       }
       decode(input) {
-        const b = bytesOf(input), n = b.length, parts = [];
-        let units = [], i = 0;
+        // One reused code-unit buffer. A new array per chunk left JavaScriptCore holding several
+        // bytes of garbage per decoded byte: a 95 MB import payload peaked 600 MB higher.
+        const b = bytesOf(input), n = b.length, parts = [], units = new Uint16Array(8192);
+        let k = 0, i = 0;
+        const flush = () => { parts.push(String.fromCharCode.apply(null, units.subarray(0, k))); k = 0; };
         const push = c => {
-          if (c > 0xffff) { c -= 0x10000; units.push(0xd800 + (c >> 10), 0xdc00 + (c & 1023)); } else units.push(c);
-          if (units.length >= 8192) { parts.push(String.fromCharCode.apply(null, units)); units = []; }
+          if (k >= units.length - 1) flush();
+          if (c > 0xffff) { c -= 0x10000; units[k++] = 0xd800 + (c >> 10); units[k++] = 0xdc00 + (c & 1023); } else units[k++] = c;
         };
         const bad = () => { if (this.fatal) throw TypeError("The encoded data was not valid."); push(0xfffd); };
         if (this.encoding === "utf-8") {
@@ -80,14 +83,10 @@
         } else {
           const le = this.encoding === "utf-16le";
           if (!this.ignoreBOM && n >= 2 && (le ? b[0] === 0xff && b[1] === 0xfe : b[0] === 0xfe && b[1] === 0xff)) i = 2;
-          for (; i + 1 < n; i += 2) {
-            const c = le ? b[i] | b[i + 1] << 8 : b[i] << 8 | b[i + 1];
-            units.push(c);
-            if (units.length >= 8192) { parts.push(String.fromCharCode.apply(null, units)); units = []; }
-          }
+          for (; i + 1 < n; i += 2) push(le ? b[i] | b[i + 1] << 8 : b[i] << 8 | b[i + 1]);
           if (i < n) bad();
         }
-        parts.push(String.fromCharCode.apply(null, units));
+        flush();
         return parts.join("");
       }
     };
@@ -1457,6 +1456,17 @@ globalThis.WaffleHeadless = (() => {
   }
 
   // ---------------------------------------------------------------- results
+  // What an edit made here leaves for the user to put right in Waffle: the inline channel groups whose
+  // linked channels the editor would have kept in step with their Master (WaffleMultichannel.unsettled).
+  function editWarnings(proposal) {
+    if (!S.work.documents.some(d => d.channelGroups?.length)) return [];
+    const changes = proposal.version === 1 ? proposal.changes.map(r => ({document:r.document, id:r.id}))
+      : proposal.ops.filter(o => o.target === "item").map(o => ({document:o.document, id:o.id ?? o.value?.id, value:o.op === "add" ? o.value : undefined}));
+    return need("WaffleMultichannel", "packages/schematic-authoring/multichannel.js").unsettled(S.work, changes).map(g =>
+      "Sheet " + JSON.stringify(g.sheet) + ": this edit changed " + g.edited.join(", ") + " of the channel group led by " + g.master +
+      ". Edits made outside Waffle are not copied between a group's channels, so " + g.channels.join(", ") +
+      " may no longer be in step with " + g.master + ". In Waffle, unlink and relink each linked channel to restore it from " + g.master + ", or make the same edit there.");
+  }
   function proposal(a) {
     if (!S.work) return [{ops: 0}];
     if (!S.checkedButter) Waffle.validate(S.work);
@@ -1465,7 +1475,7 @@ globalThis.WaffleHeadless = (() => {
     if (!built.proposal) return [{ops: 0}];
     const refused = built.proposal.version === 1 ? null : unsaved(built.proposal.ops);
     if (refused) return [refused];
-    return [{ops: built.ops, version: built.proposal.version, summary: built.summary,
+    return [{ops: built.ops, version: built.proposal.version, summary: built.summary, warnings: editWarnings(built.proposal),
       owners: WaffleProposal.memberOwners(built.proposal)}, JSON.stringify(built.proposal, null, 2) + "\n"];
   }
   function saveFolder(a) {
@@ -1486,7 +1496,7 @@ globalThis.WaffleHeadless = (() => {
       if (error.code !== "read-only-revision" && error.code !== "read-only") throw error;
       return [{read_only_revision: error.message}];
     }
-    return [{ops: built.ops, summary: built.summary, incremental:!!S.checkedButter?.incremental}, JSON.stringify(plan)];
+    return [{ops: built.ops, summary: built.summary, warnings: editWarnings(built.proposal), incremental:!!S.checkedButter?.incremental}, JSON.stringify(plan)];
   }
   function commit(a) {
     if (!S.work) fail("There are no changes to keep.");
