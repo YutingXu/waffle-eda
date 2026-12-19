@@ -184,7 +184,7 @@ globalThis.WaffleLazy = (() => {
     // Preferences registers the renderer choice. A visible PCB view asks for the WebGL2 renderer.
     WaffleCanvasGPU: {scripts: ["shell/canvas-host/canvas-gpu.js"], deps: ["WaffleCanvasGPUPref", "WafflePCBPours", "WaffleGeometryCurves"]},
     WaffleCanvasGPUPref: {scripts: ["shell/canvas-host/canvas-gpu-pref.js"]},
-    WaffleDRCFixes: {scripts: ["packages/drc/drc-fixes.js"], css: ["packages/drc/drc-fixes.css"], deps: ["WaffleRules", "WaffleEditSummary"]},
+    WaffleDRCFixes: {scripts: ["packages/drc/drc-fixes.js"], css: ["packages/drc/drc-fixes.css"], deps: ["WaffleRules", "WaffleEditSummary", "WafflePCBEdit"]},
     WaffleWaivers: {scripts: ["kernel/records/waivers.js"]},
     WaffleDRCWaivers: {scripts: ["packages/drc/drc-waivers.js"], css: ["packages/drc/drc-markers.css"], deps: ["WaffleWaivers"]},
     WaffleDRCInspector: {scripts: ["packages/drc/drc-inspector.js"], css: ["packages/drc/drc-inspector.css"], deps: ["WaffleDRCMarkers", "WaffleDRCFixes"]},

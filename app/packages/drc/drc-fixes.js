@@ -31,7 +31,7 @@ if (!globalThis.WaffleEditSummary && typeof require === "function") require("../
 // detail, run(doc, lib), items: ids of the objects it changes, lib: the definition it edits}], preview(doc, defs, rules, v, fix, {project}) → {doc, defs, clears,
 // remaining, introduced}, apply(doc, project, fix), augment(result, doc, defs), online(doc, defs, list).
 globalThis.WaffleDRCFixes = (() => {
-  const A = () => globalThis.Waffle, R = () => globalThis.WaffleRules;
+  const A = () => globalThis.Waffle, R = () => globalThis.WaffleRules, E = () => globalThis.WafflePCBEdit;
   const EXTRA = {netAntennae: {title: "Net Antennae", description: "Track ends that connect to nothing of their net (stubs)."},
     courtyard: {title: "Missing Courtyard", description: "Placed footprints without a courtyard outline."},
     obsoletePart: {title: "Obsolete Component", description: "Placed components whose library definition is marked obsolete."}};
@@ -576,16 +576,18 @@ globalThis.WaffleDRCFixes = (() => {
     }
     return out;
   }
+  // Every land of a via or pad on the board that is smaller than `size`, on any layer, grows to it.
+  const raise = (doc, id, size, defs) => E().applyField(doc, null, [id], "minLand", size, defs);
   function ringFixes(doc, defs, v) {
     const o = item(doc, v.id), need = (v.required ?? .1) + .001; if (!o) return [];
-    if (o.kind === "via") { const d = r4((o.drill || 0) + 2 * need); return [{id: "via-" + o.id, label: "Enlarge the via to " + d.toFixed(3) + " mm", detail: "Keeps the drill, grows the land.", items: [o.id], run: x => { const i = item(x, o.id); if (i) i.diameter = d; }}]; }
-    if (o.kind === "pad") { const d = r4((o.drill || 0) + 2 * need); return [{id: "pad-" + o.id, label: "Enlarge the pad to " + d.toFixed(3) + " mm", detail: "Grows the pad's smaller side.", items: [o.id], run: x => { const i = item(x, o.id); if (i) { i.w = Math.max(i.w || 0, d); i.h = Math.max(i.h || 0, d); } }}]; }
+    if (o.kind === "via") { const d = r4((o.drill || 0) + 2 * need); return [{id: "via-" + o.id, label: "Enlarge the via to " + d.toFixed(3) + " mm", detail: "Keeps the drill, grows every land that is smaller.", items: [o.id], run: x => raise(x, o.id, d, defs)}]; }
+    if (o.kind === "pad") { const d = r4((o.drill || 0) + 2 * need); return [{id: "pad-" + o.id, label: "Enlarge the pad to " + d.toFixed(3) + " mm", detail: "Grows every side that is smaller.", items: [o.id], run: x => raise(x, o.id, d, defs)}]; }
     if (o.kind === "part") {
       const pads = padsOf({items: [o]}, defs); let pad = null; for (const p of pads) if (p.drill > 0 && (!pad || dist(p.at, v.at) < dist(pad.at, v.at))) pad = p;
       if (!pad) return [];
       const {def} = libFor(doc, defs, o), d = r4(pad.drill + 2 * need);
       return [{id: "fppad-" + def.id + "-" + pad.number, lib: def.id, label: "Enlarge pad " + pad.number + " to " + d.toFixed(3) + " mm", detail: "Edits footprint " + (def.footprint?.name || def.name) + ": every instance changes.",
-        run: (x, lib) => { for (const p of lib.get(def.id).footprint.pads || []) if (String(p.number) === pad.number) { p.w = Math.max(p.w || 0, d); p.h = Math.max(p.h || 0, d); if (p.diameter) p.diameter = Math.max(p.diameter, d); } }}];
+        run: (x, lib) => { for (const p of lib.get(def.id).footprint.pads || []) if (String(p.number) === pad.number) E().raiseLands(p, d); }}];
     }
     return [];
   }
@@ -659,7 +661,8 @@ globalThis.WaffleDRCFixes = (() => {
   function apply(doc, project, fix) {
     const lib = new Map();
     if (fix.lib) { const def = project.library.find(x => x.id === fix.lib); if (def) lib.set(fix.lib, def); }
-    fix.run(doc, lib);
+    const r = fix.run(doc, lib);
+    if (r && !r.changed) throw Error(E().resultText(r));
   }
 
   // ------------------------------------------------------------------ UI
