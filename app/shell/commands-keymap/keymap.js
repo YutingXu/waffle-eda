@@ -817,7 +817,8 @@ globalThis.WaffleKeymap = (() => {
     // Avoid showing another preset's binding while a saved preset is loading.
     if(!PRESETS[presetName])return "";
     const t=table(),list=t.byCommand.get(action)||[];
-    const s=IDLE[kind]||IDLE.schematic;
+    // A rotate key is named beside something to rotate.
+    const s={...(IDLE[kind]||IDLE.schematic),rotatable:action.startsWith("rotate-")};
     for(const rec of [...list,...(t.byAction.get(action)||[]).filter(r=>r.id!==action)]){
       const focus=rec.command.focus;
       if(focus){

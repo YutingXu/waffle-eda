@@ -309,13 +309,13 @@ globalThis.WaffleSchPlace = (() => {
   }
   // Turns or mirrors the object on the cursor of a Place tool; false when it looks the same either way.
   function transformFloating(by) {
-    const s = globalThis.WaffleSchObjects?.floating?.();
-    if (s?.mode === "power") {
+    const s = WaffleSchObjects.floating();
+    if (s.mode === "power") {
       const was = s.direction ?? (["gnd", "signal", "earth"].includes(s.opts.style || "gnd") ? 3 : 1);
       s.direction = powerDirection(was, by);
       return s.direction !== was;
     }
-    if (!globalThis.WaffleSchObjects?.floatingTurns() || s.mode === "text" && typeof by !== "number") return false;
+    if (s.mode === "text" && typeof by !== "number") return false;
     const item = {kind:s.mode === "text" ? "label" : s.mode, x:0, y:0, angle:s.angle || 0}, was = item.angle;
     transformItem(item, by, p => p);
     s.angle = item.angle;
@@ -530,14 +530,18 @@ globalThis.WaffleSchPlace = (() => {
   function transformCommand(action, {doc, defs, tool, pending, paste, drag, field, selection, ghostAngle, setGhostAngle, liftDrag, guardLocked, query,
     edit, invalidateViews, draw, info}) {
     const by = ACTIONS[action], turn = typeof by === "number", done = report({items:[], kept:new Set()}, by).replace(/^.* is /, "").replace(".", "");
-    const say = changed => {info(changed ? sentence(done) : turn ? "This object has no direction to turn." : "This object looks the same mirrored."); draw();};
+    const say = changed => {info(changed ? sentence(done) : "This object looks the same mirrored."); draw();};
     if (field) {if (turn) field(by); else info("A component's text does not mirror."); return;}
     if (tool === "place" && pending) {
       if (!turn) part.mirror = !part.mirror;
       setGhostAngle(partAngle(ghostAngle, by)); say(true);
       return;
     }
-    if (tool === "sch-place") {say(transformFloating(by)); return;}
+    if (tool === "sch-place") {
+      if (globalThis.WaffleSchObjects?.floatingTurns()) say(transformFloating(by));
+      else info("This object can't be " + done + " while it is being placed.");
+      return;
+    }
     if (tool === "label") {if (turn) labelAngle = norm(labelAngle + by); say(turn); return;}
     if (tool === "paste" && paste) {
       const result = transformItems({kind:"schematic", grid:doc().grid, items:paste.items}, paste.defs, paste.items.map(i => i.id), by, [0, 0]);
