@@ -53,11 +53,11 @@ globalThis.WaffleSwap = (() => {
           changed=true;
         }
         if(changed){pts=pts.filter((p,i,a)=>!i||!A().same(p,a[i-1]));if(pts.length===1)pts.push(pts[0].slice());wires.push({doc:doc.id,id:w.id,points:pts.map(p=>p.map(round))});}
-      }else if((w.kind==="netlabel"||w.kind==="junction")&&Number.isFinite(w.x)){
+      }else if((A().isNetTag(w)||w.kind==="junction")&&Number.isFinite(w.x)){
         const k=key([w.x,w.y]),target=moved.get(k);
         if(target){
           ops.push({doc:doc.id,id:w.id,set:{x:round(target[0]),y:round(target[1])}});
-          if(w.kind==="netlabel")addMovedAt(k,w.id);
+          if(A().isNetTag(w))addMovedAt(k,w.id);
         }
       }
     }

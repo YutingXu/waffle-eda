@@ -2,6 +2,7 @@
 const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/packages/library/parts.js");
+require("../../app/packages/schematic-authoring/sch-objects.js");
 require("../../app/packages/library/component-swap.js");
 const A=Waffle,S=WaffleSwap;
 const fresh=()=>WaffleParts.example();
@@ -79,6 +80,14 @@ const clone=x=>JSON.parse(JSON.stringify(x));
   p=fresh();const sch=p.documents[0],c1=clone(byRef(sch,"C1")),c2=clone(byRef(sch,"C2"));
   plan=S.planSwap(sch,defsOf(p),["s-C1","s-C2"]);assert.equal(plan.netsExchanged,true);S.apply(p,plan);
   nearP([byRef(sch,"C1").x,byRef(sch,"C1").y],[c2.x,c2.y]);nearP([byRef(sch,"C2").x,byRef(sch,"C2").y],[c1.x,c1.y]);A.validate(p);
+  // Every net tag on a lead end (Waffle.isNetTag: net label, power port, port, off-sheet connector) moves with the pin.
+  for(const kind of A.NET_TAG_KINDS){
+    p=A.project("t",WaffleParts.catalogue);const s=p.documents[0];
+    for(const [ref,x,y] of [["R1",0,0],["R2",0,20]])s.items.push({id:"s-"+ref,kind:"part",def:"std-r",ref,value:"R",link:"l"+ref,x,y,angle:0,pinNets:{}});
+    for(const [name,x,y] of [["A",-4*u,0],["B",4*u,0],["C",-4*u,20],["D",4*u,20]])s.items.push({id:"t"+name,kind,text:name,x,y});
+    plan=S.planSwap(s,defsOf(p),["s-R1","s-R2"]);assert.equal(plan.netsExchanged,false,kind);
+    S.apply(p,plan);assert.deepEqual(netsOf(p,["R1","R2"]),["A/B","C/D"],kind+" tags follow the pins");
+  }
 }
 // ---------------------------------------------------------------- footprint variants
 {
