@@ -132,4 +132,20 @@ const clone=x=>JSON.parse(JSON.stringify(x));
   assert.equal(A.connectivity(sch,defs).byPin.get("s-R1/1"),before);
   A.validate(p);
 }
+// ---------------------------------------------------------------- library replacement of a gate above unit 1 pairs that gate's pins
+{
+  const pin=(n,part,y,x)=>({number:String(n),name:"P"+n,x,y,part,length:5,dir:"left"}),box=[{kind:"rect",x:0,y:0,w:10,h:30}];
+  const gates=(x,order)=>({parts:2,shapes:box,pins:order.map(([n,part,y])=>pin(n,part,y,x))});
+  const p=A.project("g",[{id:"A",name:"A",prefix:"U",symbol:gates(-10,[[1,1,0],[2,1,10],[3,1,20],[5,2,0],[6,2,10],[7,2,20]])},
+    {id:"B",name:"B",prefix:"U",symbol:gates(-20,[[1,1,0],[2,1,10],[3,1,20],[6,2,10],[7,2,20],[5,2,0]])}]),sch=p.documents.find(d=>d.kind==="schematic"),defs=defsOf(p);
+  sch.items=[];
+  for(const unit of [1,2]){
+    const g={id:"u"+unit,kind:"part",def:"A",ref:"U1",unit,x:100*unit,y:0};sch.items.push(g);
+    for(const q of A.pins(g,defs.get("A"),"schematic"))sch.items.push({id:"w"+unit+"_"+q.number,kind:"wire",points:[q.at.slice(),[q.at[0]-30,q.at[1]]]},{id:"l"+unit+"_"+q.number,kind:"netlabel",text:"N"+q.number,x:q.at[0]-30,y:q.at[1]});
+  }
+  const before=A.connectivity(sch,defs).byPin;
+  for(const unit of [1,2]){const plan=S.planLibrary(sch,defs,"u"+unit,"B");assert.equal(plan.ok,true,"unit "+unit+": "+plan.message);S.apply(p,plan);}
+  const after=A.connectivity(sch,defsOf(p)).byPin;
+  for(const n of ["1","2","3","5","6","7"])assert.equal(after.get("u"+(n<"5"?1:2)+"/"+n),before.get("u"+(n<"5"?1:2)+"/"+n),"pin "+n+" keeps its net");
+}
 console.log("PASS component swap: positions, rotation and side exchanged, centroid/origin anchors, cycle swap, nets preserved on boards, schematic wiring follows or stays, footprint variants with pin mapping, library replacement.");
