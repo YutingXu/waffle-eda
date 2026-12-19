@@ -1376,6 +1376,26 @@ async function menuLeaves(page) {
     return {portal:!!document.querySelector(".nav-menu-portal"), within:performance.now() - t0 < 1000};
   });
   await teardown();
+  // 2b. Escape pressed after a right-click but before its menu has loaded (the status bar's menu opens a promise later,
+  // status-bar.js): the menu was dismissed before it appeared, so it does not open afterwards and stay open.
+  out.early = await page.evaluate(async () => {
+    await WaffleLazy.need("WaffleContextMenu");
+    const bar = document.querySelector("#status"), box = bar.getBoundingClientRect();
+    bar.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, button:2, clientX:box.left + 12, clientY:box.top + box.height / 2}));
+    window.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true, cancelable:true}));
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const left = document.querySelectorAll(".nav-menu-portal").length;
+    // (Removing the portal moves the focus out of its menu, which closes it and removes it too.)
+    for (const n of [...document.querySelectorAll(".nav-menu-portal")]) if (n.isConnected) try { n.remove(); } catch {}
+    await new Promise(r => setTimeout(r, 200));
+    // Without the Escape the same request opens its menu (the check is the dismissal, not the menu).
+    bar.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, button:2, clientX:box.left + 12, clientY:box.top + box.height / 2}));
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const opened = document.querySelectorAll(".nav-menu-portal").length;
+    document.querySelector(".nav-menu-portal .nav-menu")?.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
+    await new Promise(r => setTimeout(r, 200));
+    return {left, opened};
+  });
   // 3. Open, close and open again in the same moment: exactly one menu with those entries is in the document.
   await setup();
   const button = page.locator(".action-menu-button", {hasText:"Extensions"});
@@ -1889,8 +1909,8 @@ async function libraryParts(browser, touch) {
       assert.ok(near(edges.body.lead) && near(edges.body.trail) && near(edges.sectionHead.trail) && near(edges.managerBar.trail),
         `E1/E2: a toolbar's quiet ends sit on the title's text edge and the footer's trailing edge (body, section head, manager bar): ${JSON.stringify(edges)}`);
     }
-    assert.deepEqual(await menuLeaves(page), {modal:{dialog:true, menus:0}, held:{portal:false, within:true}, reopen:{menus:1, live:1}},
-      "a closed menu leaves the document: under a modal its item opened, when its exit is held, and when it opens again at once");
+    assert.deepEqual(await menuLeaves(page), {modal:{dialog:true, menus:0}, held:{portal:false, within:true}, early:{left:0, opened:1}, reopen:{menus:1, live:1}},
+      "a closed menu leaves the document: under a modal its item opened, when its exit is held, when Escape came before it loaded, and when it opens again at once");
     assert.deepEqual(await menuExits(page), {hidden:{running:true, left:0}, cancelled:{running:true, left:0}},
       "F: a closing menu leaves the document when its exit cannot run (the document hidden) or is cancelled");
     const segSteps = {start:{focus:"net", checked:"net", stops:1}, right:{focus:"connection", checked:"connection", stops:1}, end:{focus:"component", checked:"component", stops:1},
