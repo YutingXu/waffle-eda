@@ -2226,7 +2226,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         var remaining = editors.count, clean = true
         let script = """
             const editor = window.WaffleNavHost;
-            if (!editor || [...document.querySelectorAll('dialog[open]')].some(d => !d.matches('.update-dialog'))) return false;
+            // Another open dialog may hold edits not yet applied; the update dialog and Home hold none.
+            if (!editor || [...document.querySelectorAll('dialog[open]')].some(d => !d.matches('.update-dialog, .sp-dialog'))) return false;
             document.activeElement?.blur();
             if (editor.isDirty() || editor.savedWritePending?.() || editor.folderProject?.()?.pendingSave) return false;
             document.documentElement.inert = true;
