@@ -20,7 +20,10 @@ module.exports = async function propertiesKeep(browser) {
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
     await page.evaluate(async () => {
-      await WaffleLazy.need(["WaffleUndoStore", "WaffleEditSummary", "WafflePCBEdit", "WafflePCBSelectionInspector", "WaffleViaStack", "WafflePartInspector"].filter(n => WaffleLazy.modules().includes(n)));
+      // Every module the panel's contents depend on (inspector-host.js selectionInputs): one that loads later builds it again.
+      await WaffleLazy.need(["WaffleUndoStore", "WaffleEditSummary", "WafflePCBEdit", "WafflePCBLayerBar", "WaffleComponentClasses", "WafflePCBSelectionInspector", "WaffleViaStack", "WafflePartInspector",
+        "WaffleSupportPlace", "WafflePCBDraw", "WafflePCBText", "WaffleSchObjects", "WaffleLength", "WaffleViaFence", "WaffleDocumentInspector", "WaffleRules", "WaffleStackup", "WaffleSchObjectInspector",
+        "WaffleMultichannel", "WaffleLibraryStore", "WaffleGenericPartsUI", "WafflePCBTextInspector"].filter(n => WaffleLazy.modules().includes(n)));
       const h = WaffleNavHost, panel = document.getElementById("inspector");
       // What the panel says: its text, its fields and their values, without the rows other modules add
       // later on their own (the blame line, the datasheet row, the Links section).

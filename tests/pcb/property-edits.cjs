@@ -3,7 +3,7 @@
 // command set the same thing on the same object, refuse the same things for the same reason, and leave a locked
 // object alone. Then what fabrication sees of the edits that once made a wrong board.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "spatial", "pcb-pours", "pcb-appearance", "stackup", "viastack", "polygon-pour", "wire-edit", "rules", "pcb-edit", "pcb-list", "find-replace",
+for (const m of ["model", "parts", "sch-objects", "spatial", "pcb-pours", "pcb-appearance", "stackup", "viastack", "polygon-pour", "pour-manager", "wire-edit", "rules", "pcb-edit", "pcb-list", "find-replace", "sch-fields",
   "erc", "legacy-command-contract", "commands-headless", "zip", "fab-outputs"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, E = WafflePCBEdit, L = WafflePCBList, F = WaffleFindReplace, H = WaffleCommandsHeadless;
@@ -18,6 +18,12 @@ const ITEMS = {
   stacked: {kind: "via", x: 16, y: 20, diameter: 1.6, drill: .6, layer: "Multi", net: "A", stackMode: "tmb", template: "t1", padStack: {Top: {diameter: 1.6}, Mid: {diameter: 1.2}, Bottom: {diameter: 1.6}}},
   pad: {kind: "pad", x: 25, y: 10, w: 1, h: 1.2, layer: "Top", net: "A", number: "1"},
   drilled: {kind: "pad", x: 29, y: 10, w: 1.6, h: 1.6, drill: .8, layer: "Multi", net: "A", number: "2"},
+  "stacked pad": {kind: "pad", x: 29, y: 20, w: 2, h: 2, drill: .8, shape: "rect", layer: "Multi", net: "A", number: "3", stackMode: "tmb", padStack: {Top: {w: 2, h: 2, shape: "rect"}, Mid: {w: 1.2, h: 1.2, shape: "round"}, Bottom: {w: 2, h: 2, shape: "rect"}}},
+  "outer pad": {kind: "pad", x: 29, y: 20, w: 2, h: 2, drill: .8, layer: "Multi", net: "A", number: "4", stackMode: "tmb", padStack: {Top: {w: 2, h: 2}, Mid: {w: 0, h: 0}, Bottom: {w: 2, h: 2}}},
+  hole: {kind: "pad", x: 29, y: 30, w: 3, h: 3, drill: 3, layer: "Multi", plated: false, holeOnly: true},
+  "small pad": {kind: "pad", x: 29, y: 30, w: 1, h: 1, drill: 3, layer: "Multi", plated: false},
+  "outer via": {kind: "via", x: 16, y: 20, diameter: 1.6, drill: .6, layer: "Multi", net: "A", stackMode: "tmb", padStack: {Top: {diameter: 1.6}, Mid: {diameter: 0}, Bottom: {diameter: 1.6}}},
+  "back-drilled": {kind: "via", x: 16, y: 20, diameter: 1.6, drill: .6, layer: "Multi", net: "A", backdrill: {from: "bottom", toLayer: "Inner 1", stubMax: .2, diameter: .8}},
   pour: {kind: "polygon", points: square, layer: "Top", net: "A"},
   cutout: {kind: "polygon", points: square, layer: "Top", cutout: true},
   silk: {kind: "graphic", points: square, layer: "Silk", width: .15},
@@ -25,8 +31,9 @@ const ITEMS = {
   keepout: {kind: "graphic", points: square, layer: "Keepout", fill: true, width: 0},
   keepline: {kind: "graphic", points: [[1, 1], [4, 1]], layer: "Keepout", width: .2},
   text: {kind: "label", x: 36, y: 12, text: "REV A", size: 1, layer: "Silk"},
+  "keep-out text": {kind: "label", x: 36, y: 12, text: "REV A", size: 1, layer: "Keepout"},
   part: {kind: "part", def: R.id, x: 10, y: 10, ref: "R1", value: "1k"},
-  symbol: {kind: "part", def: R.id, x: 25.4, y: 25.4, ref: "R1", value: "1k", sheet: true},
+  symbol: {kind: "part", def: R.id, x: 25.4, y: 25.4, ref: "R1", value: "1k", refAt: [0, -2.54], valueAt: [0, 2.54], sheet: true},
   netlabel: {kind: "netlabel", x: 5.08, y: 5.08, text: "SDA", sheet: true}
 };
 // A clone of `name` (with a twin of its kind, and for a part a neighbour whose designator is taken) in its document.
@@ -50,13 +57,25 @@ const ROUTES = {
     const o = {scope: "document", docId: s.d.id, query: String(s.own[row.key])};
     return E.resultText({notes: [], ...F.replace(s.p, F.search(s.p, o).filter(h => h.id === "own"), row.value, o)});
   },
+  // Properties of a part's text on the sheet (sch-fields.js), and the Pours panel.
+  "Part text"(s, row) {
+    const h = host(s), fields = {};
+    const ctx = {doc: h.doc, defs: h.defs, edit: fn => h.edit(fn), set: (part, key, v) => E.setField(h, [part], key, v), section: () => ({append() {}}), row() {}, field(_, label, value, update) { fields[label] = update; }};
+    globalThis.WaffleNavCommon = {appendSwitchRow() {}}; globalThis.document = {createElement: () => ({})};
+    WaffleSchFields.inspect(null, ctx, {id: "own", key: row.key}); fields.Text(row.value);
+    delete globalThis.document;
+    return h.said;
+  },
+  "Pours panel"(s, row) { try { WafflePourManager.setField(s.d, "own", row.key, row.value, undefined, s.defs); return ""; } catch (e) { return e.message; } },
   edit_components(s, row) {
     try { H.run(s.p, "edit_components", {document_id: s.d.id, changes: [{component_id: "own", ...row.mcp}]}); return ""; } catch (e) { return e.message; }
   }
 };
 const MCP = "edit_components", FIND = "Find and Replace", LIST = "List";
-const COPPER = /only copper/i, NO_HOLE = /no hole/, FILLED = /filled shape has no line width/;
+const PART_TEXT = "Part text", POURS = "Pours panel";
+const COPPER = /only copper/i, NO_LAYER = /board has no layer/, NO_HOLE = /no hole/, FILLED = /filled shape has no line width/;
 const tmb = (outer, mid) => ({Top: {diameter: outer}, Mid: {diameter: mid}, Bottom: {diameter: outer}});
+const lands = (outer, shape = "rect", mid = 1.2, inner = "round") => ({Top: {w: outer, h: outer, shape}, Mid: {w: mid, h: mid, shape: inner}, Bottom: {w: outer, h: outer, shape}});
 // kind, property and value; list: the List's column (typed: the text); find: also by Find and Replace; mcp: the
 // edit_components fields. becomes: what changes on the object (undefined removes), or refused: why nothing does.
 const TABLE = [
@@ -79,8 +98,30 @@ const TABLE = [
   {on: "pad", key: "plated", value: false, refused: NO_HOLE},
   {on: "drilled", key: "plated", value: false, becomes: {plated: false}},
   {on: "drilled", key: "layer", value: "Top", list: "layer", becomes: {layer: "Top"}, told: /land on the other side is removed/},
-  {on: "pour", key: "layer", value: "Bottom", list: "layer", becomes: {layer: "Bottom"}},
-  {on: "pour", key: "net", value: "Q", list: "net", becomes: {net: "Q"}},
+  // A pad with a land per layer follows a new size and shape as a via does, and its hole fits every land.
+  {on: "stacked pad", key: "size", value: 3, list: "size", becomes: {w: 3, h: 3, padStack: lands(3)}},
+  {on: "stacked pad", key: "size", value: 1, list: "size", becomes: {w: 1, h: 1, padStack: lands(1, "rect", 1)}},
+  {on: "stacked pad", key: "shape", value: "oval", becomes: {shape: "oval", padStack: lands(2, "oval")}},
+  {on: "stacked pad", key: "drill", value: 1.1, list: "drill", becomes: {drill: 1.1}},
+  {on: "stacked pad", key: "drill", value: 1.2, list: "drill", refused: /ring on every layer/},
+  {on: "drilled", key: "drill", value: 1.6, list: "drill", refused: /ring on every layer/},
+  {on: "outer pad", key: "drill", value: 1.5, list: "drill", becomes: {drill: 1.5}},
+  {on: "outer pad", key: "size", value: 3, list: "size", becomes: {w: 3, h: 3, padStack: {Top: {w: 3, h: 3}, Mid: {w: 0, h: 0}, Bottom: {w: 3, h: 3}}}},
+  {on: "outer via", key: "drill", value: 1.3, list: "drill", becomes: {drill: 1.3}},
+  {on: "outer via", key: "diameter", value: 2, list: "size", becomes: {diameter: 2, padStack: tmb(2, 0)}},
+  {on: "back-drilled", key: "drill", value: .8, list: "drill", refused: /smaller than the back-drill/},
+  {on: "hole", key: "size", value: 3.2, list: "size", becomes: {w: 3.2, h: 3.2}},
+  {on: "hole", key: "drill", value: 2.8, list: "drill", becomes: {drill: 2.8}},
+  {on: "hole", key: "drill", value: 3.2, list: "drill", refused: /must fit inside the pad/},
+  {on: "small pad", key: "w", value: 4, becomes: {w: 4}},
+  {on: "small pad", key: "drill", value: 2, list: "drill", becomes: {drill: 2}},
+  {on: "small pad", key: "h", value: .9, refused: /must fit inside the pad/},
+  {on: "pour", key: "layer", value: "Bottom", list: "layer", pours: true, becomes: {layer: "Bottom"}},
+  {on: "pour", key: "layer", value: "Silk", list: "layer", pours: true, refused: /copper layer/},
+  {on: "pour", key: "layer", value: "Inner 9", list: "layer", pours: true, refused: NO_LAYER},
+  {on: "pour", key: "net", value: "Q", list: "net", pours: true, becomes: {net: "Q"}},
+  {on: "pour", key: "name", value: "Supply", pours: true, only: ["Properties", POURS], becomes: {name: "Supply"}},
+  {on: "track", key: "layer", value: "Inner 9", list: "layer", refused: NO_LAYER},
   {on: "cutout", key: "layer", value: "Multi", list: "layer", becomes: {layer: "Multi"}},
   {on: "cutout", key: "net", value: "Q", refused: COPPER},
   {on: "silk", key: "width", value: .3, list: "width", becomes: {width: .3}},
@@ -95,6 +136,10 @@ const TABLE = [
   {on: "text", key: "size", value: 2, list: "size", becomes: {size: 2}},
   {on: "text", key: "y", value: 30, list: "y", becomes: {y: 30}},
   {on: "text", key: "text", value: "REV B", list: "name", find: true, becomes: {text: "REV B"}},
+  {on: "text", key: "layer", value: "Top", list: "layer", becomes: {layer: "Top"}},
+  {on: "text", key: "layer", value: "Nope", list: "layer", refused: NO_LAYER},
+  {on: "keep-out text", key: "layer", value: "Top", list: "layer", becomes: {layer: "Top"}},
+  {on: "keep-out text", key: "layer", value: "Silk", list: "layer", becomes: {layer: "Silk"}},
   {on: "part", key: "x", value: 30, list: "x", mcp: {x: 30}, becomes: {x: 30}},
   {on: "part", key: "angle", value: 45, list: "rotation", mcp: {angle: 45}, becomes: {angle: 45}},
   {on: "part", key: "mirror", value: true, mcp: {mirror: true}, refused: /not mirrored in place/},
@@ -103,13 +148,14 @@ const TABLE = [
   {on: "symbol", key: "x", value: 50.8, list: "x", mcp: {x: 50.8}, becomes: {x: 50.8}},
   {on: "symbol", key: "angle", value: 90, list: "rotation", mcp: {angle: 90}, becomes: {angle: 90}},
   {on: "symbol", key: "mirror", value: true, list: "mirrored", typed: "Yes", mcp: {mirror: true}, becomes: {mirror: true}},
-  {on: "symbol", key: "ref", value: "R2", list: "name", find: true, mcp: {ref: "R2"}, only: ["Properties", LIST, FIND, MCP], refused: /already in use/},
+  {on: "symbol", key: "ref", value: "R2", list: "name", find: true, mcp: {ref: "R2"}, only: ["Properties", LIST, FIND, MCP, PART_TEXT], refused: /already in use/},
+  {on: "symbol", key: "value", value: "2k", list: "value", find: true, text: true, mcp: {value: "2k"}, becomes: {value: "2k"}},
   {on: "netlabel", key: "text", value: "SCL", list: "schNet", find: true, becomes: {text: "SCL"}}
 ];
 const failures = [];
 let checks = 0;
 const check = (what, fn) => { checks++; try { fn(); } catch (e) { failures.push(what + ": " + e.message.split("\n").filter(Boolean).slice(0, 6).join(" ")); } };
-const offered = (row, route) => row.only ? row.only.includes(route) : route === LIST ? row.list : route === FIND ? row.find : route === MCP ? row.mcp : true;
+const offered = (row, route) => row.only ? row.only.includes(route) : route === LIST ? row.list : route === FIND ? row.find : route === MCP ? row.mcp : route === PART_TEXT ? row.text : route === POURS ? row.pours : true;
 for (const row of TABLE) for (const route of Object.keys(ROUTES)) {
   if (!offered(row, route)) continue;
   for (const locked of [false, true]) check([row.on, row.key + " = " + row.value, route, locked ? "locked" : "unlocked"].join(" · "), () => {
@@ -126,6 +172,10 @@ for (const row of TABLE) for (const route of Object.keys(ROUTES)) {
 // Unlocking is the one edit a locked object takes.
 for (const [name, set] of [["Properties", s => E.setField(host(s), [s.own], "locked", false)], [LIST, s => L.apply(s.d, s.defs, ["own"], "locked", "No")]])
   check("unlock · " + name, () => { const s = scene(name === LIST ? "symbol" : "via", true); set(s); assert.equal("locked" in s.own, false); });
+check("an unknown power-port style names the styles", () => {
+  const s = scene("netlabel"); Object.assign(s.own, {kind: "power", style: "gnd"});
+  assert.match(E.resultText(L.apply(s.d, s.defs, ["own"], "style", "foo")), /^Use one of: .*\bgnd\b/);
+});
 // Several objects, one locked: the rest change, and the status says which did not.
 check("several, one locked", () => {
   const s = scene("via", true), h = host(s);
@@ -148,6 +198,32 @@ const fab = (s, ext) => {
 };
 const alone = name => { const s = scene(name); s.d.items = [s.own]; return s; };
 const list = (s, column, text) => L.apply(s.d, s.defs, ["own"], column, text, {unit: "mm"});
+check("a stacked pad's new size and shape reach the outer copper, and its hole stays inside every land", () => {
+  const s = alone("stacked pad"); list(s, "size", "3");
+  for (const layer of [".GTL", ".GBL"]) assert.match(fab(s, layer), /%ADD\d+R,3X3\*%/, layer);
+  E.applyField(s.d, s.p, ["own"], "shape", "round", s.defs);
+  for (const layer of [".GTL", ".GBL"]) assert.match(fab(s, layer), /%ADD\d+C,3\*%/, layer);
+  list(s, "drill", "1.5");
+  assert.match(fab(s, ".G1"), /%ADD\d+C,1\.2\*%/); assert.doesNotMatch(fab(s, ".TXT"), /C1\.5/);
+});
+check("text moved off the Keep-Out Layer is plotted", () => {
+  for (const [layer, file] of [["Top", ".GTL"], ["Silk", ".GTO"]]) {
+    const s = alone("keep-out text"); list(s, "layer", layer);
+    assert.match(fab(s, file), /D01\*|G36/, layer);
+  }
+});
+// Without a stored stack-up the board's layers are derived from all its objects: once per edit, not once per via.
+check("the layers are read once for any number of vias", () => {
+  const reads = (n, name, edit) => {
+    const s = scene(name); delete s.d.stackup;
+    const items = Array.from({length: n}, (_, k) => ({...A.clone(ITEMS[name]), id: "v" + k})); let count = 0;
+    Object.defineProperty(s.d, "items", {get() { count++; return items; }});
+    edit(s, items.map(i => i.id)); return count;
+  };
+  for (const [name, edit] of [["stacked", (s, ids) => E.applyField(s.d, s.p, ids, "diameter", 2, s.defs)], ["stacked", (s, ids) => E.applyField(s.d, s.p, ids, "drill", .7, s.defs)],
+    ["stacked", (s, ids) => E.ruleCheck(s.d, s.p, ids, "drill", .7)], ["via", (s, ids) => E.ruleCheck(s.d, s.p, ids, "drill", .7)], ["track", (s, ids) => E.applyField(s.d, s.p, ids, "layer", "Bottom", s.defs)]])
+    assert.equal(reads(60, name, edit), reads(3, name, edit), name);
+});
 const flashes = text => (text.match(/D03\*/g) || []).length;
 check("a keep-out on one copper layer draws no copper", () => {
   for (const name of ["keepout", "keepline"]) {
