@@ -665,7 +665,7 @@ globalThis.WaffleMultichannel = (() => {
         mates.push([rp, tp]);
         if (opt.skipLocked && tp.locked === true) {rep.locked.push(tp.ref); continue;}
         const [x, y] = at([rp.x, rp.y]), set = {x, y, angle:T ? T.angle(rp.angle) : rp.angle || 0}, unset = [], same = baseDef(rp.def) === baseDef(tp.def);
-        // A part changes side only through the flip (pcb-edit.js applyFlip), which keeps its definition, text and label
+        // A part changes side only through the flip (pcb-edit.js placePlan), which keeps its definition, text and label
         // rows on that side: pre flips it to the reference's side before set takes the reference's state there (set's
         // layer then only normalises how that side is written); side flips it afterwards, for a mirrored copy. A part
         // with another footprint keeps its own text positions and only changes side when a mirrored copy needs it to.
@@ -767,7 +767,7 @@ globalThis.WaffleMultichannel = (() => {
     // Every side change is a flip (replicatePlan): it makes or refreshes mirrored definitions in this edit and mirrors
     // the part's text and label rows. pre runs where the part stands; side runs at its new place.
     const library = [];
-    const flip = steps => { if (!steps.length) return; const p = {parts:steps}; PE().applyFlip(board, project, p, defs); library.push(...p.library || []); };
+    const flip = steps => { if (!steps.length) return; const p = PE().placePlan(board, defs, steps); PE().applyTransform(board, project, p, defs); library.push(...p.library); };
     const moves = plan.moves.map(m => [m, byId.get(m.id)]).filter(([, i]) => i);
     flip(moves.filter(([m]) => m.pre).map(([m, i]) => ({id:i.id, to:{side:m.pre, angle:(-(i.angle || 0) % 360 + 360) % 360, x:i.x, y:i.y}})));
     const items = moves.map(([, i]) => i);

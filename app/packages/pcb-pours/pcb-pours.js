@@ -395,7 +395,11 @@ globalThis.WafflePCBPours=(()=>{
   // through this module only: dataKey(r) and sameData(a, b) (what a cache keys on), dataLength(r),
   // contours and tables, copperOf(r) / withCopper(o, c) (the undo store's shared fields), copperRuns(c)
   // and copperText(records) (recovery drafts), fieldsOf / fromRuns / runLookup (the live worker).
-  const copperOfRegion=new WeakMap(),runStore=new Map(),TEXT_BUDGET=1<<25;
+  // TEXT_BUDGET: the characters of copper text kept (textOf), and a sixteenth of it in arc numbers
+  // (arcsOf). Each kept text also holds its copper. Every reader that is not on the edit path (save,
+  // export, the design worker's mirror) reads a text once, so a small budget costs only its encoding
+  // again; 32 Mi characters held 32 MiB of text and 10 MiB of arcs on the AMC FMC carrier's page.
+  const copperOfRegion=new WeakMap(),runStore=new Map(),TEXT_BUDGET=1<<22;
   const runGone=typeof FinalizationRegistry==="function"?new FinalizationRegistry(key=>{const w=runStore.get(key);if(w&&!w.deref())runStore.delete(key);}):null;
   // arcs: the region's true arcs are held by its runs (Run.arcs) and its `arcs` field reads them too.
   class Copper{

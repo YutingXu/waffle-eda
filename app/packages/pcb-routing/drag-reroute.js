@@ -28,7 +28,7 @@ if (!globalThis.WafflePCBAppearance && typeof require === "function") require(".
 //   s = WaffleDragReroute.dragSession(board, defs, ids, {revision, project, mode, corner, enabled,
 //         maxConnections | cap, depth, frameMs, shift, onUpdate(preview)})
 //   s.move([dx, dy]) -> preview   s.flush() -> preview (finish pending work now)   s.commit([dx,dy]) -> plan
-//   s.cancel()   s.setShift(bool)   s.setEnabled(bool)   s.setMaxConnections(n)   s.state   s.restart(board, defs)
+//   s.cancel()   s.setShift(bool)   s.setEnabled(bool)   s.setMaxConnections(n)   s.state   s.restart(board, defs) -> s2
 globalThis.WaffleDragReroute = (() => {
   const {polylineLength, polylineDistance} = globalThis.WaffleGeometry;
   const now = typeof performance !== "undefined" && performance.now ? () => performance.now()
@@ -135,7 +135,7 @@ globalThis.WaffleDragReroute = (() => {
           let t = touched.get(to); if (!t) touched.set(to, t = {owner:to, ends:[false, false], pads:[null, null], padOwner:[-1, -1]});
           for (const e of [0, 1]) {
             const p = pts[e ? pts.length - 1 : 0];
-            if (!t.ends[e] && C.fdist(W, f, p[0], p[1], p[0], p[1]) <= TOL) { t.ends[e] = true; t.padOwner[e] = mo; if (rec.parent && rec.item) t.pads[e] = {part:rec.parent.id, number:rec.item.number}; }
+            if (!t.ends[e] && C.fdist(W, f, p[0], p[1], p[0], p[1]) <= TOL) { t.ends[e] = true; t.padOwner[e] = mo; t.pads[e] = {part:(rec.parent || rec).id, number:rec.parent ? rec.item?.number : null}; }
           }
         }
       }
@@ -188,6 +188,9 @@ globalThis.WaffleDragReroute = (() => {
       conns.push({id:it.id, owner:t.owner, items:ch.items, pts, ends:ch.ends, cum:ch.cum, fixed:ch.fixed, li:C.layerIndex(it.layer), layer:it.layer, width:it.width || 0, hw:(it.width || 0) / 2,
         net:rec.net, netName:it.net || "", corner, base, arcR, pad:t.pads[t.ends[0] ? 0 : 1], ctx:null, res:null, prio:0, unit:null, live:false, cut:null, start:null});
     }
+    const carried = rigidChains.flatMap(c => c.items.map(x => x.item));
+    const ends = o.ends || [...conns.map(c => ({item:c.items[0].item, reversed:c.items[0].rev, layer:c.layer, pad:c.pad})), ...carried.map(item => ({item}))];
+    const left = C.leftBehind(ends, new Set([...conns.flatMap(c => c.items.map(x => x.item.id)), ...carried.map(i => i.id)]));
     // Kill the copper that moves or is replaced; it is re-added, shifted or re-routed, on each plan.
     const killed = [];
     const kill = k => { const r = W.owners[k]; for (let f = r.first, e = f + r.count; f < e; f++) if (!(W.dead[f] & 5)) { W.dead[f] |= 4; killed.push(f); } };
@@ -208,7 +211,7 @@ globalThis.WaffleDragReroute = (() => {
         const pr = pairOf.get(c.netName) || null;
         if (!pr) continue;
         const other = pr.positive === c.netName ? pr.negative : pr.positive;
-        const mate = (byNet.get(other) || []).filter(m => !paired.has(m) && m.layer === c.layer && (!c.pad || !m.pad || m.pad.part === c.pad.part))
+        const mate = (byNet.get(other) || []).filter(m => !paired.has(m) && m.layer === c.layer && (c.pad?.number == null || m.pad?.number == null || m.pad.part === c.pad.part))
           .sort((a, b) => dist(a.pts[0], c.pts[0]) - dist(b.pts[0], c.pts[0]))[0];
         if (!mate || dist(mate.pts[0], c.pts[0]) > 6) continue;
         const pos = pr.positive === c.netName ? c : mate, neg = pos === c ? mate : c;
@@ -594,9 +597,10 @@ globalThis.WaffleDragReroute = (() => {
       if (bad) parts.push(bad + " with violations");
       if (stopped) parts.push(stopped + " " + C.STOPPED + ": this machine is too slow for them");
       if (uncoupled) parts.push(uncoupled + " pair nets uncoupled");
+      parts.push(...left);
       lastPreview = {preview:[], pushed, hidden, vias:[], airwires, labels, status, mode:"drag", modeName:"Drag re-route",
         statusName:status === "ok" ? "Re-routed" : status === "partial" ? "Re-routing" : status === "timeout" ? "Stopped at the time limit" : "Violation",
-        statusText:conns.length || rigidChains.length ? "Drag re-route · " + parts.join(" · ") : "",
+        statusText:conns.length || rigidChains.length || left.length ? "Drag re-route · " + parts.join(" · ") : "",
         routed, rubber, stale, rigid:rigidChains.length, locked:locked.slice(), connections:conns.length, live:conns.filter(c => c.live).length,
         pending:pending(), shoved:shoves.size, gen, ms:last?.ms || 0, setupMs, enabled:on, delta:[dx, dy], box:box()};
       return lastPreview;
@@ -749,7 +753,8 @@ globalThis.WaffleDragReroute = (() => {
       const pairs = units.filter(u => u.kind === "pair");
       return {add, remove:[...new Set(remove)], modify, routed, rubber, rigid:rigidChains.length, shoved:shoves.size, status:bad ? "violation" : unrouted ? "partial" : "ok", violations:bad, unrouted,
         rigidIds:rigidChains.flatMap(ch => ch.items.map(x => x.item.id)), coupled:pairs.filter(u => u.coupled).length, pairs:pairs.length, buses:buses.length, labels, ms, glossed:on, ids:conns.map(c => c.id), statusText:out.statusText,
-        message:on ? "Re-routed " + routed + " connection" + (routed === 1 ? "" : "s") + (unrouted ? " · " + unrouted + " left as connection lines (" + (C.capped() ? C.STOPPED : "no clear route") + ")" : "") + (shoves.size ? " · " + shoves.size + " shoved" : "") + (bad ? " · " + bad + " with violations" : "") : "Moved; tracks stretched (re-route off)"};
+        message:[...(on ? [routed || !left.length ? "Re-routed " + routed + " connection" + (routed === 1 ? "" : "s") : "", unrouted ? unrouted + " left as connection lines (" + (C.capped() ? C.STOPPED : "no clear route") + ")" : "",
+          shoves.size ? shoves.size + " shoved" : "", bad ? bad + " with violations" : ""] : ["Moved; tracks stretched (re-route off)"]), ...left].filter(Boolean).join(" · ")};
     }
     function finish() {
       if (!alive) return;
@@ -785,35 +790,21 @@ globalThis.WaffleDragReroute = (() => {
       setEnabled(v) { cfg.mode = v ? (cfg.mode === "off" ? "on" : cfg.mode) : "off"; last = null; lastPreview = null; return enabledNow(); },
       setMaxConnections(n) { if (finite(n) && n >= 0) { cap = n | 0; assignLive(); last = null; lastPreview = null; } return cap; },
       cancel() { finish(); last = null; },
-      // The parts changed footprint mid-drag (flipped): start again on the new geometry at the same offset.
+      // The dragged objects turned or changed side in the hand: ends this session and returns the one that
+      // continues it on the new geometry, at the same offset.
       restart(board2 = board, defs2 = defs) {
         if (!alive) throw Error("This drag session has ended.");
-        const delta = last ? [last.dx, last.dy] : [0, 0], byId = new Map(board2.items.map(i => [i.id, i])), saved = [];
-        const put = (it, k, v) => { saved.push([it, k, it[k]]); it[k] = v; };
-        for (const [id, at] of origin) { const it = byId.get(id); if (it && at) { put(it, "x", at[0]); put(it, "y", at[1]); } }
-        for (const [id, pts] of trackFrom) { const it = byId.get(id); if (it) put(it, "points", pts.map(p => [p[0], p[1]])); }
-        for (const c of conns) {
-          const part = c.pad && byId.get(c.pad.part), pad = part && Waffle.placedFootprint(defs2, part, board2)?.pads?.find(p => String(p.number) === String(c.pad.number));
-          if (!pad) continue;
-          const layer = WafflePCBAppearance.padLayer(part, pad);
-          if (layer !== "Multi" && layer !== c.layer) continue;
-          const first = c.items[0], it = byId.get(first.item.id) || first.item;
-          const pts = it.points.map(p => [p[0], p[1]]);
-          pts[first.rev ? pts.length - 1 : 0] = globalThis.Waffle.world([pad.x, pad.y], part);
-          put(it, "points", pts);
-        }
+        const delta = last ? [last.dx, last.dy] : [0, 0], live = C.atDragStart(board2, defs2, ids, delta, ends);
         finish(); last = null;
         let next;
-        try { next = dragSession(board2, defs2, [...ids], {...o, world:undefined, revision:undefined, cap, dragMode:cfg.mode, shift:shiftHeld}); }
-        finally { for (let k = saved.length - 1; k >= 0; k--) saved[k][0][saved[k][1]] = saved[k][2]; RT.invalidate(board2); }
-        for (const k of ["move", "flush", "commit", "cancel", "restart", "setShift", "setEnabled", "setMaxConnections", "preview", "lengthLabels"]) api[k] = next[k];
-        Object.defineProperty(api, "state", {get:() => next.state, configurable:true, enumerable:true});
-        Object.defineProperty(api, "alive", {get:() => next.alive, configurable:true, enumerable:true});
-        api.world = next.world;
-        return next.move(delta);
+        try { next = dragSession(board2, defs2, [...ids], {...o, ends, world:undefined, revision:undefined, cap, dragMode:cfg.mode, shift:shiftHeld}); }
+        finally { live(); RT.invalidate(board2); }
+        next.move(delta);
+        return next;
       },
       lengthLabels:() => lengthLabels(false),
       get alive() { return alive; },
+      carried:carried.map(i => i.id),   // the tracks between the dragged objects, which move with them
       world:W
     };
     current = api;

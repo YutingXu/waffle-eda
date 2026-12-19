@@ -18,25 +18,40 @@ globalThis.WaffleDesignWorker = (() => {
   function* rows(type, values, index) {
     for (let at=0; at<values.length; at+=batchSize) yield {type,index,rows:values.slice(at,at+batchSize)};
   }
+  // No reader of the mirror (Query, Find, schematic connectivity and insights, ECO, creepage evidence) reads a
+  // poured region's copper: the worker loads no pour engine to decode it. A region travels with its fields and
+  // without its copper (data, arcs), which are never read here: a region the pour engine holds as runs would
+  // otherwise be joined and encoded as text to be sent.
+  function region(r) {
+    if (!r || typeof r !== "object") return r;
+    const o = {};
+    for (const k of Object.keys(r)) o[k] = k === "data" || k === "arcs" ? null : r[k];
+    return o;
+  }
+  function fieldsOf(doc) {
+    const {items, ...fields} = doc, drawing = fields.pcbDrawing; void items;
+    if (Array.isArray(drawing?.pours)) fields.pcbDrawing = {...drawing, pours: drawing.pours.map(region)};
+    return fields;
+  }
   // A board's fields without its objects, for a document the worker already holds. Poured regions are
   // replaced, never edited, by the pour engine: the ones the worker has from the last stream (sent)
-  // are named by their place in it, and only the new ones travel. A region's copper is read as text
-  // when it is sent, so a refill costs the regions it replaced, not every region of the board.
+  // are named by their place in it, and only the new ones travel.
   function fieldsMessage(index, doc, version, sent) {
-    const {items, ...fields} = doc, pours = fields.pcbDrawing?.pours;
+    const {items, ...fields} = doc, pours = fields.pcbDrawing?.pours; void items;
     let regions;
     if (Array.isArray(pours) && sent) {
       const places = new Map(), keep = new Int32Array(pours.length), fresh = [];
       sent.forEach((region, place) => places.set(region, place));
-      pours.forEach((region, place) => {
-        const held = places.get(region);
+      pours.forEach((r, place) => {
+        const held = places.get(r);
         keep[place] = held ?? -1;
-        if (held === undefined) fresh.push(region);
+        if (held === undefined) fresh.push(region(r));
       });
       fields.pcbDrawing = {...fields.pcbDrawing, pours: null};
       regions = {keep, fresh};
+      return {type:"fields",index,fields,pours:version?.pours,regions};
     }
-    return {type:"fields",index,fields,pours:version?.pours,regions};
+    return {type:"fields",index,fields:fieldsOf(doc),pours:version?.pours,regions};
   }
   const regionsOf = doc => Array.isArray(doc.pcbDrawing?.pours) ? doc.pcbDrawing.pours.slice() : null;
   function* snapshot(where, previous, next, generation) {
@@ -66,10 +81,9 @@ globalThis.WaffleDesignWorker = (() => {
       const itemsChanged = !sameDoc || before.version.items !== version.items || gap && before.items !== doc.items;
       const edits = sameDoc && itemsChanged && !gap && store.orderedItemChanges?.(doc,before.version.seq,id=>before.ids.has(id));
       if (!sameDoc || itemsChanged && !edits) {
-        const {items,...fields} = doc;
         const ids = new Set();
-        yield {type:"document",index,fields,pours:version?.pours};
-        for (const batch of rows("items",items || [],index)) {
+        yield {type:"document",index,fields:fieldsOf(doc),pours:version?.pours};
+        for (const batch of rows("items",doc.items || [],index)) {
           for (const row of batch.rows) ids.add(row.id);
           yield batch;
         }
@@ -131,9 +145,11 @@ globalThis.WaffleDesignWorker = (() => {
     }
     function open() {
       if (worker) return worker;
-      const opened = embedded ? G.WaffleWorkerPool.blobWorker(G.WaffleDesignWorkerSource) :
+      const opened = embedded ? G.WaffleDesignWorkerSource != null && G.WaffleWorkerPool.blobWorker(G.WaffleDesignWorkerSource) :
         G.WaffleWorkerPool.script("shell/loader-workers/design-worker.js");
       if (!opened) throw Error("The design worker could not start.");
+      // Its source text is let go once the worker has it: seed loads it again only to start a worker (after close).
+      if (embedded) G.WaffleLazy.release("WaffleDesignWorkerSource");
       worker=opened;
       const failed = event => {
         event.preventDefault?.();
@@ -170,7 +186,7 @@ globalThis.WaffleDesignWorker = (() => {
       next.promise=(async()=>{
         let opened;
         try {
-          if (embedded && !G.WaffleDesignWorkerSource) await G.WaffleLazy.need("WaffleDesignWorkerSource");
+          if (embedded && !worker && !G.WaffleDesignWorkerSource) await G.WaffleLazy.need("WaffleDesignWorkerSource");
           if (!wanted()) throw abort();
           opened=open();
           let row;

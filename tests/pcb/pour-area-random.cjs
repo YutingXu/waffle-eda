@@ -193,6 +193,8 @@ function workerRefill(ed, doc, mirror, area, mirrorSignatures, resend, hold) {
 // preparation when no changed row gives it anything (prepareSteps: stands) and prepares only the
 // changed rows again when each gives as many shapes as before (mended).
 const prepared = {mended: 0, stands: 0, full: 0};
+// Sessions the bound dropped (run's bound option).
+const bounded = {dropped: 0};
 function holder() {
   const table = I.scopeTable();
   const hold = {log: null, unlisted: false};
@@ -232,7 +234,7 @@ function keptMirror() {
     forget() { basis.clear(); }
   };
 }
-function run(label, project, {seed, steps, worker = false, resend = false, kinds = null, kept = false}) {
+function run(label, project, {seed, steps, worker = false, resend = false, kinds = null, kept = false, bound = null}) {
   const ed = editor(project), docOf = e => e.project.documents.find(d => d.kind === "pcb"), list = ops(docOf).filter(k => !kinds || kinds.test(k[0])), r = rng(seed);
   // The worker's area state (live-pour-worker.js): sessions, the changed items and their old and new boxes.
   const area = {sessions: new Map(), dirtyBoxes: null, changedItems: null}, rows = new Map(), mirrorSignatures = new WeakMap();
@@ -263,6 +265,12 @@ function run(label, project, {seed, steps, worker = false, resend = false, kinds
     if (worker) {
       const w = keeper ? workerRefill(ed, doc, keeper.of(doc, area.changedItems), area, mirrorSignatures, null, keeper.hold) :
         workerRefill(ed, doc, mirrorOf(doc, area.changedItems), area, mirrorSignatures, resend ? () => mirrorOf(doc, null) : null);
+      // The worker bounds its sessions after every refill (live-pour-worker.js SESSION_SHAPES).
+      if (bound != null) {
+        const before = area.sessions.size;
+        I.boundSessions(area.sessions, bound);
+        bounded.dropped += before - area.sessions.size;
+      }
       if (keeper) for (const s of Object.values(w.polygons)) { const p = s?.preparedItems; if (p) { prepared[p.mended ? "mended" : p.stands ? "stands" : "full"]++; if (p.full) prepared[p.full] = (prepared[p.full] || 0) + 1; } }
       inc = {failed: w.failed, stats: {polygons: w.polygons}};
       regions = doc.pcbDrawing?.pours || []; signatures = doc.pcbDrawing?.pourSignatures;
@@ -336,6 +344,13 @@ test("the worker's jobs on a mirror kept as the worker keeps it (rows replaced i
   assert.ok(prepared.mended - before.mended > 10 && prepared.stands - before.stands > 10 && prepared.full - before.full > 5,
     "the worker's jobs mended and kept preparations, and prepared in full where they could not: " + JSON.stringify(prepared));
 }, "kept");
+test("the worker's sessions bounded to a few pours' shapes (live-pour-worker.js SESSION_SHAPES): stored copper equals a full repour", () => {
+  const before = bounded.dropped;
+  for (const seed of [161, ...(quick ? [] : [162]), ...more(1700)]) run("board 40, bounded sessions", bench(40), {seed, steps: quick ? 10 : 20, worker: true, kept: true, bound: 600});
+  for (const seed of [171, ...more(1800)]) run("via grid, bounded sessions", viaGrid(), {seed, steps: quick ? 10 : 20, worker: true, bound: 0});
+  console.log("  sessions dropped: " + (bounded.dropped - before));
+  assert.ok(bounded.dropped - before > 10, "the bound dropped sessions");
+});
 test("larger board (6,400 objects)", () => {
   for (const seed of [21, ...(quick ? [] : [22]), ...more(200)]) run("board 80", bench(80), {seed, steps: quick ? 5 : 10});
 });

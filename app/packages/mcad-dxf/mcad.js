@@ -409,12 +409,11 @@ globalThis.WaffleMCAD = (() => {
         let library = [];
         if (flipped) {
           const PE = G.WafflePCBEdit;
-          if (!PE?.applyFlip) throw Error("Flipping a component needs the PCB editing module.");
-          const plan = {parts: [{id: part.id, def: part.def, to: {side: a.side, angle: a.angle, x: a.x, y: a.y}}]};
-          PE.applyFlip(doc, project, plan);
+          if (!PE) throw Error("Flipping a component needs the PCB editing module.");
+          const defs = new Map(project.library.map(d => [d.id, d])), plan = PE.placePlan(doc, defs, [{id: part.id, to: a}]);
+          PE.applyTransform(doc, project, plan, defs);
           library = plan.library;
-        }
-        part.x = a.x; part.y = a.y; part.angle = a.angle;
+        } else { part.x = a.x; part.y = a.y; part.angle = a.angle; }
         // flipped: the component changed side; library: the mirrored definitions the flip made or regenerated.
         return flipped ? {moved: part.id, flipped, library} : {moved: part.id};
       }
