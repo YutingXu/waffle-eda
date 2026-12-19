@@ -672,7 +672,8 @@ globalThis.WaffleKeymap = (() => {
     if(id===presetName){bindingRevision++;changed(false);}
   }
   let presetsLoading=null;
-  const say=e=>globalThis.WaffleNavHost?.info?.(e.message);
+  const host=()=>globalThis.WaffleNavHost; // none until the editor has started
+  const say=e=>host()?.info(e.message);
   function loadPresets(){
     const L=globalThis.WaffleLazy;
     if(!L?.need){if(globalThis.document&&!presetsLoading)globalThis.setTimeout?.(()=>{if(!PRESETS[presetName])loadPresets();},0);return null;}
@@ -818,7 +819,7 @@ globalThis.WaffleKeymap = (() => {
     // Avoid showing another preset's binding while a saved preset is loading.
     if(!PRESETS[presetName])return "";
     const t=table(),list=t.byCommand.get(action)||[];
-    const idle=IDLE[kind]||IDLE.schematic,s=idle.kind==="pcb"&&globalThis.WaffleNavHost?.in3D?.()?{...idle,view3d:true}:idle;
+    const idle=IDLE[kind]||IDLE.schematic,s=idle.kind==="pcb"&&host()?.in3D()?{...idle,view3d:true}:idle;
     for(const rec of [...list,...(t.byAction.get(action)||[]).filter(r=>r.id!==action)]){
       const focus=rec.command.focus;
       if(focus){

@@ -849,7 +849,8 @@
   }
   // The 3D view covers the canvas a tool, a paste or a placement would work on: says so, and true, when it is open.
   const covered3D=()=>pcb()&&in3D(activePane);
-  function only2D(){if(!covered3D())return false;info(Waffle3D.ONLY_2D);return true;}
+  const ONLY_2D="Press 2 to return to the 2D layout for that command.";
+  function only2D(){if(!covered3D())return false;info(ONLY_2D);return true;}
   // False when the document or its view refuses the tool; the caller then starts nothing and adds no prompt.
   function setTool(t){if(t!=="select"&&only2D())return false;if(doc().kind==="drawing"&&t!=="select"&&t!=="pan"){info("A drawing shows views of the board. Use Place › Drawing view… and the dimension tools, or the Properties panel.");return false;}if(doc().kind==="panel"&&t!=="select"&&t!=="pan"){info("A panel shows its boards. Edit them in their own layout, or change the panel with Tools › Panelize….");return false;}const at=pointer;resetTools();pointer=at;useTool(t);globalThis.WaffleAdaptiveSensors?.noteTool?.(t,doc().kind);if(t!=="select"&&t!=="pick-point")single(null);info(t==="route"?(pcb()?"Click to start routing. Space changes the corner direction.":"Click a pin to start a wire. Space changes the corner direction."):t==="move-object"?"Click the object to move.":t==="measure"?"Click the first measurement point.":t==="select"?"Ready":"Escape returns to Select.");syncTools();inspect();draw();}
   let lastToolTitleKind,lastToolTitle;
@@ -1465,7 +1466,7 @@
   }
   function placePlan(plan){
     if(!plan)return;
-    if(covered3D())throw Error(Waffle3D.ONLY_2D);
+    if(covered3D())throw Error(ONLY_2D);
     const at=pointer,refreshProperties=tool!=="select"||selectedIds.size||fieldSel;
     resetTools();single(null);paste=plan;pointer=at;useTool("paste");
     if(document.activeElement!==canvas)canvas.focus();
@@ -2983,7 +2984,7 @@
     return {doc:doc(),defs,defsOf:()=>defs,project:owner,stage:p.stage||$("canvas-stage"),info,revision:()=>revision,document:()=>paneDoc()||null,currentProject:()=>project,units:unit,
       alive:()=>panes.includes(p)&&project===owner,holdIdle:editPipeline?.holdIdle,view2d:()=>p.view?.camera(),folder:()=>project===owner?folder():ownerFolder,activate:()=>{if(p!==activePane&&panes.includes(p))activatePane(p);},closed:()=>draw(),exportFile:WaffleIO.exportFile,
       edit:(fn,label,touched)=>{if(p!==activePane&&panes.includes(p))activatePane(p);return edit(fn,label,touched);},
-      followDesignators,drag:drag3D,
+      followDesignators,only2D,drag:drag3D,
       guardLocked:(ids,label)=>{
         const d=paneDoc();if(!d)return false;
         const set=ids instanceof Set?ids:new Set(ids||[]);

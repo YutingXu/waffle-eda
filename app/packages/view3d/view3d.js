@@ -2023,7 +2023,7 @@ void main(){
         case "view3d-collisions": setCollisions(!coll.on); return true;
         case "view3d-step-preview": setPreview(!preview).catch(e => { preview = null; hud.textContent = "STEP preview failed: " + e.message; }); return true;
       }
-      if (BLOCKED.test(a)) { ctx.info?.(ONLY_2D); return true; }
+      if (BLOCKED.test(a)) return ctx.only2D();
       return false;
     }
     function refresh() {
@@ -2122,7 +2122,6 @@ void main(){
   }
 
   // ---------------------------------------------------------------- module API
-  const ONLY_2D = "Press 2 to return to the 2D layout for that command.";
   function open(ctx) {
     if (!ctx?.stage) throw Error("Waffle3D.open needs a stage element.");
     if (!globalThis.WaffleSTEP) { ctx.info?.("3D needs the STEP geometry module."); return null; }
@@ -2151,7 +2150,7 @@ void main(){
   }
   function refresh() { for (const v of [...viewers.values()]) v.refresh(); }
   function stats(stage) { const v = stage === undefined ? [...viewers.values()][0] : viewers.get(stage); return v ? v.stats() : null; }
-  return Object.freeze({open, isOpen, close, command, refresh, stats, viewers, ONLY_2D,
+  return Object.freeze({open, isOpen, close, command, refresh, stats, viewers,
     math: Object.freeze({mul, invert, frame, matrices, clearanceOf, ray, project, rayBox, rayTri, boxOf,
       cameraFor, cameraFrom2D, orbit, pan, zoomAt, flipped, lerpCam, ease, TOP, BOTTOM, HOME}),
     buildScene, pick, outerCaps, createRenderer, meshFor, loadBodyMeshes, MASKS, DEFAULTS, reducedMotion});
