@@ -1171,13 +1171,22 @@ globalThis.WaffleSI = (() => {
         if (Math.min(da, db) <= m.r + s.w / 2 + 1e-3) { const e = da <= db ? 0 : 1; if (!touching.has(s.layer)) touching.set(s.layer, {s, e, m}); }
       }
       if (touching.size < 2) continue;
+      // The references of the first piece clear of the antipad, within 2.5 mm of the via. A segment that
+      // ends inside the antipad (a short escape stub) hands over to the segment that carries on from its end.
       const refsAt = ({s, e, m = v}) => {
-        const pieces = results.get(s) || [], list = e === 0 ? pieces : [...pieces].reverse(), set = [];
-        for (const p of list) {
-          if (dist(e === 0 ? p.a : p.b, m.at) > 2.5) break;
-          if (p.antipad) continue;
-          [p.up, p.down].forEach((x, j) => { if (x.layer && p.checks[j] && x.status !== "void" && x.net != null) set.push({layer: x.layer, net: x.net}); });
-          if (set.length) break;
+        const set = [], walked = new Set();
+        while (s && !walked.has(s)) {
+          walked.add(s);
+          const pieces = results.get(s) || [], list = e === 0 ? pieces : [...pieces].reverse();
+          for (const p of list) {
+            if (dist(e === 0 ? p.a : p.b, m.at) > 2.5) return set;
+            if (p.antipad) continue;
+            [p.up, p.down].forEach((x, j) => { if (x.layer && p.checks[j] && x.status !== "void" && x.net != null) set.push({layer: x.layer, net: x.net}); });
+            if (set.length) return set;
+          }
+          const end = e === 0 ? s.b : s.a, from = s;
+          s = segs.find(t => !walked.has(t) && t.layer === from.layer && Math.min(dist(t.a, end), dist(t.b, end)) <= Math.min(t.w, from.w) / 2 + 1e-3);
+          if (s) e = dist(s.a, end) <= dist(s.b, end) ? 0 : 1;
         }
         return set;
       };
