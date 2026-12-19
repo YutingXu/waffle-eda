@@ -220,6 +220,22 @@ for (const layers of [S.preset("6").layers, S.build(["Signal", "Signal", "Signal
   n = SI.analyzeNet(SI.context(planeBoard(gndPlanes, [...sig, via("gv", "GND", 22, 5)]), defs, {returnRadius: 1}), "SIG");
   assert.equal(n.returns[0].kind, "missing-via", "via outside returnRadius is not accepted");
 
+  // A short escape stub that ends inside the antipad hands over to the track that carries on from its end,
+  // whether that is the next segment of the same track or a separate track, straight on or round a corner.
+  const clear = layer => ({...poly("cut" + layer, "", layer, 19.3, 4.3, 20.7, 5.7), cutout: true});
+  const escape = bottom => [sig[0], sig[1], ...bottom, farPad("gp", "GND"), clear("Inner 1"), clear("Inner 2")];
+  for (const [name, bottom] of [
+    ["one long segment", [track("t2", "SIG", "Bottom", .2, [[20, 5], [35, 5]])]],
+    ["a stub and a separate track", [track("t2", "SIG", "Bottom", .2, [[20, 5], [20.4, 5]]), track("t3", "SIG", "Bottom", .2, [[20.4, 5], [35, 5]])]],
+    ["a stub as the track's first segment", [track("t2", "SIG", "Bottom", .2, [[20, 5], [20.4, 5], [35, 5]])]],
+    ["a stub and a corner", [track("t2", "SIG", "Bottom", .2, [[20, 5], [20.3, 5], [20.3, 12]])]]]) {
+    n = SI.analyzeNet(SI.context(planeBoard(gndPlanes, escape(bottom)), defs, {}), "SIG");
+    assert.deepEqual(n.returns.map(r => [r.kind, r.refsTo]), [["missing-via", [{layer: "Inner 2", net: "GND"}]]], name);
+  }
+  // A stub that leads nowhere still has no reference to read.
+  n = SI.analyzeNet(SI.context(planeBoard(gndPlanes, escape([track("t2", "SIG", "Bottom", .2, [[20, 5], [20.4, 5]])])), defs, {}), "SIG");
+  assert.deepEqual(n.returns.map(r => [r.kind, r.refsTo]), [["no-reference", []]]);
+
   // Plane labels only resolve to nets that actually exist on the board (never invent floating nets).
   {
     const mk = (label, nets) => planeBoard(S.build(["Signal", "Plane", "Plane", "Signal"], [, label, label]).layers,

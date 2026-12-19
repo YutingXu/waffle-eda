@@ -1,0 +1,47 @@
+[
+ {
+  "surface": "schematic / generic-part",
+  "control": "option option \"Tolerance\"",
+  "reason": "The select's no-value choice is the glyph “—”, read as “dash” or not at all; unnamed on main too (owner: a word such as “Any” or “None”)."
+ },
+ {
+  "surface": "schematic / generic-part",
+  "control": "option option \"Temperature coefficient\"",
+  "reason": "The select's no-value choice is the glyph “—”, read as “dash” or not at all; unnamed on main too (owner: a word such as “Any” or “None”)."
+ },
+ {
+  "surface": "fixture:library / Place Generic Component with resistor fields",
+  "control": "option option \"Tolerance\"",
+  "reason": "The select's no-value choice is the glyph “—”, read as “dash” or not at all; unnamed on main too (owner: a word such as “Any” or “None”)."
+ },
+ {
+  "surface": "fixture:library / Place Generic Component with resistor fields",
+  "control": "option option \"Temperature coefficient\"",
+  "reason": "The select's no-value choice is the glyph “—”, read as “dash” or not at all; unnamed on main too (owner: a word such as “Any” or “None”)."
+ },
+ {
+  "surface": "fixture:library / Review replacement for a placed placeholder",
+  "control": "option option \"IN+\"",
+  "reason": "A pin-mapping select's no-pin choice is the glyph “—”; unnamed on main too (owner: “Not connected” or similar)."
+ },
+ {
+  "surface": "fixture:library / Review replacement for a placed placeholder",
+  "control": "option option \"IN-\"",
+  "reason": "A pin-mapping select's no-pin choice is the glyph “—”; unnamed on main too (owner: “Not connected” or similar)."
+ },
+ {
+  "surface": "fixture:library / Review replacement for a placed placeholder",
+  "control": "option option \"OUT\"",
+  "reason": "A pin-mapping select's no-pin choice is the glyph “—”; unnamed on main too (owner: “Not connected” or similar)."
+ },
+ {
+  "surface": "fixture:library / Review replacement for a placed placeholder",
+  "control": "option option \"V+\"",
+  "reason": "A pin-mapping select's no-pin choice is the glyph “—”; unnamed on main too (owner: “Not connected” or similar)."
+ },
+ {
+  "surface": "fixture:library / Review replacement for a placed placeholder",
+  "control": "option option \"V-\"",
+  "reason": "A pin-mapping select's no-pin choice is the glyph “—”; unnamed on main too (owner: “Not connected” or similar)."
+ }
+]
