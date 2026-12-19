@@ -31,7 +31,7 @@ Ad hoc signing makes the app's identity the hash of that exact build. macOS then
 
 - Create the identity once on the build Mac with `scripts/create-signing-identity.sh`. It writes its own keychain, a password-protected backup `.p12` in `~/Documents`, and both passwords in `~/Library/Application Support/waffle-release-signing`. Move the backup and its password to safe storage. Nothing goes into the checkout.
 - Build with `WAFFLE_SIGN_IDENTITY="Waffle EDA" scripts/release-preview.sh`. Without the variable, builds stay ad hoc. Each app carries its certificate's SHA-1 as `Resources/signing-leaf.txt`, and Install update on macOS accepts only a new app signed with that certificate, so an ad hoc build offers Download instead.
-- The certificate is not from Apple, so a browser download is still unnotarised and asks for **Open Anyway** on first launch. Developer ID signing and notarisation (`ATRIUM_SIGN_IDENTITY`, `ATRIUM_NOTARY_PROFILE`) remain the way to remove that prompt.
+- The certificate is not from Apple, so a browser download is still unnotarised and asks for **Open Anyway** on first launch. Developer ID signing and notarisation (`ATRIUM_SIGN_IDENTITY`, `ATRIUM_NOTARY_PROFILE`) would remove that prompt, but `build-dmg.sh` refuses them for now: they re-sign the app with a certificate other than the one it pins for Install update.
 - Replacing the certificate changes the app's identity once, like a move from ad hoc. Update `signing-leaf.txt` in the same commit.
 
 ## Release files for Install update

@@ -90,7 +90,7 @@ def verify_signature(path, bundle=False):
     require(f'certificate leaf = H"{leaf}"' in requirement,
             f"{path.name}: expected the pinned signing certificate in the designated requirement")
     if bundle:
-        require('identifier "org.waffle.editor"' in requirement, f"{path.name}: expected the Waffle identifier")
+        require(f'identifier "{IDENTIFIER}"' in requirement, f"{path.name}: expected the Waffle identifier")
 
 
 def verify_app(app, source, version, flavour, expected):
@@ -128,14 +128,29 @@ def tree(root):
             for p in sorted(root.rglob("*")) if p.is_symlink() or p.is_file()}
 
 
+IDENTIFIER = "org.waffle.editor"
+# How the macOS updater extracts the ZIP (native/macos/Updater.swift StagedUpdate.prepare).
+UPDATER_TAR = ["-xkf", None, "--no-xattrs", "--no-mac-metadata", "--no-acls", "--no-fflags", "--no-same-owner", "-C", None]
+
+
 def verify_zip(path, app, source, version, flavour, expected):
-    """Waffle-<version>-macOS.zip (Install update's package) holds exactly the disk image's signed app."""
+    """Waffle-<version>-macOS.zip (Install update's package) holds exactly the disk image's signed app, extracted as
+    the updater extracts it, with the exact designated requirement the updater requires."""
     with tempfile.TemporaryDirectory(prefix="waffle-preview-zip-") as directory:
-        run("ditto", "-x", "-k", path, directory)
+        args = list(UPDATER_TAR)
+        args[1], args[-1] = str(path), directory
+        run("/usr/bin/tar", *args)
         unpacked = Path(directory)
         require(sorted(p.name for p in unpacked.iterdir()) == ["Waffle.app"], "macOS ZIP: expected Waffle.app alone")
         require(tree(unpacked / "Waffle.app") == tree(app), "macOS ZIP: the app differs from the disk image's")
         verify_app(unpacked / "Waffle.app", source, version, flavour, expected)
+        if os.environ.get("WAFFLE_SIGN_IDENTITY"):
+            leaf = os.environ.get("WAFFLE_SIGN_LEAF") or (source / "native/macos/signing-leaf.txt").read_text().strip()
+            requirement = subprocess.run(["codesign", "--display", "-r-", unpacked / "Waffle.app"], stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT, check=True, text=True).stdout
+            wanted = f'designated => identifier "{IDENTIFIER}" and certificate leaf = H"{leaf}"'
+            require([line for line in requirement.splitlines() if line.startswith("designated => ")] == [wanted],
+                    "macOS ZIP: the designated requirement is not the one Install update requires")
 
 
 def verify_dmg(dmg, source, version, release_name, flavour, expected, macos_zip):
@@ -302,6 +317,9 @@ def main():
     parser.add_argument("--repository", metavar="OWNER/REPO",
                         help="GitHub repository whose releases carry the signed update manifest (release-manifest.py configure)")
     args = parser.parse_args()
+    # A manifest makes every installed copy offer the ZIP; one an installed copy would refuse must not be published.
+    require(not args.repository or os.environ.get("WAFFLE_SIGN_IDENTITY"),
+            "--repository builds the update manifest: set WAFFLE_SIGN_IDENTITY to the pinned stable identity")
     require(sys.platform == "darwin", "The complete preview needs macOS with Xcode for the universal app and disk image")
     revision = run("git", "rev-parse", "HEAD", capture=True).decode().strip()
     if args.output is None:

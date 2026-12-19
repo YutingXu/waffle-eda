@@ -120,8 +120,9 @@ def linux_host():
 def sign(args):
     manifest = Path(args.manifest)
     key = args.key or os.environ.get("WAFFLE_UPDATE_KEY")
-    if not key:
-        sys.exit("Pass --key or set WAFFLE_UPDATE_KEY to the update signing key's path.")
+    # A path only: key text in --key or the variable must never reach openssl's argv or a traceback.
+    if not key or "\n" in key or "PRIVATE KEY" in key or not os.path.isfile(key):
+        sys.exit("Pass --key or set WAFFLE_UPDATE_KEY to the path of the update signing key file.")
     signature = openssl("pkeyutl", "-sign", "-inkey", key, "-rawin", "-in", str(manifest))
     Path(str(manifest) + ".sig").write_text(base64.b64encode(signature).decode() + "\n")
     print("wrote", str(manifest) + ".sig", "(public key %s)" % public_hex(key))

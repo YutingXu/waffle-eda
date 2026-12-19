@@ -66,6 +66,9 @@ compatibility notes above.
     when macOS runs Waffle from a temporary location (move it to Applications and open it from
     there), from a read-only volume such as the installer disk, or from a folder you can't write,
     or for a build that isn't signed with Waffle's release certificate; those offer the download.
+    The checks protect against a changed download, not against another program running as you:
+    one that can write the folder Waffle.app is in can already replace Waffle itself, and it could
+    also change the new version between Waffle's check and the swap.
   - Windows: Waffle quits, swaps the new folder in beside the old one and starts the new version.
     If the new version doesn't start, Waffle puts the previous one back and says so. Your settings
     and the WebView2 data in `%LOCALAPPDATA%\Waffle` are not touched. Install Update isn't offered
