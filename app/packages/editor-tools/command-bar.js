@@ -73,9 +73,9 @@ globalThis.WaffleCommandBar = (() => {
 
   // Move the keyboard cursor to a world point and click the active tool there.
   function pick(world) {
-    const h = host(), d = h.doc(), v = h.view?.(), c = h.canvas?.(), cur = h.pointer?.();
+    const h = host(), v = h.view?.(), c = h.canvas?.();
     const s = v?.worldToScreen?.(world), on = !!(s && c && s[0] >= 0 && s[1] >= 0 && s[0] <= c.clientWidth && s[1] <= c.clientHeight);
-    if (on && cur && d.grid > 0) h.executeKey("cursor-step", [(v.flipped?.() ? -1 : 1) * (world[0] - cur[0]) / d.grid, (world[1] - cur[1]) / d.grid]);
+    if (on) h.cursorTo(world);
     else h.centerOn(world);
     const placed = active(h);
     if (placed) h.executeKey("place-at-pointer");

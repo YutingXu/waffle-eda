@@ -779,7 +779,7 @@
     const ghost=tool==="label"&&!pcb()&&pointer&&globalThis.WaffleSchPlace?WaffleSchPlace.labelGhost(snapAt(pointer)):tool==="sch-place"&&pointer?globalThis.WaffleSchObjects?.preview(snapAt(pointer)):(movingObject||pending)&&pointer?ghostAt(snapAt(pointer)):null;
     const measureTo=measureEnd||(tool==="measure"&&measureStart&&pointer?snapAt(pointer):null);
     const measure=measureStart&&measureTo?{a:measureStart,b:measureTo,text:measureText(measureStart,measureTo)}:null;
-    const d=doc(),schematicHighlightIds=schematicHighlight(d)?.ids,drawDefs=ghost&&(movingObject||pending)?posed().defs:defs,opts={...lineOpts(),measure,block:blockOverlay()||(routeCorridor&&pcb()?corridorNow():null),marquee:drag?.kind==="box"&&drag.moved?boxOf(drag.origin,pointer||drag.origin):pickFrom&&pointer?boxOf(pickFrom,pointer):null,paste:(drag?.copy?.plan||paste)&&posed(),pasteAt:drag?.copy?.at||(paste&&pointer?pastePoint(pointer):null),route,routePreview:pcb()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.frame(routeSession?routePreview:dragPreview,!!routeSession,!routeSession&&useRouter()&&pointer?snapAt(pointer):null):routeSession?routePreview:dragPreview,pointer,lengthTuning:lengthSession?.overlay?.()||(drag?.kind==="meander-resize"?drag.session.overlay():null),viaFence:fencePreview,guides:drag?.kind==="move"?guideResult:null,fieldFocus:fieldFocus(),ghost,netByWire:!pcb()&&highlight&&!schematicHighlightIds?nets().byWire:undefined,schematicHighlightIds,snapAt:(chain.length||keyboardPoint)&&pointer?snapAt(pointer):null,...navRender(doc(),{active:true,ghost}),reuseBase:pointerOnly};
+    const d=doc(),schematicHighlightIds=schematicHighlight(d)?.ids,drawDefs=ghost&&(movingObject||pending)?posed().defs:defs,opts={...lineOpts(),measure,block:blockOverlay()||(routeCorridor&&pcb()?corridorNow():null),marquee:drag?.kind==="box"&&drag.moved?{from:drag.origin,to:pointer||drag.origin}:pickFrom&&pointer?boxOf(pickFrom,pointer):null,paste:(drag?.copy?.plan||paste)&&posed(),pasteAt:drag?.copy?.at||(paste&&pointer?pastePoint(pointer):null),route,routePreview:pcb()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.frame(routeSession?routePreview:dragPreview,!!routeSession,!routeSession&&useRouter()&&pointer?snapAt(pointer):null):routeSession?routePreview:dragPreview,pointer,lengthTuning:lengthSession?.overlay?.()||(drag?.kind==="meander-resize"?drag.session.overlay():null),viaFence:fencePreview,guides:drag?.kind==="move"?guideResult:null,fieldFocus:fieldFocus(),ghost,netByWire:!pcb()&&highlight&&!schematicHighlightIds?nets().byWire:undefined,schematicHighlightIds,snapAt:(chain.length||keyboardPoint)&&pointer?snapAt(pointer):null,...navRender(doc(),{active:true,ghost}),reuseBase:pointerOnly};
     const started=trace?performance.now():0;
     const reused=view.render(d,drawDefs,opts,activePane.size);pointerOnly=false;
     if(renderedPane?.size?.width&&renderedPane.size.height)trace.draw(renderedPane.canvas,started,performance.now());
@@ -2726,7 +2726,7 @@
       navEmit("move-end");syncTools();inspect();draw();return;
     }
     if(d?.kind==="box" && d.moved && !cancel && pointer){
-      const ids=view.enclosed(doc(),defs,boxOf(d.origin,pointer),lineOpts()).filter(i=>!pcbEdit||pcbEdit.selectable(i)).map(i=>i.id);
+      const ids=view.enclosed(doc(),defs,{from:d.origin,to:pointer},lineOpts()).filter(i=>!pcbEdit||pcbEdit.selectable(i)).map(i=>i.id);
       assignSelection([...d.previous,...ids]);inspect();
     }
     if(d?.before){
@@ -2932,6 +2932,12 @@
   function pointerHere(){
     return pointer || view.screenToWorld([canvas.clientWidth/2,canvas.clientHeight/2]);
   }
+  // The keyboard's cursor: the pointer stands at the grid point nearest to p until the mouse moves.
+  function cursorTo(p){
+    if(only2D())return;
+    const step=A.snapStep(doc());
+    pointer=p.map(v=>A.snap(v,step));keyboardPoint=true;showCoords(pointer);draw();
+  }
   // 3D layout view: view3d.js loads on the first press of 3 and overlays the pane's stage.
   function in3D(p){return !!(p&&globalThis.Waffle3D?.isOpen?.(p.stage));}
   let load3DBusy=false;
@@ -3068,11 +3074,9 @@
         if(routeSession){if(!routeSession.back()){routeSession.cancel();routeSession=null;routePreview=null;}routePointer=null;const bl=routeSession?.state?.layer;if(bl&&bl!==layer){layer=bl;syncTools();inspect();}draw();return;}
         if(routeStops.length){routeStops.pop();chain.length=routeStops.at(-1)||0;if(!chain.length)routeNet="";draw();}return;
       case "cursor-step":{
-        const d=doc(),step=A.snapStep(d),flip=view.flipped?.();
-        pointer=pointerHere().map((v,n)=>A.snap(v+(n||!flip?1:-1)*param[n]*d.grid,step));keyboardPoint=true;
-        showCoords(pointer);
-        draw();return;}
-      case "nudge":nudgeSelection((view.flipped?.()?-1:1)*param[0]*doc().grid,param[1]*doc().grid);return;
+        const by=view.boardStep(param);
+        cursorTo(pointerHere().map((v,n)=>v+by[n]*doc().grid));return;}
+      case "nudge":nudgeSelection(...view.boardStep(param).map(v=>v*doc().grid));return;
       case "place-at-pointer":{
         pointer=param??pointerHere();clickTool(tool==="paste"?pastePoint(pointer):snapAt(pointer));return;}
       case "select-at-pointer":choose(view.hit(doc(),defs,pointerHere(),lineOpts())?.id||null);return;
@@ -3295,6 +3299,7 @@
     return WaffleLazy.need(modules).then(install);
   }
   const navHost={
+    in3D:covered3D,cursorTo,
     placing:()=>tool==="place"&&!!pending,
     // The active design canvas under a client point. An inactive split pane counts only when asked to
     // activate it, so a library drag that merely crosses a pane leaves it alone; the release activates it.
