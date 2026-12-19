@@ -28,9 +28,6 @@
 .bomopt-keys {display:flex;flex-wrap:wrap;gap:4px;padding-inline-start:20px}
 .bomopt-keys > .ui-field {flex:1 1 140px;min-width:0}
 .bomopt-actions {display:flex;align-items:center;gap:var(--s-8);margin-block:var(--s-12) var(--s-8)}
-.bomopt-table {width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-.bomopt-table th,.bomopt-table td {padding:4px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
-.bomopt-table th {color:var(--muted);font-weight:600;font-size:var(--fs-11)}
 .bomopt-table .num {text-align:right}
 .bomopt-table td.refs {max-width:120px;overflow:hidden;text-overflow:ellipsis}
 .bomopt-best td {font-weight:600;color:var(--ink)}

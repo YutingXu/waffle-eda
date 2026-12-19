@@ -1,6 +1,6 @@
 /* Apply fab profile and Fab profiles (fab-presets.js manager()): placement only. The detail beside the side list
-   scrolls with the banded body's 16 px inset; a table's last column is a sentence (a change, a source) and wraps, so
-   the table fits the detail (a library table cell keeps one line). */
+   scrolls with the banded body's 16 px inset; a table's last column is a sentence (a change, a source) and takes the
+   rest of the row, so the table fits the detail. */
 .fps-detail {flex:1 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain;padding:var(--s-16)}
-.fps-table td:last-child {white-space:normal}
+.fps-table td:last-child {inline-size:100%;max-inline-size:0}
 .fps-src {color:var(--faint)}

@@ -569,11 +569,12 @@ body > .statusbar {order:2}
 :root:is([data-theme=light],[data-theme=classic]) .about-wordmark {background-image:url("brand/waffle-lockup-eda-on-light.svg")}
 .about-dialog .about-version {color:var(--ink)}
 .about-dialog :is(.about-notice,.about-renderer) {font-size:var(--fs-11)}
-/* Library gaps, in one place until the library has them: a code block of a fixed height (K.codeBlock has no height) and a
-   reference table whose cells wrap (.ui-table cells are one line). */
+/* A library gap, in one place until the library has it: a code block of a fixed height (K.codeBlock has no height). */
 :is(.about-licence-text,.input-diagnostics-log) {block-size:240px}
-:is(.about-third-party,.cam-ref) td {white-space:normal}
+/* Column widths: a reference table's columns share its width; a component's name and its licence share what the
+   version leaves. A cut cell shows its whole text as its tooltip. */
 .cam-ref {table-layout:fixed}
+.about-third-party :is(td:first-child,td:last-child) {inline-size:50%;max-inline-size:0}
 
 /* The generic part editor (generic-parts-ui.js) still writes .field-row rows into Properties. */
 #inspector label.field-row > span {flex-shrink:1;min-width:0;overflow-wrap:anywhere}

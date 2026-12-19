@@ -26,9 +26,10 @@
 .ext-list-row {display:flex;align-items:baseline;justify-content:space-between;gap:var(--s-8)}
 .ext-list-row small {color:var(--muted);font-size:var(--fs-11)}
 .ext-table-wrap {overflow:auto;margin:6px -8px;max-width:calc(100% + 20px)}
-.ext-table {width:100%;border-collapse:collapse;font-size:var(--fs-12);font-variant-numeric:tabular-nums}
-.ext-table th {position:sticky;top:0;padding:4px 8px;text-align:left;font-weight:600;color:var(--muted);background:var(--panel-head);border-bottom:1px solid var(--app);white-space:nowrap}
-.ext-table td {padding:4px 8px;border-bottom:1px solid var(--soft);color:var(--ink);white-space:nowrap}
+/* A right-dock panel's table keeps its own rows; in a dialog or a tool the library's table rows apply. */
+.ext-panel .ext-table {width:100%;border-collapse:collapse;font-size:var(--fs-12);font-variant-numeric:tabular-nums}
+.ext-panel .ext-table th {position:sticky;top:0;padding:4px 8px;text-align:left;font-weight:600;color:var(--muted);background:var(--panel-head);border-bottom:1px solid var(--app);white-space:nowrap}
+.ext-panel .ext-table td {padding:4px 8px;border-bottom:1px solid var(--soft);color:var(--ink);white-space:nowrap}
 .ext-table tr.is-action {cursor:default}
 .ext-table tr.is-action:hover td,.ext-table tr.is-action:focus-visible td {background:var(--selection);color:var(--selection-ink)}
 .ext-form {display:grid;gap:4px;margin:6px 0}
@@ -149,7 +150,7 @@
 /* Browse extensions: the registry URL fills the toolbar up to its Save (library gap). */
 .ext-registry > .ui-sheet-toolbar > .ui-toolbar-field {flex:1 1 auto}
 .ext-registry > .ui-sheet-toolbar > .ui-toolbar-field > .ui-field-with {flex:1 1 auto}
-/* A floating extension panel is a tool: the tool's content gives the inset and scrolls, and a table is flush as in
-   any tool (the library places it). */
+/* A floating extension panel is a tool: the tool's content gives the inset and scrolls, and a table's wrap is flush as
+   in any tool (the library places it). */
 .ui-tool-content > .ext-panel-body {padding:0;overflow:visible}
-.ui-tool-content > .ext-panel-body .ext-table-wrap {margin-inline:0;max-width:none;overflow:visible}
+.ui-tool-content > .ext-panel-body .ext-table-wrap {max-width:none;overflow:visible}

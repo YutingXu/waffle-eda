@@ -760,12 +760,13 @@ async function alignmentScales(browser, touch) {
       for (const frame of ["plain", "banded", "main", "popover", "tool", "side"])
         for (const [check, off] of await edges(page, frame))
           assert.ok(Math.abs(off) <= (check.startsWith("E5") ? limit(check) : .5), `${frame}: ${check} is ${off} px off ${where}`);
-      // As on main, desktop and touch: the capitals rule changes no height. A table head and a caption stacked over its
-      // field are whole pixels (their lines are rounded to whole pixels: 19.844 and 48.172 px on main).
+      // As on main, desktop and touch: the capitals rule changes no height. A caption stacked over its field is whole
+      // pixels (its line is rounded to whole pixels: 48.172 px on main); a table's head and rows in a dialog are 28 px
+      // (2026-12-19; 19.844 and 25 px on main).
       const expected = touch
-        ? {row:28, twoLine:35.031, tableHead:20, tableRow:25, checkbox:44, radio:44, switch:16.188, detail:44, prop:44, propSwitch:48, button:44, buttonSm:44, tab:44, status:20,
+        ? {row:28, twoLine:35.031, tableHead:28, tableRow:28, checkbox:44, radio:44, switch:16.188, detail:44, prop:44, propSwitch:48, button:44, buttonSm:44, tab:44, status:20,
           tabStrip:44, toolbar:44, sectionHead:45, fieldRow:48, footer:44, listRow:48, propRow:48, segmented:44, stepper:44}
-        : {row:24, twoLine:35.031, tableHead:20, tableRow:25, checkbox:24, radio:24, switch:16.188, detail:39.031, prop:32, propSwitch:32, button:24, buttonSm:20, tab:24, status:20,
+        : {row:24, twoLine:35.031, tableHead:28, tableRow:28, checkbox:24, radio:24, switch:16.188, detail:39.031, prop:32, propSwitch:32, button:24, buttonSm:20, tab:24, status:20,
           tabStrip:24, toolbar:32, sectionHead:24, fieldRow:48, footer:24, listRow:24, propRow:32, segmented:24, stepper:28};
       for (const [part, height] of Object.entries(await heights(page)))
         assert.ok(Math.abs(height - expected[part]) <= 1 / 64 + .001, `${part} is ${height} px tall, not ${expected[part]} ${where}`);

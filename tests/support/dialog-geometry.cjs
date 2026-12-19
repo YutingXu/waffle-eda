@@ -541,6 +541,90 @@ async function sectionHeads(scope) {
   return scope.evaluate(measureSectionHeads, {...textReaderSource(), tolerance:SECTION_HEAD_TOLERANCE});
 }
 
+// Tables (docs/ui-library.md#table, 2026-12-19). The header and a text row are 28 px, a row that holds a field 36 px,
+// a table of title-over-detail rows 36 px, each a whole pixel; a row that holds something taller than a field (an empty
+// state, stacked fields) is only a whole pixel. No cell wraps. Each text cell's capitals are centred on its row, within
+// the engine's 1/64 px layout unit; a control's box (a checkbox, badge, field) within 0.5 px, as an odd-sized box cannot
+// be centred on whole pixels. The first column's text (the header's and the first row's) starts on the text edge of the
+// heading above the table, within 0.5 px (text runs lie on sub-pixel positions).
+const TABLE_CENTRE_TOLERANCE = 1 / 64;
+
+function measureTables(root, {reader, measure, tolerance}) {
+  const doc = root.ownerDocument, texts = new Function("return " + reader)()(doc, measure);
+  const visible = node => !!node?.getClientRects().length && getComputedStyle(node).visibility === "visible";
+  const FIELDS = "input:not([type=checkbox],[type=radio]),select,.ui-field-measure,.ui-stepper,.ui-search";
+  const CONTROL = "input,select,textarea,button,.ui-badge,.ui-dot,.ui-count,.ui-chip,.ui-row-actions,.ui-field-measure,.ui-stepper,.ui-search,.ui-shortcut";
+  const HEADING = "h1,h2,h3,h4,h5,.ui-dialog-title,.ui-section-title,.ui-manager-bar,.ui-workspace-stage-hd,.ui-workspace-sec-hd";
+  const runs = node => {
+    const walker = doc.createTreeWalker(node, NodeFilter.SHOW_TEXT, {acceptNode:text => text.nodeValue.trim() ? 1 : 2}), found = [];
+    while (walker.nextNode()) if (visible(walker.currentNode.parentElement) && !walker.currentNode.parentElement.closest(`${CONTROL},.visually-hidden,.sr-only`)) found.push(walker.currentNode);
+    return found;
+  };
+  const coarse = doc.defaultView.matchMedia("(any-pointer:coarse)").matches;
+  const contentStart = cell => cell.getBoundingClientRect().left + parseFloat(getComputedStyle(cell).borderLeftWidth) + parseFloat(getComputedStyle(cell).paddingLeft);
+  const result = [];
+  try {
+    for (const table of root.querySelectorAll("table.ui-table")) {
+      if (!visible(table)) continue;
+      const box = table.getBoundingClientRect(), label = [...table.classList].filter(name => name !== "ui-table").join(".") || "ui-table";
+      const twoLine = !!table.querySelector(":scope > tbody > tr > td > .ui-row-text");
+      const rows = [...table.querySelectorAll(":scope > thead > tr, :scope > tbody > tr")].filter(visible);
+      for (const row of rows) {
+        const rowBox = row.getBoundingClientRect(), centre = rowBox.top + rowBox.height / 2, head = row.parentElement.localName === "thead";
+        const name = `${label} / ${head ? "header" : row.cells[0]?.textContent.trim().slice(0, 40)}`;
+        // Taller than a field's 28 px: anything in a cell but a title over its detail (a 44 px touch target, shown or
+        // not, an empty state, a drawing; wrapped text, which the wrap check reports), or controls stacked in one cell
+        // from the first one's top to the last one's bottom.
+        const tall = [...row.querySelectorAll(":scope > :is(td,th) *")].some(node => !node.closest(".ui-row-text") &&
+            node.getClientRects().length && node.getBoundingClientRect().height > 28.5) ||
+          [...row.cells].some(cell => {
+            const boxes = [...cell.children].filter(visible).map(node => node.getBoundingClientRect());
+            return boxes.length > 1 && Math.max(...boxes.map(b => b.bottom)) - Math.min(...boxes.map(b => b.top)) > 28.5;
+          });
+        // Under a coarse pointer a row of fields keeps the 44 px touch row its feature gives it today (touch sizing
+        // lands separately).
+        const expected = coarse && rowBox.height === 44 ? 44 : row.querySelector(`:scope > :is(td,th) > :is(${FIELDS})`) || !head && twoLine ? 36 : 28;
+        result.push(tall
+          ? {kind:"table row whole pixel", label:name, actual:rowBox.height - Math.round(rowBox.height), expected:0, tolerance:0}
+          : {kind:head ? "table header height" : "table row height", label:name, actual:rowBox.height, expected, tolerance:0});
+        for (const cell of row.cells) {
+          if (!visible(cell)) continue;
+          for (const control of tall ? [] : cell.querySelectorAll(`:scope > :is(${CONTROL})`)) if (visible(control)) {
+            const own = control.getBoundingClientRect();
+            result.push({kind:"table control off its row's centre", label:name, control:control.getAttribute("aria-label") || control.className || control.localName,
+              actual:(own.top + own.bottom) / 2 - centre, expected:0, tolerance:.5});
+          }
+          if (cell.querySelector(":scope > .ui-row-text")) continue;
+          const [run] = runs(cell), text = run && texts.read(run);
+          if (!text) continue;
+          // Lines by their tops: text cut by an ellipsis reports a second box on the same line.
+          const range = doc.createRange(); range.selectNodeContents(run);
+          const lines = new Set([...range.getClientRects()].filter(rect => rect.width > 0).map(rect => Math.round(rect.top))).size;
+          result.push({kind:"table cell wrapped", label:name, actual:lines, expected:1, tolerance:0});
+          if (!tall) result.push({kind:"table cell text off its row's centre", label:name, cell:text.text.slice(0, 30), actual:texts.capCentre(text) - centre, expected:0, tolerance});
+        }
+      }
+      // The heading above: the nearest heading before the table whose text edge lies at its start (a manager bar's edge
+      // is its own inset, which its first control or its title starts on); one in another column does not count.
+      const first = rows.map(row => row.cells[0]).filter(cell => cell && visible(cell) && cell.colSpan === 1);
+      const heading = [...root.querySelectorAll(HEADING)].filter(node => visible(node) && node.getBoundingClientRect().bottom <= box.top + 1 &&
+        node.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).map(node => {
+        const run = runs(node)[0], x = node.matches(".ui-manager-bar") ? contentStart(node) : run && texts.read(run)?.x;
+        return x >= box.left - .5 && x <= box.left + 24 ? {node, x} : null;
+      }).filter(Boolean).at(-1);
+      if (heading) for (const cell of first.slice(0, 2)) result.push({kind:"table first column off the heading's text edge", label:`${label} / ${cell.textContent.trim().slice(0, 40)}`,
+        heading:heading.node.textContent.trim().slice(0, 40), actual:contentStart(cell) - heading.x, expected:0, tolerance:.5});
+    }
+    return result;
+  } finally {
+    texts.done();
+  }
+}
+
+async function tableGeometry(scope) {
+  return scope.evaluate(measureTables, {...textReaderSource(), tolerance:TABLE_CENTRE_TOLERANCE});
+}
+
 // The surface's own box lies inside the layout viewport, so a dialog or popover with no fields, sections or key
 // lists still fails when it opens partly or wholly off screen.
 async function viewportGeometry(scope) {
@@ -608,4 +692,4 @@ async function shiftsByPixel(locator, axis, measure, label) {
 module.exports = {FIELD, near, fields, fieldResults, measureFieldText, fieldTextResults, assertFieldTextPerturbations,
   assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
   preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, assertLauncher, failures, changesByPixel, shiftsByPixel,
-  sectionHeads, allowedClip, staleClippedFields};
+  sectionHeads, tableGeometry, allowedClip, staleClippedFields};

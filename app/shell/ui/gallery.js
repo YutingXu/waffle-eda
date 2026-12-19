@@ -69,6 +69,8 @@ globalThis.WaffleUIGallery = (() => {
       return t;
     };
     const toast = kind => { const t = k.el("div", "ui-toast ui-gallery-static is-shown", kind === "ok" ? "Saved Sensor board" : kind === "warn" ? "3 nets have no copper" : "Copied 4 parts"); t.dataset.kind = kind; return t; };
+    // A table as a dialog shows it (the library's table rows in a dialog, a popover or a tool).
+    const inDialog = node => { const d = k.el("div", "ui-dialog ui-gallery-static ui-gallery-dialog"); d.setAttribute("role", "group"); d.setAttribute("aria-label", "Dialog specimen"); d.append(node); return d; };
     const staticDialog = (busy = false) => {
       const d = k.el("div", "ui-dialog ui-gallery-static ui-gallery-dialog"); d.setAttribute("role", "group"); d.setAttribute("aria-label", busy ? "Busy dialog specimen" : "Dialog specimen");
       const h = k.el("h2", "ui-dialog-title", "Rename Net");
@@ -416,9 +418,9 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Choice", k.list([
           k.row({title: "Shortest path", detail: "Fewest vias", checked: true}),
           k.row({title: "Fanout first", detail: "Escape BGAs, then route", checked: false})], {role: "radiogroup", label: "Strategy"}))),
-      family("table", "Tables", "Sticky muted header, 24 px rows, tabular numbers; errors mark the cell.",
-        specimen("Data table", table()),
-        specimen("Row actions", actionTable()),
+      family("table", "Tables", "Sticky muted header; in a dialog, popover or tool 28 px rows (36 px with a field), one line per cell; tabular numbers; errors mark the cell.",
+        specimen("Data table in a dialog", inDialog(table())),
+        specimen("Row actions in a dialog", inDialog(actionTable())),
         specimen("Rows not in effect", (() => { const t = k.el("table", "ui-table"); t.innerHTML = "<thead><tr><th>Column</th><th>Maps to</th></tr></thead><tbody><tr><td>Designator</td><td>Reference</td></tr><tr aria-disabled='true'><td>Notes</td><td>Ignored</td></tr></tbody>"; return t; })()),
         specimen("Caption column", (() => { const box = k.el("div"); box.style.cssText = "inline-size:360px;--ui-prop-label:120px";
           const t = k.el("table", "ui-table"); t.dataset.caption = ""; t.innerHTML = "<tbody><tr><td>Net</td><td>VREF_2V5</td></tr><tr><td>Layer</td><td>Top copper</td></tr></tbody>";

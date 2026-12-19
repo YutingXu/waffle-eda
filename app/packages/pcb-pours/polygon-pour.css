@@ -43,10 +43,7 @@
 .polygon-pour-dialog .pp-table th:nth-child(4) {width:17%;} .polygon-pour-dialog .pp-table th:nth-child(5) {width:19%;}
 .polygon-pour-dialog .pp-table .pp-group th {background:var(--soft);color:var(--ink);font-weight:var(--fw-semibold);}
 .polygon-pour-dialog .pp-pad,.polygon-pour-dialog .pp-num {font-family:var(--mono);font-variant-numeric:tabular-nums;}
-.polygon-pour-dialog .pp-why {white-space:normal;}
-.polygon-pour-dialog .pp-why span {color:var(--ink);}
-.polygon-pour-dialog .pp-why small {display:block;color:var(--muted);font-size:var(--fs-10);margin-top:var(--s-2);}
-.polygon-pour-dialog .pp-why .pp-source {font:var(--fs-10) var(--mono);text-transform:uppercase;letter-spacing:.4px;}
+.polygon-pour-dialog .pp-why .pp-source {font-family:var(--mono);text-transform:uppercase;letter-spacing:.4px;}
 .polygon-pour-dialog [data-override] .pp-pad {color:var(--accent-text);}
 .polygon-pour-dialog .pp-table select {width:100%;}
 .polygon-pour-dialog .pp-note {font-size:var(--fs-11);color:var(--muted);margin:var(--s-4) 0 var(--s-8);}

@@ -3618,8 +3618,8 @@ globalThis.WaffleRules = (() => {
       sourcesView();
     }
     function ruleTable(rules,{type,order}={}){
-      const table=el("table",null,"ui-table rules-table"),thead=el("thead"),hr=el("tr"),tbody=el("tbody");table.dataset.flush="";
-      for(const [h,cls] of [["Name","rules-name-col"],["Priority","is-number"],["Enabled","rules-col-center"],...(type?[["Type"]]:[]),["Scope","rules-scope-col"],["Attributes","rules-attr-col"],...(order?[["Order"]]:[])]){
+      const table=el("table",null,"ui-table rules-table rules-list"),thead=el("thead"),hr=el("tr"),tbody=el("tbody");
+      for(const [h,cls] of [["Name","rules-name-col"],["Priority","is-number rules-priority-col"],["Enabled","rules-col-center rules-enabled-col"],...(type?[["Type","rules-type-col"]]:[]),["Scope","rules-scope-col"],["Attributes","rules-attr-col"],...(order?[["Order","rules-order-col"]]:[])]){
         const th=el("th",h);if(cls)th.className=cls;hr.append(th);
       }
       thead.append(hr);table.append(thead,tbody);
@@ -3638,7 +3638,7 @@ globalThis.WaffleRules = (() => {
         if(r.scope2)scopeCell.append(" ↔ "+scopeQuery(r.scope2));
         scopeCell.className="rules-scope-col";
         const cov=coverage().get(r.id);if(cov){const w=el("span","Matches nothing","rules-scope-flag");w.title=emptyText(r,cov);scopeCell.append(" ",w);}
-        const attrs=constraintLabel(r,unit),attrCell=cell(el("span",attrs,"rules-attr"));
+        const attrs=constraintLabel(r,unit),attrCell=cell(attrs);
         attrCell.className="rules-attr-col";attrCell.title=attrs;
         if(order){
           const up=button("▲",()=>move(r,-1),"rules-icon"),down=button("▼",()=>move(r,1),"rules-icon");

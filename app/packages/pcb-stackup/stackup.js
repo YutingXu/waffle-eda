@@ -1601,7 +1601,8 @@ globalThis.WaffleStackup = (() => {
       if (view || !list.length) return;
       if (!trs[0]?.offsetHeight) {if (retry) setTimeout(() => {if (!dialogClosed && trs[0]?.isConnected) paintViaColumn(false);}); return;}
       const top = trs[0].offsetTop, mid = tr => tr.offsetTop - top + tr.offsetHeight / 2;
-      const PITCH = 30, colW = Math.max(52, spans.length * PITCH + 18), H = trs.at(-1).offsetTop - top + trs.at(-1).offsetHeight;
+      // The drawing spans the rows less the cell's own hairline, so the cell adds nothing to the rows' heights.
+      const PITCH = 30, colW = Math.max(52, spans.length * PITCH + 18), H = trs.at(-1).offsetTop - top + trs.at(-1).offsetHeight - 1;
       const startX = (colW - (spans.length - 1) * PITCH) / 2;
       const pic = svg("svg", {width:colW, height:H, viewBox:"0 0 " + colW + " " + H, class:"stk-via-svg", role:"img", "aria-label":spans.length + " via span" + (spans.length === 1 ? "" : "s")});
       spans.forEach((sp, sIdx) => {
@@ -2025,7 +2026,8 @@ globalThis.WaffleStackup = (() => {
           attachInlineKeys(inp);
           nameLine.append(inp);
         } else {
-          const labelSpan = el("span", l.name, isCopper(l) ? "stk-cell-strong" : "stk-cell-val");
+          // A row title's text, so its capitals stand on the row's centre line beside the swatch, as in a list row.
+          const labelSpan = el("span", l.name, (isCopper(l) ? "stk-cell-strong" : "stk-cell-val") + " ui-row-title");
           nameLine.append(labelSpan);
           if (copperN >= 0) nameLine.append(el("small", shortKey(keyAt(copperN, cu.length)) + (shared ? " · shared" : row.orig && row.orig !== keyAt(copperN, cu.length) ? " · was " + shortKey(row.orig) : row.orig ? "" : " · new"), "stk-key"));
           if (!shared) {nameCell.classList.add("stk-editable"); nameCell.onclick = e => {e.stopPropagation(); startInlineEdit(row, "name");};}

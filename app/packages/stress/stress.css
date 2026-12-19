@@ -1,7 +1,6 @@
-/* Component stress (stress.js): the two parameter sections side by side, the results table's cells on their first line. */
+/* Component stress (stress.js): the two parameter sections side by side; the results' detail takes the rest of a row. */
 .stress-params {display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:var(--s-12) var(--s-24);margin-block-end:var(--s-12)}
-.stress-table td {vertical-align:top}
-.stress-table td.stress-detail {white-space:normal;min-width:240px}
+.stress-table td.stress-detail {inline-size:100%;max-inline-size:0}
 .stress-net-grid {display:grid;grid-template-columns:minmax(80px,max-content) 9em 1fr;gap:4px 8px;align-items:center;font-size:var(--fs-12);padding:4px 0}
 .stress-source {color:var(--muted);font-size:var(--fs-11)}
 /* Touch keeps main's 44 px Locate target until touch sizing lands for the whole product. */
