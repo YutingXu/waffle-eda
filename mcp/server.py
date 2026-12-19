@@ -477,6 +477,7 @@ class Server:
         self.scoped_paths = None
         self.scoped_members = {}
         self.scoped_rules = []
+        self.scoped_rule_notes = []
         self.open_projects = OrderedDict()
         self.block_cache = OrderedDict()
         self.client_workspace_roots = []
@@ -808,6 +809,7 @@ class Server:
         if self.folder and (document_id is not None or libraries):
             p, head, paths = self.folder.scoped(document_id, libraries, source_rules)
             self.scoped_rules = head.get("source_rules", [])
+            self.scoped_rule_notes = head.get("source_rule_notes", [])
             self.scoped_members = head.get("scoped_members", {})
             if self.scoped_paths != paths:
                 self.release_design()
@@ -1001,7 +1003,8 @@ class Server:
                     **({"source_bridge": self.foreign_project.summary_info()} if self.foreign_project is not None else {}),
                     **({"opaque_documents":self.folder.last["opaque_documents"]} if self.folder and self.folder.last["opaque_documents"] else {}),
                     **({"format_diagnostics":self.folder.last["format_diagnostics"]}
-                       if self.folder and "format_diagnostics" in self.folder.last else {})}
+                       if self.folder and "format_diagnostics" in self.folder.last else {}),
+                    **({"import_notes":self.folder.last["import_notes"]} if self.folder and "import_notes" in self.folder.last else {})}
         if name == "list_library":
             return dict(page([{"id": d["id"], "name": d["name"], "symbol": bool(d.get("symbol")), "footprint": (d.get("footprint") or {}).get("name")} for d in self.defs.values()], a), untrusted_design_text=True)
         if name == "inspect_library_def":
@@ -1185,7 +1188,8 @@ class Server:
         if name == "list_source_rules":
             rows = [r for r in report["rules"]
                     if priority is None or r["priority"] == str(priority)]
-            return dict(common, source_rule_count=len(report["rules"]), minimum_units="mm", **page(rows, args))
+            return dict(common, source_rule_count=len(report["rules"]), minimum_units="mm",
+                        **({"import_notes": self.scoped_rule_notes} if self.folder and self.scoped_rule_notes else {}), **page(rows, args))
         common.update(excluded=report["excluded"], unassigned=report["unassigned"])
         if name == "check_board_rules":
             return dict(common, rules_source=report["rules_source"], **page(report["issues"], args))
