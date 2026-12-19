@@ -51,6 +51,11 @@ module.exports = async function propertiesKeep(browser) {
         for (const n of panel.querySelectorAll("[data-butter-datasheet]")) out.push("datasheet " + n.dataset.butterDatasheet);
         return out.join("|");
       };
+      // An edit in a random walk. One on a locked object is refused and builds the panel again at once; the section
+      // headers are finished after the task, as they are before a user's next input.
+      globalThis.__walk = async (fn, label, item) => { const done = h.edit(fn, label, [item]); h.flushChrome(); if (done === false) await __frames(); };
+      // Objects the test placed leave the board: the locked ones are unlocked first.
+      globalThis.__remove = gone => { const set = new Set(gone), d = h.doc(); h.edit(() => { for (const i of gone) delete i.locked; }, "Unlock", gone); return h.edit(() => { d.items = d.items.filter(i => !set.has(i)); }, "Remove many", gone); };
       globalThis.__frames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))));
       // Rows that other modules add arrive a little after a build: read once the panel has stopped changing.
       globalThis.__quiet = async () => { let last = null; for (let k = 0; k < 60; k++) { await __frames(); const now = __read(); if (now === last) return now; last = now; } return last; };
@@ -195,7 +200,7 @@ module.exports = async function propertiesKeep(browser) {
         const via = (id, x, y, net, more) => ({id, kind: "via", x, y, net, layer: "Multi", diameter: .6, drill: .3, ...more});
         const track = (id, pts, net, width, layer, more) => ({id, kind: "track", points: pts, width, layer, net, ...more});
         const items = [via("fv1", 4, 4, nets[0]), via("fv2", 5.5, 4.25, nets[1]), via("fv3", 6, 7, ""), via("fv4", 7, 4, nets[0], {diameter: .8}), via("fv5", 8, 4, nets[1], {locked: true}),
-          track("ft1", [[4, 9], [6, 9]], nets[0], .2, "Top"), track("ft2", [[4, 10], [6, 10], [7, 11]], nets[1], .35, "Bottom", {locked: true}), track("ft3", [[4, 11], [5, 11]], "", .2, "Top", {maskExpansion: .05}),
+          track("ft1", [[4, 9], [6, 9]], nets[0], .2, "Top"), track("ft2", [[4, 10], [6, 10], [7, 11]], nets[1], .35, "Bottom"), track("ft3", [[4, 11], [5, 11]], "", .2, "Top", {maskExpansion: .05, locked: true}),
           ...(inner ? [track("ft4", [[4, 12], [6, 12]], nets[0], .2, inner)] : [])];
         // A track that is an arc: its centre, radius and angles have fields of their own.
         const arc = {kind: "arc", c: [10, 10], r: 1, start: 0, end: 90, ccw: true};
@@ -267,9 +272,9 @@ module.exports = async function propertiesKeep(browser) {
       assert.deepEqual(r, {taken: [true, true, true, true], net: "FORMNET", moved: true, locked: true, inPad: true, untouched: true, back: true}, "the fields of a kept form change the via it shows, and no other");
       // Tracks.
       await to(["ft1"], false, "the first track: its form is built");
-      r = await to(["ft2"], true, "a track of another net, width, path, layer and lock: the form stays");
+      r = await to(["ft2"], true, "a track of another net, width, path and layer: the form stays");
       assert.ok(r.shown.includes("=" + made.nets[1] + ">") && r.shown.includes("=Bottom>"), "and shows its net and layer");
-      await to(["ft3"], true, "a track with a mask opening: the form stays");
+      await to(["ft3"], true, "a locked track with a mask opening: the form stays");
       if (made.inner) { await to(["ft4"], false, "a track on an inner layer has no mask openings: a form of its own"); await to(["ft1"], true, "and the outer tracks' form is put back after it"); }
       await to(["ft5"], false, "an arc has fields of its own: a form of its own"); await to(["ft3"], true, "and the straight tracks' form is put back after it");
       r = await to(["ft7"], true, "another curved track, of another net, width and side: the curved tracks' form is put back");
@@ -342,9 +347,9 @@ module.exports = async function propertiesKeep(browser) {
         const bad = []; let kept = 0, steps = 0;
         for (let k = 0; k < 140 && bad.length < 3; k++) {
           const what = rnd(10), id = pool[rnd(pool.length)], o = d.items.find(i => i.id === id);
-          if (what === 0) { h.edit(() => { if (o.points) o.points = o.points.map(p => [p[0] + .01, p[1]]); else o.x += .01; }, "Move", [o]); h.flushChrome(); }
-          else if (what === 1) { h.edit(() => { o.net = o.net ? "" : "WALK"; }, "Net", [o]); h.flushChrome(); }
-          else if (what === 2) { h.edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock", [o]); h.flushChrome(); }
+          if (what === 0) await __walk(() => { if (o.points) o.points = o.points.map(p => [p[0] + .01, p[1]]); else o.x += .01; }, "Move", o);
+          else if (what === 1) await __walk(() => { o.net = o.net ? "" : "WALK"; }, "Net", o);
+          else if (what === 2) await __walk(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock", o);
           const r = await __to(what === 3 ? [] : [id]); steps++; if (r.kept) kept++;
           for (const [x, y] of [[r.shown, r.afresh], [r.state, r.stateAfresh]]) if (x !== y) { const a = x.split("|"), b = y.split("|"), at = a.findIndex((v, i) => v !== b[i]); bad.push(k + " " + id + ": kept “" + a.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”, afresh “" + b.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”"); }
           if (r.told !== r.toldAfresh) bad.push(k + " " + id + ": canvas description “" + r.told + "”, afresh “" + r.toldAfresh + "”");
@@ -371,7 +376,7 @@ module.exports = async function propertiesKeep(browser) {
         return result;
       });
       assert.equal(r, true, "a disclosure of the overview put back opens with its contents");
-      await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^f[vt]\d$/.test(i.id)); h.edit(() => { d.items = d.items.filter(i => !gone.includes(i)); }, "Remove", gone); await __quiet(); });
+      await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^f[vt]\d$/.test(i.id)); __remove(gone); await __quiet(); });
     }
 
     // Parts. A part's form serves the next part: every row is given that part's value, a row whose make-up
@@ -601,16 +606,16 @@ module.exports = async function propertiesKeep(browser) {
         const bad = [], roles = new Set(); let kept = 0, steps = 0;
         for (let k = 0; k < 220 && bad.length < 3; k++) {
           const what = rnd(16), id = pool[rnd(pool.length)], o = d.items.find(i => i.id === id), part = o.kind === "part";
-          const edit = (fn, label) => { h.edit(fn, label, [o]); h.flushChrome(); };
-          if (what === 0) edit(() => { o.x += .25; o.y -= .125; }, "Move");
-          else if (what === 1 && part) edit(() => { o.angle = ((o.angle || 0) + 90) % 360; }, "Turn");
-          else if (what === 2 && part) edit(() => { o.ref = /^W/.test(o.ref) ? o.ref.slice(1) : "W" + o.ref; }, "Rename");
-          else if (what === 3 && part) edit(() => { o.value = o.value === "1 kΩ" ? "100 nF" : "1 kΩ"; }, "Value");
-          else if (what === 4) edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock");
-          else if (what === 5 && part) edit(() => { if (o.layer === "Bottom") delete o.layer; else o.layer = "Bottom"; }, "Side");
-          else if (what === 6 && part) edit(() => { if (o.showRef === false) delete o.showRef; else o.showRef = false; }, "Hide");
-          else if (what === 7 && part) edit(() => { if (o.parameters?.Walk) { const {Walk, ...rest} = o.parameters; if (Object.keys(rest).length) o.parameters = rest; else delete o.parameters; } else o.parameters = {...o.parameters, Walk: "https://example.com/" + id}; }, "Parameter");
-          else if (what === 8 && part) edit(() => { if (o.height) delete o.height; else o.height = 1.25; }, "Height");
+          const edit = (fn, label) => __walk(fn, label, o);
+          if (what === 0) await edit(() => { o.x += .25; o.y -= .125; }, "Move");
+          else if (what === 1 && part) await edit(() => { o.angle = ((o.angle || 0) + 90) % 360; }, "Turn");
+          else if (what === 2 && part) await edit(() => { o.ref = /^W/.test(o.ref) ? o.ref.slice(1) : "W" + o.ref; }, "Rename");
+          else if (what === 3 && part) await edit(() => { o.value = o.value === "1 kΩ" ? "100 nF" : "1 kΩ"; }, "Value");
+          else if (what === 4) await edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock");
+          else if (what === 5 && part) await edit(() => { if (o.layer === "Bottom") delete o.layer; else o.layer = "Bottom"; }, "Side");
+          else if (what === 6 && part) await edit(() => { if (o.showRef === false) delete o.showRef; else o.showRef = false; }, "Hide");
+          else if (what === 7 && part) await edit(() => { if (o.parameters?.Walk) { const {Walk, ...rest} = o.parameters; if (Object.keys(rest).length) o.parameters = rest; else delete o.parameters; } else o.parameters = {...o.parameters, Walk: "https://example.com/" + id}; }, "Parameter");
+          else if (what === 8 && part) await edit(() => { if (o.height) delete o.height; else o.height = 1.25; }, "Height");
           else if (what === 9 && part) { h.select([id]); h.act("rotate"); h.flushChrome(); }
           const r = await __to(what === 10 ? [] : [pool[rnd(pool.length)]]); steps++; if (r.kept) kept++;
           if (r.kept && r.shown.includes("Placement role")) roles.add(r.shown.match(/Placement role\|[^|]*\|[^|]*/)[0]);
@@ -622,7 +627,7 @@ module.exports = async function propertiesKeep(browser) {
       assert.deepEqual(r.bad, [], "a random walk over parts reads as built afresh at every step");
       assert.ok(r.kept > r.steps / 2, "and most steps kept what was shown (" + r.kept + " of " + r.steps + ")");
       assert.ok(r.roles.length > 3, "kept forms showed several placement roles, as they stood then: " + r.roles.join(" / "));
-      await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^fp[\dvg]$/.test(i.id)); h.edit(() => { d.items = d.items.filter(i => !gone.includes(i)); }, "Remove", gone); await __quiet(); });
+      await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^fp[\dvg]$/.test(i.id)); __remove(gone); await __quiet(); });
     }
 
     // Graphics, polygons and texts. A drawn graphic's form serves the next: its layer, net and width are
@@ -661,7 +666,7 @@ module.exports = async function propertiesKeep(browser) {
         items.push({id: "fpd1", kind: "pad", x: 30, y: 20, w: 1, h: 1.2, shape: "rect", layer: "Top", net: nets[0], number: "1"}, {id: "fpd2", kind: "pad", x: 32, y: 20, w: 1.6, h: 1.6, shape: "round", layer: "Multi", drill: .8, net: nets[1], number: "2"},
           // Pads of the make-up of the first two that differ in every value they show, and pads of other make-ups:
           // a slotted hole, a rounded rectangle, a surface pad without paste, one on an inner layer.
-          {id: "fpd3", kind: "pad", x: 30, y: 22, w: 2, h: .6, shape: "oval", layer: "Bottom", net: nets[1], angle: 90, maskExpansion: .05, pasteExpansion: -.02, locked: true},
+          {id: "fpd3", kind: "pad", x: 30, y: 22, w: 2, h: .6, shape: "oval", layer: "Bottom", net: nets[1], angle: 90, maskExpansion: .05, pasteExpansion: -.02},
           {id: "fpd4", kind: "pad", x: 32, y: 22, w: 2.4, h: 1.6, shape: "oval", layer: "Multi", drill: .8, slotLength: 1.6, slotAngle: 30, net: nets[0], number: "4"},
           {id: "fpd5", kind: "pad", x: 30, y: 24, w: 1, h: 1, shape: "roundrect", roundrectRadiusRatio: .2, layer: "Top", number: "5"},
           {id: "fpd6", kind: "pad", x: 32, y: 24, w: 1, h: 1, shape: "rect", layer: "Top", noPaste: true, number: "6"},
@@ -772,7 +777,7 @@ module.exports = async function propertiesKeep(browser) {
       assert.deepEqual(r, {taken: Array(28).fill(true), layer: ["Bottom", "Silk"], net: ["DRAWN", true], width: [.5, .15], lock: [true, false], rejected: true, radius: [2, 1], keepLayer: ["Top", "Keepout"], keeps: [true],
         name: ["Cut B", "Cut A"], cutLayer: ["Bottom", "Top"], pourLock: [false, false], text: ["Typed", "One"], height: [2, 1], textX: [30, 26],
         textSame: ["Typed", "One"], heightSame: [2, 1], boldSame: [false, false], justifySame: ["bottom-left", null], textRejected: true, barcode: [.4, .2],
-        padNumber: ["P3", "1"], padSize: [3, 1], padMask: [.2, null], padPaste: [true, false], padLayer: ["Top", "Top"], padPlated: [true, true], padLock: [false, false], padRejected: true, padWired: true,
+        padNumber: ["P3", "1"], padSize: [3, 1], padMask: [.2, null], padPaste: [true, false], padLayer: ["Top", "Top"], padPlated: [true, true], padLock: [true, false], padRejected: true, padWired: true,
         back: true}, "the fields of kept forms change the drawn object they show, and no other");
 
       // The names offered under a net field are the board's, filled when the field takes the focus.
@@ -797,20 +802,20 @@ module.exports = async function propertiesKeep(browser) {
         const bad = []; let kept = 0, steps = 0;
         for (let k = 0; k < 260 && bad.length < 3; k++) {
           const what = rnd(14), id = pool[rnd(pool.length)], o = d.items.find(i => i.id === id), drawn = o.kind === "graphic" && !o.dimension;
-          const edit = (fn, label) => { h.edit(fn, label, [o]); h.flushChrome(); };
-          if (what === 0 && drawn && !WafflePCBAppearance.isKeepout(o)) edit(() => { o.layer = ["Top", "Bottom", "Silk", "Mechanical", "Bottom silk"][rnd(5)]; if (!/^(Top|Bottom)$/.test(o.layer)) delete o.net; }, "Layer");
-          else if (what === 1 && drawn && /^(Top|Bottom)$/.test(o.layer)) edit(() => { if (o.net) delete o.net; else o.net = "WALK"; }, "Net");
-          else if (what === 2 && drawn) edit(() => { o.width = o.width === .15 ? .25 : .15; }, "Width");
-          else if (what === 3) edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock");
-          else if (what === 4 && o.points && !o.arc && !o.dimension) edit(() => { o.points = o.points.map(p => [p[0] + .05, p[1]]); }, "Move");
-          else if (what === 5 && o.kind === "label") edit(() => { o.text = o.text.includes("\n") ? "Single" : o.text + "\nmore"; }, "Text");
-          else if (what === 6 && o.kind === "label") edit(() => { if (o.font) delete o.font; else o.font = "truetype"; }, "Font");
-          else if (what === 7 && o.kind === "polygon" && o.cutout) edit(() => { o.name = o.name ? "" : "Named"; if (!o.name) delete o.name; }, "Name");
-          else if (what === 8 && drawn && o.points.length > 2 && !WafflePCBAppearance.isKeepout(o)) edit(() => { if (o.fill) delete o.fill; else o.fill = true; }, "Fill");
-          else if (what === 10 && o.kind === "pad") edit(() => { if (o.drill > 0) { o.drill = 0; o.layer = "Top"; delete o.slotLength; } else { o.drill = .7; o.layer = "Multi"; } }, "Hole");
-          else if (what === 11 && o.kind === "pad") edit(() => { o.shape = ["rect", "round", "roundrect", "oval"][rnd(4)]; o.w = .8 + rnd(5) * .2; o.net = o.net ? "" : "WALK"; }, "Shape");
-          else if (what === 12 && o.kind === "pad") edit(() => { if (o.noPaste) delete o.noPaste; else o.noPaste = true; if (o.plated === false) delete o.plated; else o.plated = false; o.maskExpansion = rnd(3) * .05; }, "Openings");
-          else if (what === 10 && o.kind === "label") edit(() => { o.size = .4 + rnd(4) * .3; o.justify = ["middle-left", "center", "top-right"][rnd(3)]; if (o.inverted) delete o.inverted; else o.inverted = true; }, "Text style");
+          const edit = (fn, label) => __walk(fn, label, o);
+          if (what === 0 && drawn && !WafflePCBAppearance.isKeepout(o)) await edit(() => { o.layer = ["Top", "Bottom", "Silk", "Mechanical", "Bottom silk"][rnd(5)]; if (!/^(Top|Bottom)$/.test(o.layer)) delete o.net; }, "Layer");
+          else if (what === 1 && drawn && /^(Top|Bottom)$/.test(o.layer)) await edit(() => { if (o.net) delete o.net; else o.net = "WALK"; }, "Net");
+          else if (what === 2 && drawn) await edit(() => { o.width = o.width === .15 ? .25 : .15; }, "Width");
+          else if (what === 3) await edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock");
+          else if (what === 4 && o.points && !o.arc && !o.dimension) await edit(() => { o.points = o.points.map(p => [p[0] + .05, p[1]]); }, "Move");
+          else if (what === 5 && o.kind === "label") await edit(() => { o.text = o.text.includes("\n") ? "Single" : o.text + "\nmore"; }, "Text");
+          else if (what === 6 && o.kind === "label") await edit(() => { if (o.font) delete o.font; else o.font = "truetype"; }, "Font");
+          else if (what === 7 && o.kind === "polygon" && o.cutout) await edit(() => { o.name = o.name ? "" : "Named"; if (!o.name) delete o.name; }, "Name");
+          else if (what === 8 && drawn && o.points.length > 2 && !WafflePCBAppearance.isKeepout(o)) await edit(() => { if (o.fill) delete o.fill; else o.fill = true; }, "Fill");
+          else if (what === 10 && o.kind === "pad") await edit(() => { if (o.drill > 0) { o.drill = 0; o.layer = "Top"; delete o.slotLength; } else { o.drill = .7; o.layer = "Multi"; } }, "Hole");
+          else if (what === 11 && o.kind === "pad") await edit(() => { o.shape = ["rect", "round", "roundrect", "oval"][rnd(4)]; o.w = .8 + rnd(5) * .2; o.net = o.net ? "" : "WALK"; }, "Shape");
+          else if (what === 12 && o.kind === "pad") await edit(() => { if (o.noPaste) delete o.noPaste; else o.noPaste = true; if (o.plated === false) delete o.plated; else o.plated = false; o.maskExpansion = rnd(3) * .05; }, "Openings");
+          else if (what === 10 && o.kind === "label") await edit(() => { o.size = .4 + rnd(4) * .3; o.justify = ["middle-left", "center", "top-right"][rnd(3)]; if (o.inverted) delete o.inverted; else o.inverted = true; }, "Text style");
           const r = await __to(what === 9 ? [] : [pool[rnd(pool.length)]]); steps++; if (r.kept) kept++;
           for (const [x, y] of [[r.shown, r.afresh], [r.state, r.stateAfresh]]) if (x !== y) { const a = x.split("|"), b = y.split("|"), at = a.findIndex((v, i) => v !== b[i]); bad.push(k + " (" + what + " on " + id + "): kept “" + a.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”, afresh “" + b.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”"); }
           if (r.told !== r.toldAfresh) bad.push(k + ": canvas description “" + r.told + "”, afresh “" + r.toldAfresh + "”");
@@ -819,7 +824,7 @@ module.exports = async function propertiesKeep(browser) {
       });
       assert.deepEqual(r.bad, [], "a random walk over drawn objects reads as built afresh at every step");
       assert.ok(r.kept > r.steps / 2, "and most steps kept what was shown (" + r.kept + " of " + r.steps + ")");
-      await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^f([gqx]|pd)\w+$/.test(i.id)); h.edit(() => { d.items = d.items.filter(i => !gone.includes(i)); }, "Remove", gone); await __quiet(); });
+      await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^f([gqx]|pd)\w+$/.test(i.id)); __remove(gone); await __quiet(); });
     }
 
     // A board of thousands of objects (the journal keeps a long list differently, and the kept answers follow
@@ -837,19 +842,19 @@ module.exports = async function propertiesKeep(browser) {
         const bad = []; let kept = 0, steps = 0;
         for (let k = 0; k < 90 && bad.length < 3; k++) {
           const what = rnd(10), o = added[rnd(added.length)], next = added[rnd(added.length)];
-          const edit = (fn, label) => { h.edit(fn, label, [o]); h.flushChrome(); };
-          if (what === 0) edit(() => { if (o.points) o.points = o.points.map(p => [p[0] + .05, p[1]]); else { o.x += .25; o.y += .25; } }, "Move");
-          else if (what === 1 && o.kind !== "part") edit(() => { if (o.net) delete o.net; else o.net = "BIGWALK"; if (o.kind === "via") o.net ||= ""; }, "Net");
-          else if (what === 2) edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock");
-          else if (what === 3 && o.kind === "part") edit(() => { o.ref = o.ref + "x"; o.value = "1 kΩ"; }, "Rename");
-          else if (what === 4 && o.kind === "graphic") edit(() => { o.layer = ["Top", "Bottom", "Silk"][rnd(3)]; if (o.layer === "Silk") delete o.net; }, "Layer");
+          const edit = (fn, label) => __walk(fn, label, o);
+          if (what === 0) await edit(() => { if (o.points) o.points = o.points.map(p => [p[0] + .05, p[1]]); else { o.x += .25; o.y += .25; } }, "Move");
+          else if (what === 1 && o.kind !== "part") await edit(() => { if (o.net) delete o.net; else o.net = "BIGWALK"; if (o.kind === "via") o.net ||= ""; }, "Net");
+          else if (what === 2) await edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock");
+          else if (what === 3 && o.kind === "part") await edit(() => { o.ref = o.ref + "x"; o.value = "1 kΩ"; }, "Rename");
+          else if (what === 4 && o.kind === "graphic") await edit(() => { o.layer = ["Top", "Bottom", "Silk"][rnd(3)]; if (o.layer === "Silk") delete o.net; }, "Layer");
           else if (what === 5) { const gone = added.splice(rnd(added.length), 1)[0]; if (gone !== next) { h.edit(() => { d.items.splice(d.items.indexOf(gone), 1); }, "Remove", [gone]); h.flushChrome(); } else added.push(gone); }
           const r = await __to(what === 6 ? [] : [next.id]); steps++; if (r.kept) kept++;
           for (const [x, y] of [[r.shown, r.afresh], [r.state, r.stateAfresh]]) if (x !== y) { const a = x.split("|"), b = y.split("|"), at = a.findIndex((v, i) => v !== b[i]); bad.push(k + " (" + what + ", then " + next.id + "): kept “" + a.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”, afresh “" + b.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”"); }
           if (r.told !== r.toldAfresh) bad.push(k + ": canvas description “" + r.told + "”, afresh “" + r.toldAfresh + "”");
         }
         h.select([]); h.flushChrome();
-        h.edit(() => { const gone = new Set(added); d.items = d.items.filter(i => !gone.has(i)); }, "Remove many", added); await __quiet();
+        __remove(d.items.filter(i => i.id.startsWith("big-"))); await __quiet();
         return {bad, kept, steps, objects: added.length, missed: WaffleUndoStore.stats?.().missed ?? 0};
       });
       assert.deepEqual(r.bad, [], "a random walk on a board of thousands reads as built afresh at every step");
