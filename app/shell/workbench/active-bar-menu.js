@@ -63,7 +63,7 @@ globalThis.WaffleActiveBarMenu = (() => {
         if (row.detail) text.append(C.el("span", row.detail, "nav-flyout-detail"));
         b.append(glyph, text);
       } else b.append(C.el("span", row.label));
-      b.setAttribute("aria-label", row.label); b.disabled = !row.run && !!G.WaffleNavHost?.refusal(row.id);
+      b.setAttribute("aria-label", row.label); b.disabled = !row.run && !!WaffleNavHost.refusal(row.id);
       const key = K?.hintKey(row.id, kind);
       const desc = [rich && row.detail, key && K.display(key, true)].filter(Boolean).join(" — ");
       if (desc) b.setAttribute("aria-description", desc);

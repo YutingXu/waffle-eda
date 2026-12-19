@@ -743,10 +743,10 @@ globalThis.WaffleKeymap = (() => {
     const from=base(id,preset).list,add=without(list,from),remove=without(from,list).map(x=>({key:keyText(x.key),when:x.when}));
     if(add.length||remove.length)user.set(id,{add,remove});else user.delete(id);
   }
-  // Whole lists from version 1 wait for the lazy sets; without a loader there is nothing to wait for.
+  // Whole lists from version 1 wait for the lazy sets; without a page they are all loaded already.
   const lists=()=>[...user].filter(([id,list])=>Array.isArray(list)&&commands.has(id));
   const unsettled=()=>!PRESETS[presetName]||lists().length>0;
-  function settle(now=!globalThis.document&&!globalThis.WaffleLazy){
+  function settle(now=!globalThis.document){
     if(!PRESETS[presetName]||!now&&Object.keys(LAZY_PRESETS).some(id=>!PRESETS[id]))return;
     for(const [id,list] of lists()){
       // A list with a key added to all of another set's keys, some of which this set lacks, was made in that set.
