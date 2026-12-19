@@ -593,6 +593,7 @@ async function main(){
     if(process.argv.includes("--frames-only")){await require("./notebook/browser-infinite-frames.js")(browser);return;}
     if(process.argv.includes("--editing-only")){await require("./editor/browser-editing-input.js")(browser);return;}
     if(process.argv.includes("--cold-drag-reroute-only")){await require("./pcb/browser-cold-drag-reroute.js")(browser);return;}
+    if(process.argv.includes("--board-transform-only")){await require("./pcb/browser-board-transform.cjs")(browser);return;}
     if(process.argv.includes("--track-slide-only")){await require("./pcb/browser-track-slide.js")(browser);return;}
     if(process.argv.includes("--live-tools-only")){await require("./pcb/browser-live-tools.cjs")(browser);return;}
     if(process.argv.includes("--command-edits-only")){await require("./editor/browser-command-edits.cjs")(browser);return;}
@@ -920,6 +921,7 @@ async function main(){
     await require("./pcb/browser-board-cutouts.cjs")(browser);
     await require("./pcb/browser-pour-cutout.cjs")(browser);
     await require("./pcb/browser-waffle-icon.cjs")(browser);
+    await require("./pcb/browser-board-transform.cjs")(browser);
     await require("./pcb/browser-keepout-restrictions.cjs")(browser);
     await require("./pcb/browser-stackup-field-solver.cjs")(browser);
     await require("./pcb/browser-pcb-tool-dialogs.cjs")(browser);

@@ -141,6 +141,8 @@ interface SchematicAttachmentSession {
 }
 interface WaffleBoardTransform {
   at(p: readonly number[]): Point;
+  /** A direction under the placement: mirrored and turned, not moved or snapped. */
+  vector(v: readonly number[]): Point;
   turn: number;
   mirror: boolean;
   layer(name: string): string;
@@ -184,9 +186,16 @@ interface WaffleModelAPI {
   definitionGeometry<T>(definition: T): T;
   pcbMirror: {
     layer(name: string | null | undefined, inner?: number): string | null | undefined;
+    /** Whether a text's lettering is drawn mirrored: its own choice, else as its side reads. */
+    lettering(item: {mirrored?: unknown; layer?: string}, layer?: string | null): boolean;
+    /** A part's source label rows as they read on the other side. */
+    labelRows<R extends object>(rows: readonly R[], inner?: number): R[];
+    /** Turns a part's own text (refAt, valueAt, designator, label rows) to the other side, in place. */
+    partText(part: object, inner?: number): void;
     pad<T extends object>(pad: T, inner?: number, legacy?: boolean): T;
     padArtwork<T extends object>(pad: T, inner: number): T;
     rotatedSlot(pad: {drill?: number; slotLength?: number; slotAngle?: number}): boolean;
+    namesSide(pad: object): boolean;
     shape<T extends object>(shape: T, inner?: number): T;
     footprint<T>(footprint: T, inner?: number, legacy?: boolean): T;
     placed<I extends {mirror?: boolean}, F>(item: I, footprint: F): {item: I | (Omit<I, "mirror"> & {mirror: false}); footprint: F};
@@ -249,8 +258,11 @@ interface WaffleModelAPI {
   transformArc(arc: CircularArc, place: (p:Point) => readonly number[], rotation?: number, mirrorX?: boolean): CircularArc;
   /** A rigid board placement: X mirrored about `from`, turned by `turn` degrees (part angle sense), `from` moved to `to`. */
   boardTransform(from: readonly number[], to: readonly number[], turn?: number, mirror?: boolean, inner?: number): WaffleBoardTransform;
-  /** A board item placed by a boardTransform (points, arcs, region outlines, x/y, angle; layers and spans when mirrored). */
+  /** A board item placed by a boardTransform (points, arcs, region outlines, dimensions, x/y, angle; layers, spans, lettering and part text when mirrored). */
   transformItem<T extends object>(item: T, transform: WaffleBoardTransform, boardLayer?: (item: any) => string | null | undefined): T;
+  /** A dimension's reference to an object that the transform placed. */
+  transformRef<R extends object>(ref: R, transform: WaffleBoardTransform): R;
+  alongAxis(dimension: any, points: Point[]): boolean;
   pathArc(item: object): CircularArc | null;
   pathLength(item: object): number;
   readonly keepoutBits: Readonly<{via: number; track: number; copper: number; smdPad: number; throughPad: number}>;
@@ -402,6 +414,7 @@ interface WaffleModelAPI {
   backdrillsOf(via: any): {side: "top" | "bottom"; toLayer: string; stubMax?: number; diameter?: number}[];
   setBackdrillSide(via: any, side: "top" | "bottom", spec: any): any;
   pruneOrphanMeanders(board: any, removedIds?: Set<string> | string[]): number;
+  transformMeanders(board: any, placed: Map<string, WaffleBoardTransform>): {dropped: number} | null;
   /** Takes the objects with these ids out of the document's list (the same array), and returns them in list order. */
   takeItems<T extends {id?: string}>(doc: {items: T[]}, ids: ReadonlySet<string>): T[];
 }

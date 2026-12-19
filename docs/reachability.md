@@ -214,7 +214,7 @@ Each cell shows the schematic editor first, then the board (`sch / pcb`) when th
 | `fit-document` | View › Fit document | Fit document | V, D | canvas | — | — |
 | `fit-objects` | View › Fit all objects | Fit all objects | V, F | canvas | — | — |
 | `flip-board` | — / View › Flip board | — / Flip board | — / V, B | — | — | — |
-| `flip-side` | — / Edit › Flip to other side | — / Flip to other side | — | — / part | — | — |
+| `flip-side` | — / Edit › Flip to other side | — / Flip to other side | — | — / part, track, via, pour, object, pad, region | — | — |
 | `focus-pane-next` | Window › Focus next pane | Focus next pane | ⌘K, → | — | — | — |
 | `focus-pane-other` | Window › Focus other pane | Focus other pane | — | — | — | — |
 | `focus-pane-prev` | Window › Focus previous pane | Focus previous pane | ⌘K, ← | — | — | — |
@@ -415,7 +415,7 @@ Each cell shows the schematic editor first, then the board (`sch / pcb`) when th
 | `rooms-fit` | — / Design › Rooms › Fit rooms to components | — / Rooms: Fit rooms to components | — / D, M, F | — / room | — | — |
 | `rooms-lock` | — / Design › Rooms › Lock / unlock rooms | — / Rooms: Lock / unlock rooms | — | — / room | — | — |
 | `rooms-show` | — / View › Overlays › Rooms | — / Overlays: Rooms | — | — / canvas | — | — |
-| `rotate` | Edit › Rotate selection | Rotate selection | — | part, object | — | — |
+| `rotate` | Edit › Rotate selection | Rotate selection | — | part, track, via, pour, object, pad, region | — | — |
 | `route` | Place › Wire / Place › Track | Wire / Track | P, W / P, T | canvas | — | yes |
 | `route-bus` | — / Route › Interactive bus routing | — / Interactive bus routing | — / P, M | — / track, via, pad | — | — |
 | `route-corridor` | — / Route › Route in corridor | — / Route in corridor | — | — | — | — |

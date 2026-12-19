@@ -1991,14 +1991,15 @@ void main(){
 
     // ---- commands (keys routed by the editor while this pane shows 3D)
     const BLOCKED = /^(route|route-diffpair|via|label|junction|split-wire|length-tune|length-tune-pair|length-tune-skew|polygon-pour|pcb-pour-cutout|polygon-slice|polygon-combine|polygon-subtract|board-cutout-rect|board-cutout-poly|paste|place-at-pointer|select-at-pointer|cursor-step|layer-mode|layer-controls|view-config|grid|grid-next|grid-picker|grid-custom|tool-properties|pan|library|nudge|duplicate|logo|waffle-icon|waffle-typemark|waffle-lockup|waffle-icon-copper)$/;
-    function runEditCommand(a, param) {
-      if (editCtrl) return editCtrl.command(a, param);
-      if (globalThis.WaffleView3DEdit) return attachEdit(globalThis.WaffleView3DEdit)?.command(a, param) || false;
-      ensureEdit().then(ctrl => ctrl?.command(a, param));
-      return true;
-    }
+    const EDIT = /^(move-object|rotate|rotate-ccw|rotate-cw|flip-side|view3d-move|view3d-snap-face|view3d-rotate)$/;
+    // True when the 3D view answers for the command, also when it refuses it: the 2D editor must not then run it.
     function command(a, param) {
-      if (!scene) return false;
+      if (!scene) return (EDIT.test(a) || BLOCKED.test(a)) && (ctx.info?.("The 3D view is still opening."), true);
+      if (EDIT.test(a)) {
+        const ctrl = attachEdit(globalThis.WaffleView3DEdit);
+        if (ctrl) ctrl.command(a, param); else ensureEdit().then(c => c?.command(a, param));
+        return true;
+      }
       switch (a) {
         case "view3d-top": goTo(cameraFor(visibleBox(), aspect(), TOP, cam.fov)); return true;
         case "view3d-bottom": goTo(cameraFor(visibleBox(), aspect(), BOTTOM, cam.fov)); return true;
@@ -2016,8 +2017,6 @@ void main(){
         case "view3d-fold": if (foldBtn.hidden) { ctx.info?.("This board has no bend lines to fold."); return true; } if (preview) setPreview(false); setFold(fold.t > 0 ? 0 : 1, true); return true;
         case "view3d-collisions": setCollisions(!coll.on); return true;
         case "view3d-step-preview": setPreview(!preview).catch(e => { preview = null; hud.textContent = "STEP preview failed: " + e.message; }); return true;
-        case "move-object": case "view3d-move": case "view3d-snap-face": case "rotate": case "rotate-ccw": case "rotate-cw": case "view3d-rotate": case "flip-side":
-          return runEditCommand(a, param);
       }
       if (BLOCKED.test(a) || Object.hasOwn(globalThis.WafflePCBDraw?.TOOLS || {}, a)) { ctx.info?.("Press 2 to return to the 2D layout for that command."); return true; }
       return false;

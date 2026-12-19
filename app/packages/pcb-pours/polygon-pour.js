@@ -7589,6 +7589,16 @@ globalThis.WafflePolygonPour=(()=>{
     for(const [id,ref] of REUSE.book){const e=ref.deref();if(e)yield e;else REUSE.book.delete(id);}
   }
   function clearReuse(){REUSE.book.clear();REUSE.byDocument=new WeakMap();}
+  // A board whose live pours refill on the live pour worker keeps its reuse state there (its area
+  // sessions): here the book would only hold a second copy of every pour's preparation and stage-1
+  // copper until the next Repour All on this thread. apply() lets go of the board's entries once a
+  // run on this thread commits. Where this thread refills the live pours (no worker), the book is
+  // their reuse state and stays.
+  function releaseReuse(doc){
+    const H=live.host;
+    if(H?.doc?.()!==doc||!liveEnabled()||!canMirrorBoard(doc,H.project?.()))return;
+    for(const id of [...REUSE.byDocument.get(doc)?.keys()||[]])dropReuseEntry(id);
+  }
   const journalOf=()=>REUSE.journal||globalThis.WaffleUndoStore||null;
   function reuseRun(doc,defs,options,connect){
     if(!REUSE.on||options.reuse===false||options.keyed||options.items||typeof options.clearanceFor==="function")return null;
@@ -7814,6 +7824,15 @@ globalThis.WafflePolygonPour=(()=>{
   function standingPour(session,earlier){
     const L=session?.last;
     return L&&earlier.length===L.earlier.length&&earlier.every((r,k)=>r===L.earlier[k])&&L.solved.islands.every(isl=>areaFinished.has(isl))?L:null;
+  }
+  // The area sessions a live refill keeps (live-pour-worker.js): those of the pours refilled most
+  // recently, newest first, while their input shapes (session.cost) add up to at most `shapes`, and
+  // always the newest. A dropped pour prepares and solves in full at its next refill, as a pour
+  // refilled for the first time does. Map order is refill order: pourSteps deletes a pour's session
+  // before it refills the pour and sets it again after.
+  function boundSessions(sessions,shapes){
+    let total=0,newest=true;
+    for(const [id,s] of [...sessions].reverse()){total+=s?.cost||0;if(total>shapes&&!newest)sessions.delete(id);newest=false;}
   }
   // While the board holds every region it was finished into (L.regions), those are its copper as
   // they are: no island is looked at.
@@ -8836,7 +8855,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     // options.detached (outputCopper): a copy for outputs; the document's regions keep their canvas caches.
     if(!options.detached){noteFailures(doc,result);noteRefills(doc,result,repoured);}
-    if(!options.detached){globalThis.WafflePCBPours?.release?.(previous,all);globalThis.WaffleCanvasFast?.releasePours?.(previous,all);}
+    if(!options.detached){globalThis.WafflePCBPours?.release?.(previous,all);globalThis.WaffleCanvasFast?.releasePours?.(previous,all);releaseReuse(doc);}
     return result;
   }
   // What apply(doc, defs, {...options, result}) will store, computed without touching the
@@ -11962,5 +11981,5 @@ globalThis.WafflePolygonPour=(()=>{
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,open,defaultNet,
     orientPositive,polylineSelfIntersects,pointInPoly,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
-    mainSolve,_internal:{logJob,follow,heldRules,signedKept,sameIslands,fastHasher,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
+    mainSolve,_internal:{logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();

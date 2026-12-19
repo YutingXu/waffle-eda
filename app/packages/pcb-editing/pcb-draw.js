@@ -403,7 +403,7 @@ globalThis.WafflePCBDraw = (() => {
     if (Array.isArray(a) && a.length === d.points.length) {
       const deltas = d.points.map((p, k) => [p[0] - a[k][0], p[1] - a[k][1]]);
       const moved = deltas.some(v => Math.hypot(v[0], v[1]) > 1e-6), uniform = deltas.every(v => dist(v, deltas[0]) < 1e-6);
-      if (moved && uniform) { moveToOffset(d, deltas[0]); d.points = a.map(p => p.slice()); n++; }
+      if (moved && uniform && resolveDimension(d, byId)) { moveToOffset(d, deltas[0]); d.points = a.map(p => p.slice()); n++; }
     }
     const pts = resolveDimension(d, byId);
     if (pts) { d.points = pts; n++; }

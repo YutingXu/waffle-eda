@@ -510,6 +510,12 @@ void main(){
     }
     return writeSlot(b, b.n++, vals, owner, net);
   }
+  // After a build the doubling buffer can be almost half empty: keep one block of 64 slots for edits (as upload does).
+  function trimBuffer(b) {
+    const cap = Math.max(64, (Math.floor(b.n / 64) + 1) * 64);
+    if (cap >= b.cap) return;
+    b.f = b.f.slice(0, cap * b.stride); b.st = b.st.slice(0, cap * 2); b.net = b.net.slice(0, cap); b.own.length = cap; b.cap = cap;
+  }
   function writeSlot(b, s, vals, owner, net) {
     const at = s * b.stride;
     if (b.kind === "seg" && (b.arcCount || vals[7] < 0)) {
@@ -1222,6 +1228,7 @@ void main(){
     const S = scene(c, geometry);
     S.active = active; S.transient = transient;
     for (const i of c.all) { add(S, i); if (twoD(i)) S.textItems.add(i); }
+    for (const b of bufs(S)) trimBuffer(b);
     S.built = now() - t;
     st.scene = S; st.stats.builds++; st.stats.buildMs = S.built; st.checkMemory = true;
     return S;

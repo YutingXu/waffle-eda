@@ -110,14 +110,14 @@ globalThis.WaffleZClearance = (() => {
       const near = (f, reach) => {
         let best = null;
         const c0 = Math.floor((f.box[0] - reach - x0) / cs), c1 = Math.floor((f.box[2] + reach - x0) / cs), r0 = Math.floor((f.box[1] - reach - y0) / cs), r1 = Math.floor((f.box[3] + reach - y0) / cs);
-        const seen = new Set();
+        const seen = new Set(), K = globalThis.WaffleRules.kit;
         for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
           if (c < 0 || c >= nx || r < 0) continue;
           for (const e of cells.get(r * nx + c) || []) {
             if (seen.has(e)) continue; seen.add(e);
             const p1 = [X1[e], Y1[e]], p2 = [X2[e], Y2[e]];
-            for (const [a, b] of f.edges || [[f.core[0], f.core[0]]]) {
-              const g = globalThis.WaffleGeometry.closestSegments(a, b, p1, p2);
+            for (let k = 0, n = K.sideCount(f); k < n; k++) {
+              const g = globalThis.WaffleGeometry.closestSegments(K.sideA(f, k), K.sideB(f, k), p1, p2);
               if (!best || g.d < best.d) best = g;
             }
           }

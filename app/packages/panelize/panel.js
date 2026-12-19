@@ -1040,25 +1040,18 @@ globalThis.WafflePanel = (() => {
     out.id = occurrenceId(inst,item.id);
     if (item.groupId) out.groupId = occurrenceId(inst,item.groupId);
     delete out.locked;
-    if (mirror) {
-      if (item.kind === "part") {
-        const source = PCB.readDefinition(originalDefs, item.def, inst.board);
-        if (source?.footprint) {
-          out.def = occurrenceId(inst,item.def);
-          if (!mappedDefs.has(out.def)) {
-            const fpList = Array.isArray(source.footprints) ? source.footprints.map(f => f ? M.footprint(f, inner) : f) : null;
-            const activeIdx = fpList ? source.footprints.indexOf(source.footprint) : -1;
-            const mirrored = {...source, id:out.def, footprint: activeIdx >= 0 ? fpList[activeIdx] : M.footprint(source.footprint, inner)};
-            if (fpList) mirrored.footprints = fpList;
-            mappedDefs.set(out.def, mirrored);
-          }
+    if (mirror && item.kind === "part") {
+      const source = PCB.readDefinition(originalDefs, item.def, inst.board);
+      if (source?.footprint) {
+        out.def = occurrenceId(inst,item.def);
+        if (!mappedDefs.has(out.def)) {
+          const fpList = Array.isArray(source.footprints) ? source.footprints.map(f => f ? M.footprint(f, inner) : f) : null;
+          const activeIdx = fpList ? source.footprints.indexOf(source.footprint) : -1;
+          const mirrored = {...source, id:out.def, footprint: activeIdx >= 0 ? fpList[activeIdx] : M.footprint(source.footprint, inner)};
+          if (fpList) mirrored.footprints = fpList;
+          mappedDefs.set(out.def, mirrored);
         }
-        for (const key of ["refAt", "valueAt"])
-          if (item[key]) out[key] = [-item[key][0], item[key][1]];
-        if (item.designator && fin(item.designator.x))
-          out.designator = {...item.designator, x:-item.designator.x, angle:-(item.designator.angle || 0)};
       }
-      if (item.kind === "label") out.mirrored = !PCB.textMirrored(item, item.layer);
     }
     if (item.kind === "part") {
       const placedRows = rows => turn || mirror ? rows.map(row=>{
