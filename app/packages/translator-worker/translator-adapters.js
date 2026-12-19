@@ -14,10 +14,13 @@ globalThis.WaffleTranslatorAdapters = (() => {
   // rounding drops are its precision (translator-precision.js), as a saved import's binding gives them,
   // until its first save binds them (format-2-model.js fromEditor).
   // Text the native file cannot hold is repaired here, so the import reports it as a save would.
-  function settle(p, provenance, fidelity) {
-    const F = globalThis.WaffleFormat2, repairedBefore = F.textRepairs(), rows = globalThis.WaffleFormat2Model.quantize(p);
+  // grid: the source's coordinate grid, when every selected design file is on it (an Altium tick). The rows then
+  // hold only the values off it, and provenance.exactGrid tells each reader of exact values the rule.
+  function settle(p, provenance, fidelity, grid) {
+    const F = globalThis.WaffleFormat2, repairedBefore = F.textRepairs(), rows = globalThis.WaffleFormat2Model.quantize(p, grid);
     const repaired = F.textRepairs() - repairedBefore;
-    if (rows.length) provenance.precision = {version:1, scopeId:"import", documents:p.documents.map(d => d.id), rows};
+    if (grid) provenance.exactGrid = grid;
+    if (rows.length || grid) provenance.precision = {version:1, scopeId:"import", documents:p.documents.map(d => d.id), rows};
     if (repaired) {
       const note = F.textRepairNote(repaired);
       p.importNotes = provenance.notes = [...(provenance.notes || []), note];
@@ -269,7 +272,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
     // still be compared with the importer’s original whole-board signature.
     globalThis.WafflePolygonPour?.adoptSourceCopper(p);
     P().separate(p,provenance);
-    settle(p,provenance,fidelity);
+    settle(p,provenance,fidelity,onlyAltium ? globalThis.WaffleAltiumRecords.TICK_GRID : undefined);
     return {model:p,provenance};
   }
   function dbLibImport(files, options, fidelity) {

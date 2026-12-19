@@ -339,10 +339,41 @@ globalThis.WaffleFormat2Model = (() => {
   function residual(state, owner, id, recordKind) {
     if (!state?.trackResiduals) return undefined;
     return (path, quantity, unit, value) => {
+      // A value the import's source grid gives back needs no row (gridReproduces).
+      if (state.grid && gridReproduces(state.grid, {unit, nativeValue: value, ...quantity})) return;
       const property = "/" + path.map(part => String(part).replace(/~/g, "~0").replace(/\//g, "~1")).join("/");
       state.residuals.push({owner, id, recordKind, property, unit, nativeValue: value, ...quantity,
         fingerprint: residualFingerprint(owner, id, property, value)});
     };
+  }
+  // An import may declare its source's grid ({unit, numerator, denominator}: an Altium tick is 127/50 nm). A native
+  // length then stands for the grid point nearest it, where that point rounds back to it: its residual is this.
+  function gridResidual(grid, unit, value) {
+    if (!grid || unit !== grid.unit || !Number.isSafeInteger(value)) return null;
+    const step = BigInt(grid.numerator), per = BigInt(grid.denominator), v = BigInt(value);
+    const scaled = v * per, index = scaled / step, rest = scaled - index * step, twice = 2n * (rest < 0n ? -rest : rest);
+    const k = twice > step || twice === step && index % 2n !== 0n ? index + (rest < 0n ? -1n : 1n) : index;
+    const point = U.length({numerator: String(k * step), denominator: String(per * BigInt(U.NM_PER_MM))});
+    return point.value === value ? point.residual : null;
+  }
+  // A row the grid gives back: within GRID_NOISE nm of the grid point, the floating-point noise of an importer's
+  // own arithmetic on a grid value (an Altium import: up to about 1e-7 nm; values computed off the grid, such as a
+  // rotated footprint's local coordinates, are mostly 1e-3 nm or more away).
+  const GRID_NOISE = 1000000n;
+  function gridReproduces(grid, row) {
+    const point = gridResidual(grid, row.unit, row.nativeValue);
+    if (!point) return false;
+    const a = BigInt(row.numerator), b = BigInt(row.denominator), c = BigInt(point.numerator), d = BigInt(point.denominator);
+    const gap = a * d - c * b;
+    return (gap < 0n ? -gap : gap) * GRID_NOISE <= b * d;
+  }
+  // The exact value of a native scalar: its own row (restoreResidual), else its import's grid point, else none.
+  function exactValue(current, proof, grid) {
+    const exact = proof && restoreResidual(current, proof);
+    if (exact) return exact;
+    const point = gridResidual(grid, current.unit, current.value);
+    return point && {unit: current.unit, numerator: String(BigInt(current.value) * BigInt(point.denominator) + BigInt(point.numerator)),
+      denominator: point.denominator};
   }
   // The exporter supplies the actual native scalar and the unit of its typed field.
   // The exact fraction is in translated units, before the writer's target transform.
@@ -1527,11 +1558,11 @@ globalThis.WaffleFormat2Model = (() => {
   // and read back as a reopened project reads it, and takes the values the reader gives: lengths on the
   // 1 nm grid, angles on the nanodegree and arcs as start and sweep, by format-2-values.js alone; record
   // IDs of pins and pads; stored copper certified over those values as a save certifies it, so the
-  // import itself makes no pour stale. Returns the exact values the rounding dropped, which the first
-  // save binds as the import's precision residuals (fromEditor).
-  function quantize(project) {
+  // import itself makes no pour stale. Returns the exact values the rounding dropped, but for those the
+  // source grid gives back (gridResidual), which the first save binds as the import's precision residuals (fromEditor).
+  function quantize(project, grid) {
     assignMissingIds(project);
-    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: true, valuesOnly: true};
+    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: true, valuesOnly: true, grid};
     const read = readBack(writeProject(project, {}, state));
     const documents = new Map(read.documents.map(doc => [doc.id, doc])), library = new Map(read.library.map(def => [def.id, def]));
     project.documents = project.documents.map(doc => {
@@ -1600,7 +1631,7 @@ globalThis.WaffleFormat2Model = (() => {
   }
 
   return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField,
-    parse, readOptions, createManifest, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, restoreResidual,
+    parse, readOptions, createManifest, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, restoreResidual, gridReproduces, exactValue,
     document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, quantize, withPrecision, detachImports,
     assetRef, assetPath, modelRef, modelPath, pathPool, pathStem, MEDIA});
 })();

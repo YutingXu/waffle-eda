@@ -468,8 +468,9 @@ globalThis.WaffleImportSidecars = (() => {
   function exportProvenance(entry) {
     // Until its first draft binds them, an import's residuals are its provenance's precision (translator-adapters.js settle).
     const {precision:quantized,...provenance}=entry.provenance||{};
-    const rows=entry.residuals ?? entry.binding?.residuals ?? quantized?.rows;
-    if(!rows?.length)return entry.provenance;
+    const rows=entry.residuals ?? entry.binding?.residuals ?? quantized?.rows ?? [];
+    // An import with a source grid has exact values even without rows (format-2-model.js exactValue).
+    if(!rows.length && !provenance.exactGrid)return entry.provenance;
     return {...provenance,precision:{version:1,scopeId:entry.scopeId,documents:entry.documents,rows}};
   }
   // Manufacturing uses the verified numeric bindings. The input files and translator
@@ -487,7 +488,8 @@ globalThis.WaffleImportSidecars = (() => {
           row.recordKind === "label" && row.property.startsWith("/sourceTextBox/") ||
           row.recordKind === "part" && /^\/(?:boardLabels|hiddenBoardLabels)\//.test(row.property)
         ));
-        if (rows.length) reduced.precision={version:1,scopeId:scope.scopeId,documents,rows};
+        if (rows.length || group.exactGrid) reduced.precision={version:1,scopeId:scope.scopeId,documents,rows};
+        if (group.exactGrid) reduced.exactGrid=group.exactGrid;
       }
       for (const drawing of Array.isArray(group?.drillDrawings)?group.drillDrawings:[]) {
         if (!drawing || typeof drawing.documentId!=="string" || (documentId && drawing.documentId!==documentId) ||

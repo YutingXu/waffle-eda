@@ -110,8 +110,11 @@ async function main() {
   await nestedFields(k);
   const model = {...k.model,documents:[...k.model.documents,...a.model.documents]};
   // Each import holds what its native file holds (format-2-model.js quantize); the exact values it dropped ride
-  // on its provenance to the first save, which records them as its own.
-  assert.ok([k,a].every(r => r.model.documents.every(d => r.provenance.precision.rows.some(row => row.owner === d.id))));
+  // on its provenance to the first save, which records them as its own. Altium's are on its tick grid: the
+  // import keeps the grid, not a row (format-2-model.js gridResidual).
+  assert.ok(k.model.documents.every(d => k.provenance.precision.rows.some(row => row.owner === d.id)));
+  assert.deepEqual({...a.provenance.exactGrid},{unit:"nm",numerator:127,denominator:50});
+  assert.equal(a.provenance.precision.rows.length,0);
   const native = M.fromEditor({model,provenance:{precision:{rows:[...k.provenance.precision.rows,...a.provenance.precision.rows]}}});
   const project = reopen(native), [board,sheet] = project.documents;
   const part = board.items.find(i => i.kind === "part"), label = sheet.items.find(i => i.text === "Witness");
@@ -119,8 +122,9 @@ async function main() {
   const proof = native.residuals.find(r => r.id === part.id && r.property === "/angle");
   assert.equal(proof.recordKind,"part");assert.equal(proof.nativeValue,12123456789);
   assert.equal(label.x,0.00015);
-  const originalX=native.residuals.find(r=>r.owner===sheet.id && r.id===label.id && r.property==="/at/0");
-  assert.deepEqual([originalX.nativeValue, originalX.numerator, originalX.denominator],[150,"-7","50"]);
+  // 59 ticks are 149.86 nm, stored as 150: the grid gives back the tick.
+  assert.equal(native.residuals.some(r=>r.owner===sheet.id && r.id===label.id && r.property==="/at/0"),false);
+  assert.deepEqual(M.exactValue({unit:"nm",value:150},undefined,a.provenance.exactGrid),{unit:"nm",numerator:"7493",denominator:"50"});
   const sourceFor = (r,doc,id) => ({scopeId:id,adopted:true,names:r.provenance.files.map(f=>f.name),
     documents:[doc.id],report:JSON.parse(JSON.stringify(r.report)),provenance:{...JSON.parse(JSON.stringify({...r.provenance,files:[]})),
       files:r.provenance.files.map(f => ({...JSON.parse(JSON.stringify({...f,bytes:undefined})),bytes:new Uint8Array(f.bytes)}))},residuals:native.residuals.filter(row=>row.owner===doc.id)});
