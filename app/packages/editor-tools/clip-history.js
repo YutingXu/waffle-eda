@@ -827,7 +827,8 @@ globalThis.WaffleClipHistory = (() => {
   function prefsPage(P) {
     P.on?.("butter.visualHistory", paint);
     P.registerPage({id: "clipboard", title: "Clipboard", order: 7, keywords: "clipboard history copy paste pin recent", render(c, api) {
-      const g = api.group(c, "Clipboard history");
+      const g = api.group(c, "Clipboard history", {actions: [api.headAction("Clear clipboard history", () => { clear(false); say("Clipboard history cleared; pinned clips stay."); })]});
+      g.dataset.search = "clear clipboard history";
       const n = api.el("div", "prf-row"); n.dataset.search = "history size clipboard entries recent copies";
       const l = api.el("label", "prf-label", "Recent copies to keep"); l.htmlFor = "prf-clip-size";
       const input = api.el("input", "ui-field"); input.type = "number"; input.id = "prf-clip-size"; input.min = String(SIZE.min); input.max = String(SIZE.max); input.step = "1"; input.value = String(limit());
@@ -843,9 +844,6 @@ globalThis.WaffleClipHistory = (() => {
       const detail = api.el("small", "prf-help", "Store this history on your computer, outside the project.");
       detail.id = box.id + "-help"; box.setAttribute("aria-describedby", detail.id); k.append(kl, detail);
       g.append(k);
-      const b = api.el("div", "prf-row prf-link"); b.dataset.search = "clear clipboard history";
-      b.append(api.button("Clear clipboard history", () => { clear(false); say("Clipboard history cleared; pinned clips stay."); }, "prf-button"));
-      g.append(b);
     }});
     P.on?.("clipboard.", ({key}) => { if (key === PREF_SIZE) { trim(); changed(false); } schedule(); });
   }

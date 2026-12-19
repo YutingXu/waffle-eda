@@ -389,7 +389,7 @@ function cases(page) {
           if (!violation) throw Error("The DRC fixture did not produce a waivable violation.");
           waiver.waiveDialog(host, violation);
         });
-        await dialog("Waive Violation").getByRole("textbox", {name:"Note (optional)"}).waitFor();
+        await dialog("Waive violation").getByRole("textbox", {name:"Note"}).waitFor();
       },
     },
     {
@@ -408,7 +408,26 @@ function cases(page) {
           inspector.open(host,problem);
         });
         await page.getByRole("button", {name:"Waive…", exact:true}).filter({visible:true}).first().click();
-        await dialog("Waive Problem").getByRole("textbox", {name:"Note (optional)"}).waitFor();
+        await dialog("Waive problem").getByRole("textbox", {name:"Note"}).waitFor();
+      },
+    },
+    {
+      // Apply calculation to a part: the calculation editor moved to the builder, so this form has its own site.
+      name:"Apply a calculation to a resistor's value",
+      async open() {
+        await select("schematic");
+        await page.evaluate(() => {
+          const host = WaffleNavHost, part = host.doc().items.find(item => item.kind === "part" && /^R\d/.test(item.ref || ""));
+          if (!part) throw Error("The fixture needs a resistor on its schematic.");
+          host.select([part.id], part.id);
+        });
+        await page.locator('.work-menu[data-menu="view"] > summary').click();
+        await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
+        const input = page.locator("dialog[open] [role=combobox]").first();
+        await input.fill("3.3V/10mA");
+        await page.getByRole("option", {name:/330/}).first().waitFor();
+        await input.press("Shift+Enter");
+        await dialog(/^Apply calculation to R\d/).getByRole("button", {name:"Apply value", exact:true}).waitFor();
       },
     },
     {
@@ -450,7 +469,7 @@ function cases(page) {
       name:"Appearance preferences",
       async open() {
         await page.evaluate(() => WaffleNavHost.act("theme-preferences"));
-        await page.locator("dialog.prf-dialog[open]").getByRole("radiogroup", {name:"Color theme", exact:true}).waitFor();
+        await page.locator("dialog.prf-dialog[open]").getByRole("radiogroup", {name:"Colour theme", exact:true}).waitFor();
       },
     },
     {
@@ -612,14 +631,16 @@ function cases(page) {
           WafflePrefs.open("adaptive");
         });
         await button(page.locator(".prf-dialog[open]"), "Clear all learned data…").click();
-        await button(dialog("Clear all learned data?"), "Clear All Learned Data").waitFor();
+        await button(dialog("Clear all learned data?"), "Clear all learned data").waitFor();
       },
     },
     {
       // The Spacing tab's hand-built per-net section head sits under its own rule line (#528).
       name:"Per-net spacing rules on the Constraint Manager's Spacing tab",
       async open() {
-        const manager = await openFor("pcb", null, "constraints", "Constraint Manager");
+        await select("pcb"); await runLoaded("constraints");
+        const manager = page.locator(".ui-tool-surface:has(.cm-tool)");
+        await manager.waitFor();
         await manager.getByRole("tab", {name:"Spacing", exact:true}).first().click();
         await manager.locator(".cm-spacing-sec .ui-section-title").waitFor();
       },

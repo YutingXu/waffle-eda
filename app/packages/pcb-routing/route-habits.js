@@ -291,7 +291,7 @@ globalThis.WaffleRouteHabits = (() => {
   ];
   function renderPage(c, P, {el, group}) {
     const status = (msg, bad) => { const s = c.closest?.("dialog")?.querySelector?.(".prf-status"); if (s) { s.textContent = msg || ""; if (bad) s.dataset.tone = "danger"; else delete s.dataset.tone; } };
-    const g = group(c, "Route Suggestions");
+    const g = group(c, "Route suggestions");
     for (const [key, label, help, options] of ROWS) {
       const id = "prf-" + key.replace(/\W/g, "-"), wrap = el("div", "prf-row"), cur = pref(key, PREF_DEFAULTS[key]);
       wrap.dataset.search = (label + " " + (help || "") + " " + key + " suggest suggestion ghost tab habits").toLowerCase();

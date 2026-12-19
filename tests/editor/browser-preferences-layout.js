@@ -69,7 +69,9 @@ function checkUnits(rows, profile) {
   const coarse = profile.startsWith("touch") || profile === "narrow translated unit";
   for (const row of rows) {
     assert.ok(row.visible && row.valueFits && row.linksUnit, `${profile} ${JSON.stringify(row)}`);
-    closeEnough(row.width,coarse ? 172 : 132,row.id + " stepper");
+    // A unit longer than a symbol (connections) takes the wider stepper.
+    const wide = row.unit.length > 4 && row.lines === 1;
+    closeEnough(row.width,(coarse ? 172 : 132) + (wide ? 56 : 0),row.id + " stepper");
     assert.equal(row.fontSize,13,row.id + " readable system text size");
     closeEnough(row.inset,8,row.id + " value inset");
     if (row.lines === 1) {
@@ -83,13 +85,13 @@ function checkUnits(rows, profile) {
 
 async function checkGeneralRows(page, pane) {
   const rows = await pane.evaluate(node => {
-    const cards = [...node.querySelectorAll(":scope > .prf-page-body > .prf-group > .prf-card")];
+    const cards = [...node.querySelectorAll(":scope > .prf-page-body > .ui-settings-group")];
     const rect = node => node.getBoundingClientRect();
     const padding = cards.map(card => {
       const style = getComputedStyle(card);
       return [parseFloat(style.paddingBlockStart),parseFloat(style.paddingBlockEnd),style.borderTopStyle,style.backgroundColor];
     });
-    const rows = cards.flatMap(card => [...card.querySelectorAll(".prf-row")]).filter(row => row.querySelector(".prf-label,[role=switch]"));
+    const rows = cards.flatMap(card => [...card.querySelectorAll(".prf-row")]).filter(row => row.querySelector("input,select"));
     return {padding, rows:rows.map(row => {
       const toggle = row.querySelector("[role=switch]"), field = row.querySelector(".prf-control");
       const caption = row.querySelector(".prf-label") || toggle.closest("label").querySelector("span");
@@ -108,10 +110,10 @@ async function checkGeneralRows(page, pane) {
   assert.equal(rows.rows.length,7);
   for (const {id,integral,height,before,after,helpGap,center,toggle,knob,knobShadow} of rows.rows) {
     assert.ok(integral,id + " visible row, field and button edges are whole pixels");
-    assert.equal(height,helpGap === null ? 44 : 56,id + " row height");
+    assert.equal(height,helpGap === null ? 44 : 52,id + " row height");
     if (helpGap !== null) {
-      assert.equal(before,10,id + " top padding");
-      assert.equal(after,10,id + " bottom padding");
+      assert.equal(before,8,id + " top padding");
+      assert.equal(after,8,id + " bottom padding");
       assert.equal(helpGap,4,id + " caption to help");
     }
     assert.ok(Math.abs(center) <= .5,id + " whole-row control center " + center);
@@ -148,7 +150,8 @@ async function checkPageLayout(pane, title, narrow) {
     const rows = [...node.querySelectorAll(".prf-row,.prf-appearance :is(.thp-field,.thp-check)")].filter(shown);
     for (const row of rows) {
       const bounds = rect(row), middle = bounds.top + bounds.height / 2, name = (row.querySelector("label,.prf-button") || row).textContent.trim().slice(0, 40);
-      const controls = [...row.querySelectorAll(":scope > .prf-control > *:not(.prf-unit), :scope > label > [role=switch], :scope > [role=switch]," +
+      // A stacked control (a field over its button) centres as one block.
+      const controls = [...row.querySelectorAll(":scope > .prf-control:not([data-stack]) > *:not(.prf-unit), :scope > .prf-control[data-stack], :scope > label > [role=switch], :scope > [role=switch]," +
         " :scope.prf-link > .prf-button:only-of-type, :scope.thp-field > :not(.thp-label,.thp-hint)")].filter(shown);
       if (!narrow) for (const control of controls) {
         const box = rect(control), offset = box.top + box.height / 2 - middle;
@@ -202,6 +205,72 @@ async function checkExternalToolsFirstOpen(browser) {
     await section.getByText("Running external tools needs the Waffle desktop app.", {exact:true}).waitFor();
     assert.equal(await page.evaluate(() => WaffleLazy.has("WaffleExternalTools")), true);
     console.log("PASS opening External Tools directly loads its provider on first use");
+  } finally { await page.close(); }
+}
+
+// Restore defaults… resets exactly the keys each page owns (its resetKeys, else its id's prefix, with its sections'), as
+// on main: every key below is set away from its default, then each page's Restore defaults is confirmed.
+const RESET_KEYS = {
+  general: ["clipboard.example", "clipboard.historySize", "clipboard.keepHistory", "general.autoIncrement", "general.autosave", "general.autosaveMinutes", "general.example", "general.language", "general.layoutByKind", "general.startPage", "general.units", "history.example", "history.undoBudgetMB"],
+  schematic: ["schematic.afterUpdatePcb", "schematic.autoJunctions", "schematic.autoSplitWire", "schematic.convertSpecialStrings", "schematic.electricalGrid", "schematic.electricalGridOn", "schematic.example", "schematic.grid", "schematic.hopOvers", "schematic.orientation", "schematic.sheetSize", "schematic.singleNegation", "schematic.titleBlock", "schematic.visibleGrid", "schematic.visibleGridStyle"],
+  pcb: ["pcb.designatorsFollow", "pcb.example", "pcb.grid", "pcb.hud", "pcb.importRules", "pcb.livePourDrag", "pcb.livePours", "pcb.showRatsnest", "pcb.smartGuides", "pcb.snapGrid", "pcb.snapObjects", "pcb.snapRadius", "pcb.trackWidth", "pcb.viaDiameter", "pcb.viaDrill"],
+  routing: ["route-suggestions.example", "routing.conflictMode", "routing.cornerGlyph", "routing.cornerStyle", "routing.dragReroute", "routing.dragRerouteCap", "routing.dragRerouteDepth", "routing.example", "routing.glossEffort", "routing.habits", "routing.jitterTolerance", "routing.liveReturnPath", "routing.neckDown", "routing.padEntry", "routing.pushVias", "routing.snapLabels", "routing.spaceCyclesCorner", "routing.suggest"],
+  checks: ["checks.courtyard", "checks.example"],
+  insights: ["insights.example"],
+  adaptive: ["adaptive.contextualSearch", "adaptive.enabled", "adaptive.example", "adaptive.namingPrior", "adaptive.prewarm", "adaptive.suppression", "adaptive.timing"],
+  appearance: ["appearance.example"],
+  display: ["display.example", "energy.example", "general.efficiency"],
+  mouse: ["camera.animate", "camera.edgeScroll", "camera.minimap", "camera.momentum", "camera.panSpeed", "camera.rotate", "mouse.invertZoom", "mouse.wheel", "mouse.zoomAt", "mouse.zoomSpeed"],
+  keyboard: ["keyboard.example", "keyboard.peekCheatsheet", "search.commandAliases", "search.quicklinks"],
+  toolbars: ["workbench.barFaces", "workbench.bars", "workbench.statusBar"],
+  extensions: ["extension-dev.example", "extensions.developerMode", "extensions.example", "external-tools.example"],
+  library: ["library.example", "library.starterInNewProjects"],
+  collaboration: ["collab.displayName", "collab.locking", "collab.path", "collab.realtime", "collab.relay"],
+};
+// Every control on every page writes exactly the storage entries and keys it wrote on main, and each page's Restore
+// defaults… takes back exactly what it did, the theme, the key map and atrium.snap.v1 included (tests/editor/prefs-storage-walk.json).
+async function checkStorageWalk(browser) {
+  const expected = JSON.parse(await fs.readFile(path.join(__dirname, "prefs-storage-walk.json"), "utf8"));
+  const actual = await require("../support/prefs-storage-walk.cjs").walk(browser, pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+  assert.deepEqual(actual.errors, []);
+  for (const [id, page] of Object.entries(expected)) if (id !== "errors") {
+    assert.deepEqual(actual[id]?.edits, page.edits, id + ": each control writes what it wrote on main");
+    assert.deepEqual(actual[id]?.restore, page.restore, id + ": Restore defaults… takes back what it did on main");
+  }
+  assert.deepEqual(Object.keys(actual).sort(), Object.keys(expected).sort(), "the same pages");
+  console.log("PASS every control's storage writes and every page's Restore defaults match main (" +
+    Object.values(expected).reduce((n, page) => n + (page.edits?.length || 0), 0) + " controls)");
+}
+async function checkRestoreKeys(browser) {
+  const page = await browser.newPage({viewport:{width:1250,height:850}, reducedMotion:"reduce"});
+  page.setDefaultTimeout(8000);
+  try {
+    await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+    await openDemo(page);
+    await page.evaluate(async providers => { await WaffleLazy.need("WafflePrefs"); await Promise.all(providers.map(module => WaffleLazy.need(module))); WafflePrefs.open("general"); }, providers);
+    const seed = () => page.evaluate(keys => {
+      const D = WafflePrefs.DEFAULTS, C = globalThis.WaffleCamera.DEFAULTS, away = {"general.units":"mil", "general.startPage":"never", "general.language":"en",
+        "schematic.orientation":"portrait", "schematic.titleBlock":"iso", "schematic.visibleGridStyle":"dots", "schematic.afterUpdatePcb":"stay", "schematic.sheetSize":"A3",
+        "schematic.visibleGrid":2.54, "pcb.importRules":"keep", "pcb.livePours":"manual", "pcb.livePourDrag":"drop", "routing.padEntry":"edge", "routing.dragReroute":"shift",
+        "routing.cornerStyle":"90", "routing.conflictMode":"push", "routing.glossEffort":"strong"};
+      for (const key of keys) {
+        const d = key in D ? D[key] : C[key];
+        WafflePrefs.set(key, key in away ? away[key] : typeof d === "boolean" ? !d : typeof d === "number" ? d * 2 || 1 : typeof d === "string" ? d + "x" : {set:key});
+      }
+      return Object.keys(WafflePrefs.changed()).sort();
+    }, [...new Set(Object.values(RESET_KEYS).flat())]);
+    for (const [id, keys] of Object.entries(RESET_KEYS)) {
+      const before = await seed();
+      await page.evaluate(id => WafflePrefs.open(id), id);
+      await page.locator(`.prf-page[data-shown="${id}"]`).waitFor();
+      await page.getByRole("dialog", {name:"Preferences", exact:true}).getByRole("button", {name:"Restore defaults…", exact:true}).click();
+      const prompt = page.getByRole("dialog", {name:/^Restore defaults for /});
+      await prompt.getByRole("button", {name:"Restore defaults", exact:true}).click();
+      await prompt.waitFor({state:"hidden"});
+      const after = await page.evaluate(() => Object.keys(WafflePrefs.changed()));
+      assert.deepEqual(before.filter(key => !after.includes(key)), keys, id + " restores exactly its own keys");
+    }
+    console.log("PASS Restore defaults resets exactly each page's keys on all " + Object.keys(RESET_KEYS).length + " pages");
   } finally { await page.close(); }
 }
 
@@ -283,6 +352,8 @@ async function checkDrag(page, dialog) {
 
 module.exports = async function preferencesLayout(browser) {
   await checkExternalToolsFirstOpen(browser);
+  await checkRestoreKeys(browser);
+  await checkStorageWalk(browser);
   await checkSwitchMotion(browser);
   const evidence = process.env.WAFFLE_PREFS_SHOTS;
   if (evidence) await fs.mkdir(evidence, {recursive:true});
@@ -344,7 +415,7 @@ module.exports = async function preferencesLayout(browser) {
       }
       for (const [id,visible,accessible] of [
         ["prf-general-autosaveMinutes","min","min"], ["prf-pcb-grid","mm","mm"],
-        ["prf-routing-dragRerouteCap","conn.","connections"], ["prf-routing-dragRerouteDepth","mm","mm"]
+        ["prf-routing-dragRerouteCap","connections","connections"], ["prf-routing-dragRerouteDepth","mm","mm"]
       ]) {
         assert.equal(units.get(id)?.unit,visible);
         assert.equal(units.get(id)?.description,accessible);
@@ -398,8 +469,8 @@ module.exports = async function preferencesLayout(browser) {
       await show("General");
       const geometry = await dialog.evaluate(el => {
         const rect = node => node.getBoundingClientRect();
-        const [first,second] = el.querySelectorAll(".prf-group");
-        const title = el.querySelector(".prf-page-title"), card = first.querySelector(".prf-card"), heading = first.querySelector(".prf-heading");
+        const [first,second] = el.querySelectorAll(".ui-settings-group");
+        const title = el.querySelector(".prf-page-title"), card = first, heading = first.querySelector(".ui-settings-group-title");
         const [row,next] = card.querySelectorAll(".prf-row");
         const number = el.querySelector("#prf-general-autosaveMinutes"), stepper = number.closest(".prf-stepper");
         const select = el.querySelector("#prf-general-language"), label = el.querySelector('label[for="prf-general-language"]');
@@ -454,10 +525,10 @@ module.exports = async function preferencesLayout(browser) {
       await replaceNumber(page, number, 121, {commit:true}); await number.press("ArrowUp"); assert.equal(await interval(), 120);
       const toggle = dialog.getByRole("switch", {name:"Autosave recovery snapshots while editing",exact:true});
       if (touch) {
-        const row = toggle.locator("xpath=../..");
+        const row = toggle.locator("xpath=ancestor::*[contains(@class,'prf-row')][1]");
         await row.scrollIntoViewIfNeeded();
         const hit = await row.boundingBox();
-        assert.ok(hit.height >= 56, "a helped switch keeps the whole row tappable");
+        assert.ok(hit.height >= 52, "a helped switch keeps the whole row tappable");
         await page.touchscreen.tap(hit.x+8,hit.y+hit.height-3); assert.equal(await toggle.isChecked(),false);
         await page.touchscreen.tap(hit.x+8,hit.y+hit.height-3); assert.equal(await toggle.isChecked(),true);
       }
@@ -468,13 +539,13 @@ module.exports = async function preferencesLayout(browser) {
         "pcb.snapObjects":false, "general.efficiency":"always",
         "clipboard.historySize":45, "clipboard.keepHistory":true, "history.undoBudgetMB":128
       }));
-      await dialog.getByRole("button", {name:"Restore Defaults…",exact:true}).click();
+      await dialog.getByRole("button", {name:"Restore defaults…",exact:true}).click();
       let confirmation = page.getByRole("dialog", {name:"Restore defaults for General?",exact:true});
       await confirmation.getByRole("button", {name:"Cancel",exact:true}).click();
       await confirmation.waitFor({state:"hidden"}); assert.equal(await interval(), 120);
-      await dialog.getByRole("button", {name:"Restore Defaults…",exact:true}).click();
+      await dialog.getByRole("button", {name:"Restore defaults…",exact:true}).click();
       confirmation = page.getByRole("dialog", {name:"Restore defaults for General?",exact:true});
-      await confirmation.getByRole("button", {name:"Restore Defaults",exact:true}).click();
+      await confirmation.getByRole("button", {name:"Restore defaults",exact:true}).click();
       await page.waitForFunction(() => WafflePrefs.get("general.autosaveMinutes") === 5);
       assert.equal(await toggle.isChecked(), true);
       assert.equal(await page.evaluate(() => WafflePrefs.get("pcb.snapObjects")), false);
@@ -501,17 +572,28 @@ module.exports = async function preferencesLayout(browser) {
         return row.getBoundingClientRect().right - pick.getBoundingClientRect().right;
       });
       closeEnough(keyboardEdge,0,"Keyboard right control edge");
-      for (const name of ["Keyboard shortcuts…", "Import VS Code keybindings…"]) {
+      for (const name of ["Open Keyboard shortcuts", "Import VS Code keybindings…"]) {
         const edge = await dialog.getByRole("button", {name,exact:true}).evaluate(action => {
           const row = action.closest(".prf-row");
           return row.getBoundingClientRect().right - action.getBoundingClientRect().right;
         });
         closeEnough(edge,0,name + " right edge");
       }
+      if (name === "light") {
+        // Each launch row's Open runs its own destination (Preferences closes first, as on main).
+        await page.evaluate(() => { const act = WaffleNavHost.act; globalThis.__launched = []; WaffleNavHost.act = id => { __launched.push(id); return id === "keyboard-shortcuts" ? true : act.call(WaffleNavHost, id); }; });
+        for (const [route, label, action] of [["extensions", "Open Extensions", "extensions"], ["extensions", "Open AI integration", "mcp"], ["extensions", "Open Scripting console", "scripting-console"],
+          ["keyboard", "Open Keyboard shortcuts", "keyboard-shortcuts"], ["keyboard", "Open Shortcut reference", "shortcuts"], ["library", "Open Library sources (.atrlib)", "library-sources"], ["library", "Open Library panel", "library-panel"]]) {
+          await page.evaluate(route => { for (const d of document.querySelectorAll("dialog[open]:not(.prf-dialog)")) d.close(); WafflePrefs.open(route); }, route);
+          await dialog.getByRole("button", {name:label, exact:true}).click();
+          await page.waitForFunction(action => __launched.at(-1) === action, action);
+        }
+        await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]:not(.prf-dialog)")) d.close(); WafflePrefs.open("keyboard"); });
+      }
       await show("Routing");
       const routeGap = await dialog.locator('[data-prf-section="route-suggestions"]').evaluate(section => {
-        const preceding = section.previousElementSibling.querySelector(".prf-card");
-        return section.querySelector(".prf-heading").getBoundingClientRect().top - preceding.getBoundingClientRect().bottom;
+        const preceding = section.previousElementSibling;
+        return section.querySelector(".ui-settings-group-title").getBoundingClientRect().top - preceding.getBoundingClientRect().bottom;
       });
       closeEnough(routeGap,32,"Route Suggestions section gap");
       const search = dialog.getByRole("searchbox", {name:"Search preferences"});
@@ -542,7 +624,7 @@ module.exports = async function preferencesLayout(browser) {
       await dialog.waitFor({state:"hidden"});
       assert.equal(await page.evaluate(() => document.activeElement === WaffleNavHost.canvas()), true);
       if (!touch) {
-        const appearance = dialog.getByRole("radiogroup", {name:"Color theme",exact:true});
+        const appearance = dialog.getByRole("radiogroup", {name:"Colour theme",exact:true});
         for (const action of ["theme-preferences", "theme-gallery"]) {
           await page.evaluate(action => {
             const item = document.querySelector(`[data-action="${action}"]`);
@@ -569,13 +651,37 @@ module.exports = async function preferencesLayout(browser) {
         assert.equal(await theme(), preview);
         assert.equal(JSON.parse(await stored()).preset, preview);
         await page.evaluate(() => WaffleNavHost.act("theme-picker"));
-        await picker.getByRole("button", {name:"Appearance Settings…",exact:true}).click();
+        await picker.getByRole("button", {name:"Appearance settings…",exact:true}).click();
         await picker.waitFor({state:"hidden"});
         await appearance.waitFor();
         await close.click();
         await page.evaluate(() => WaffleNavHost.act("theme-editor"));
         const editor = page.locator("dialog.the-dialog[open]");
-        await editor.getByRole("heading", {name:"Customize Theme",exact:true}).waitFor();
+        await editor.getByRole("heading", {name:"Customise theme",exact:true}).waitFor();
+        // Customise theme: Cancel and Escape put the theme back, Restore defaults drops the customised colours, Save
+        // keeps the named theme with its colours as one of yours.
+        const appHex = editor.getByRole("textbox", {name:"--app hex",exact:true}), applied = () => page.evaluate(() => WaffleTheme.tokensFor().app);
+        const appBefore = await applied(), userThemes = () => page.evaluate(() => WaffleThemes.list().filter(x => x.source === "user").map(x => x.name));
+        assert.equal(await editor.getByRole("textbox", {name:"Theme name",exact:true}).evaluate(node => document.activeElement === node), true, "the name field has focus");
+        await appHex.fill("#123456"); await appHex.press("Tab");
+        await page.waitForFunction(() => WaffleTheme.tokensFor().app === "#123456");
+        await editor.getByRole("button", {name:"Restore defaults",exact:true}).click();
+        assert.equal(await appHex.inputValue(), appBefore, "Restore defaults drops the customised colour");
+        await appHex.fill("#123456"); await appHex.press("Tab");
+        await editor.getByRole("button", {name:"Cancel",exact:true}).click();
+        await editor.waitFor({state:"hidden"});
+        assert.equal(await applied(), appBefore, "Cancel puts the theme back");
+        assert.deepEqual(await userThemes(), [], "Cancel saves nothing");
+        await page.evaluate(() => WaffleNavHost.act("theme-editor"));
+        await editor.getByRole("textbox", {name:"Theme name",exact:true}).fill("Ink test");
+        await appHex.fill("#123456"); await appHex.press("Tab");
+        await editor.getByRole("button", {name:"Save",exact:true}).click();
+        await editor.waitFor({state:"hidden"});
+        assert.deepEqual(await userThemes(), ["Ink test"], "Save keeps the theme by its name");
+        assert.equal(await applied(), "#123456", "the saved theme is applied with its colour");
+        await page.evaluate(() => { for (const x of WaffleThemes.list()) if (x.source === "user") WaffleThemes.removeUser(x.id); WaffleTheme.setPreset("dark"); });
+        await page.evaluate(() => WaffleNavHost.act("theme-editor"));
+        await editor.getByRole("heading", {name:"Customise theme",exact:true}).waitFor();
         await page.keyboard.press("Escape");
         await editor.waitFor({state:"hidden"});
         await page.evaluate(async () => {

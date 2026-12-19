@@ -83,7 +83,7 @@ module.exports=async function queryFilter(browser) {
     await scopeInput.fill("track near origin of MissingPart within 1 mm");
     await page.waitForFunction(()=>/Could not find|unavailable/i.test(document.querySelector("dialog[open] .rules-query-status").textContent));
     await dialog.getByRole("button",{name:"Apply",exact:true}).click();
-    await dialog.getByRole("button",{name:"Close",exact:true}).click();
+    await page.evaluate(()=>WaffleDocViews.close("rules")); // the tab's ×, without saving
     assert.deepEqual(await page.evaluate(id=>WaffleRules.effective(WaffleNavHost.doc(),WaffleNavHost.project()).list.find(x=>x.id===id).scope,saved.ruleId),saved.scope);
     assert.deepEqual(errors,[]);console.log("PASS real Filter case choice after debounce, first-use pad geometry and Rule Manager stable scope binding");
   } finally {await page.close();}

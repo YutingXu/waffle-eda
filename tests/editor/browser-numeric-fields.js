@@ -371,7 +371,7 @@ async function demoLeftByPress(browser) {
   assert.equal(await numRot.evaluate(el=>el.type),"number","Escape + blur restores type=number");
   // A rule length, left by choosing another rule.
   await page.evaluate(()=>WaffleNavHost.act("rules"));
-  const rulesEditor=page.getByRole("dialog",{name:"Rules and Constraints Editor"});
+  const rulesEditor=page.getByRole("dialog",{name:"Rules and constraints"});
   await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();
   const gap=rulesEditor.getByLabel(/^Minimum clearance \(/),initialGap=await gap.inputValue();
   await gap.fill("0.777 mm");
@@ -397,23 +397,24 @@ async function demoLeftByPress(browser) {
   await maxWidth.fill("0.01 mm");
   await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();await settled();
   await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Width$/}).first().click();await settled();
-  const rangeFeedback=await rulesEditor.locator(".rules-feedback").textContent();
+  const feedback=()=>rulesEditor.evaluate(d=>d.querySelector(".rules-footer .ui-status-line[data-tone=danger]")?.textContent||"");
+  const rangeFeedback=await feedback();
   assert.deepEqual([await maxWidth.inputValue(),await maxWidth.getAttribute("aria-invalid"),rangeFeedback.length>0],
     ["0.01 mm","true",true],"returning to Width restores range rejection text and feedback error");
   await maxWidth.focus();await maxWidth.press("Escape");
-  assert.deepEqual([await maxWidth.getAttribute("aria-invalid"),await rulesEditor.locator(".rules-feedback").textContent()],
+  assert.deepEqual([await maxWidth.getAttribute("aria-invalid"),await feedback()],
     [null,""],"Escape clears range error and feedback");
   // Closing Rules without saving discards any rejected rule drafts from that session.
   await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();
   await gap.fill("3 V");
   await rulesEditor.locator('[data-key^="rule:"]').filter({hasNotText:/^Clearance$/}).first().click();await settled();
-  await rulesEditor.getByRole("button",{name:"Close",exact:true}).click();
+  await page.evaluate(() => WaffleDocViews.close("rules")); // the tab's ×, without saving
   await page.evaluate(()=>WaffleNavHost.act("rules"));
-  const reopenedRules=page.getByRole("dialog",{name:"Rules and Constraints Editor"});
+  const reopenedRules=page.getByRole("dialog",{name:"Rules and constraints"});
   await reopenedRules.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();await settled();
   assert.deepEqual([await reopenedRules.getByLabel(/^Minimum clearance \(/).inputValue(),await reopenedRules.getByLabel(/^Minimum clearance \(/).getAttribute("aria-invalid")],
     [initialGap,null],"closing Rules without saving discards rejected rule drafts");
-  await reopenedRules.getByRole("button",{name:"Close",exact:true}).click();
+  await page.evaluate(() => WaffleDocViews.close("rules")); // the tab's ×, without saving
   await noMissedHints(page);
   assert.deepEqual(pageErrors,[]);
   await page.close();
@@ -608,10 +609,10 @@ async function run() {
         const h=WaffleNavHost;await WaffleLazy.need(["WaffleProjectRules","WaffleRules"]);
         const board=h.project().documents.find(d=>d.kind==="pcb");h.selectDocument(board.id);h.act("rules");
       });
-      const rules=page.getByRole("dialog",{name:"Rules and Constraints Editor"});
+      const rules=page.getByRole("dialog",{name:"Rules and constraints"});
       await rules.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();
       const gap=rules.getByLabel(/^Minimum clearance \(/);
-      await gap.fill("=10mil + 0.1mm");await rules.getByRole("button",{name:"OK",exact:true}).click();
+      await gap.fill("=10mil + 0.1mm");await rules.getByRole("button",{name:"Save",exact:true}).click();
       await page.waitForFunction(()=>WaffleNavHost.project().numericExpressions?.some(e=>e.target.scope==="rule"));
       assert.ok(await page.evaluate(()=>WaffleNavHost.project().rules.list.some(r=>r.type==="clearance" && r.gap===.354)));
       await actNow(page,"undo");

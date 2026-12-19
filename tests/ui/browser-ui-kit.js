@@ -103,8 +103,9 @@ module.exports = async function uiKit(browser) {
         await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
         await page.evaluate(() => { WaffleNavHost.act("rule-sets"); });
         const rules = page.locator("dialog.rset-dialog[open]");
+        await rules.getByRole("button", {name:"New rule set", exact:true}).click();
         await rules.getByRole("textbox", {name:"Rule set name"}).fill("Board rule fixture");
-        await rules.getByRole("button", {name:"New", exact:true}).click();
+        await page.keyboard.press("Enter");
         await rules.getByRole("option", {name:/Board rule fixture/, selected:true}).waitFor();
       }
       assert.deepEqual(errors, []);
@@ -2131,7 +2132,7 @@ async function libraryParts(browser, touch) {
     assert.deepEqual(frames, {plain:0, banded:0, footer:{oneRow:true, inside:true, grip:"none"}}, "lists flush in both frames; a footer keeps one row");
 
     // L6 and the Preferences page: the current page in the sidebar takes the pale selection; the page title is 16 px
-    // with Restore Defaults… as a quiet small button on its row; group titles are 13 px.
+    // with Restore defaults… as a quiet small button on its row; group titles are 13 px.
     await page.evaluate(async () => { await WaffleLazy.need("WafflePrefs"); WafflePrefs.open("general"); });
     const prefs = page.locator(".prf-dialog[open]");
     await prefs.locator(".prf-page-title").waitFor();
@@ -2141,10 +2142,10 @@ async function libraryParts(browser, touch) {
       const selection = getComputedStyle(probe).color;
       probe.remove();
       const current = d.querySelector(".prf-nav-item[aria-current=page]"), title = d.querySelector(".prf-page-title");
-      const restore = [...d.querySelectorAll(".prf-content-head > button")].find(b => b.textContent === "Restore Defaults…");
+      const restore = [...d.querySelectorAll(".prf-content-head > button")].find(b => b.textContent === "Restore defaults…");
       const centre = n => { const r = n.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
       return {nav:[current.dataset.variant, getComputedStyle(current).backgroundColor === selection],
-        title:getComputedStyle(title).fontSize, group:getComputedStyle(d.querySelector(".prf-heading")).fontSize,
+        title:getComputedStyle(title).fontSize, group:getComputedStyle(d.querySelector(".ui-settings-group-title")).fontSize,
         restore:[restore.dataset.variant, restore.getBoundingClientRect().height, Math.abs(centre(restore) - centre(title)) <= 1], footer:!!d.querySelector(".prf-page-footer")};
     });
     assert.deepEqual(preferences, {nav:["quiet", true], title:"16px", group:"13px", restore:["quiet", 20, true], footer:false}, "L6 and the Preferences title row");

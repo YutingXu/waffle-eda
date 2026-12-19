@@ -84,7 +84,7 @@ async function views(browser) {
     // A Constraint Manager open on Beta closes when Alpha comes to the front, its cell being edited committed
     // to Beta first, as its blur would: the switch's own "change" follows that edit's.
     await page.evaluate(() => WaffleNavHost.act("constraints"));
-    const manager = page.locator("dialog[open]:has(.cm-search)"), cell = manager.locator("td.editable").first();
+    const manager = page.locator(".cm-tool:has(.cm-search)"), cell = manager.locator("td.editable").first();
     await manager.waitFor();
     const column = await cell.getAttribute("data-c"), row = await cell.evaluate(td => td.parentElement.dataset.key);
     await cell.dblclick();
@@ -105,7 +105,7 @@ async function views(browser) {
     assert.equal(await page.evaluate(async () => {
       const H = WaffleNavHost, p = H.project(), board = H.doc();
       await H.selectDocument(p.documents.find(d => d.kind === "schematic").id);
-      const open = !!document.querySelector("dialog[open]:has(.cm-search)");
+      const open = !!document.querySelector(".cm-tool:has(.cm-search)");
       H.edit(() => { p.documents.splice(p.documents.indexOf(board), 1); }, "Delete board");
       return open;
     }), true, "the Constraint Manager stays open with the sheet in front");
@@ -181,7 +181,7 @@ async function edits(browser) {
     // A Constraint Manager open on Beta closes when Alpha, whose board has the same id, comes to the front.
     await tab("Beta");
     await page.evaluate(() => WaffleNavHost.act("constraints"));
-    const manager = page.locator("dialog[open]:has(.cm-search)");
+    const manager = page.locator(".cm-tool:has(.cm-search)");
     await manager.waitFor();
     await tab("Alpha");
     await manager.waitFor({state: "detached"}).catch(() => assert.fail("the Constraint Manager of Beta closes on Alpha's board of the same id"));
@@ -216,7 +216,7 @@ async function edits(browser) {
     await manager.waitFor();
     await cell.dblclick();
     await page.keyboard.type("abc");
-    await manager.evaluate(d => { globalThis.__writes = 0; new MutationObserver(r => { __writes += r.length; }).observe(d.querySelector(".cm-status"), {childList: true, characterData: true, subtree: true, attributes: true}); });
+    await manager.evaluate(d => { globalThis.__writes = 0; new MutationObserver(r => { __writes += r.length; }).observe(d.closest(".ui-tool-surface").querySelector(".cm-status"), {childList: true, characterData: true, subtree: true, attributes: true}); });
     await tab("Alpha");
     await manager.waitFor({state: "detached"});
     assert.equal(await page.evaluate(() => __writes), 0, "leaving drops an unreadable cell with no error on the closing card");

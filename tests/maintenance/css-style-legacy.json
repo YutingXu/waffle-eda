@@ -30,9 +30,9 @@
   "app/packages/drc/constraints.css": [
     [".cm-colitem.drop-after", "box-shadow", "inset 0 -2px var(--focus)"],
     [".cm-colitem.drop-before", "box-shadow", "inset 0 2px var(--focus)"],
-    [".cm-dialog .ui-sheet-grid th.drop-after", "box-shadow", "inset -2px 0 var(--focus)"],
-    [".cm-dialog .ui-sheet-grid th.drop-before", "box-shadow", "inset 2px 0 var(--focus)"],
-    [".cm-dialog .ui-sheet-grid th.editable", "box-shadow", "inset 0 2px var(--primary)"]
+    [".cm-tool .ui-sheet-grid th.drop-after", "box-shadow", "inset -2px 0 var(--focus)"],
+    [".cm-tool .ui-sheet-grid th.drop-before", "box-shadow", "inset 2px 0 var(--focus)"],
+    [".cm-tool .ui-sheet-grid th.editable", "box-shadow", "inset 0 2px var(--primary)"]
   ],
   "app/packages/history-diff-merge/diff-export.js": [
     ["JS stylesheet / .card", "border", "1px solid #8885"],
@@ -142,7 +142,6 @@
     [".layer-dot", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"]
   ],
   "app/shell/prefs-theme-i18n/theme-ui.css": [
-    [".the-pairs i", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"],
     [".thg-thumb", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"],
     [".thq-strip", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"]
   ],
