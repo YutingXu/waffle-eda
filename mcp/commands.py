@@ -29,8 +29,10 @@ def _mod(name, *deps, optional=True):
 
 
 MODULES.update({
-    "smart-guides": _mod("packages/pcb-editing/smart-guides", "model", "wire-edit"),
-    "sch-place": _mod("packages/schematic-authoring/sch-place", "model", "sch-objects", "wire-edit"),
+    "auto-wire": _mod("packages/schematic-authoring/auto-wire", "model", "sch-objects"),
+    "smart-guides": _mod("packages/pcb-editing/smart-guides", "edit-selection", "auto-wire", "wire-edit", "pcb-edit", "teardrops"),
+    "sch-harness": _mod("packages/schematic-authoring/sch-harness", "model", "sch-objects", "hierarchy"),
+    "sch-place": _mod("packages/schematic-authoring/sch-place", "edit-selection", "auto-wire", "wire-edit", "sch-harness"),
     "sch-similar": _mod("packages/schematic-authoring/sch-similar", "model", "sch-objects"),
     "find-replace": _mod("packages/editor-tools/find-replace", "model"),
     "teardrops": _mod("packages/pcb-editing/teardrops", "model", "rules", "router"),
@@ -157,7 +159,7 @@ COMMANDS = {
     "make_array": cmd("Make Row / Column at Pitch: place objects pitch apart along x or y.", "edit", ("smart-guides",),
                       dict(SEL, axis={"enum": ["x", "y"]}, pitch={"type": "number", "minimum": -1000, "maximum": 1000},
                            ref={"enum": ["origin", "center"]}, align=BOOL, include_locked=LOCKED), ["axis", "pitch", needs(*TARGETS)], group="move and align"),
-    "rotate": cmd("Rotate components about their origin (default 90 degrees counterclockwise; negative is clockwise).", "edit", ("pcb-edit", "teardrops"),
+    "rotate": cmd("Rotate components about their origin (default 90 degrees counterclockwise; negative is clockwise).", "edit", ("pcb-edit", "teardrops", "sch-place"),
                   dict(SEL, angle={"type": "number", "minimum": -360, "maximum": 360}, include_locked=LOCKED, split_wire=SPLIT_WIRE), [needs(*TARGETS)], group="move and align"),
     "mirror": cmd("Mirror schematic objects horizontally (x) or vertically (y); wires stay on the moved pins.", "edit", ("sch-place",),
                   dict(SEL, axis={"enum": ["x", "y"]}, pivot={"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, split_wire=SPLIT_WIRE), ["axis", needs(*TARGETS)], group="move and align"),
