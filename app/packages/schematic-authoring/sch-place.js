@@ -267,21 +267,24 @@ globalThis.WaffleSchPlace = (() => {
   const differs = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].some(k => a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
   // Turns or mirrors the objects among `ids` as one group about `pivot` (default: centreOf). Wires that are not among
   // them keep their ends on what moved, and a net tag alone on a pin goes with it. Nothing changes when a net
-  // would (refused says why) or with trial:true. Locked objects stay. detach:true leaves attached wires behind;
-  // split:true lets a lone part cut a wire it lands across.
-  // -> {items: the objects that changed, kept: why others did not, refused, wired: what the wire finish changed}
-  function transformItems(doc, defs, ids, by, pivot, touched, {detach = false, split = false, trial = false, query = null} = {}) {
+  // would (refused says why). Locked objects stay. split:true lets a lone part cut a wire it lands across.
+  // trial:true leaves the sheet as it was, for apply(touched) to carry out.
+  // -> {items: the objects that change, kept: why others do not, refused, wired: what the wire finish changed, apply}
+  function transformItems(doc, defs, ids, by, pivot, touched, {split = false, trial = false, query = null} = {}) {
     const A = Waffle, set = new Set(ids), WE = globalThis.WaffleWireEdit, kept = new Set(), wired = [];
     const chosen = doc.items.filter(i => set.has(i.id) && i.kind !== "imageMarkup"), items = chosen.filter(i => !i.locked);
     if (items.length < chosen.length) kept.add("locked objects stay");
-    const result = {items:[], kept, refused:"", wired};
+    const result = {items:[], kept, refused:"", wired, apply(touched) {}};
     if (!items.length) return result;
     const to = pointMap(by, pivot || centreOf(doc, items, by)), before = items.map(i => ({...i}));
-    let session, beforePolys;
+    const routes = {};
+    let session, beforePolys, count = -1;
     // A net tag where a wire ends on the pin stays, unless that would change a net.
     for (const wiredTags of [false, true]) {
-      const tags = detach ? [] : items.flatMap(i => i.kind === "part" ? A.pinTags(doc, defs, i, set, query, wiredTags) : []);
-      session = WaffleEditSelection.translation(doc, defs, [...items, ...tags], {frameOnly:true, detach, query});
+      const tags = items.flatMap(i => i.kind === "part" ? A.pinTags(doc, defs, i, set, query, wiredTags) : []);
+      if (tags.length === count) break;
+      count = tags.length;
+      session = WaffleEditSelection.translation(doc, defs, [...items, ...tags], {frameOnly:true, query, routes});
       beforePolys = WE?.wireSnapshot?.(doc, defs, session.affected, query) || [];
       session.turn(i => {
         if (tags.includes(i)) [i.x, i.y] = to([i.x, i.y]);
@@ -293,11 +296,14 @@ globalThis.WaffleSchPlace = (() => {
     }
     if (result.refused) return result;
     result.items = items.filter((i, n) => differs(before[n], i));
-    if (trial) {session.restore(); return result;}
-    session.finish();
-    const changed = [...result.items, ...session.affected.filter(i => !items.includes(i))];
-    wired.push(...WE?.finish?.(doc, defs, changed, {allowSplit:split && items.length === 1, forceSplit:split, beforePolys, query}) || []);
-    for (const item of [...changed, ...wired]) touched?.add(item);
+    result.apply = touched => {
+      if (trial) session.settle();
+      session.finish();
+      const changed = [...result.items, ...session.affected.filter(i => !items.includes(i))];
+      wired.push(...WE?.finish?.(doc, defs, changed, {allowSplit:split && items.length === 1, forceSplit:split, beforePolys, query}) || []);
+      for (const item of [...changed, ...wired]) touched?.add(item);
+    };
+    if (trial) session.restore(); else result.apply(touched);
     return result;
   }
   const sentence = text => text[0].toUpperCase() + text.slice(1) + ".";
@@ -562,8 +568,8 @@ globalThis.WaffleSchPlace = (() => {
     }
     if (!selection.size) {info("Select objects to rotate or mirror, or press the key while placing or dragging."); return;}
     if (!guardLocked(selection)) return;
-    const run = (touched, trial) => transformItems(doc(), defs(), selection, by, undefined, touched, {trial, query}), result = run(null, true);
-    if (result.items.length) {const touched = new Set(); edit(() => {run(touched, false);}, undefined, touched);}
+    const result = transformItems(doc(), defs(), selection, by, undefined, undefined, {trial:true, query});
+    if (result.items.length) {const touched = new Set(); edit(() => result.apply(touched), undefined, touched);}
     info(report(result, by));
   }
 

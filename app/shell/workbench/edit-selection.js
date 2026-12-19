@@ -76,11 +76,16 @@ globalThis.WaffleEditSelection = (() => {
     for(const groups of [a,b])for(const pair of groups){const [x,y]=pair.map(root).sort();up.set(y,x);}
     return new Map([...up.keys()].map(p=>[p,root(p)]));
   }
+  // What conflict() may spend on routing wires afresh: routes in one command (a count, so the answer is the same on a
+  // busy machine), and how many times their old length the wires may grow to, a short one counting for SHORT grid steps.
+  const ROUTES=200,LONGEST=6,SHORT=5;
   // The one way objects move or turn on a document, at rest and under the pointer. Only moving geometry is
   // captured, once, and reused through every pointer frame; attached wires follow and keep clear of the moved pins.
   // detach:true leaves attached wires behind; frameOnly:true leaves a frame's contents; apart:true lets
-  // apply(item=>[dx,dy]) move each object by its own step.
-  function translation(doc,defs,objects,{frameOnly=false,detach=false,query=null,existingOnly=false,apart=false}={}){
+  // apply(item=>[dx,dy]) move each object by its own step. routes: how many routes conflict() may still try.
+  // labels: the user moves net labels only.
+  function translation(doc,defs,objects,{frameOnly=false,detach=false,query=null,existingOnly=false,apart=false,routes={},labels=objects.every(i=>i.kind==="netlabel")}={}){
+    routes.left??=ROUTES;
     const S=globalThis.WaffleSchObjects,attached=doc.kind==="schematic"&&!detach;
     const frameOf=new Map();
     if(!frameOnly && doc.kind==="schematic" && objects.some(i=>S?.isFrame(i))){
@@ -90,10 +95,12 @@ globalThis.WaffleEditSelection = (() => {
       }
       objects=[...moved];
     }
+    // Net labels moved by themselves may take their names off a net, as long as the pins they joined stay joined.
+    const loose=new Set(labels?objects.flatMap(i=>[i.id,"="+i.text]):[]);
     const ids=new Set(objects.map(i=>i.id)),owner=new Map(),/** @type {any[]} */ lines=[];
     if(attached)for(const item of objects){
-      // A net label, junction or directive only marks a wire: it does not pull it along.
-      const points=item.kind==="junction"||item.kind==="netlabel"?[]:item.kind==="wire"?contactsOf(item):A.terminalContacts(item,defs);
+      // A junction or directive only marks a wire and does not pull it along; nor do net labels moved by themselves.
+      const points=item.kind==="junction"||item.kind==="netlabel"&&labels?[]:item.kind==="wire"?contactsOf(item):A.terminalContacts(item,defs);
       for(const at of points)if(!owner.has(A.pointKey(at)))owner.set(A.pointKey(at),{at,item});
       if(["port","offsheet","sheetsymbol","harnessconnector"].includes(item.kind))for(const at of /** @type {any[]} */(S?.hotspots(item)||[])){
         lines.push(at);
@@ -112,27 +119,37 @@ globalThis.WaffleEditSelection = (() => {
       }
       return out;
     }
-    // A net label the user moves may leave its wire, as long as the pins it joined stay joined.
-    const labels=new Set(objects.filter(i=>i.kind==="netlabel").map(i=>i.id));
     const terminals=[...owner.values()].filter(t=>!t.line).map(t=>t.at);
     if(attached&&!existingOnly&&!apart&&terminals.length>1){
       const whole=enclosed(doc,defs,ids,terminals,query);
       for(const item of whole)ids.add(item.id);
       objects=[...objects,...whole];
     }
-    const copy=()=>objects.map(item=>({...item})),start=copy();
+    const copy=()=>objects.map(item=>({...item})),start=copy(),fields=new Set(["x","y","points","arc","regionShape"]);
     const attachments=attached ? A.schematicAttachments(doc,defs,terminals,ids,{query,existingOnly,lines}) : null;
-    let pose=start,turned=null,still=true;
+    let pose=start,turned=null,still=true,/** @type {Map<string,string>|null} */ nets=null,/** @type {Map<any,number>} */ lengths=new Map(),rerouted=false,landed=false,/** @type {any} */ accepted=null;
     /** @type {(item:any)=>[number,number]} */
     let step=()=>[0,0];
-    const put=list=>list.forEach((was,k)=>{for(const key in objects[k])if(!(key in was))delete objects[k][key];Object.assign(objects[k],was);});
+    // Only what a move or turn sets: another edit's change to a held object stays. A field that comes back goes to its old place.
+    const put=list=>list.forEach((was,k)=>{
+      const item=objects[k],back=[...fields].some(key=>key in was&&!(key in item));
+      for(const key of fields)if(key in was)item[key]=was[key];else delete item[key];
+      if(!back)return;
+      const now={...item};
+      for(const key in now)delete item[key];
+      for(const key in {...was,...now})if(key in now)item[key]=now[key];
+    });
     const target=at=>{
       const [x,y]=turned?turned(at):at,[dx,dy]=step(owner.get(A.pointKey(at)).item);
       return [x+dx,y+dy].map(v=>+v.toFixed(6));
     };
+    // A wire may run along a label that moves with it.
+    const pins=terminals.filter(at=>owner.get(A.pointKey(at)).item.kind!=="netlabel");
     const follow=()=>still&&!turned?attachments.apply(()=>null)
-      :attachments.apply(target,{pins:terminals.map(target),step:Math.max(doc.grid||1.27,1.27)*2});
+      :attachments.apply(target,{pins:pins.map(target),step:Math.max(doc.grid||1.27,1.27)*2});
     const move=()=>objects.forEach((item,k)=>A.moveItem(item,...step(item),pose[k]));
+    const groups=(items=doc.items)=>A.pinGroups(items,defs,loose);
+    const followers=()=>attachments.affected.filter(i=>i.points),total=length=>followers().reduce((sum,w)=>sum+length(w),0);
     return {
       get affected(){return [...objects,...(attachments?.affected || [])];},
       apply(dx,dy){
@@ -148,51 +165,88 @@ globalThis.WaffleEditSelection = (() => {
       turn(place,to){
         const before=turned;
         put(pose);
+        const was=copy();
         for(const item of objects)place(item);
         pose=copy();
+        pose.forEach((now,k)=>{for(const key in {...was[k],...now})if(now[key]!==was[k][key])fields.add(key);});
         turned=before?at=>to(before(at)):to;
         move();
         if(attachments)follow();
       },
-      // Why the result may not stay: it would change which pins share a net. Follower wires are routed afresh
-      // before giving up. joins:true allows what the moved objects themselves were dropped on.
+      // Why the result may not stay: it would change which pins share a net, or the net's name. Follower wires are
+      // routed afresh before giving up (`rerouted`). joins:true allows what the moved objects themselves were dropped on.
       conflict({joins=false}={}){
+        rerouted=landed=false;
         if(!attachments)return "";
-        const groups=(items=doc.items)=>A.pinGroups(items,defs,labels);
-        put(start); attachments.apply(()=>null);
-        let want=groups();
-        put(pose); move(); follow();
+        if(!nets){
+          put(start); attachments.apply(()=>null);
+          nets=groups(); lengths=new Map(followers().map(w=>[w,A.pathLength(w)]));
+          put(pose); move(); follow();
+        }
         // What the moved objects touch however the wires run.
-        const touching=()=>{const followers=new Set(attachments.affected);return joined(want,groups(doc.items.filter(i=>!followers.has(i))));};
-        if(joins)want=touching();
-        let now=groups();
+        const touching=()=>{const moved=new Set(attachments.affected);return joined(nets,groups(doc.items.filter(i=>!moved.has(i))));};
+        const want=joins?touching():nets,now=groups();
         if(A.sameGroups(want,now))return "";
-        const landed=joins?want:touching();
-        if(!A.sameGroups(want,landed))return netChange(doc,want,landed);
-        const reason=netChange(doc,want,now),Auto=globalThis.WaffleAutoWire;
+        const held=joins?want:touching();
+        if(!A.sameGroups(want,held)){landed=true;return netChange(doc,want,held);}
+        const Auto=globalThis.WaffleAutoWire;
+        let reason=netChange(doc,want,now);
         if(Auto&&attachments.linked){
-          const {byPin,byTag,byWire}=A.connectivity(doc,defs),nets=new Set();
-          for(const [key,first] of now)if(want.get(key)!==first)nets.add(byPin.get(key)??byTag.get(key));
-          // The wires on a net that changed, then every follower; more than this many is not worth the wait.
-          const wires=attachments.affected.filter(i=>i.points),grid=doc.grid||1.27;
-          const sets=[wires.filter(w=>nets.has(byWire.get(w.id))),wires].filter((list,n)=>list.length&&list.length<=60&&(!n||list.length>1)).map(list=>new Set(list));
-          for(const size of [grid,grid/2])for(const only of sets)for(const far of [false,true])for(const reverse of [false,true]){
-            follow();
-            attachments.reroute(target,(from,to)=>Auto.route(doc,defs,from,to,{grid:size}),{only,far,reverse});
-            now=groups();
-            if(A.sameGroups(want,now))return "";
+          const {byPin,byTag,byWire}=A.connectivity(doc,defs),changed=new Set(),wires=followers(),grid=doc.grid||1.27;
+          for(const [key,first] of now)if(want.get(key)!==first)changed.add(byPin.get(key)??byTag.get(key));
+          // The wires on a net that changed, then every follower.
+          const sets=[wires.filter(w=>changed.has(byWire.get(w.id))),wires].filter((list,n)=>list.length&&(!n||list.length>1)).map(list=>new Set(list));
+          const ways=sets.flatMap(only=>[false,true].flatMap(far=>[false,true].map(reverse=>({only,far,reverse}))));
+          // A wire counts for at least a short one and the distance it is moved.
+          const least=Math.max(SHORT*grid,...objects.map(i=>Math.hypot(...step(i)))),limit=LONGEST*total(w=>Math.max(least,lengths.get(w)||0));
+          for(const size of [grid,grid/2]){
+            const fixed=Auto.prepareObstacles({...doc,items:doc.items.filter(i=>!wires.includes(i))},defs,size);
+            for(const way of ways){
+              let obstacles=null,shut=false;
+              const path=(from,to,obstacles)=>routes.left-->0?Auto.route(doc,defs,from,to,{grid:size,obstacles,strict:true}):null;
+              const around=items=>{obstacles=Auto.prepareObstacles({items},defs,size,obstacles||fixed);};
+              follow();
+              const done=attachments.reroute(target,(from,to)=>{
+                if(!obstacles)around(wires);
+                const points=path(from,to,obstacles);
+                if(points)around([{kind:"wire",points}]);
+                else shut=!path(from,to,fixed);
+                return points;
+              },way);
+              // A wire without a way even past the others ends the attempts on this grid.
+              if(shut)break;
+              if(!done||!A.sameGroups(want,groups()))continue;
+              if(total(A.pathLength)<=limit){rerouted=true;return "";}
+              reason="the wires would have to go a long way round";
+            }
           }
           follow();
         }
         return reason;
       },
-      restore(){put(start);pose=start;turned=null;step=()=>[0,0];still=true;if(attachments){follow();attachments.finish();}},
+      // Whether conflict() refused what the moved objects touch, and whether it routed the wires afresh.
+      get landed(){return landed;}, get rerouted(){return rerouted;},
+      // Back to the start; settle() then puts back what conflict() let through, so a command checks once and edits after.
+      restore(){
+        accepted={pose:copy(),lines:(attachments?.affected||[]).map(item=>({item,was:{...item},stretch:item.points&&A.wireStretchState(item)}))};
+        put(start);pose=start;turned=null;step=()=>[0,0];still=true;if(attachments){follow();attachments.finish();}
+      },
+      settle(){
+        const here=new Set(doc.items);
+        put(accepted.pose);
+        for(const {item,was,stretch} of accepted.lines){
+          Object.assign(item,was);
+          if(stretch)A.restoreWireStretch(item,stretch);
+          if(!here.has(item))doc.items.push(item);
+        }
+      },
       finish(){return !existingOnly && !!attachments?.finish();}
     };
   }
   function netChange(doc,want,now){
     const items=new Map(doc.items.map(i=>[i.id,i]));
     const name=key=>{
+      if(key[0]==="=")return key.slice(1);
       const tag=items.get(key),cut=key.lastIndexOf("/"),item=items.get(key.slice(0,cut)),n=key.slice(cut+1);
       return tag?tag.text||"a net label":item.kind==="part"?item.ref+"."+n:(item.name||item.harnessType||"a harness connector")+"."+item.entries[n].name;
     };

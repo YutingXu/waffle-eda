@@ -1212,6 +1212,7 @@ globalThis.Waffle = (() => {
       const dots=new Set(doc.items.filter(i=>i.kind==="junction").map(i=>i.id));
       for(const [k,id] of tags)if(!dots.has(id))nodes.push([id,k]);
       for(const c of contacts)nodes.push([c.i.id+"/"+c.pin.number,c.key]);
+      for(const [k,name] of names)nodes.push(["="+name,k]);
       for(const n of nodes)n[1]=root(n[1]);
     }
     return {byPin,byWire,byTag,wireGroup,nets,autoNames};
@@ -1324,7 +1325,8 @@ globalThis.Waffle = (() => {
       return wire.points;
     },
     // Cuts the wire back to the authored part between its stops and unmoved ends (`far`), or to the corners
-    // beside the moved ends, and returns the step that joins those ends to it again by `route(from, to)`.
+    // beside the moved ends, and returns the step that joins those ends to it again by `route(from, to)`: false
+    // when that finds no way.
     retract(start, end, far) {
       start ??= points[0]; end ??= points.at(-1);
       const last = base.length - 1, along = p => {
@@ -1344,13 +1346,15 @@ globalThis.Waffle = (() => {
       const core = held.length ? [on(held[0]), ...base.filter((_, n) => n > held[0] && n < held.at(-1)), on(held.at(-1))] : [start, start];
       wire.points = copyWirePoints(core);
       return route => {
-        let path = held.length ? core : route(start, end);
-        if (held.length && moveStart) {path = [...route(start, core[0]), ...path]; wire.points = copyWirePoints(path);}
-        if (held.length && moveEnd) path = [...path, ...route(core.at(-1), end)];
+        const legs = !held.length ? [[start, end]] : [moveStart && [start, core[0]], moveEnd && [core.at(-1), end]];
+        const [head, tail] = legs.map(leg => leg ? route(...leg) : []);
+        if (!head || legs[1] && !tail) return false;
+        let path = held.length ? [...head, ...core, ...tail] : head;
         path = path.filter((p, n) => !n || !same(p, path[n - 1]));
         if (path.length === 1) path.push(path[0]);
         wire.points = copyWirePoints(path);
         restoreWireStretch(wire, {base, path, spur});
+        return true;
       };
     }};
   }
@@ -1572,12 +1576,12 @@ globalThis.Waffle = (() => {
       }
       return structural ? null : affected;
     },
-    // Routes the follower wires in `only` afresh, one after another.
+    // Routes the follower wires in `only` afresh, one after another; false at the first that finds no way.
     reroute(targetFor, route, {only, far = false, reverse = false}) {
       const legs = [...[...routed.values()].map(r => ({...r, ends:r.ends.map(end => end && targetFor(end))})),
         ...branches.filter(b => b.wire).map(b => ({wire:b.wire, session:b.session, ends:[null, targetFor(b.at)]}))]
         .filter(r => only.has(r.wire)).map(r => r.session.retract(...r.ends, far));
-      for (const leg of reverse ? legs.reverse() : legs) leg(route);
+      return (reverse ? legs.reverse() : legs).every(leg => leg(route));
     }, finish() {
       const collapsed = new Set();
       for (const r of [...routed.values(), ...branches]) if (r.session?.spur && r.wire && r.wire.points.every(p => same(p, r.wire.points[0]))) collapsed.add(r.wire);
@@ -1602,8 +1606,9 @@ globalThis.Waffle = (() => {
     }
     return out;
   }
-  // What shares a net on a schematic, over the pins and everything that names or leads a net (connectivity's
-  // nodes) except the keys in `without`: key -> the first key of its net.
+  // What shares a net on a schematic, over the pins, everything that names or leads a net and the names themselves
+  // ("=SDA"), which lead on to other sheets (connectivity's nodes), except the keys in `without`: key -> the first
+  // key of its net.
   function pinGroups(items, defs, without = new Set()) {
     const nodes = [], nets = new Map(), out = new Map();
     connectivity({kind:"schematic", items}, defs, nodes);
