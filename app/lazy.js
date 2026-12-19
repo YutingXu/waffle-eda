@@ -7,6 +7,7 @@
 //   WaffleLazy.need("WaffleBOM")            -> Promise<WaffleBOM>  (array in, array out)
 //   WaffleLazy.has("WaffleBOM")             -> true when the global exists
 //   WaffleLazy.pending("WaffleBOM")         -> true while a load is in flight
+//   WaffleLazy.release("WaffleXSource")     -> lets a data-only module (a worker's source text) go; need() loads it again
 //   WaffleLazy.prefetch(["WaffleRouter"])   -> loads one module per idle period, never blocks
 //   WaffleLazy.forAction("bom","pcb")       -> globals an editor action needs, or null
 //   WaffleLazy.register("WaffleX",{scripts:["x.js"],css:["x.css"],deps:[]}, ["action-id"])
@@ -799,6 +800,18 @@ globalThis.WaffleLazy = (() => {
     loads.set(n, flight);
     return flight.promise;
   }
+  // A module that only holds data, such as a worker's source text, can be let go once it is used: its global and
+  // script element go, and the next need() runs its script again (from the browser's cache).
+  function release(n) {
+    const m = MODULES[n];
+    if (!m || loads.has(n) || globalThis[n] == null) return false;
+    for (const src of m.scripts) {
+      scripts.delete(src); done.delete(src);
+      for (const s of doc()?.querySelectorAll?.("script[src]") || []) if (s.getAttribute("src") === src) s.remove();
+    }
+    delete globalThis[n];
+    return true;
+  }
   let engineMissing = false;
   function need(names, options) {
     const wanted = list(names), measure = options?.measure !== false;
@@ -1528,6 +1541,6 @@ globalThis.WaffleLazy = (() => {
       delete input.dataset.queryFilter;
     };
   }
-  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
+  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
     modules: () => Object.keys(MODULES), actions: () => Object.keys(ACTIONS), board: () => [...BOARD]});
 })();
