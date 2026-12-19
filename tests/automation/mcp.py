@@ -591,7 +591,7 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(authored_files(self.dir), self.fixture)
         self.assertEqual(listed(), [])
         described = self.tool("list_commands", {"command": "release_revision"})["commands"][0]["description"]
-        self.assertIn("A folder project cannot save a frozen revision yet", described)
+        self.assertIn("a folder project cannot save a frozen revision yet", described)
         # The control: a new draft revision is saved and reads back.
         written = self.tool("run_command", {"command": "new_revision", "mode": "write", "source_sha256": self.digest, "args": {"letter": "D"}})
         self.assertEqual(written["untrusted_design_text"]["working"], "D")
