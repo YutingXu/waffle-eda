@@ -416,6 +416,11 @@ const done = (async () => {
     const {recs: r1, plan: p1} = await busLine(apiOf(one), 1);
     assert.deepEqual(r1.map(r => r.net), ["B1"]); assert.deepEqual(p1.endpoints.map(e => e.ref + "." + e.pin), ["U4.2"]);
     assert.deepEqual(p1.warnings, ["RN1.2 (B1) is in no series pin pair of RN1; it is left out."]);
+    // CN1 is as often a connector as a capacitor array: with no pairs it stays an endpoint, as before.
+    const conn = bus({pullup: false}), u5 = conn.documents.find(x => x.kind === "pcb").items.find(i => i.id === "U5");
+    u5.id = u5.ref = "CN1";
+    const {plan: pc} = await busLine(apiOf(conn), 0);
+    assert.deepEqual(pc.endpoints.map(e => e.ref + "." + e.pin), ["CN1.1", "U4.1"]); assert.deepEqual(pc.warnings, []);
   }
   {
     // An older host sends no `series`: the engine behaves as before (a network's pins are endpoints, its far side unreached).

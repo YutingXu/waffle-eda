@@ -25,15 +25,18 @@
   const CORNERS = ["typ", "min", "max"];
   const DEFAULT_LIMITS = Object.freeze({overshootPct: 15, undershootPct: 15, ringbackV: 0, crosstalkPct: 5, settleNs: null});
 
-  const PASSIVE = /^(R|C|L|FB|RN|RP|CN|LN)\d/i;
-  const isPassive = p => PASSIVE.test(p.ref || "") && p.pins.length === 2;
+  const isPassive = p => /^(R|C|L|FB|RN|RP|CN|LN)\d/i.test(p.ref || "") && p.pins.length === 2;
+  // A resistor network by its reference (the prefixes the host's pairing rule reads as one). Only these are left
+  // out when they have no pairs: CN1 is as often a connector, and a choke or a three-pad part keeps its pins as
+  // endpoints, as before.
+  const NETWORK = /^(RN|RA|RP|RR)\d/i;
   const kindOf = p => { const k = String(p.ref || "").match(/^[A-Za-z]+/)?.[0].toUpperCase() || ""; return k === "FB" ? "L" : k[0]; };
-  // A part's series elements as pin pairs: a two-pin passive is one; a part with more pins (a resistor network)
-  // has one per pair in the host's `series` (none for a bussed network). null: not a series part, or an older
-  // host that sends no `series`.
+  // A part's series elements as pin pairs: a two-pin passive is one; a part with more pins has one per pair in
+  // the host's `series` (none for a bussed resistor network). null: not a series part, or an older host that
+  // sends no `series`.
   function elementsOf(p) {
     if (isPassive(p)) return [p.pins];
-    if (p.pins.length <= 2 || !Array.isArray(p.series) || !(p.series.length || PASSIVE.test(p.ref || ""))) return null;
+    if (p.pins.length <= 2 || !Array.isArray(p.series) || !(p.series.length || NETWORK.test(p.ref || ""))) return null;
     const pin = n => p.pins.find(x => x.pin === String(n));
     return p.series.map(([a, b]) => [pin(a), pin(b)]).filter(([a, b]) => a && b);
   }
