@@ -489,6 +489,8 @@ COVERAGE = {
     "sch-power": (T, "add_power_port"), "via": I(PLACE_TOOL), "polygon-pour": I(PLACE_TOOL + " Pour with pour_polygons."),
     "pcb-pour-cutout": I(PLACE_TOOL + " Cutouts are polygons with cutout: true; repour with pour_polygons."), "via-fence": (C, "via_fence"),
     "logo": I("needs a picked image file; logos are graphics, so add_items covers the result."),
+    **{action: I("places Waffle's own artwork at the cursor; it is graphics, so add_items covers the result.")
+       for action in ("waffle-icon", "waffle-typemark", "waffle-lockup", "waffle-icon-copper")},
     # route
     # Route Suggestions (app/packages/pcb-routing/route-suggest.js): suggest_route returns the ghost and its alternatives as plans; the keys pick and accept them live.
     "route-suggest-accept": (T, "suggest_route"), "route-suggest-next": (T, "suggest_route"), "route-suggest-prev": (T, "suggest_route"), "route-suggest-word": (T, "suggest_route"),

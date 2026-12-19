@@ -101,6 +101,9 @@ web/
   favicon.svg, favicon.png (32), favicon-16.png, favicon.ico, icon-192.png, icon-512.png
 png/
   overview.png                  (contact-sheet.png with --contact)
+../app/packages/editor-tools/
+  board-marks.js                one-ink mark, "waffle EDA" and lockup as filled board regions (Place > Waffle icon), with the
+                                mark's finest gap opened so it prints in silkscreen
 tools/
   stack.js       geometry: an affine projection of cubic-Bezier rounded squares, so the output has no transforms
   icon.js        plate and shadow

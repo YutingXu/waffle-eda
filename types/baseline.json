@@ -252,6 +252,7 @@
     "app/packages/pcb-editing/layer-sets.js",
     "app/lazy.js",
     "app/packages/library/library-editor.js",
+    "app/packages/editor-tools/board-marks.js",
     "app/packages/editor-tools/logo-creator.js",
     "app/packages/history-diff-merge/merge3.js",
     "app/shell/canvas-host/minimap.js",
