@@ -15,7 +15,7 @@ module.exports = async function terminalDrag(browser) {
     await page.locator(".import-report").waitFor();
     await openDocument(page, {kind: "schematic"});
     await page.evaluate(async () => {
-      await WaffleLazy.need(["WaffleUndoStore", "WaffleWireEdit"]);
+      await WaffleLazy.need(["WaffleUndoStore", "WaffleWireEdit", "WaffleSchPlace"]);
       const h = WaffleNavHost, p = h.doc().items.find(i => i.ref === "R1");
       h.zoomTo([p.x - 16, p.y - 16, p.x + 20, p.y + 17], {margin: .02});
       globalThis.ATRIUM_UNDO_VERIFY = true;
