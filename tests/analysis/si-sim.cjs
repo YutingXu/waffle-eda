@@ -336,7 +336,9 @@ const done = (async () => {
     if (o.twoPin) for (let k = 0; k < 4; k++) pd.items.push({...part("R1" + k, "si-r0402", "33R", 20, {"1": "B" + k, "2": "B" + k + "_R"}), y: y(k)});
     else pd.items.push(part("RN1", "rn8", "33R", 20, rn, o.seriesPins ? {parameters: {SeriesPins: "1-5, 2-6, 3-7, 4-8"}} : {}));
     if (o.pullup !== false) pd.items.push(part("RN2", "rn5", "10k", 10, pull));
-    for (let k = 0; k < 4; k++) pd.items.push({id: "tb" + k, kind: "track", net: "B" + k, layer: "Top", width: 0.2, points: [[5, y(k)], [10, y(k)], [19.5, y(k)]]},
+    // o.term: an isolated 39 Ω array from the B lines (pins 1 to 4) to VTT (pins 5 to 8).
+    if (o.term) pd.items.push(part("RN3", "rn8", "39R", 15.5, {"1": "B0", "2": "B1", "3": "B2", "4": "B3", "5": "VTT", "6": "VTT", "7": "VTT", "8": "VTT"}));
+    for (let k = 0; k < 4; k++) pd.items.push({id: "tb" + k, kind: "track", net: "B" + k, layer: "Top", width: 0.2, points: [[5, y(k)], [10, y(k)], ...(o.term ? [[15, y(k)]] : []), [19.5, y(k)]]},
       {id: "tbr" + k, kind: "track", net: "B" + k + "_R", layer: "Top", width: 0.2, points: [[20.5, y(k)], [35, y(k)]]});
     return Waffle.validate(pp);
   }
@@ -365,7 +367,7 @@ const done = (async () => {
       assert.deepEqual([s.a, s.b], [pads.get("RN1." + (k + 1)), pads.get("RN1." + (8 - k))], "line " + k + ": the element sits on its own pads");
       assert.deepEqual(pb.endpoints.map(e => e.ref + "." + e.pin), ["U4." + (k + 1), "U5." + (k + 1)], "line " + k + ": no endpoint on RN1 or RN2");
       assert.deepEqual(pb.shunts, [], "the bussed array is left out, not stamped");
-      ok(pb.warnings.includes("RN2 is a network with no series pin pairs (bussed, or no SeriesPins parameter); it is left out."), JSON.stringify(pb.warnings));
+      ok(pb.warnings.includes("RN2 has no pin pairs (it reads as a bussed network; a SeriesPins parameter can name its pairs); it is left out."), JSON.stringify(pb.warnings));
     }
     // An element whose far net is not simulated is reported by its pins, as a two-pin part is by its reference.
     const near0 = EN.plan({nets: [b0], driver: "U4.1"});
@@ -416,6 +418,16 @@ const done = (async () => {
     const {recs: r1, plan: p1} = await busLine(apiOf(one), 1);
     assert.deepEqual(r1.map(r => r.net), ["B1"]); assert.deepEqual(p1.endpoints.map(e => e.ref + "." + e.pin), ["U4.2"]);
     assert.deepEqual(p1.warnings, ["RN1.2 (B1) is in no series pin pair of RN1; it is left out."]);
+    // An isolated array that terminates the lines to a rail: one shunt per line, no endpoint, no warning.
+    const term = apiOf(bus({pullup: false, term: true}));
+    assert.deepEqual((await term.call("simulation.channel", ["B0", {}], false)).parts.find(p => p.ref === "RN3").series, [["1", "8"], ["2", "7"], ["3", "6"], ["4", "5"]]);
+    const {plan: pt} = await busLine(term, 1);
+    assert.deepEqual(pt.shunts.map(s => [s.part.ref, s.pins, s.rail, s.kind, s.value]), [["RN3", ["2", "7"], "VTT", "R", 39]]);
+    assert.deepEqual(pt.endpoints.map(e => e.ref + "." + e.pin), ["U4.2", "U5.2"]); assert.deepEqual(pt.warnings, []);
+    // Pairs that name no pin of a part that is not a network leave its pins as endpoints.
+    const named = await hb.call("simulation.channel", ["B0", {}], false);
+    named.parts.find(p => p.ref === "U4").series = [["IN", "OUT"]];
+    assert.deepEqual(EN.plan({nets: [named], driver: "U4.1"}).endpoints.map(e => e.ref + "." + e.pin), ["U4.1"]);
     // CN1 is as often a connector as a capacitor array: with no pairs it stays an endpoint, as before.
     const conn = bus({pullup: false}), u5 = conn.documents.find(x => x.kind === "pcb").items.find(i => i.id === "U5");
     u5.id = u5.ref = "CN1";

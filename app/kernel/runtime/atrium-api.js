@@ -1105,11 +1105,13 @@ globalThis.WaffleAPI = (() => {
         if (i.kind !== "part") continue;
         const pn = i.pinNets ? Object.values(i.pinNets) : [];
         if (!pn.includes(name)) continue;
-        const def = D.get(i.def), pins = partPins(i.id);
-        // series: the pin pairs a signal passes through, by the rule length tuning and xSignals follow (not `through`, a per-xSignal choice).
+        const def = D.get(i.def), pins = partPins(i.id), placed = A.placedDefinition(D, i, d);
+        // series: the pin pairs a signal passes through, by the rule length tuning and xSignals follow (not `through`,
+        // a per-xSignal choice); for an array that only terminates to a rail, each resistor's pair.
+        const through = SG.seriesPairs(i, placed, project().signals);
         parts.push({id: i.id, ref: i.ref, value: i.value || "", def: i.def, defName: def?.name || "", parameters: plain(i.parameters) ? toPlain(i.parameters) : {},
           pins: pins.map(p => ({pin: String(p.number), name: p.name || "", net: p.net || "", x: p.x, y: p.y, layer: p.layer || "Top", w: p.w, h: p.h})),
-          series: SG.seriesPairs(i, A.placedDefinition(D, i, d), project().signals).map(([a, b]) => [String(a), String(b)])});
+          series: (through.length ? through : SG.railPairs(i, placed)).map(([a, b]) => [String(a), String(b)])});
         for (const p of pins) if (p.net === name) pads.push({part: i.id, ref: i.ref, pin: String(p.number), name: p.name || "", x: p.x, y: p.y, w: p.w, h: p.h, layer: p.layer || "Top", shape: p.shape});
       }
       const neighbours = [];

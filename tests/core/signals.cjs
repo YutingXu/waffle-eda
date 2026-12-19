@@ -329,4 +329,16 @@ const xsBoard = () => board(classBoard().items);
   const sot23Rn = {id: "rn3", footprint: {pads: [{number: "1"}, {number: "2"}, {number: "3"}]}};
   assert.deepEqual(S.seriesPairs({id: "p6", ref: "RN4", pinNets: {"1": "A", "2": "B"}}, sot23Rn, null, {through: true}), [], "through:true does not bypass odd 3-pin RN guard");
 }
+{
+  // An isolated array with one side on rails gives each resistor's pair, signal pin first; a bussed array,
+  // a series array and a part that is not a network give none.
+  const rn8 = {id: "rn8", footprint: {pads: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({number: String(n)}))}};
+  const term = {id: "t", ref: "RN7", pinNets: {"1": "A", "2": "B", "3": "C", "4": "D", "5": "VTT", "6": "VTT", "7": "VTT", "8": "VTT"}};
+  assert.deepEqual(S.series(term, rn8), [], "a signal does not cross a rail-terminated array");
+  assert.deepEqual(S.railPairs(term, rn8), [["1", "8"], ["2", "7"], ["3", "6"], ["4", "5"]]);
+  assert.deepEqual(S.railPairs({...term, pinNets: {"1": "+3V3", "2": "+3V3", "3": "", "4": "+3V3", "5": "D", "7": "B", "8": "A"}}, rn8), [["8", "1"], ["7", "2"], ["5", "4"]], "rails on the low pins; an unconnected resistor is skipped");
+  assert.deepEqual(S.railPairs({...term, pinNets: {"1": "+3V3", "2": "A", "3": "B", "4": "C", "5": "D", "6": "E", "7": "F", "8": "G"}}, rn8), [], "a bussed array has a pair with no rail end");
+  assert.deepEqual(S.railPairs({...term, pinNets: {"1": "A", "2": "B", "3": "C", "4": "D", "5": "D2", "6": "C2", "7": "B2", "8": "A2"}}, rn8), [], "a series array");
+  assert.deepEqual(S.railPairs({...term, ref: "U7"}, rn8), [], "not a network");
+}
 console.log("signals ok");

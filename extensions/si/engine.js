@@ -36,9 +36,10 @@
   // sends no `series`.
   function elementsOf(p) {
     if (isPassive(p)) return [p.pins];
-    if (p.pins.length <= 2 || !Array.isArray(p.series) || !(p.series.length || NETWORK.test(p.ref || ""))) return null;
-    const pin = n => p.pins.find(x => x.pin === String(n));
-    return p.series.map(([a, b]) => [pin(a), pin(b)]).filter(([a, b]) => a && b);
+    if (p.pins.length <= 2 || !Array.isArray(p.series)) return null;
+    const pin = n => p.pins.find(x => x.pin === String(n)), network = NETWORK.test(p.ref || "");
+    const pairs = p.series.map(([a, b]) => [pin(a), pin(b)]).filter(([a, b]) => a && b);
+    return pairs.length || network ? pairs : null; // pairs that name no pin of the part: its pins stay endpoints
   }
   // The pins of a network element in reports, so that the elements of RN1 can be told apart.
   const elementPins = s => (s.part.pins.length > 2 ? {pins: s.pins} : {});
@@ -121,7 +122,7 @@
       if (!pins.length) continue;
       const elements = elementsOf(p);
       if (elements) {
-        if (!elements.length) { warnings.push(p.ref + " is a network with no series pin pairs (bussed, or no SeriesPins parameter); it is left out."); continue; }
+        if (!elements.length) { warnings.push(p.ref + " has no pin pairs (it reads as a bussed network; a SeriesPins parameter can name its pairs); it is left out."); continue; }
         const kind = kindOf(p), val = CH.value(p.value), warn = w => { if (!warnings.includes(w)) warnings.push(w); };
         for (const pair of elements) {
           const on = pair.filter(x => pins.includes(x)), other = pair.find(x => !on.includes(x));

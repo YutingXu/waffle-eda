@@ -257,6 +257,21 @@ globalThis.WaffleSignals = (() => {
     if (pins.length === 2) return [[pins[0], pins[1]]];
     return [];
   }
+  // An isolated resistor array with one side on rails (a termination or pull-up array): each resistor's pair,
+  // [[signal pin, rail pin], ...]. series() reads such a part as bussed, since no signal crosses it. Every
+  // connected pair must have exactly one rail end, which a bussed array (one common pin) does not.
+  function railPairs(part, def) {
+    if (!part || !NETWORK.test(String(part.ref || ""))) return [];
+    const n = networkPinCount(part, def), out = [];
+    if (n < 4 || n % 2) return [];
+    for (let i = 1; i <= n / 2; i++) {
+      const a = String(i), b = String(n + 1 - i), na = part.pinNets?.[a], nb = part.pinNets?.[b];
+      if (!na || !nb) continue;
+      if (!supply(na) === !supply(nb)) return [];
+      out.push(supply(na) ? [b, a] : [a, b]);
+    }
+    return out;
+  }
   const across = (pairs, pin) => { for (const [a, b] of pairs) { if (a === pin) return b; if (b === pin) return a; } return null; };
   // Shared pairing helper for spanAll, length-tuning, xsignals and Altium export.
   // When `through` is true, honours an explicit through override on a part with two connected pins
@@ -1275,7 +1290,7 @@ globalThis.WaffleSignals = (() => {
     return n;
   }
 
-  return Object.freeze({VERSION, KINDS, validate, attach, bindOwner, projectOf, series, seriesPairs, seriesAcross, parsePins, model, scopeEnv, fromLegacy, toLegacy, canonicalLegacy, legacyOf, effective,
+  return Object.freeze({VERSION, KINDS, validate, attach, bindOwner, projectOf, series, seriesPairs, railPairs, seriesAcross, parsePins, model, scopeEnv, fromLegacy, toLegacy, canonicalLegacy, legacyOf, effective,
     edit, applyClasses, xsView, renameNet, hash, exportName, supply, directives, orientPair,
     // The netlist index of a board ({parts, pinsOf, gen}), as model() reads it.
     index});
