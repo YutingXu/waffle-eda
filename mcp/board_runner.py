@@ -88,6 +88,7 @@ MODULES = ModuleTable({
     "layout-transplant": _app("packages/pcb-placement/layout-transplant", "model", "placement", "blocks", "rooms", "pcb-edit", "stackup", "polygon-pour", "impedance", "impedance-plan", "si", "ipc2152", "drc", "drc-waivers", "connectivity", "query"),
     "paste-plan": _app("packages/editor-tools/paste-plan", "placement", "notebook", "calculations"),
     "edit-selection": _app("shell/workbench/edit-selection", "sch-objects", "paste-plan"),
+    "channels": _app("packages/schematic-authoring/channels", "model", "sch-objects", "wire-edit"),
     "notebook-image-format": _app("packages/notebook-authoring/notebook-image-format", "mcad-xml"),
     "notebook-images": _app("packages/notebook-authoring/notebook-images", "model", "notebook-image-format"),
     "preferred-values": _app("shared/engineering-constants/preferred-values"),

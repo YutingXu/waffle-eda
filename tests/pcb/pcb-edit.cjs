@@ -4,7 +4,7 @@
 // and the selection filter; object snap and HUD (with per-move benchmarks); teardrops;
 // the flipped board camera (canvas.js, once integrated).
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "fab-outputs", "connectivity", "rules", "router", "edit-selection", "smart-guides", "via-fence", "pcb-edit", "teardrops"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "fab-outputs", "connectivity", "rules", "router", "edit-selection", "smart-guides", "via-fence", "pcb-edit", "teardrops", "sch-author"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("./dense-board.js");
 const A = Waffle, E = WafflePCBEdit, T = WaffleTeardrops, PCB = WafflePCBAppearance;
 const now = typeof performance !== "undefined" ? () => performance.now() : () => Date.now();
@@ -253,6 +253,14 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   assert.equal(onT1.find(i => i.teardropAnchor === "v1").points.length, 4, "straight teardrops are quads");
   assert.ok(p.skipped.some(s => s.track === "t2"), "a teardrop that would break clearance to net C is skipped");
   T.apply(d, p);
+  // delete_items and move_component (sch-author.js) leave no teardrop or length tuning of a track that is gone.
+  {
+    const cut = A.clone(d), project = {library: [], documents: [cut]};
+    cut.lengthTuning = {version: 1, meanders: [{id: "m1", source: {trackId: "t1"}}, {id: "m2", source: {trackId: "t2"}}]};
+    WaffleSchAuthor.deleteItems(project, {document: cut.id, ids: ["t1"]});
+    assert.ok(!cut.items.some(i => i.id === "t1" || i.teardropTrack === "t1"));
+    assert.deepEqual(cut.lengthTuning.meanders.map(m => m.id), ["m2"]);
+  }
   const n = d.items.filter(T.isTeardrop).length;
   // Regeneration replaces, never stacks.
   const again = T.plan(d, defs, {style: "curved"}); assert.equal(again.remove.length, n); T.apply(d, again);

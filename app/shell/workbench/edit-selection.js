@@ -73,5 +73,20 @@ globalThis.WaffleEditSelection = (() => {
       finish(){return !existingOnly && !!attachments?.finish();}
     };
   }
-  return {capture,demand,prepare,translation,originOf};
+  // Takes `targets` off a sheet or a board with what only they carried: the wires that joined a removed part's
+  // pins, the junctions those leave behind, the length tuning of removed tracks and the rules of removed
+  // calculations. Every delete comes here (call inside edit(), which then settles the teardrops). Returns the
+  // pruned junctions, and what to tell edit() was touched.
+  function remove(project,doc,defs,targets,{query=null,invalidate=null}={}){
+    const ids=new Set(targets.map(i=>i.id)),gone=[...targets],W=doc.kind==="schematic"?globalThis.WaffleWireEdit:null;
+    for(const w of A.implicitPinWires(doc,defs,targets,{selected:ids,query}))if(!ids.has(w.id)){ids.add(w.id);gone.push(w);}
+    const beforePolys=W?.wireSnapshot(doc,defs,gone,query)||[];
+    A.takeItems(doc,ids);
+    const pruned=beforePolys.length?W.finish(doc,defs,[],{beforePolys,query,invalidate}):[];
+    const meanders=doc.kind==="pcb" && A.pruneOrphanMeanders(doc,ids);
+    const rules=targets.some(i=>i.calculation?.primaryAssertionId||i.calculation?.assertions?.length);
+    if(rules)globalThis.WaffleCalculations?.syncRules(project);
+    return {pruned,touched:[{doc,items:[...gone,...pruned],...(meanders?{fields:["lengthTuning"]}:null)},...(rules?[{fields:["rules"]}]:[])]};
+  }
+  return {capture,demand,prepare,translation,remove,originOf};
 })();

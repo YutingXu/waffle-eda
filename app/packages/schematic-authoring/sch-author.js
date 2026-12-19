@@ -329,8 +329,10 @@ globalThis.WaffleSchAuthor = (() => {
     if (part.locked) fail(part.ref + " is locked.");
     const x = num(a.x) ? a.x : part.x + (num(a.dx) ? a.dx : 0), y = num(a.y) ? a.y : part.y + (num(a.dy) ? a.dy : 0);
     if (!num(x) || !num(y)) fail("Give x and y (or dx and dy) in mm.");
-    part.x = round(x); part.y = round(y);
-    if (a.rotation != null) { if (!num(a.rotation)) fail("rotation is in degrees."); part.angle = round(((a.rotation % 360) + 360) % 360); }
+    if (a.rotation != null && !num(a.rotation)) fail("rotation is in degrees.");
+    const defs = defsOf(p), PE = globalThis.WafflePCBEdit;
+    PE.applyField(doc, p, [part.id], "pose", {x: round(x), y: round(y), ...(a.rotation != null ? {angle: round(((a.rotation % 360) + 360) % 360)} : {})}, defs);
+    PE.settle(doc, p, defs);
     return {id: part.id, document_id: doc.id, ref: part.ref, at: [part.x, part.y], rotation: part.angle || 0};
   }
   function deleteItems(p, a) {
@@ -353,22 +355,17 @@ globalThis.WaffleSchAuthor = (() => {
     for (const d of docs) for (const i of d.items) if (ids.has(i.id)) { found.add(i.id); if (i.locked) fail((i.ref || i.kind) + " is locked. Unlock it first."); }
     for (const id of ids) if (!found.has(id)) missing.push(id);
     if (missing.length) fail("Not found: " + missing.slice(0, 20).join(", ") + ".");
-    const defs = defsOf(p), WE = wireEdit();
+    const defs = defsOf(p), row = (d, i) => ({id: i.id, kind: i.kind, document_id: d.id, ...(i.ref ? {ref: i.ref} : {})});
     for (const d of docs) {
-      const drop = new Set(ids);
-      if (d.kind === "schematic" && A.implicitPinWires) {
-        const parts = d.items.filter(i => i.kind === "part" && ids.has(i.id));
-        if (parts.length) for (const w of A.implicitPinWires(d, defs, parts, {selected: ids})) drop.add(w.id);
-      }
-      const gone = d.kind === "schematic" ? d.items.filter(i => drop.has(i.id)) : [];
-      const beforePolys = gone.length ? WE?.wireSnapshot?.(d, defs, gone) || [] : [];
-      const keep = [];
-      for (const i of d.items) {
-        if (ids.has(i.id)) removed.push({id: i.id, kind: i.kind, document_id: d.id, ...(i.ref ? {ref: i.ref} : {})});
-        else if (!drop.has(i.id)) keep.push(i);
-      }
-      d.items = keep;
-      if (beforePolys.length) for (const j of WE?.finish?.(d, defs, [], {beforePolys}) || []) removed.push({id: j.id, kind: j.kind, document_id: d.id});
+      const targets = d.items.filter(i => ids.has(i.id)), CH = d.channelGroups?.length ? globalThis.WaffleSchChannels : null;
+      if (!targets.length) continue;
+      const own = CH?.linkedOwners(d, targets)[0];
+      if (own) fail(own.channel.label + " is a linked channel and follows its master. Delete the object in the master channel, or unlink " + own.channel.label + " in the editor first.");
+      CH?.prepareSettle(d);
+      const {pruned} = globalThis.WaffleEditSelection.remove(p, d, defs, targets);
+      globalThis.WafflePCBEdit.settle(d, p, defs);
+      CH?.settle(p, d, defs);
+      removed.push(...targets.map(i => row(d, i)), ...pruned.map(i => row(d, i)));
     }
     return {removed, ...(hit ? Q.resolved([hit]) : {})};
   }

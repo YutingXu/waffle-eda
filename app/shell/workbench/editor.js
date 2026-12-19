@@ -1418,31 +1418,30 @@
     guides.command(a,{doc,defs:()=>defs,selection:selectedIds,unit,info,promptValue,edit,
       guard:(ids,retry)=>!pcbEdit||pcbEdit.guardLocked(ids,"Move",retry),wires:part=>view.connectedWires(doc(),defs,part),followDesignators});
   }
+  // Returns whether the objects went: a lock, a linked channel or a read-only document keeps them.
   function deleteSelection(){
-    if(!selectedIds.size)return;
-    if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Delete",()=>deleteSelection()))return;
+    if(!selectedIds.size)return false;
+    if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Delete",()=>deleteSelection()))return false;
     const d=doc(),targets=selectedItems();
-    if(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(d,targets))return;
+    if(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(d,targets))return false;
     const ids=new Set(targets.map(i=>i.id)),left=[...selectedIds].filter(id=>!ids.has(id));
-    const gone=[...targets];
-    for(const w of A.implicitPinWires(d,defs,targets,{selected:ids,query:b=>view.query(d,defs,b)}))if(!ids.has(w.id)){ids.add(w.id);gone.push(w);}
-    const beforePolys=schSnapshot(d,gone);
-    const removedAssertions=targets.some(i=>i.calculation?.primaryAssertionId||i.calculation?.assertions?.length);
-    let prunedMeanders=0;
-    // The edit names what it removes (the wires that only joined a removed part's pins go with it), and
-    // the rule book when a calculation's checks go with it.
-    const touched=()=>prunedMeanders||removedAssertions?[{doc:d,items:gone,...(prunedMeanders?{fields:["lengthTuning"]}:null)},...(removedAssertions?[{fields:["rules"]}]:[])]:gone;
-    // (Takes them off the list by the places the journal keeps; many, or two objects under one id, by one
-    // pass over the list, which removes both.)
-    edit(()=>{A.takeItems(doc(),ids);if(!pcb()&&beforePolys.length)gone.push(...schWireFinish(d,[],false,beforePolys));if(pcb()&&d.lengthTuning?.meanders?.length)prunedMeanders=A.pruneOrphanMeanders(doc(),ids);if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,touched);
+    let touched;
+    return edit(()=>{
+      ({touched}=WaffleEditSelection.remove(project,d,defs,targets,{query:b=>view.query(d,defs,b),invalidate:xs=>invalidateViews(d,xs)}));
+      assignSelection(left);
+    },undefined,()=>touched)!==false;
   }
   function storeSelection(copy,cut){
     if(!copy)return;
     const explicit=copy.items.filter(item=>!A.isImplicitWire?.(item)||selectedIds.has(item.id));
     if(cut && (copy.doc!==current || selectedItems().length!==explicit.length || explicit.some(item=>!selectedIds.has(item.id))))
       throw Error("Selection changed. Cut again to remove the selected objects.");
-    clipboard=copy;if(cut)deleteSelection();syncTools();
-    info(explicit.length+(explicit.length===1?" object":" objects")+(cut?" cut":" copied"));return copy;
+    // A cut that removes nothing leaves the objects on the clipboard as a copy, and what refused it says why.
+    const removed=cut && deleteSelection();
+    if(cut && !removed)copy.cut=false;
+    clipboard=copy;syncTools();
+    if(removed || !cut)info(explicit.length+(explicit.length===1?" object":" objects")+(cut?" cut":" copied"));
+    return copy;
   }
   function placePlan(plan){
     if(!plan)return;

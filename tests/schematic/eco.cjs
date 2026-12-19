@@ -373,6 +373,7 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   const {p,pcb}=scratch();pcb.boardShape={version:1,contour:[],cutouts:[[]]};
   assert.throws(()=>W.setBoardOutline(p,{rect:[0,0,10,10]}),/cutout/);
   assert.equal(W.setBoardOutline(p,{rect:[0,0,10,10],replaceCutouts:true}).replaced.cutouts,1);
+  load(["paste-plan","edit-selection","pcb-edit"]);
   assert.throws(()=>W.deleteItems(p,{designators:["R1"]}),/Name the document/);
   assert.equal(W.deleteItems(p,{designators:["R1"],document:p.documents[0].id}).removed.length,1);
 }
