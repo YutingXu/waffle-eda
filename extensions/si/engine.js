@@ -31,14 +31,16 @@
   // endpoints, as before.
   const NETWORK = /^(RN|RA|RP|RR)\d/i;
   const kindOf = p => { const k = String(p.ref || "").match(/^[A-Za-z]+/)?.[0].toUpperCase() || ""; return k === "FB" ? "L" : k[0]; };
-  // A part's series elements as pin pairs: a two-pin passive is one; a part with more pins has one per pair in
-  // the host's `series` (none for a bussed resistor network). null: not a series part, or an older host that
-  // sends no `series`.
+  // A part's elements as pin pairs: a two-pin passive is one; a part with more pins has one per pair in the
+  // host's `series` and `rails` (none for a bussed resistor network). A `rails` pair is [signal pin, rail pin] and
+  // carries rail: true: the host says which end is the rail, whatever the net is called. null: not such a part,
+  // or an older host that sends no `series`.
   function elementsOf(p) {
     if (isPassive(p)) return [p.pins];
     if (p.pins.length <= 2 || !Array.isArray(p.series)) return null;
     const pin = n => p.pins.find(x => x.pin === String(n)), network = NETWORK.test(p.ref || "");
-    const pairs = p.series.map(([a, b]) => [pin(a), pin(b)]).filter(([a, b]) => a && b);
+    const of = (list, rail) => (Array.isArray(list) ? list : []).map(([a, b]) => Object.assign([pin(a), pin(b)], {rail})).filter(([a, b]) => a && b);
+    const pairs = [...of(p.series, false), ...of(p.rails, true)];
     return pairs.length || network ? pairs : null; // pairs that name no pin of the part: its pins stay endpoints
   }
   // The pins of a network element in reports, so that the elements of RN1 can be told apart.
@@ -49,7 +51,7 @@
     const out = [];
     for (const p of rec.parts || []) for (const pair of elementsOf(p) || []) {
       const on = pair.filter(x => x.net === rec.net), other = pair.find(x => x.net !== rec.net);
-      if (on.length === 1 && other?.net && !CH.isRail(other.net) && !have.includes(other.net) && !out.includes(other.net)) out.push(other.net);
+      if (on.length === 1 && !pair.rail && other?.net && !CH.isRail(other.net) && !have.includes(other.net) && !out.includes(other.net)) out.push(other.net);
     }
     return out;
   }
@@ -130,7 +132,7 @@
           if (on.length === 2) {
             if (!(val > 0) && !(kind === "R" && val === 0)) warn(p.ref + " (" + (p.value || "no value") + ") has no usable value; it is treated as a short.");
             series.push({part: p, pins: on.map(x => x.pin), kind, value: val, a: padNode.get(p.id + "/" + on[0].pin), b: padNode.get(p.id + "/" + on[1].pin)});
-          } else if (CH.isRail(other.net)) {
+          } else if (pair.rail ? other === pair[1] : CH.isRail(other.net)) {
             if (!(val > 0)) warn(p.ref + " (" + (p.value || "no value") + ") has no usable value; it is left out.");
             shunts.push({part: p, pins: [on[0].pin, other.pin], kind, value: val, node: padNode.get(p.id + "/" + on[0].pin), rail: other.net, v: CH.railVoltage(other.net)});
           } else warnings.push(p.ref + (isPassive(p) ? "" : " (" + pair[0].pin + "-" + pair[1].pin + ")") + " connects " + on[0].net + " to " + (other.net || "nothing") + ", which is not simulated; it is left out.");

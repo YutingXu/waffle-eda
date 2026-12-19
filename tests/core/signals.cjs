@@ -335,10 +335,16 @@ const xsBoard = () => board(classBoard().items);
   const rn8 = {id: "rn8", footprint: {pads: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({number: String(n)}))}};
   const term = {id: "t", ref: "RN7", pinNets: {"1": "A", "2": "B", "3": "C", "4": "D", "5": "VTT", "6": "VTT", "7": "VTT", "8": "VTT"}};
   assert.deepEqual(S.series(term, rn8), [], "a signal does not cross a rail-terminated array");
-  assert.deepEqual(S.railPairs(term, rn8), [["1", "8"], ["2", "7"], ["3", "6"], ["4", "5"]]);
-  assert.deepEqual(S.railPairs({...term, pinNets: {"1": "+3V3", "2": "+3V3", "3": "", "4": "+3V3", "5": "D", "7": "B", "8": "A"}}, rn8), [["8", "1"], ["7", "2"], ["5", "4"]], "rails on the low pins; an unconnected resistor is skipped");
-  assert.deepEqual(S.railPairs({...term, pinNets: {"1": "+3V3", "2": "A", "3": "B", "4": "C", "5": "D", "6": "E", "7": "F", "8": "G"}}, rn8), [], "a bussed array has a pair with no rail end");
-  assert.deepEqual(S.railPairs({...term, pinNets: {"1": "A", "2": "B", "3": "C", "4": "D", "5": "D2", "6": "C2", "7": "B2", "8": "A2"}}, rn8), [], "a series array");
-  assert.deepEqual(S.railPairs({...term, ref: "U7"}, rn8), [], "not a network");
+  const rails = (p, d = rn8, store) => S.channelPairs(p, d, store);
+  assert.deepEqual(rails(term), {series: [], rails: [["1", "8"], ["2", "7"], ["3", "6"], ["4", "5"]]});
+  assert.deepEqual(rails({...term, pinNets: {"1": "+3V3", "2": "+3V3", "3": "", "4": "+3V3", "5": "D", "7": "B", "8": "A"}}).rails, [["8", "1"], ["7", "2"], ["5", "4"]], "rails on the low pins; an unconnected resistor is skipped");
+  assert.deepEqual(rails({...term, pinNets: {"1": "+3V3", "2": "A", "3": "B", "4": "C", "5": "D", "6": "E", "7": "F", "8": "G"}}), {series: [], rails: []}, "a bussed array has a pair with no rail end");
+  const through = [["1", "8"], ["2", "7"], ["3", "6"], ["4", "5"]];
+  assert.deepEqual(rails({...term, pinNets: {"1": "A", "2": "B", "3": "C", "4": "D", "5": "D2", "6": "C2", "7": "B2", "8": "A2"}}), {series: through, rails: []}, "a series array");
+  assert.deepEqual(rails({...term, ref: "U7"}), {series: [], rails: []}, "not a network");
+  // A through pair with one end on a rail (a series array with one resistor used as a pull-up) is a rail pair.
+  assert.deepEqual(rails({...term, pinNets: {"1": "A", "2": "B", "3": "C", "4": "D", "5": "D2", "6": "C2", "7": "+3V3", "8": "A2"}}),
+    {series: [["1", "8"], ["3", "6"], ["4", "5"]], rails: [["2", "7"]]});
+  assert.deepEqual(rails({id: "r", ref: "R9", pinNets: {"1": "+3V3", "2": "A"}}, null), {series: [], rails: [["2", "1"]]}, "a two-pin pull-up");
 }
 console.log("signals ok");

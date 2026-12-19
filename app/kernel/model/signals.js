@@ -273,6 +273,18 @@ globalThis.WaffleSignals = (() => {
     return out;
   }
   const across = (pairs, pin) => { for (const [a, b] of pairs) { if (a === pin) return b; if (b === pin) return a; } return null; };
+  // What a channel model needs of a part: `series`, the pairs a signal passes through, and `rails`, the pairs
+  // that end on a rail ([signal pin, rail pin]): a through pair with one supply end, or the pairs of an isolated
+  // array terminated to rails. The host says which end is the rail, so that a model need not guess from names.
+  function channelPairs(part, def, store) {
+    const through = seriesPairs(part, def, store), out = {series: [], rails: []};
+    const rail = k => { const n = part.pinNets?.[k]; return !!n && supply(n); };
+    for (const [a, b] of through) {
+      if (rail(a) === rail(b)) out.series.push([a, b]); else out.rails.push(rail(a) ? [b, a] : [a, b]);
+    }
+    if (!through.length) out.rails = railPairs(part, def);
+    return out;
+  }
   // Shared pairing helper for spanAll, length-tuning, xsignals and Altium export.
   // When `through` is true, honours an explicit through override on a part with two connected pins
   // (Altium Dest Pin equivalent), while still respecting explicit SeriesPins / store.series / multi-pad networks.
@@ -1290,7 +1302,7 @@ globalThis.WaffleSignals = (() => {
     return n;
   }
 
-  return Object.freeze({VERSION, KINDS, validate, attach, bindOwner, projectOf, series, seriesPairs, railPairs, seriesAcross, parsePins, model, scopeEnv, fromLegacy, toLegacy, canonicalLegacy, legacyOf, effective,
+  return Object.freeze({VERSION, KINDS, validate, attach, bindOwner, projectOf, series, seriesPairs, channelPairs, seriesAcross, parsePins, model, scopeEnv, fromLegacy, toLegacy, canonicalLegacy, legacyOf, effective,
     edit, applyClasses, xsView, renameNet, hash, exportName, supply, directives, orientPair,
     // The netlist index of a board ({parts, pinsOf, gen}), as model() reads it.
     index});
