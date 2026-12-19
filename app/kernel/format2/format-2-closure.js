@@ -120,22 +120,23 @@ globalThis.WaffleFormat2Closure = (() => {
       } else if (ref.kind === "import-index") {
         const I = G.WaffleImportSidecars;
         if (!I) fail("unsupported-feature", "The import provenance reader is unavailable.");
-        let binding;
+        let binding, inputs;
         try {
           binding = I.parse(raw, {kind: "importIndex", id: ref.id, path: ref.path});
           sha256 = provenanceDigest(raw, physicalSha256);
+          inputs = binding.inputs;
         } catch (error) { // silent: probe (the open reports it: unreadable)
-          // An import record is provenance beside the design. One this reader cannot use stays in the
-          // folder byte for byte, and the project opens without it (import-sidecars.js unreadable note).
-          unreadable.push({path: ref.path, id: ref.id, reason: error.message});
-          members.push({path: ref.path, kind: ref.kind, sha256, physicalSha256, length});
-          continue;
+          // An import record is provenance beside the design. One this reader cannot use stays in the folder
+          // byte for byte with its originals, and the project opens without it (import-sidecars.js unreadable).
+          const lost = I.unreadable(raw, ref, error);
+          unreadable.push(lost);
+          inputs = lost.inputs;
         }
-        onBinding?.(binding);
-        for (const required of I.dependencies(binding)) {
-          const input = binding.inputs.find(input => input.sha256 === required.sha256);
+        if (binding) onBinding?.(binding);
+        for (const required of I.dependencies({inputs})) {
+          const input = inputs.find(input => input.sha256 === required.sha256);
           if (!input?.id) fail("invalid-member", "The import binding lacks the input " + required.path + ".");
-          enqueue({...required, kind: "source", bindingPath: binding.ref.path, inputId: input.id});
+          enqueue({...required, kind: "source", bindingPath: ref.path, inputId: input.id});
         }
       } else {
         const archived = ref.kind === "archived", opaque = ref.kind === "opaque";
