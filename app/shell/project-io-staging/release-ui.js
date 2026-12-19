@@ -284,6 +284,7 @@ globalThis.WaffleReleaseUI = (() => {
             touch(true);
           }
         })), {title: "Add an output to " + g.label});
+        add.setAttribute("aria-label", "Add an output to " + g.label);
         add.prepend(K.icon("plus"));
         add.disabled = !addableKinds().length;
         const content = outs.length ? K.list(outs.map(outputRow), {label: g.label}) : K.empty({text: "No outputs in " + g.label.toLowerCase()});
