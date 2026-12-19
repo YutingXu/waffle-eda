@@ -32,7 +32,7 @@ globalThis.WaffleI18nDOM = (() => {
     {selector: ".fps-dialog", namespaces: ["fab", "dfm"]},
     {selector: '.ui-tool-surface[data-tool-surface="thermal"], [data-tool="thermal"]', namespaces: ["thermal"]},
     {selector: ".si-dialog, [data-extension=\"waffle.si\"]", namespaces: ["si"]},
-    {selector: ".gp-dialog, .gp-bind, .gp-finalise, .gp-addpart", namespaces: ["generic"]},
+    {selector: ".gp-dialog, .gp-generic", namespaces: ["generic"]},
     {selector: ".cmdbar", namespaces: ["cmdbar"]},
     {selector: ".rset-dialog, .rgrp", namespaces: ["rules"]},
     {selector: ".rel-dialog", namespaces: ["related"]},
