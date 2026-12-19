@@ -143,7 +143,7 @@ gpu_pour_lod() {
 rust_equivalence() { local m; for m in wasm js; do ATRIUM_ENGINE=$m scripts/test-jsc.sh engine engine-pour pour-fuzz pour-fuzz-board drc-equivalence connectivity || return 1; done; }
 swift_typecheck() {
   xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path $scratch/swift-cache \
-    native/macos/main.swift native/macos/FolderTransactions.swift native/macos/FolderWatch.swift native/macos/ProjectWrites.swift native/macos/HostState.swift native/macos/ExternalTools.swift native/macos/LanRelay.swift native/macos/NotebookMedia.swift native/macos/NotebookFolderMedia.swift
+    native/macos/main.swift native/macos/FolderTransactions.swift native/macos/FolderWatch.swift native/macos/ProjectWrites.swift native/macos/HostState.swift native/macos/ExternalTools.swift native/macos/LanRelay.swift native/macos/NotebookMedia.swift native/macos/NotebookFolderMedia.swift native/macos/Updater.swift
 }
 folder_transactions() {
   xcrun swiftc -O -swift-version 5 -module-cache-path "$scratch/swift-cache" \
@@ -236,6 +236,7 @@ for step in $steps; do
              run "host conformance ratchet" python3 -B native/tests/host-conformance/run.py --ratchet ;;
     swift)   run "swift typecheck native/macos" swift_typecheck
              run "macOS folder transaction and conflict recovery" folder_transactions
+             run "macOS Install update (throwaway signing identity)" sh native/tests/updater/run.sh
              run "host conformance: macOS, Linux backend, browser double" host_conformance
              run "build-mac.sh (universal, ad hoc)" build_app
              for t in git_head host_state project_journal source_copies project_archive import_save_exports external_tools lan_relay power_saver self_update tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done

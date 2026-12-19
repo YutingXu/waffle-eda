@@ -91,7 +91,7 @@ def folder_problems(recorded, now):
 
 
 def release_key_problems(source):
-    """The Windows and Linux hosts read PUBLIC_KEY from this exact line (Install Update). A committed
+    """The macOS, Windows and Linux hosts read PUBLIC_KEY from this exact line (Install update). A committed
     key must be one openssl makes: canonical and of prime order. The verifiers refuse only small-order
     keys, so this is where a key with a small-order part is caught, once."""
     exact = re.findall(r'^  const PUBLIC_KEY = "([0-9a-f]{64})?";$', source, re.M)

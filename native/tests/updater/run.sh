@@ -1,0 +1,112 @@
+#!/bin/sh
+# Install update on macOS (native/macos/Updater.swift) with real universal Mach-O signatures. The two throwaway
+# self-signed identities live in a scratch keychain that is deleted at the end; `security` and `codesign` run with
+# HOME in the scratch folder, so the keychain never joins the user's search list.
+#
+#   sh native/tests/updater/run.sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
+work=$(mktemp -d "${TMPDIR:-/tmp}/waffle-updater-test.XXXXXX")
+home="$work/home"
+keychain="$work/signing.keychain-db"
+volume="$work/read-only"
+mkdir -p "$home"
+sec() { HOME="$home" security "$@"; }
+cleanup() {
+    if [ -d "$volume" ]; then hdiutil detach -quiet -force "$volume" >/dev/null 2>&1 || true; fi
+    if [ -f "$keychain" ]; then sec delete-keychain "$keychain" >/dev/null 2>&1 || true; fi
+    chmod -R u+w "$work" 2>/dev/null || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+umask 077
+
+# Bundles: NAME VERSION [C source]
+bundle() {
+    mkdir -p "$work/$1/Contents/MacOS" "$work/$1/Contents/Resources"
+    python3 - "$work/$1/Contents/Info.plist" "$2" <<'PY'
+import plistlib, sys
+with open(sys.argv[1], "wb") as file:
+    plistlib.dump({"CFBundleIdentifier": "org.waffle.editor", "CFBundleExecutable": "Waffle", "CFBundleShortVersionString": sys.argv[2],
+                   "CFBundleVersion": "1", "CFBundlePackageType": "APPL"}, file)
+PY
+    TMPDIR="$work" xcrun clang -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 "${3:-$work/exit.c}" -o "$work/$1/Contents/MacOS/Waffle"
+}
+printf 'int main(void) { return 0; }\n' > "$work/exit.c"
+# Started by the worker as the new version: reports ready, then stays until the worker removes the update folder.
+cat > "$work/ready.c" <<'C'
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    if (argc != 3 || strcmp(argv[1], "--waffle-update-ready")) return 1;
+    char parent[PATH_MAX], stage[PATH_MAX], marker[PATH_MAX];
+    if (!realpath(argv[0], parent)) return 2;
+    for (int i = 0; i < 4; ++i) *strrchr(parent, '/') = 0;
+    snprintf(stage, sizeof(stage), "%s/%s", parent, argv[2]);
+    snprintf(marker, sizeof(marker), "%s/ready", stage);
+    FILE *file = fopen(marker, "w");
+    if (!file) return 3;
+    fprintf(file, "%d", getpid());
+    fclose(file);
+    for (int i = 0; i < 200 && !access(stage, F_OK); ++i) usleep(50000);
+    return access(stage, F_OK) == 0 ? 4 : 0;
+}
+C
+
+identity() {
+    printf '%s\n' '[req]' 'distinguished_name=dn' 'x509_extensions=ext' 'prompt=no' '[dn]' "CN=$1" '[ext]' \
+        'basicConstraints=critical,CA:false' 'keyUsage=critical,digitalSignature' 'extendedKeyUsage=critical,codeSigning' > "$work/$2.cnf"
+    openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 -keyout "$work/$2.key" -out "$work/$2.pem" -config "$work/$2.cnf" 2>/dev/null
+    openssl pkcs12 -export -inkey "$work/$2.key" -in "$work/$2.pem" -out "$work/$2.p12" -passout pass:fixture \
+        -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1
+    sec import "$work/$2.p12" -k "$keychain" -P fixture -T /usr/bin/codesign >/dev/null
+    openssl x509 -in "$work/$2.pem" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f'
+}
+sec create-keychain -p fixture "$keychain"
+sec unlock-keychain -p fixture "$keychain"
+leaf=$(identity "Waffle Updater Test" test)
+other=$(identity "Waffle Updater Other" other)
+sec set-key-partition-list -S apple-tool:,apple: -s -k fixture "$keychain" >/dev/null
+sign() { HOME="$home" codesign --force --sign "$1" --keychain "$keychain" --timestamp=none --identifier org.waffle.editor "$work/$2"; }
+
+# A throwaway Ed25519 key: the 32-byte seed and public key end their DER encodings.
+openssl genpkey -algorithm ed25519 -outform DER -out "$work/update-key.der"
+tail -c 32 "$work/update-key.der" > "$work/update-seed"
+public=$(openssl pkey -inform DER -in "$work/update-key.der" -pubout -outform DER | tail -c 32 | xxd -p -c 64)
+
+bundle New.app 1.2.0
+bundle Ready.app 1.2.0 "$work/ready.c"
+bundle Installed.app 1.1.0
+# The installed build's own pins: its page's key line and its signing leaf.
+mkdir -p "$work/Installed.app/Contents/Resources/app/shell/workbench"
+printf '  const PUBLIC_KEY = "%s";\n' "$public" > "$work/Installed.app/Contents/Resources/app/shell/workbench/update-check.js"
+printf '%s\n' "$leaf" > "$work/Installed.app/Contents/Resources/signing-leaf.txt"
+ditto "$work/New.app" "$work/AdHoc.app"
+ditto "$work/New.app" "$work/Other.app"
+ditto "$work/New.app" "$work/OtherRequirement.app"
+ditto "$work/Installed.app" "$work/Unsigned.app"
+sign "Waffle Updater Test" New.app
+sign "Waffle Updater Test" Ready.app
+sign "Waffle Updater Test" Installed.app
+sign "Waffle Updater Other" Other.app
+sign - AdHoc.app
+HOME="$home" codesign --force --sign "Waffle Updater Test" --keychain "$keychain" --timestamp=none --identifier org.waffle.editor \
+    -r="designated => identifier \"org.waffle.editor\" and certificate leaf = H\"$leaf\" and identifier \"org.waffle.editor\"" \
+    "$work/OtherRequirement.app"
+# As scripts/build-dmg.sh packs Waffle-<version>-macOS.zip.
+for app in New Other AdHoc; do
+    mkdir "$work/zip-$app" && ditto "$work/$app.app" "$work/zip-$app/Waffle.app"
+    ditto -c -k --keepParent --norsrc --noextattr --noqtn --noacl "$work/zip-$app/Waffle.app" "$work/$app.zip"
+done
+# The installed copy on a read-only volume.
+mkdir "$work/volume" && ditto "$work/Installed.app" "$work/volume/Waffle.app"
+hdiutil create -quiet -srcfolder "$work/volume" -format UDZO "$work/volume.dmg"
+hdiutil attach -quiet -readonly -nobrowse -mountpoint "$volume" "$work/volume.dmg"
+
+xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos13.0" -module-cache-path "$work/module-cache" \
+    "$root/native/macos/Updater.swift" "$root/native/tests/updater/tests.swift" -o "$work/tests"
+"$work/tests" "$work" "$leaf" "$other" "$root"
