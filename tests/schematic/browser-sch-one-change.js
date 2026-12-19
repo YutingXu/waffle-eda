@@ -1,0 +1,142 @@
+"use strict";
+// A grouped edit on a schematic sheet is one change: one undo step, one edit announced, one live ERC pass, and one
+// undo puts every object back. Then what an edit of a held or nudged selection may and may not do: another command
+// during a drag outlives the drop, a nudge passes a net in its way or inserts the part, and the status says what the
+// drop changed. Run: node tests/schematic/browser-sch-one-change.js (NODE_PATH for Playwright Core).
+const assert = require("node:assert/strict"), path = require("node:path");
+const {pathToFileURL} = require("node:url");
+const G = 2.54, near = (v, n) => Math.abs(v - n * G) < 1e-6, at = (x, y) => [x * G, y * G];
+const IC = {id:"ic", name:"IC", prefix:"U", value:"", symbol:{shapes:[{kind:"path", points:[[-5, -5], [5, -5], [5, 5], [-5, 5]], closed:true}],
+  pins:[[-3, -1], [-3, 1], [3, -1], [3, 1]].map(([x, y], n) => ({number:String(n + 1), name:"P" + (n + 1), x:x * G, y:y * G}))}, footprint:{pads:[], shapes:[]}};
+const DEF = {id:"r", name:"R", prefix:"R", value:"", symbol:{pins:[{number:"1", name:"1", x:-2 * G, y:0}, {number:"2", name:"2", x:2 * G, y:0}],
+  shapes:[{kind:"path", points:[[-G, -1], [G, -1], [G, 1], [-G, 1]], closed:true}]}, footprint:{pads:[], shapes:[]}};
+const part = (id, x, y, rest) => ({id, kind:"part", def:"r", ref:id.toUpperCase(), value:"", link:id, x:x * G, y:y * G, pinNets:{}, ...rest});
+const wire = (id, ...points) => ({id, kind:"wire", points:points.map(p => at(...p))});
+// Three wired parts, one out of line, and a label on a wire between two of them.
+const GROUP = () => [part("a", 10, 10), part("b", 20, 11), part("c", 34, 10), wire("w", [12, 10], [15, 10], [15, 11], [18, 11]), wire("v", [22, 11], [26, 11], [26, 10], [32, 10]),
+  {id:"l", kind:"netlabel", x:28 * G, y:10 * G, text:"SIG"}, part("far", 30, 30), wire("u", [8, 10], [6, 10], [6, 30], [28, 30])];
+const IDS = ["a", "b", "c", "w", "v", "l"], PARTS = ["a", "b", "c"];
+
+module.exports = async function oneChange(browser) {
+  const page = await browser.newPage({viewport:{width:1440, height:900}, reducedMotion:"reduce"}), errors = [], failures = [];
+  page.on("pageerror", e => errors.push(e.message));
+  let what = "", checks = 0;
+  const check = (ok, text) => {checks++; if (!ok) failures.push(what + ": " + text);};
+  try {
+    await page.addInitScript(() => {
+      localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never", "general.efficiency":"never"}}));
+      // Counts the live ERC passes.
+      globalThis.__count = {erc:0, edits:0};
+      let live;
+      Object.defineProperty(globalThis, "WaffleLiveSchematic", {configurable:true, get:() => live,
+        set(module) {live = Object.create(module, {check:{value(...args) {__count.erc++; return module.check(...args);}}});}});
+    });
+    await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
+    await page.evaluate(() => WaffleLazy.need(["WaffleSchPlace", "WaffleSchHarness", "WafflePastePlan", "WaffleGuides", "WafflePCBEdit", "WaffleSchObjectTools", "WaffleWireEdit", "WaffleERC", "WaffleLiveSchematic", "WaffleKeymapPresets"]));
+    await page.evaluate(() => {WaffleKeymap.setPreset("altium"); WaffleNavHost.on("change", d => {if (!d?.source) __count.edits++;});});
+    const open = (items, ids) => page.evaluate(async ({items, ids, defs, grid}) => {
+      const h = WaffleNavHost, p = Waffle.project("One change", defs), doc = p.documents.find(d => d.kind === "schematic");
+      doc.grid = grid; doc.items = items;
+      await h.openProject(p); await h.selectDocument(doc.id);
+      h.zoomTo([-5 * grid, -5 * grid, 70 * grid, 40 * grid], {margin:.02});
+      for (let held = 0; held < 2; held++) {h.select(ids, ids[0]); await new Promise(done => setTimeout(done, 40)); if (h.selection().length !== ids.length) held = -1;}
+      h.canvas().focus(); h.info("--");
+    }, {items, ids, defs:[DEF, IC], grid:G});
+    const state = () => page.evaluate(() => ({items:JSON.stringify(WaffleNavHost.doc().items), steps:WaffleNavHost.undoSteps().history.length, status:document.querySelector("#status").textContent}));
+    const item = id => page.evaluate(id => WaffleNavHost.doc().items.find(i => i.id === id), id);
+    const act = async action => {await page.evaluate(action => {WaffleNavHost.act(action);}, action); await page.waitForTimeout(40);};
+    const nudge = (dx, dy) => page.evaluate(step => {WaffleNavHost.executeKey("nudge", step);}, [dx, dy]);
+    const quiet = async () => {
+      for (let last = "", same = 0; same < 4;) {
+        await page.waitForTimeout(80);
+        const now = await page.evaluate(() => JSON.stringify(__count) + WaffleChecks.scheduler.running());
+        same = now === last ? same + 1 : 0; last = now;
+      }
+    };
+    const move = async (p, steps = 4) => {
+      const [x, y] = await page.evaluate(p => {const r = WaffleNavHost.canvas().getBoundingClientRect(), s = WaffleNavHost.view().worldToScreen(p); return [r.left + s[0], r.top + s[1]];}, p);
+      await page.mouse.move(x, y, {steps});
+    };
+    const drag = async (from, to, during) => {
+      await move(from); await page.mouse.down(); await move([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]);
+      if (during) {await during(); await page.waitForTimeout(40);}
+      await move(to); await page.mouse.up(); await page.waitForTimeout(60);
+    };
+    const place = async () => {await page.waitForFunction(() => WaffleNavHost.tool() === "paste"); await move(at(40, 22)); await page.mouse.down(); await page.mouse.up(); await page.keyboard.press("Escape");};
+    const EDITS = {
+      rotate:[IDS, () => act("rotate")], mirror:[IDS, () => act("mirror-x")], "align-bottom":[PARTS, () => act("align-bottom")], "distribute-h":[PARTS, () => act("distribute-h")],
+      nudge:[IDS, () => nudge(0, 1)], drag:[IDS, () => drag(at(10, 10), at(13, 14))], "drag with a turn":[IDS, () => drag(at(10, 10), at(13, 14), () => page.keyboard.press("Space"))],
+      delete:[IDS, () => act("delete")], duplicate:[IDS, async () => {await act("duplicate"); await place();}],
+      paste:[IDS, async () => {await act("copy"); await act("paste"); await place();}],
+    };
+    for (const [name, [ids, run]] of Object.entries(EDITS)) {
+      what = name;
+      await open(GROUP(), ids); await quiet();
+      const start = await state();
+      await page.evaluate(() => {__count.erc = __count.edits = 0;});
+      await run(); await quiet();
+      const after = await state(), {erc, edits} = await page.evaluate(() => __count);
+      check(after.items !== start.items, "did nothing, status " + after.status);
+      check(after.steps - start.steps === 1, after.steps - start.steps + " undo steps");
+      check(edits === 1, edits + " edits announced");
+      check(erc === 1, erc + " live ERC passes");
+      await act("undo");
+      check((await state()).items === start.items, "one undo does not restore the sheet");
+    }
+
+    // Another command during a drag: the drop keeps what it did.
+    what = "lock during a drag";
+    await open([part("a", 10, 10), part("b", 20, 10)], ["a", "b"]);
+    await drag(at(10, 10), at(13, 14), () => act("lock"));
+    for (const id of ["a", "b"]) check((await item(id)).locked, id + " is no longer locked");
+    for (const command of ["copy", "nudge"]) {
+      what = command + " during a drag";
+      await open([part("a", 10, 10)], ["a"]);
+      await drag(at(10, 10), at(13, 14), () => command === "nudge" ? nudge(1, 0) : act(command));
+      check(!/cancel the move/.test((await state()).status), "is refused: " + (await state()).status);
+    }
+
+    what = "align with one part blocked";
+    // b's own pins would land on the wire in the line of the other two.
+    await open([part("a", 10, 10), part("b", 20, 14), part("c", 30, 12), wire("x", [17, 10], [23, 10])], PARTS);
+    await act("align-top");
+    let after = await state();
+    check((await item("c")).y === 10 * G && (await item("b")).y === 14 * G, "b and c are at " + (await item("b")).y / G + " and " + (await item("c")).y / G);
+    check(/^1 object moved, B left in place: B.1 and B.2 would be joined\.$/.test(after.status), "says " + after.status);
+    check(after.steps === 1, after.steps + " undo steps");
+
+    what = "a nudge past a wire";
+    await open([part("a", 10, 11), part("t", 22, 13), wire("x", [12, 12], [12, 13], [20, 13])], ["a"]);
+    await nudge(0, 1);
+    after = await state();
+    check(near((await item("a")).y, 14), "stops at " + (await item("a")).y / G);
+    check(/^Moved on 2 grid points to the next free place/.test(after.status), "says " + after.status);
+
+    what = "a nudge onto a wire in line";
+    await open([part("a", 10, 10), part("s", 2, 11), part("t", 22, 11), wire("x", [4, 11], [20, 11])], ["a"]);
+    await nudge(0, 1);
+    const nets = await page.evaluate(() => {const h = WaffleNavHost, c = Waffle.connectivity(h.doc(), h.defs()).byPin; return ["s/2", "a/1", "a/2", "t/1"].map(k => c.get(k));});
+    check(near((await item("a")).y, 11) && nets[0] === nets[1] && nets[2] === nets[3] && nets[1] !== nets[2], "is not inserted: " + nets);
+    await act("undo"); check((await state()).steps === 0 && (await item("x")).points.length === 2, "undo does not restore the wire");
+
+    what = "a nudge with no way on";
+    await open([part("a", 10, 10), ...Array.from({length:12}, (_, n) => [part("t" + n, 32, 11 + n), wire("x" + n, [11, 11 + n], [30, 11 + n])]).flat()], ["a"]);
+    await nudge(0, 1);
+    after = await state();
+    check(after.steps === 0 && /^Not moved: .*would be joined\. Edit › Move without wires leaves the wires behind\.$/.test(after.status), after.steps + " steps, says " + after.status);
+
+    what = "a drop that routes its wires afresh";
+    await open([part("a", 10, 11), part("b", 20, 11), wire("w", [12, 11], [18, 11]), part("c", 20, 13), part("d", 10, 13), wire("v", [12, 13], [18, 13])], ["a"]);
+    await drag(at(10, 11), at(13, 14));
+    after = await state();
+    check(after.status === "Wires rerouted to keep the nets.", "says " + after.status);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(failures, [], failures.length + " of " + checks + " checks failed");
+    console.log("PASS schematic edits are one change each: " + Object.keys(EDITS).join(", ") + "; " + checks + " checks");
+  } finally {await page.close();}
+};
+if (require.main === module) (async () => {
+  const browser = await require("playwright-core").chromium.launch({channel:"chrome"});
+  try {await module.exports(browser);} finally {await browser.close();}
+})().catch(error => {console.error(error.message); process.exitCode = 1;});

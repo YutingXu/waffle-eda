@@ -1396,19 +1396,32 @@
     return WaffleEditSelection.translation(doc(),defs,items,
       {frameOnly,detach,query:b=>view.query(doc(),defs,b)});
   }
-  // Says why a command on the selection does nothing: a live move on a sheet is its own undo step, and a component's
-  // Designator or Comment is part of its component.
+  // Says why a command on the selection does nothing: a component's Designator or Comment is part of its component.
   function sheetBusy(){
-    if(pcb()||!fieldSel&&drag?.kind!=="move")return false;
-    info(drag?"Place or cancel the move first.":"This text belongs to "+(doc().items.find(i=>i.id===fieldSel.id)?.ref||"its component")+". Drag it to move it, or hide it in Properties.");
+    if(pcb()||!fieldSel)return false;
+    info("This text belongs to "+(doc().items.find(i=>i.id===fieldSel.id)?.ref||"its component")+". Drag it to move it, or hide it in Properties.");
     return true;
   }
-  function nudgeSelection(dx,dy){
+  // onward: on a sheet, a step that would land on another net goes on to the next free grid point.
+  const NUDGE_ONWARD=8;
+  function nudgeSelection(dx,dy,onward=false){
     if(!selectedIds.size)return;
-    if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Nudge",()=>nudgeSelection(dx,dy)))return;
-    const items=selectedItems();
-    if(!pcb()){const t=makeTranslation(false,false,items);t.apply(dx,dy);const why=t.conflict();t.restore();if(why){info("Not moved: "+why+". Ctrl+drag moves objects without their wires.");return;}}
-    let moved=[];edit(()=>{const d=doc(),t=makeTranslation(false,false,items);const beforePolys=schSnapshot(d,t.affected);t.apply(dx,dy);t.conflict();t.finish();const schAuto=schWireFinish(d,t.affected,false,beforePolys);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
+    if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Nudge",()=>nudgeSelection(dx,dy,onward)))return;
+    const d=doc(),t=makeTranslation(),beforePolys=schSnapshot(d,t.affected),ahead=[dx,dy].map(v=>Math.sign(v)*d.grid);
+    let on=0,insert=false,why="";
+    const go=()=>{t.apply(dx+on*ahead[0],dy+on*ahead[1]);why=t.conflict();};
+    go();
+    const near=why;
+    if(onward&&t.landed){
+      // A two-pin part that reaches a wire in line is inserted, as by a drop.
+      insert=!t.conflict({joins:true})&&!!globalThis.WaffleWireEdit?.inserts(d,defs,t.affected,beforePolys);
+      if(insert)why="";else while(why&&on<NUDGE_ONWARD){on++;go();}
+    }
+    t.restore();
+    if(why){info("Not moved: "+near+". Edit › Move without wires leaves the wires behind.");return;}
+    let moved=[];
+    edit(()=>{t.settle();t.finish();const schAuto=schWireFinish(d,t.affected,insert,beforePolys);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
+    if(on)info("Moved on "+on+(on===1?" grid point":" grid points")+" to the next free place: before it, "+near+".");
   }
   // What smart guides read at the start of a drag: the selected objects in list order (by the journal's places for
   // them) and the objects near the view (the spatial index), not the whole list; nothing when the journal
@@ -2735,7 +2748,8 @@
     if(d?.before){
       // A sheet's move that would change which pins share a net goes back.
       const why=!cancel&&!pcb()&&d.translation?d.translation.conflict({joins:true}):"";
-      if(why){cancel=true;d.refused="Not moved: "+why+". Ctrl+drag moves objects without their wires.";}
+      if(!why&&!cancel&&!pcb()&&d.translation?.rerouted)d.says="Wires rerouted to keep the nets.";
+      if(why){cancel=true;d.says="Not moved: "+why+". Ctrl+drag moves objects without their wires.";}
       if(cancel){
         if(d.segment){d.item.points=d.originalPoints;for(const f of d.segment.followers||[])f.wire.points=f.original;}else if(d.resize)d.resize.cancel();else d.translation.restore();
         // Back to the mark, with what changed while dragging (a mirror, a live repour's commit).
@@ -2776,7 +2790,7 @@
     if(d)d.preview=null;
     const ended=d?.kind;drag=null;dragPreview=null;guideSession=null;guideResult=null;clearCursor("editor-gesture");pcbEdit?.reset();
     if(ended)navEmit("move-end");
-    if(d?.refused)info(d.refused);
+    if(d?.says)info(d.says);
     // A completed pan changed only the view. A press that only selected (it moved nothing) leaves the tool
     // controls to the frame, as the press did.
     if(ended==="move"&&!d.before&&!cancel){chromeTools=true;viewsLater();}else if(ended!=="pan"||cancel)syncTools();
@@ -3054,7 +3068,7 @@
         if(drag?.sticky)moveDrag(pointer,view.worldToScreen(pointer));
         showCoords(pointer);
         draw();return;}
-      case "nudge":if(!sheetBusy())nudgeSelection((view.flipped?.()?-1:1)*param[0]*doc().grid,param[1]*doc().grid);return;
+      case "nudge":if(!sheetBusy())nudgeSelection((view.flipped?.()?-1:1)*param[0]*doc().grid,param[1]*doc().grid,true);return;
       case "place-at-pointer":{
         pointer=param??pointerHere();clickTool(tool==="paste"?pastePoint(pointer):snapAt(pointer));return;}
       case "select-at-pointer":choose(view.hit(doc(),defs,pointerHere(),lineOpts())?.id||null);return;
