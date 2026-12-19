@@ -252,25 +252,21 @@ globalThis.WaffleMCPFolderSave = (() => {
         }
       }
     }
-    // The frozen revisions: one new chunk pack, written before the manifest that lists it, as revisions.js packPlan says. A
-    // pack it drops leaves the list only; its file stays, as every asset does. The packs and the session's chunks were read together
-    // (folder-project.js revision_pack); without them no revision's chunks can have changed.
-    let revisionPacks, packWrite = null;
+    // The frozen revisions: new chunk packs, written before the manifest that names them, as revisions.js packPlan says;
+    // each revision's setting names the packs it reads. A pack no revision needs leaves those names only; its file
+    // stays, as every asset does. The packs and the session's chunks were read together (folder-project.js
+    // revision_pack); without them no revision's chunks can have changed, and the writer refuses a revision with no
+    // saved packs (format-2-model.js revisionRows).
+    let revisionPacks;
+    const packWrites = [];
     if (revisionsChanged) {
       const index = saved.packIndex ?? (saved.manifest.revisionPacks.length ? null : []);
       if (after.revisionStore && index) {
         const R = globalThis.WaffleRevisions;
         if (!R) throw Error("Load the revisions module before saving a frozen revision.");
-        const packPlan = R.packPlan(after, index);
-        if (packPlan.chunks.length || packPlan.drop.length) {
-          const ref = packPlan.chunks.length ? M.stageRevisionPack(encoded, packPlan.chunks) : null;
-          revisionPacks = [...packPlan.keep, ...(ref ? [ref] : [])];
-          if (ref) packWrite = {path: M.assetPath(ref), data: globalThis.WaffleBase64.encode(encoded.payloads.get(M.assetPath(ref)).bytes)};
-        }
-      } else {
-        const savedRoots = new Set((saved.manifest.project.revisions || []).map(r => r.root));
-        if ((after.revisions || []).some(r => !savedRoots.has(r.root)))
-          throw Error("Read the frozen revisions before freezing one (the session has not loaded their chunks).");
+        const plan = R.packPlan(after, index), fresh = M.stageRevisionPacks(encoded, plan.chunks);
+        revisionPacks = M.revisionPacksOf(plan, fresh);
+        for (const {ref} of fresh) packWrites.push({path: M.assetPath(ref), data: globalThis.WaffleBase64.encode(encoded.payloads.get(M.assetPath(ref)).bytes)});
       }
     }
     if (metadataFields.size || membershipChanged || revisionPacks) {
@@ -309,7 +305,7 @@ globalThis.WaffleMCPFolderSave = (() => {
       if (membershipChanged) F.manifestMembers(delta.file);
       if (delta.changedRows || delta.headerChanged) plan.push(changed(manifestPath, delta));
     }
-    if (packWrite) plan.unshift(packWrite);
+    plan.unshift(...packWrites);
     if (encoded.models.size) {
       const modelWrites = [...encoded.models.values()].map(model => {
         const bytes = globalThis.WaffleFormat2Models.encode(model.raw);

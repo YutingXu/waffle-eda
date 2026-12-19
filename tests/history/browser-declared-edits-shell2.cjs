@@ -71,10 +71,18 @@ async function revisions(page) {
   await dialog.getByRole("button", {name: "Run checks"}).click();
   await dialog.getByRole("button", {name: "Run checks again"}).waitFor();
   for (const why of await dialog.getByRole("textbox", {name: /^Reason to release despite/}).all()) await why.fill("Driver project");
-  await step(page, "release a revision", async () => {
+  // A release is a point Undo does not cross (revisions-ui.js): it leaves no step to undo, and Undo keeps it.
+  {
+    await idle(page);
     await dialog.getByRole("button", {name: "Release Rev A", exact: true}).click();
     await page.waitForFunction(() => WaffleNavHost.project().revisions?.length === 1);
-  });
+    await idle(page);
+    const released = await state(page);
+    assert.equal(released.steps, 0, "release a revision: the history before it is sealed");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await idle(page);
+    assert.equal((await state(page)).json, released.json, "release a revision: Undo does not take it back");
+  }
   if (await dialog.getByRole("button", {name: "Back", exact: true}).count()) await dialog.getByRole("button", {name: "Back", exact: true}).click();
   await step(page, "mark a revision obsolete", () => dialog.getByRole("button", {name: /^Mark Rev A obsolete/}).click());
   // The design replaced by a stored one (the library as a whole with it): the project's keys are taken out

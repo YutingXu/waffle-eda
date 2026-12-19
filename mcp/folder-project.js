@@ -24,7 +24,8 @@ globalThis.WaffleMCPFolder = (() => {
     const docs = manifest.members.filter(ref => DOCS.has(ref.kind) || ref.kind === "opaque").map(ref =>
       ref.kind === "opaque" ? {...ref, kind: ref.fileKind, read_only: true} : ref);
     if (full) {
-      opened.cursor = C.steps(root, {
+      // A revision's chunk packs are read only when a command reads a revision (revisionPack below).
+      opened.cursor = C.steps(root, {skipOptional: true,
         onNative(file, ref) { files.set(ref.path, file); },
         onBinding(binding) { opened.bindings.push(binding); },
       });
@@ -138,10 +139,24 @@ globalThis.WaffleMCPFolder = (() => {
   // The frozen revisions' chunk packs, read on demand (automation.py revision_store): one pack per call, checked against
   // the manifest's reference. Their chunks wait in revisionStore until the session adopts them (headless.js
   // adopt_revision_store); the chunks each pack holds stay as packIndex, which the folder writer plans against.
-  function revisionPack({sha256}, body) {
+  // missing: the host could not read the pack. A missing or damaged pack leaves the revisions that read it unavailable
+  // (opened.unavailable, which the session adopts), never the project.
+  function revisionPack({sha256, missing}, body) {
     const ref = opened?.manifest.revisionPacks.find(pack => pack.sha256 === sha256);
     if (!ref) throw Error("The saved project lists no such revision chunk pack.");
-    const chunks = M.revisionPackChunks(bytes(body), ref), hashes = Object.keys(chunks);
+    let chunks;
+    try { if (missing || body == null) throw Error("missing"); chunks = M.revisionPackChunks(bytes(body), ref); }
+    catch {
+      const reason = typeof missing === "string" ? missing : missing || body == null ? "missing" : "damaged";
+      opened.packIndex ||= [];
+      for (const [id, refs] of Object.entries(opened.manifest.revisionPacksOf)) if (refs.some(r => r.sha256 === sha256)) {
+        const r = opened.manifest.project.revisions.find(x => x.id === id);
+        (opened.unavailable ||= []).push({id, letter: r?.letter, reason: "its frozen copy (assets/" + sha256.slice(0, 12) + "…) is " + reason +
+          ". Restore the project's assets folder from Git or a backup; the other revisions work as usual."});
+      }
+      return [{chunks: 0, unavailable: reason}];
+    }
+    const hashes = Object.keys(chunks);
     opened.revisionStore = Object.assign(opened.revisionStore || {}, chunks);
     opened.packIndex = [...(opened.packIndex || []).filter(pack => pack.ref.sha256 !== sha256), {ref, hashes}];
     return [{chunks: hashes.length}];

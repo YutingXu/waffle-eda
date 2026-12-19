@@ -72,7 +72,7 @@ MODULES = ModuleTable({
     "base64": _app("shared/encoding-crypto/base64"),
     "import-sidecars": _app("packages/translator-worker/import-sidecars", "source-file", "base64"),
     "format-2-closure": _app("kernel/format2/format-2-closure", "format-2-model", "import-sidecars"),
-    "folder-project-mcp": (HERE / "folder-project.js", ("headless", "table-format", "format-2-closure"), False),
+    "folder-project-mcp": (HERE / "folder-project.js", ("headless", "table-format", "format-2-closure", "format-2-models"), False),
     "collab-crdt": _app("kernel/collab/collab-crdt", "geometry"),
     "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "collab-crdt", "format-2-models"), False),
     # Project templates (open_project create) with every module the built-in templates need; net ties before

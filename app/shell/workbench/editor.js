@@ -3266,6 +3266,8 @@
     requireProjectClosure:o=>folder()?.requireClosure(o)||Promise.resolve(project),
     // The frozen revisions' chunks, which a folder project reads on demand (folder-project.js revisionStore).
     requireRevisions:()=>folder()?.revisionStore?.()||Promise.resolve(project.revisionStore),
+    // A release is a point Undo does not cross (revisions-ui.js): a released revision's label is never free again.
+    sealHistory:()=>{if(UNDO?.seal)UNDO.seal(history,future);else{history=[];future=[];}lockRevert=null;refresh();},
     selection:()=>[...selectedIds],selectedItems,fieldFocus,tool:()=>tool,
     // The tool buttons' pressed, disabled, hidden and named states, as after an action (bars.js redraws the Active Bar).
     syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks,units:unit,info,edit,act,executeKey,revealInspector,prepareWorkbench,

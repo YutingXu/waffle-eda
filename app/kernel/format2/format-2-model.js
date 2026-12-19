@@ -35,7 +35,7 @@ globalThis.WaffleFormat2Model = (() => {
     "kicadPaths", "kicadUuid", "sourceDrillTool"]);
   const LOCAL = new Set(["ui", "view", "history", "activeVariant", "variantApplied", "atriumCompat"]);
   const MEDIA = Object.freeze({snapshot: "application/vnd.waffle.snapshot+jsonl", text: "application/vnd.waffle.records+jsonl",
-    step: "model/step", revisionChunks: "application/vnd.waffle.revision-chunks"});
+    step: "model/step", revisionChunks: "application/vnd.waffle.revision-chunks+gzip"});
   const IMAGE_MEDIA = new Set(["image/heic", "image/jpeg", "image/png", "image/webp", "image/svg+xml", "image/gif"]);
   const IMAGE_EXT = Object.freeze({"image/heic": "heic", "image/jpeg": "jpg", "image/png": "png",
     "image/webp": "webp", "image/svg+xml": "svg", "image/gif": "gif"});
@@ -874,7 +874,7 @@ globalThis.WaffleFormat2Model = (() => {
       return {path: modelPath(ref), kind: "model", ...ref};
     }
     const ref = assetRef(value);
-    return {path: assetPath(ref), kind: ref.mediaType === MEDIA.snapshot ? "snapshot" : "asset", ...ref};
+      return {path: assetPath(ref), kind: ref.mediaType === MEDIA.snapshot ? "snapshot" : "asset", ...ref};
   }
   function snapshot(file) {
     if (file.header.kind !== "snapshot") fail("Expected a frozen revision root.");
@@ -914,12 +914,13 @@ globalThis.WaffleFormat2Model = (() => {
           previous.byteLength !== ref.byteLength || previous.mediaType !== ref.mediaType)) fail("Conflicting member data " + ref.path + ".");
       if (!previous) { members.push(ref); seen.set(ref.path, ref); }
     };
-    function visit(value) {
-      if (Array.isArray(value)) for (const item of value) visit(item);
+    function visit(value, optional = false) {
+      if (Array.isArray(value)) for (const item of value) visit(item, optional);
       else if (object(value)) {
         if (Object.hasOwn(value, "mediaType") && Object.hasOwn(value, "sha256") && Object.hasOwn(value, "byteLength")) {
-          register(binaryMember(value));
-        } else for (const [key, item] of Object.entries(value)) if (!key.startsWith("x-")) visit(item);
+          const ref = binaryMember(value);
+          register(optional ? {...ref, optional: true} : ref);
+        } else for (const [key, item] of Object.entries(value)) if (!key.startsWith("x-")) visit(item, optional);
       }
     }
     if (file.header.kind === "snapshot") {
@@ -931,6 +932,12 @@ globalThis.WaffleFormat2Model = (() => {
         if (file.isOpaque(row.id)) continue;
         if (row.kind === "release" && (!row.snapshot || assetRef(row.snapshot).mediaType !== MEDIA.snapshot)) {
           fail("A released revision needs its frozen snapshot.");
+        }
+        // A board revision's packs, whatever Waffle wrote them, are optional: one missing, damaged or unreadable leaves
+        // that revision unavailable, never the project (format-2-closure.js).
+        if (row.kind === "projectSetting" && typeof row.key === "string" && row.key.startsWith(REVISION_KEY)) {
+          try { visit(row.value, true); } catch { /* silent: probe (a reference this build cannot read: the revision is unavailable) */ }
+          continue;
         }
         visit(row);
       }
@@ -1053,15 +1060,9 @@ globalThis.WaffleFormat2Model = (() => {
   const optionalProjectField = name => [...PROJECT_LISTS,...LINK_MAPS].some(([key,kind]) => key === name && F.isOptionalManifestKind(kind));
   // Project fields the manifest does not store: the window's own state, the members (documents, library and layout
   // blocks), and what other files keep. Every other field of a project is the manifest's, known to this version or not.
-  // The frozen revisions' chunks (revisionStore) live in chunk packs, assets the revisionPacks setting lists (below); a
-  // reader gives the pack list beside the project, never in it.
-  const UNSTORED = new Set([...LOCAL, "documents", "library", "layoutBlocks", "revisionStore", "revisionPacks", "revisionEntries", "blobs", "sourceDrillPlots", "source"]);
-  // Project fields saved as a setting of another name. The board revisions (project.revisions) are the setting
-  // revisionEntries: releases 0.8.0 to 0.8.7 read a revisions setting as their own and refuse a project whose chunks
-  // they cannot see, while they keep a setting they do not know byte for byte. Kept as settings, not records of their
-  // own, the revisions leave the manifest at 2.0, which every released reader and native host writes.
-  const SAVED_AS = Object.freeze({revisions: "revisionEntries"});
-  const FIELD_OF = Object.freeze(Object.fromEntries(Object.entries(SAVED_AS).map(([field, key]) => [key, field])));
+  // The board revisions (project.revisions) are stored as one setting per revision (boardRevision.<id>, below) and their
+  // chunks (revisionStore) in chunk packs those settings reference; revisionsUnavailable lists what this build cannot read.
+  const UNSTORED = new Set([...LOCAL, "documents", "library", "layoutBlocks", "revisions", "revisionStore", "revisionsUnavailable", "blobs", "sourceDrillPlots", "source"]);
   const manifestField = key => !UNSTORED.has(key);
   function queryRecords() {
     if (!G.WaffleDesignQueryRecord && typeof importScripts === "function") importScripts("../../kernel/records/design-query-record.js");
@@ -1226,8 +1227,8 @@ globalThis.WaffleFormat2Model = (() => {
       if (previous && !datasheetKind(kind)) retainOrders(additions, previous);
       for (const row of additions) rows.push(row);
     }
-    for (const [key, value] of Object.entries(project)) if (!skip.has(key) && value !== undefined) setting(SAVED_AS[key] ?? key, value);
-    if (revisionPacks?.length) setting("revisionPacks", revisionPacks.map(revisionPackRef).sort((a, b) => F.compare(a.sha256, b.sha256)));
+    for (const [key, value] of Object.entries(project)) if (!skip.has(key) && !key.startsWith(REVISION_KEY) && value !== undefined) setting(key, value);
+    revisionRows(project, previous, revisionPacks, setting);
     for (const [key, kind] of PROJECT_LISTS) list(kind, project[key]);
     for (const [key, kind] of LINK_MAPS) {
       if (project[key] === undefined) continue;
@@ -1260,8 +1261,9 @@ globalThis.WaffleFormat2Model = (() => {
     if (references.some(r => r.requires?.includes(F.tableFeature))) header = F.withTable(header, true);
     return F.create(header, projectRows(project, id, references, state, releases, previous, revisionPacks), readOptions("project", id));
   }
-  // options.revisionPacks: the chunk packs the edited project keeps (a save that wrote or dropped one); omitted, the
-  // saved list stays as it is.
+  // options.revisionPacks: {revision id: the chunk packs it reads}, from a save that wrote or dropped a pack; a revision
+  // it does not name keeps its saved packs, which its root must still be. Every writer goes through here, so here the
+  // rule holds that a frozen revision never changes or goes (revisions.js checkHistory).
   function manifestEdits(base, project, {revisionPacks} = {}) {
     const references = [], releases = [];
     for (const raw of base.records()) {
@@ -1274,16 +1276,18 @@ globalThis.WaffleFormat2Model = (() => {
     const metadata = (model, packs) => projectRows(model, id, references, undefined, releases, base, packs)
       .filter(row => !["document", "library", "layoutBlock", "importIndex", "release"].includes(row.kind));
     const saved = manifest(base);
-    const delta = retainedRows(base, metadata(saved.project, saved.revisionPacks), metadata(project, revisionPacks ?? saved.revisionPacks));
+    revisionsModule().checkHistory(saved.project.revisions, project.revisions);
+    const delta = retainedRows(base, metadata(saved.project, saved.revisionPacksOf), metadata(project, revisionPacks));
     return {...delta, ...(project.name !== base.header.name ? {header:{...base.header,name:project.name}} : {})};
   }
   function manifest(file) {
-    const members = F.manifestMembers(file), lists = new Map(), settings = Object.create(null), releases = [];
+    const members = F.manifestMembers(file), lists = new Map(), settings = Object.create(null), releases = [], revisionValues = [];
     for (const row of file.projectedRecords?.() ?? file.records()) {
       if (file.isOpaque(row.id)) continue;
       if (row.kind === "projectSetting") {
-        if (typeof row.key !== "string" || !row.key || Object.hasOwn(settings, FIELD_OF[row.key] ?? row.key)) fail("Duplicate or invalid project setting.");
-        settings[FIELD_OF[row.key] ?? row.key] = row.key === "ruleSets" ? ruleSetValue(row.value, source => V.decode(source), {reading:true, newer:file.newer}) : V.decode(row.value, row.key);
+        if (typeof row.key !== "string" || !row.key || Object.hasOwn(settings, row.key)) fail("Duplicate or invalid project setting.");
+        if (row.key.startsWith(REVISION_KEY)) { revisionValues.push([row.key, row.value]); continue; }
+        settings[row.key] = row.key === "ruleSets" ? ruleSetValue(row.value, source => V.decode(source), {reading:true, newer:file.newer}) : V.decode(row.value, row.key);
       } else if (row.kind === "release") releases.push(row);
       else if (Object.hasOwn(row, "value")) {
         if (!lists.has(row.kind)) lists.set(row.kind, []);
@@ -1319,17 +1323,18 @@ globalThis.WaffleFormat2Model = (() => {
     if (settings.review) {
       settings.review.records = Object.fromEntries([...list("reviewThread"), ...list("reviewReply")].map(row => [row.id, row]));
     }
-    // The chunk packs of the frozen revisions are the reader's to load on demand (revisionPackChunks), not a project field.
-    const revisionPacks = Object.hasOwn(settings, "revisionPacks") ? packList(settings.revisionPacks) : [];
-    delete settings.revisionPacks;
     const {id, name, entryDocument} = file.header;
     const project = {...settings, format: "atrium", version: 1, formatVersion: EDITOR_FORMAT, id, name, documents: [], library: []};
+    // The board revisions, and the chunk packs each reads: the reader's to load on demand (revisionPackChunks).
+    const revisions = readRevisions(revisionValues);
+    if (revisions.entries.length) project.revisions = revisions.entries;
+    if (revisions.unavailable.length) project.revisionsUnavailable = revisions.unavailable;
     // Projected records use the existing editor model. Its validators need the source
     // compatibility mode, while the single-file interchange stamp remains independent.
     delete project.atriumCompat;
     if (file.readOnly) project.atriumCompat = compatibility(file);
     else if (file.newer) project.atriumCompat = {newer: file.header.formatVersion};
-    return {project, members: members.sort(ordered), releases, revisionPacks, entryDocument,
+    return {project, members: members.sort(ordered), releases, revisionPacks: revisions.packs, revisionPacksOf: revisions.packsOf, entryDocument,
       ...(file.readOnly ? {readOnly:true, unsupportedFeatures:file.unsupportedFeatures ?? []} : {})};
   }
 
@@ -1337,24 +1342,86 @@ globalThis.WaffleFormat2Model = (() => {
   // only, kept byte for byte, never converted.
   const releaseDescriptors = rows => rows.map(({id, value}) => ({id, name:value?.name, letter:value?.letter}));
 
-  // ---- frozen revision chunk packs
-  // The chunks of every revision (revisions.js) live in immutable packs, each an asset named by its SHA-256: one line
-  // per chunk, "<32 lowercase hex hash> <chunk text>" and a line feed, sorted by hash with no repeats. A chunk's text
-  // is canonical JSON behind a one-letter tag and never holds a line break. A save that freezes or parks a revision
-  // writes one new pack with the chunks no kept pack holds; the manifest's revisionPacks setting lists the packs.
+  // ---- board revisions and their chunk packs
+  // A revision (revisions.js) is the setting boardRevision.<id>: {format: "waffle-revision-1", order, entry, packs}. order
+  // keeps the list's order (a key that sorts as text); entry is the revision as the editor holds it, its root included;
+  // packs are the chunk packs it reads. A reader that does not know the format tag, a status, a pack's media type, or
+  // that finds more revisions or packs than it reads, lists the revision as unavailable and keeps its setting as it is.
+  // A pack is an asset named by its SHA-256: deterministic gzip (format-2-models.js) of one line per chunk,
+  // "<32 lowercase hex hash> <chunk text>" and a line feed, sorted by hash with no repeats. A chunk's text is canonical
+  // JSON behind a one-letter tag and never holds a line break. A save that freezes a revision writes new packs with the
+  // chunks no kept pack holds; a pack's file is never deleted.
+  const REVISION_KEY = "boardRevision.", REVISION_FORMAT = "waffle-revision-1";
+  const REVISION_STATUS = new Set(["released", "obsolete", "draft"]), REVISION_LIMIT = 500, PACK_LIMIT = 64, PACK_RAW = 16 * 1048576;
   const PACK_LINE = /^([0-9a-f]{32}) ([valo][^\n\r]*)$/;
+  function revisionsModule() {
+    if (!G.WaffleRevisions && typeof importScripts === "function") importScripts("../../packages/history-diff-merge/revisions.js");
+    // @ts-ignore Standalone CommonJS format tests use the same model.
+    if (!G.WaffleRevisions && typeof require === "function") require("../../packages/history-diff-merge/revisions.js");
+    return G.WaffleRevisions || fail("Load the revisions model before saving board revisions.");
+  }
+  function packCodec() {
+    if (!G.WaffleFormat2Models && typeof importScripts === "function")
+      importScripts("../../shared/encoding-crypto/zip.js", "../../shared/parsers/sexpr.js", "../../kernel/format2/format-2-models.js", "../../shared/encoding-crypto/vendor/zipjs-deflate.js");
+    // @ts-ignore Standalone CommonJS format tests use the same codec.
+    if (typeof require === "function") for (const m of ["../../shared/encoding-crypto/zip.js", "../../shared/parsers/sexpr.js", "./format-2-models.js", "../../shared/encoding-crypto/vendor/zipjs-deflate.js"])
+      if (!G.WaffleFormat2Models || !G.WaffleZipDeflate || !G.WaffleImportFormats) require(m);
+    return G.WaffleFormat2Models || fail("Load the chunk pack codec (format-2-models.js).");
+  }
   function revisionPackRef(value) {
     const ref = assetRef(value);
     if (ref.mediaType !== MEDIA.revisionChunks) fail("Invalid revision chunk pack reference.");
     return ref;
   }
-  function packList(value) {
-    if (!Array.isArray(value) || value.length > 4096) fail("Invalid revision chunk packs.");
-    const refs = value.map(revisionPackRef);
-    if (new Set(refs.map(ref => ref.sha256)).size !== refs.length) fail("A revision chunk pack is listed twice.");
-    return refs;
+  const revisionKey = id => REVISION_KEY + (/^[A-Za-z0-9_.-]{1,48}$/.test(id) ? id : "h" + F.sha256(new TextEncoder().encode(id)).slice(0, 40));
+  // The revision settings: {entries (in order), packs (every pack once), packsOf {id: refs}, unavailable [{letter, reason}]}.
+  function readRevisions(values) {
+    const ok = [], unavailable = [], packsOf = {}, all = new Map();
+    // An unavailable revision keeps its record (key, value), which every save writes back as it is.
+    let key, value;
+    const away = (v, reason) => unavailable.push({letter: typeof v?.entry?.letter === "string" ? v.entry.letter : null, reason, key, value});
+    for ([key, value] of values) {
+      try { value = V.decode(value, key); } catch { /* silent: probe */ away(null, "The revision record cannot be read."); continue; }
+      const entry = value?.entry;
+      if (!object(value) || value.format !== REVISION_FORMAT) { away(value, "Made by a newer Waffle (" + String(value?.format ?? "no format") + ")."); continue; }
+      if (!object(entry) || typeof entry.id !== "string" || revisionKey(entry.id) !== key || typeof entry.letter !== "string" || !/^[0-9a-f]{32}$/.test(entry.root ?? "")) { away(value, "The revision record is damaged."); continue; }
+      if (!REVISION_STATUS.has(entry.status)) { away(value, "Its status " + entry.status + " is from a newer Waffle."); continue; }
+      if (!Array.isArray(value.packs) || value.packs.length > PACK_LIMIT || value.packs.some(ref => !object(ref) || ref.mediaType !== MEDIA.revisionChunks)) {
+        away(value, "Its frozen copy is stored in a way a newer Waffle reads."); continue;
+      }
+      let refs;
+      try { refs = value.packs.map(revisionPackRef); } catch { /* silent: probe */ away(value, "Its frozen copy reference is damaged."); continue; }
+      ok.push({order: typeof value.order === "string" ? value.order : "", entry, refs, key, value});
+    }
+    ok.sort((a, b) => a.order < b.order ? -1 : a.order > b.order ? 1 : F.compare(a.entry.id, b.entry.id));
+    for (const [i, {entry, refs, ...row}] of ok.entries()) {
+      if (i >= REVISION_LIMIT) { ({key, value} = row); away({entry}, "More revisions than this Waffle reads."); continue; }
+      packsOf[entry.id] = refs;
+      for (const ref of refs) all.set(ref.sha256, ref);
+    }
+    return {entries: ok.slice(0, REVISION_LIMIT).map(x => x.entry), packs: [...all.values()], packsOf, unavailable};
   }
-  // chunks: [hash, text] pairs (or a Map). Returns the pack's bytes.
+  // The revision settings of a project, each with its packs (revisionPacks[id], else its saved ones while its root is
+  // the saved root) and an order key that keeps a saved one where it can.
+  function revisionRows(project, previous, revisionPacks, setting) {
+    for (const x of Array.isArray(project.revisionsUnavailable) ? project.revisionsUnavailable : [])
+      if (typeof x?.key === "string" && x.key.startsWith(REVISION_KEY) && x.value !== undefined) setting(x.key, x.value);
+    const entries = project.revisions;
+    if (!Array.isArray(entries)) return;
+    const saved = new Map();
+    if (previous) for (const row of previous.records())
+      if (row.kind === "projectSetting" && typeof row.key === "string" && row.key.startsWith(REVISION_KEY)) { try { saved.set(row.key, V.decode(row.value, row.key)); } catch { /* silent: probe (unreadable: kept as it is) */ } }
+    let last = "";
+    for (const entry of entries) {
+      const key = revisionKey(entry.id), before = saved.get(key);
+      const packs = revisionPacks?.[entry.id] ?? (before?.entry?.root === entry.root ? before.packs : null);
+      if (!Array.isArray(packs)) fail("Rev " + entry.letter + " has no saved frozen copy. Read the frozen revisions, then save again.");
+      const order = typeof before?.order === "string" && before.order > last ? before.order : between(last, null);
+      last = order;
+      setting(key, {format: REVISION_FORMAT, order, entry, packs: packs.map(revisionPackRef).sort((a, b) => F.compare(a.sha256, b.sha256))});
+    }
+  }
+  // chunks: [hash, text] pairs (or a Map). Returns the pack's uncompressed bytes.
   function revisionPack(chunks) {
     const rows = [...chunks].sort((a, b) => F.compare(a[0], b[0]));
     let text = "";
@@ -1365,11 +1432,25 @@ globalThis.WaffleFormat2Model = (() => {
     }
     return new TextEncoder().encode(text);
   }
+  // The deterministic gzip of the 3D models (format-2-models.js): a fixed 10-byte header, one DEFLATE stream, CRC-32
+  // and length. A pack is named by the digest of these stored bytes; its lines name each chunk by its own digest.
+  const GZIP_HEAD = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 255], PACK_READ = 32 * 1048576;
+  function packInflate(stored) {
+    packCodec();
+    if (stored.length < 20 || GZIP_HEAD.some((b, i) => stored[i] !== b)) fail("A revision chunk pack is not a Waffle gzip stream.");
+    const trailer = new DataView(stored.buffer, stored.byteOffset + stored.length - 8, 8), n = trailer.getUint32(4, true);
+    if (n > PACK_READ) fail("A revision chunk pack is larger than this Waffle reads.");
+    const I = G.WaffleImportFormats, Z = G.WaffleZip;
+    if (!I?.inflate || !Z?.crc32) fail("Load the chunk pack codec (format-2-models.js).");
+    const raw = I.inflate(stored.subarray(GZIP_HEAD.length, -8), n, n, true);
+    if (raw.length !== n || Z.crc32(raw) !== trailer.getUint32(0, true)) fail("A revision chunk pack is damaged.");
+    return raw;
+  }
   // A pack's chunks as {hash: text}, its bytes checked against ref (digest and length) when one is given.
   function revisionPackChunks(input, ref) {
     const bytes = byteView(input);
     if (ref && (revisionPackRef(ref).byteLength !== bytes.length || F.sha256(bytes) !== ref.sha256)) fail("A revision chunk pack does not match its reference.");
-    const out = {}, text = new TextDecoder("utf-8", {fatal: true}).decode(bytes);
+    const out = {}, text = new TextDecoder("utf-8", {fatal: true}).decode(packInflate(bytes));
     if (text && !text.endsWith("\n")) fail("A revision chunk pack is truncated.");
     let previous = "";
     for (const line of text ? text.slice(0, -1).split("\n") : []) {
@@ -1379,8 +1460,25 @@ globalThis.WaffleFormat2Model = (() => {
     }
     return out;
   }
-  // Stage a pack of these chunks for the save (state.payloads) and return its reference.
-  const stageRevisionPack = (state, chunks) => attach(state, revisionPack(chunks), MEDIA.revisionChunks);
+  // Stage packs of these chunks for the save (state.payloads), each at most PACK_RAW bytes before compression, and
+  // return them as [{ref, hashes}].
+  function stageRevisionPacks(state, chunks) {
+    const out = [], rows = [...chunks].sort((a, b) => F.compare(a[0], b[0]));
+    for (let i = 0; i < rows.length;) {
+      let size = 0, j = i;
+      while (j < rows.length && (j === i || size + rows[j][0].length + rows[j][1].length + 2 <= PACK_RAW)) size += rows[j][0].length + rows[j++][1].length + 2;
+      const part = rows.slice(i, j);
+      out.push({ref: attach(state, packCodec().encode(revisionPack(part)), MEDIA.revisionChunks), hashes: part.map(([h]) => h)});
+      i = j;
+    }
+    return out;
+  }
+  // The packs each revision reads after a save (revisions.js packPlan): its kept packs, and the new ones if it reads them.
+  function revisionPacksOf(plan, fresh) {
+    const keep = new Map(plan.keep.map(ref => [ref.sha256, ref])), out = {};
+    for (const [id, use] of Object.entries(plan.entries)) out[id] = [...use.keep.map(sha => keep.get(sha)), ...(use.fresh ? fresh.map(pack => pack.ref) : [])];
+    return out;
+  }
 
   function assignMissingIds(project) {
     const assignable = [...project.documents, ...project.library, ...project.documents.flatMap(doc => doc.items ?? [])];
@@ -1455,12 +1553,11 @@ globalThis.WaffleFormat2Model = (() => {
       files.push({path, file: createBlock(value, blockId, {state, blobs: project.blobs})});
     }
     for (const ref of options.importIndexes || []) references.push({...ref, kind: "importIndex"});
-    // The frozen revisions' chunks: one pack of those their roots reach (revisions.js packPlan).
+    // The frozen revisions' chunks: packs of those their roots reach (revisions.js packPlan).
     let revisionPacks;
     if (project.revisions?.length) {
-      if (!G.WaffleRevisions) fail("Load the revision snapshot reader before saving.");
-      const {chunks} = G.WaffleRevisions.packPlan(project, []);
-      revisionPacks = chunks.length ? [stageRevisionPack(state, chunks)] : [];
+      const plan = revisionsModule().packPlan(project, []);
+      revisionPacks = revisionPacksOf(plan, stageRevisionPacks(state, plan.chunks));
     }
     const root = createManifest(project, {id, references, entryDocument: options.entryDocument, state, revisionPacks});
     F.manifestMembers(root);
@@ -1649,7 +1746,7 @@ globalThis.WaffleFormat2Model = (() => {
   }
 
   return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField,
-    parse, readOptions, createManifest, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPack, restoreResidual,
+    parse, readOptions, createManifest, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, restoreResidual,
     document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, quantize, withPrecision, detachImports,
     assetRef, assetPath, modelRef, modelPath, pathPool, pathStem, MEDIA});
 })();

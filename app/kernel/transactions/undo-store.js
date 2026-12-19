@@ -478,6 +478,22 @@ globalThis.WaffleUndoStore = (() => {
 
   // ---- shadow --------------------------------------------------------------------------------------
   // Container depth: the project 0, a document 1, a document's object fields 2.
+  // Project fields outside the history: the frozen revisions' chunks (revisions.js) are immutable and named by their
+  // content, so the store only grows; undo and redo move the revisions that name them, never a copy of the chunks. The
+  // revisions a window cannot read (revisionsUnavailable) are what it found on disk, not an edit.
+  const UNTRACKED = new Set(["revisionStore", "revisionsUnavailable"]);
+  const untracked = (n, k) => n.depth === 0 && UNTRACKED.has(k);
+  // The untracked fields' places in the project's key order: each after the tracked key it follows (null: first).
+  function anchorsOf(n) {
+    let last = null, out = null;
+    for (const k of Object.keys(n.ref)) {
+      if (UNTRACKED.has(k)) (out ||= {})[k] = last;
+      else if (!skip(n.ref[k])) last = k;
+    }
+    return out;
+  }
+  const sameAnchors = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  let anchoring = null; // [before, after] for the key records of the project node in this visit
   function shape(v, depth, key) {
     if (Array.isArray(v)) return depth === 0 && key === "documents" ? "l" : depth <= 2 ? "a" : "";
     return depth <= 1 && plain(v) ? "o" : "";
@@ -709,7 +725,7 @@ globalThis.WaffleUndoStore = (() => {
       n.kids = new Map();
       for (const k of Object.keys(v)) {
         const x = v[k];
-        if (skip(x)) continue;
+        if (skip(x) || depth === 0 && UNTRACKED.has(k)) continue;
         const s = shape(x, depth, k), was = old?.t === "o" ? old.kids.get(k) : undefined;
         if (s) { const c = build(x, s, s === "o" ? depth + 1 : depth, childPath(n, k), n.doc, typeof was === "object" ? was : null); n.kids.set(k, c); n.bytes += c.bytes; }
         else { let j = js(x); if (j === was) j = was; n.kids.set(k, j); n.bytes += size(j); }
@@ -758,11 +774,12 @@ globalThis.WaffleUndoStore = (() => {
   function visitO(n, out) {
     const o = n.ref;
     if (only && !only.rest && n.doc === n && !only.docs.has(o)) return;   // a document the edit does not name
+    if (n.depth === 0) { const now = anchorsOf(n); anchoring = n.anchors !== undefined || now ? [n.anchors ?? null, now] : null; n.anchors = now; }
     let seen = 0, added = 0;
     const order = [];
     for (const k of Object.keys(o)) {
       const x = o[k];
-      if (skip(x)) continue;
+      if (skip(x) || untracked(n, k)) continue;
       order.push(k);
       const kid = n.kids.get(k), s = shape(x, n.depth, k);
       if (kid !== undefined) seen++;
@@ -787,7 +804,7 @@ globalThis.WaffleUndoStore = (() => {
       if (j !== kid) added += setKid(n, k, j, out, kid);
     }
     if (seen + added !== n.kids.size) {
-      const live = new Set(Object.keys(o).filter(k => !skip(o[k])));
+      const live = new Set(Object.keys(o).filter(k => !skip(o[k]) && !untracked(n, k)));
       for (const k of [...n.kids.keys()]) if (!live.has(k)) { const was = n.kids.get(k); if (typeof was === "object") gone(n, k, was, out); setKid(n, k, undefined, out, was); }
     }
     keyOrder(n, order, out);
@@ -804,7 +821,7 @@ globalThis.WaffleUndoStore = (() => {
     const kb = [...n.kids.keys()], key = order[at], val = n.kids.get(key), kids = new Map();
     for (const k of order) kids.set(k, n.kids.get(k));
     n.kids = kids; unkey(n);
-    out.push({t: "k", node: n, key, before: val, after: val, kb, ka: order});
+    out.push({t: "k", node: n, key, before: val, after: val, kb, ka: order, ...(n.depth === 0 && anchoring ? {anchors: anchoring} : {})});
   }
   // A container (or list) that leaves its place: undo puts the same object back, so what the edit did
   // to it before letting it go is recorded first (in the scope the edit declared; all of it when the
@@ -819,7 +836,7 @@ globalThis.WaffleUndoStore = (() => {
     const kb = was === undefined || val === undefined ? [...n.kids.keys()] : null;
     if (val === undefined) n.kids.delete(k); else n.kids.set(k, val);
     unkey(n);
-    out.push({t: "k", node: n, key: k, before: was, after: val, kb, ka: kb ? [...n.kids.keys()] : null});
+    out.push({t: "k", node: n, key: k, before: was, after: val, kb, ka: kb ? [...n.kids.keys()] : null, ...(n.depth === 0 && anchoring ? {anchors: anchoring} : {})});
     shadowBytes += size(val) - size(was);
     return was === undefined ? 1 : 0;
   }
@@ -1228,15 +1245,20 @@ globalThis.WaffleUndoStore = (() => {
     for (const k of keys) put(k);
   }
   // Restores a container's key order (and the shadow's, which mirrors it).
-  function orderKeys(n, ks) {
+  // anchors: where the untracked fields stood at that moment ({key: the tracked key before it, or null}).
+  function orderKeys(n, ks, recorded) {
     const o = n.ref;
     if (!ks) return;
-    const cur = Object.keys(o).filter(k => !skip(o[k]));
-    if (!(cur.length === ks.length && cur.every((k, i) => k === ks[i]))) {
-      const vals = {}; for (const k of Object.keys(o)) vals[k] = o[k];
-      for (const k of Object.keys(o)) delete o[k];
-      for (const k of ks) if (k in vals) o[k] = vals[k];
-      for (const k of Object.keys(vals)) if (!(k in o)) o[k] = vals[k];
+    // A field that came after the moment was recorded keeps its current place.
+    const anchors = recorded || n.depth === 0 && anchorsOf(n) ? {...anchorsOf(n), ...recorded} : null;
+    const cur = Object.keys(o).filter(k => !skip(o[k]) && !untracked(n, k));
+    if (!(cur.length === ks.length && cur.every((k, i) => k === ks[i])) || anchors && !sameAnchors(anchorsOf(n), anchors)) {
+      const vals = {}, was = Object.keys(o); for (const k of was) vals[k] = o[k];
+      const order = ks.filter(k => k in vals);
+      if (anchors) for (const [k, after] of Object.entries(anchors)) if (k in vals) order.splice(after === null ? 0 : order.indexOf(after) + 1, 0, k);
+      for (const k of was) delete o[k];
+      for (const k of order) o[k] = vals[k];
+      for (const k of was) if (!(k in o)) o[k] = vals[k];
     }
     const kids = new Map();
     for (const k of ks) if (n.kids.has(k)) kids.set(k, n.kids.get(k));
@@ -1914,7 +1936,9 @@ globalThis.WaffleUndoStore = (() => {
       else if (typeof to === "string") { o[r.key] = JSON.parse(to); n.kids.set(r.key, to); }
       else { o[r.key] = to.ref; n.kids.set(r.key, to); }
       unkey(n);
-      orderKeys(n, dir > 0 ? r.ka : r.kb); return;
+      orderKeys(n, dir > 0 ? r.ka : r.kb, r.anchors?.[dir > 0 ? 1 : 0]);
+      if (r.anchors && n.depth === 0) n.anchors = r.anchors[dir > 0 ? 1 : 0];
+      return;
     }
     root = dir > 0 ? r.after : r.before;
   }
@@ -2010,8 +2034,7 @@ globalThis.WaffleUndoStore = (() => {
    * @param {() => void} fn
    * @param {{doc?: WaffleDocument, library?: boolean | Array<object | string>, structureChanged?: boolean}} [options]
    */
-  // fields: project fields the outside change set (the frozen revisions' chunks read on demand).
-  function reconcile(project, fn, {doc, library = false, structureChanged = false, fields} = {}) {
+  function reconcile(project, fn, {doc, library = false, structureChanged = false} = {}) {
     const documentsOnly = structureChanged && !doc && !library;
     // Until an edit or history reader needs a baseline, a disk load is already the live state.
     // The first edit or history reader can capture that state after this owner is installed.
@@ -2040,11 +2063,6 @@ globalThis.WaffleUndoStore = (() => {
           try { visitA(list, out); } finally { only = keep; }
         }
       }
-    }
-    if (fields) {
-      const keep = only;
-      only = {docs: new Map(), library: false, tableCells: new Map(), fields: new Map([[null, new Set(fields)]]), rest: false, orders: null, libraryOrder: false};
-      try { visitO(root, out); } finally { only = keep; }
     }
     const documents = root.kids.get("documents");
     if (structureChanged && documents?.t === "l") {
@@ -2109,6 +2127,15 @@ globalThis.WaffleUndoStore = (() => {
     logReleases(base, log.slice(0, k));
     log.splice(0, k); base += k;
     for (let i = branches.length - 1; i >= 0; i--) if (branches[i].anchor < base) copper?.drop(branchRecs(branches.splice(i, 1)[0]));
+  }
+  // A point the history does not cross (a release, revisions.js): every step before it, the redo states and the
+  // alternate branches are forgotten; the current state is where undo stops.
+  function seal(history, future) {
+    history.length = 0; future.length = 0;
+    const copper = copperHeld();
+    while (branches.length) copper.drop(branchRecs(branches.shift()));
+    dropBefore(end(), copper);
+    emit();
   }
   // Redo states an edit is about to discard become an alternate branch (oldest first, tip last).
   function fork(future, keep) {
@@ -2655,7 +2682,7 @@ globalThis.WaffleUndoStore = (() => {
   }
   const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
   const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
-  const api = {mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, pause, activate, dispose, isDisposed: () => disposed, isCleanFolder: p => !root && !pending && cleanFolder === p, encode, decode, tableCellEdit,tableItemSnapshot,
+  const api = {mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, seal, pause, activate, dispose, isDisposed: () => disposed, isCleanFolder: p => !root && !pending && cleanFolder === p, encode, decode, tableCellEdit,tableItemSnapshot,
     root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, placeOf, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, savedMark, savedChanges, savedView, elementText, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),

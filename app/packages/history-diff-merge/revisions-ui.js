@@ -13,7 +13,10 @@ globalThis.WaffleRevisionsUI = (() => {
   const G = globalThis, RV = () => G.WaffleRevisions;
   const T = G.WaffleI18n.define({
     "revisions.frozen_copy_lost": "Rev {letter} is marked {status}, but its frozen copy was not saved: Waffle 0.8.0 to 0.8.6 did not keep it. Start a new revision to continue editing.",
-    "revisions.release_live": "Leave the live session to release a revision: the frozen copy cannot be shared with the other editors yet."
+    "revisions.release_live": "Leave the live session to release a revision: board revisions are not shared in a session, so the other editors would not have it.",
+    "revisions.load_failed": "The frozen revisions could not be read: {message}",
+    "revisions.unavailable": "Rev {letter} is unavailable: {reason}",
+    "revisions.unavailable_row": "Unavailable"
   });
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
   const plural = (n, w) => globalThis.WaffleI18n?.plural?.(n, w) ?? n + " " + w + (n === 1 ? "" : "s");
@@ -165,11 +168,12 @@ globalThis.WaffleRevisionsUI = (() => {
       status.append(chipOf(w.status));
       const working = K.section("Rev " + w.letter, {actions: acts, note: w.status === "draft" ? null : "Rev " + w.letter + " is " + R.statusLabel(w.status).toLowerCase() + " and read-only."},
         K.propRow("Status", status), ...started ? [K.propRow("Started", started, {clip: true})] : [], K.propRow("Notes", notes));
-      return [[...lost ? [K.notice({tone: "warning", text: T("revisions.frozen_copy_lost", {letter: w.letter, status: R.statusLabel(w.status).toLowerCase()})})] : [],
+      const away = R.unavailable(p).map(x => K.notice({tone: "warning", text: T("revisions.unavailable", {letter: x.letter ?? "?", reason: x.reason})}));
+      return [[...lost ? [K.notice({tone: "warning", text: T("revisions.frozen_copy_lost", {letter: w.letter, status: R.statusLabel(w.status).toLowerCase()})})] : [], ...away,
         working, frozen(revs.length ? table(revs) : K.empty({text: "Nothing frozen yet. Release Rev " + w.letter + " to freeze it; it then appears here, read-only, with its checks and outputs."}))],
         [{label: "Close", role: "dismiss"}]];
     }
-    function table(revs) {
+    function table(revs, p = c.live()) {
       const t = K.el("table", "ui-table"), head = K.el("tr"), tb = K.el("tbody");
       t.dataset.flush = "";
       t.setAttribute("role", "grid"); t.setAttribute("aria-label", "Frozen revisions");
@@ -196,8 +200,11 @@ globalThis.WaffleRevisionsUI = (() => {
         const cell = (content, cls) => { const td = K.el("td", cls); td.append(content); return td; };
         const tools = K.el("span", "ui-row-actions");
         tools.dataset.reveal = "";
-        tools.append(cmp, from, flip);
-        tr.append(cell(r.letter), cell(chipOf(r.status)), cell(r.date || ""), cell(r.notes || "—"), cell(checks), cell(r.stored ? "+" + size(r.stored.bytes) : "—", "is-number"), cell(tools));
+        // A revision whose frozen copy cannot be read keeps its status action only.
+        const gone = R.unavailable(p).some(x => x.id === r.id);
+        tools.append(...gone ? [] : [cmp, from], flip);
+        tr.append(cell(r.letter), cell(chipOf(r.status)), cell(r.date || ""), cell(r.notes || "—"), cell(checks),
+          cell(gone ? T("revisions.unavailable_row") : r.stored ? "+" + size(r.stored.bytes) : "—", "is-number"), cell(tools));
         if (fails && !over) tr.children[4].dataset.state = "error";
         tr.onfocus = () => { focusRow = i; };
         tr.onkeydown = e => {
@@ -285,7 +292,9 @@ globalThis.WaffleRevisionsUI = (() => {
       if (rel.busy) return;
       // The frozen chunks are one project value a live session cannot carry past 1 MB (collab-crdt.js): no release there.
       if (G.WaffleCollabLive?.active?.()) { report(T("revisions.release_live"), true); return; }
-      const Release = await modules();
+      let Release;
+      try { Release = await modules(); }
+      catch (e) { report(T("revisions.load_failed", {message: e.message}), true); return; }
       const overrides = Object.entries(rel.overrides).filter(([, r]) => r && r.trim().length >= 3).map(([check, reason]) => ({check, reason: reason.trim()}));
       const blocking = Release.blocking(rel.checks || [], overrides);
       if (blocking.length) { report("Fix or give a reason for: " + blocking.map(x => x.label).join(", ") + ".", true); return; }
@@ -308,7 +317,10 @@ globalThis.WaffleRevisionsUI = (() => {
           const e = R.freeze(q, {date, letter, checks: rel.checks || [], overrides, outputs: rel.outputs ? folder + "/" : undefined, release: res?.record?.id});
           if (res?.record) Release.add(q, res.record);
           return e;
-        }, "Release revision " + letter, [{fields: ["revision", "revisions", "revisionStore", "releases"]}]);
+        }, "Release revision " + letter, [{fields: ["revision", "revisions", "releases"]}]);
+        // A release is a point Undo does not cross: its label is never free again (Altium has no un-release either).
+        // Marking it obsolete retires it.
+        host?.sealHistory?.();
         rel.files = res ? res.files.map(f => ({name: folder + "/" + f.name, data: f.data})) : null;
         rel.folder = folder;
         report("Released Rev " + letter + (res ? (res.ok ? "" : " (some outputs failed: see the Release page)") + ". Save the outputs." : ". No outputs were made."), res && !res.ok);
@@ -325,6 +337,9 @@ globalThis.WaffleRevisionsUI = (() => {
 
     paint();
     if (view === "release" && !rel.checks) runChecks();
+    // The frozen revisions' chunks, read now so that a revision whose copy is missing or damaged shows as unavailable.
+    if (c.live()?.revisions?.length) Promise.resolve(host?.requireRevisions?.()).then(() => { if (d.open) paint(); },
+      e => report(T("revisions.load_failed", {message: e.message}), true));
     return d;
   }
 

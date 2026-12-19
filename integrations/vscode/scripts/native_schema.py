@@ -616,16 +616,23 @@ def project_shapes(suffixes, optional):
             "name": STRING, "rules": obj({"list": seq(r("ruleValue"))}),
         }, ["name"]))})})),
         when("key", choices("signals", "review", "projectExtensions"), obj({"value": obj()})),
-        # Board revisions (revisions.js): each entry and its chunk root; the chunks live in the packs revisionPacks lists.
-        when("key", const("revisionEntries"), obj({"value": seq(obj({
-            "id": ID, "letter": STRING, "status": STRING, "date": TEXT, "released": TEXT, "notes": TEXT, "from": TEXT,
-            "root": {**TEXT, "pattern": "^[0-9a-f]{32}$"}, "stored": obj({"chunks": NAT, "bytes": NAT}),
-            "checks": seq(obj({"id": STRING, "status": STRING, "summary": TEXT}, ["id", "status"])),
-            "overrides": seq(obj({"check": STRING, "reason": TEXT}, ["check", "reason"])), "outputs": TEXT, "release": TEXT,
-        }, ["id", "letter", "status", "root"]))})),
-        when("key", const("revisionPacks"), obj({"value": seq(with_fields(r("assetRef"), {
-            "mediaType": const("application/vnd.waffle.revision-chunks")}), uniqueItems=True)},
-            description="Immutable chunk packs, each an asset: one line per chunk, a 32-hex hash, a space and the chunk text.")),
+        # Board revisions (revisions.js, format-2.md): one setting per revision, boardRevision.<id>, tagged with its
+        # format. A value of another format is a newer Waffle's: kept as it is, its revision shown as unavailable.
+        when("key", {"pattern": r"^boardRevision\."}, obj({"value": obj({"format": STRING, "order": TEXT}, ["format"], allOf=[
+            when("format", const("waffle-revision-1"), obj({
+                "order": TEXT,
+                "entry": obj({
+                    "id": ID, "letter": STRING, "status": STRING, "date": TEXT, "released": TEXT, "notes": TEXT, "from": TEXT,
+                    "root": {**TEXT, "pattern": "^[0-9a-f]{32}$"}, "stored": obj({"chunks": NAT, "bytes": NAT}),
+                    "checks": seq(obj({"id": STRING, "status": STRING, "summary": TEXT}, ["id", "status"])),
+                    "overrides": seq(obj({"check": STRING, "reason": TEXT}, ["check", "reason"])), "outputs": TEXT, "release": TEXT,
+                }, ["id", "letter", "status", "root"]),
+                "packs": seq(r("assetRef"), uniqueItems=True, maxItems=64,
+                             description="The chunk packs this revision reads. A pack of media type "
+                                         "application/vnd.waffle.revision-chunks+gzip is the deterministic gzip of one line per "
+                                         "chunk: a 32-hex hash, a space and the chunk text, sorted by hash."),
+            }, ["order", "entry", "packs"]))])},
+            description="A board revision: its record and the chunk packs it reads.")),
     ])
     member = {"path": r("portablePath")}
     output = obj({"kind": STRING, "enabled": BOOL, "folder": TEXT, "format": TEXT, "options": obj({

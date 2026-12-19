@@ -118,13 +118,38 @@ Current writers can also record the affected polygon IDs in `documentSettings.va
 
 ### Board revisions
 
-A board revision (Rev A, B, C…) is a named, frozen copy of the design. The project setting `revisionEntries` lists the revisions in order, each `{id, letter, status, date, root, stored, released?, notes?, from?, checks?, overrides?, outputs?, release?}`; `revision` is the working revision, as before. A revision's design is a Merkle tree of content-addressed chunks: `root` names its top chunk, and a chunk's name is the first 128 bits of the SHA-256 of its text, in lowercase hex. The chunk format is defined in [revisions.js](../app/packages/history-diff-merge/revisions.js).
+A board revision (Rev A, B, C…) is a named, frozen copy of the design. `revision` is the working revision, as before. Each revision is its own project setting, `boardRevision.<id>` (a revision ID that is not a plain name of up to 48 letters, digits, `.`, `_` and `-` becomes `h` and the first 40 hex digits of its SHA-256). Its value is tagged with its format:
 
-The chunks live in immutable **chunk packs**, each an asset `assets/<sha256>` of media type `application/vnd.waffle.revision-chunks`: one UTF-8 line per chunk, its 32-hex name, a space and its text, sorted by name with no repeats. The project setting `revisionPacks` lists the packs as asset references, so they are in the project closure and a ZIP carries them. A reader checks a pack's digest and length, its line order, and each chunk against its name when it is used.
+```json
+{"format":"waffle-revision-1","order":"V","entry":{"id":"…","letter":"A","status":"released","date":"2026-12-01","root":"10d73f69…","stored":{"chunks":12,"bytes":6409},"released":"…","notes":"…"},"packs":[{"sha256":"22faa5e3…","mediaType":"application/vnd.waffle.revision-chunks+gzip","byteLength":1149}]}
+```
 
-A save that freezes a revision writes one new pack of the chunks no listed pack holds, before the manifest that lists it, in the same transaction. A pack less than half of whose bytes a revision still reaches leaves the list, and its live chunks go into that save's new pack. Its file stays: a host removes no asset without a project-wide reachability check. No save, finished or interrupted, removes a pack a listed revision needs. Opening a project reads no pack. A reader loads them when a revision is first read or frozen.
+- `order` is a fractional order key (as for list rows) that keeps the revisions in order; equal keys sort by revision ID.
+- `entry` is the revision: `{id, letter, status, date, root, stored, released?, notes?, from?, checks?, overrides?, outputs?, release?}`. `status` is `released` or `obsolete`.
+- `packs` are the chunk packs this revision reads, at most 64. Two windows or branches that each release write two different settings, so they never collide on one line.
 
-The two settings leave the manifest at 2.0. Releases 0.8.0 to 0.8.7 keep both as unknown settings byte for byte through their own edits, and their closure carries the packs. The entries are not named `revisions`: those releases read a `revisions` setting as their own and refuse a project whose chunks they cannot see.
+**Reading.** A reader that does not know a value's `format`, a `status`, or a pack's media type, or that finds more than 500 revisions or more than 64 packs on one, shows that revision as unavailable ("made by a newer Waffle") with the reason, keeps its letter taken and writes its setting back as it is on every save. It never refuses the project. This tag is the only way a later version can tell this one what it cannot read: the manifest stays 2.0.
+
+**The rule every writer keeps.** A released or obsolete revision is never deleted and never changes, except its status between released and obsolete. A save refuses a revision whose root no pack and no chunk of the save holds. Desktop saves, MCP writes, proposals and recovered drafts all go through this rule.
+
+**Chunks.** A revision's design is the editor's project (the fields of the design, not its history) cut into content-addressed chunks. `root` names its top chunk. A chunk's name is the first 128 bits of the SHA-256 of its UTF-8 text, in lowercase hex. A chunk's text is one tag letter and canonical JSON (object keys sorted, no spaces, `undefined` dropped), with no line break:
+
+| Tag | Text | Value |
+| --- | --- | --- |
+| `v` | `v<json>` | The JSON value itself. |
+| `a` | `a["<name>",…]` | An array: the concatenation of the arrays in the named `v` chunks, in order. |
+| `l` | `l["<name>",…]` | An array whose elements are the named chunks' values. |
+| `o` | `o{"k":{"<key>":"<name>",…},"r":"<name>"}` | An object: the object in chunk `r`, plus each key of `k` set to its chunk's value. |
+
+A writer chooses where to cut (revisions.js cuts an array of 16 or more elements into runs of at most 64 elements or 16 KB, also ending a run after an element whose ID's 32-bit FNV-1a hash has its low four bits set, so an insertion moves only nearby runs). A reader needs no cut rule: any cut decodes to the same value. The design carries the editor model's stamp (`format`, `version`, `formatVersion`) as it was when it was frozen.
+
+**Chunk packs.** The chunks live in immutable packs, each an asset `assets/<sha256>` of media type `application/vnd.waffle.revision-chunks+gzip`: the deterministic gzip of the 3D models (a fixed 10-byte header `1f 8b 08 00 00 00 00 00 02 ff`, one DEFLATE stream, CRC-32 and length) of one UTF-8 line per chunk, its 32-hex name, a space and its text, sorted by name with no repeats. The asset is named by the SHA-256 of the stored bytes. A writer keeps a pack's uncompressed text under 16 MB; a reader takes up to 32 MB. A reader checks a pack's digest and length, its line order, and each chunk against its name when it is used.
+
+A pack is an optional member of the project closure: the closure names it by the digest the manifest gives and the project's version is the same whether or not it is present. One that is missing or damaged leaves the revisions that read it unavailable, with the reason and the way forward (restore the `assets` folder from Git or a backup); the project opens, saves and exports, and a ZIP carries the packs it has.
+
+A save that freezes a revision writes new packs of the chunks no kept pack holds, before the manifest that names them, in the same transaction. A pack less than half of whose bytes the revisions still reach is no longer named, and its live chunks go into that save's new pack. Its file stays: a host removes no asset without a project-wide reachability check. No save, finished or interrupted, leaves a revision naming a pack that is not there. The desktop app reads the packs when a revision is first read or frozen, or Board revisions opens; MCP reads them when a command reads or freezes a revision. Opening a project reads none.
+
+Releases 0.8.0 to 0.8.7 keep these settings as unknown settings byte for byte through their own edits, and their closure carries the packs. The settings are not named `revisions`: those releases read a `revisions` setting as their own and refuse a project whose chunks they cannot see.
 
 ## Rule scopes
 

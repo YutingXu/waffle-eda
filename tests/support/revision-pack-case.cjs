@@ -1,9 +1,10 @@
 "use strict";
 // A save of frozen revisions as the folder engine plans it, for tests/formats/revision-pack-journal.py: a saved project
-// whose Rev A lives in one chunk pack; Rev A is removed and Rev B released, so the save writes a new pack, drops the old
-// one from the list (its file stays) and rewrites the manifest. Prints {before, after, request} (paths to base64 bytes,
-// the host's commit request). Every manifest, before and after, lists only packs that are present beside it.
-for (const name of ["model", "source-file", "sexpr", "revisions", "translator-provenance", "format-2-codec", "format-2-units",
+// whose Rev A lives in one chunk pack that is mostly chunks no revision reads (as another build might leave it); Rev B
+// is released, so the save writes a new pack, drops the old one from Rev A's setting (its file stays) and rewrites the
+// manifest. Prints {before, after, request} (paths to base64 bytes, the host's commit request). Every manifest, before
+// and after, names only packs that are present beside it.
+for (const name of ["model", "source-file", "sexpr", "zip", "format-2-models", "zipjs-deflate", "revisions", "translator-provenance", "format-2-codec", "format-2-units",
   "format-2-values", "format-2-model", "folder-project-engine"]) require(require("./app-source-paths.cjs").appFile(name + ".js"));
 const F = WaffleFormat2, M = WaffleFormat2Model, RV = WaffleRevisions, E = WaffleFolderProjectEngine;
 const b64 = bytes => Buffer.from(bytes).toString("base64");
@@ -19,15 +20,23 @@ const b64 = bytes => Buffer.from(bytes).toString("base64");
   const before = {};
   for (const {path, file} of saved.files) before[path] = F.serialize(file);
   for (const {path, bytes} of saved.assets) before[path] = bytes;
-  const [packA] = M.manifest(saved.manifest).revisionPacks;
-  const hashesA = Object.keys(M.revisionPackChunks(before[M.assetPath(packA)], packA));
+  // Rev A's pack, rewritten with as many chunks again that no revision reads.
+  const [written] = M.manifest(saved.manifest).revisionPacks, live = M.revisionPackChunks(before[M.assetPath(written)], written);
+  delete before[M.assetPath(written)];
+  const dead = Object.fromEntries(Array.from({length: 200}, (_, i) => "v" + JSON.stringify("unread " + i + " ".repeat(400))).map(t => [RV.chunkHash(t), t]));
+  const lines = Object.entries({...live, ...dead}).sort(([a], [b]) => a < b ? -1 : 1).map(([h, t]) => h + " " + t + "\n").join("");
+  const packBytes = WaffleFormat2Models.encode(Buffer.from(lines));
+  const packA = {byteLength: packBytes.length, mediaType: written.mediaType, sha256: F.sha256(packBytes)};
+  before[M.assetPath(packA)] = packBytes;
+  const root = M.parse(before["Sensor.waffle"]), row = [...root.records()].find(r => r.key === "boardRevision." + p.revisions[0].id);
+  before["Sensor.waffle"] = F.serialize(F.edit(root, {put: [{...row, value: {...row.value, packs: [packA]}}]}));
+  const hashesA = Object.keys({...live, ...dead});
 
-  // Rev B, every track changed, released; Rev A removed (its chunks no longer reached).
+  // Rev B, every track changed, released.
   RV.newFrom(p, null, {date: "2026-12-02"});
   for (const track of pcb.items) track.width = 0.25;
   RV.freeze(p, {date: "2026-12-02", time: 2});
-  p.revisions = p.revisions.filter(r => r.letter !== "A");
-  RV.gc(p);
+  Object.assign(p.revisionStore, dead);
   const plan = RV.packPlan(p, [{ref: packA, hashes: hashesA}]);
   if (plan.drop.length !== 1 || !plan.chunks.length) throw Error("The case needs a dropped pack and a new one.");
 
