@@ -52,7 +52,8 @@ function WaffleThermalCore(pdn) {
   "use strict";
   const now = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
   // job: {x0, y0, nx, ny, h, outline:[rings], kCu, plating,
-  //   layers:[{key, t, kd, td, shapes:[rings], tracks:[{pts, w}]}], gaps:[{d, kz}],
+  //   layers:[{key, t, kd, td, shapes:[rings], tracks:[{pts, w}], plane?:{rings, cuts:[ring]}}], gaps:[{d, kz}],
+  //   (plane: an assumed solid plane, its rings less every cut, counted once where cuts overlap)
   //   vias:[{x, y, from, to, drill}], hTop, hBottom, edge:{mode, h}, sinks:[{layer, ring, h?, rise?}],
   //   q:[Float64Array per layer, W per cell], gTop?:[Float64Array|null per layer, W/K per cell], tol, maxIter}
   function prepare(job, progress = () => {}) {
@@ -67,6 +68,12 @@ function WaffleThermalCore(pdn) {
     (() => { for (let c = 0; c < n; c++) bf[c] = bf[c] > 1 ? 1 : bf[c] < ACT ? 0 : bf[c]; })();
     const cu = L.map(l => {
       const a = new Float32Array(n);
+      if (l.plane) {
+        pdn.raster(l.plane.rings, g, a);
+        const cut = l.plane.cuts.length ? new Float32Array(n) : null;
+        for (const r of l.plane.cuts) pdn.raster([r], g, cut);
+        if (cut) for (let c = 0; c < n; c++) a[c] *= 1 - Math.min(1, cut[c]);
+      }
       for (const r of l.shapes) pdn.raster(r, g, a);
       for (const t of l.tracks) for (let i = 2; i < t.pts.length; i += 2) pdn.raster([pdn.capsuleRing(t.pts[i - 2], t.pts[i - 1], t.pts[i], t.pts[i + 1], t.w)], g, a);
       for (let c = 0; c < n; c++) { const v = a[c]; a[c] = v > bf[c] ? bf[c] : v; }
@@ -627,7 +634,7 @@ globalThis.WaffleThermal = (() => {
       const on = (doc.items || []).filter(i => i.layer === layer.key);
       if (on.some(i => i.net && St.copperFill(i))) continue;
       const cutouts = on.filter(i => i.kind === "polygon" && i.cutout && !i.shelved && Array.isArray(i.points) && i.points.length >= 3);
-      layer.shapes.push([...outline, ...cutouts.map(i => flat(i.points))]);
+      layer.plane = {rings: outline, cuts: cutouts.map(i => flat(i.points))};
       notes.push(layer.key + " is a Plane layer without copper objects: assumed a solid plane.");
     }
     // Heat.

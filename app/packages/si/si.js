@@ -1189,7 +1189,12 @@ globalThis.WaffleSI = (() => {
           }
           const end = e === 0 ? s.b : s.a, from = s;
           if (dist(end, m.at) > RETURN_REACH) return set;
-          s = segs.find(t => !walked.has(t) && t.layer === from.layer && Math.min(dist(t.a, end), dist(t.b, end)) <= Math.min(t.w, from.w) / 2 + 1e-3);
+          // (the end that takes over lies within the reach too: the kept analysis feeds a via those segments)
+          s = segs.find(t => {
+            if (walked.has(t) || t.layer !== from.layer) return false;
+            const da = dist(t.a, end), db = dist(t.b, end);
+            return Math.min(da, db) <= Math.min(t.w, from.w) / 2 + 1e-3 && dist(da <= db ? t.a : t.b, m.at) <= RETURN_REACH;
+          });
           if (s) e = dist(s.a, end) <= dist(s.b, end) ? 0 : 1;
         }
         return set;

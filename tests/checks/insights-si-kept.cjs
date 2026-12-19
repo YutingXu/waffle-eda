@@ -320,6 +320,16 @@ test("a via reads past an escape stub inside its antipad, and again when the tra
   s.ed.go(-1); res = s.check("undo"); assert.equal(rows(), open);
   s.ed.edit(() => { item("t2").points = [[20, 10], [20.5, 10], [40, 12]]; }, s.on([item("t2")])); s.check("the stub's own track carries on");
 });
+test("where a long stub ends at the edge of a via's reach, the walk takes only a track that starts within it", () => {
+  // The stub ends 2.45 mm from the via, inside a long clearance. Of the two tracks that carry on from its
+  // end, the first listed starts 2.52 mm from the via (past the reach), the second at the stub's end.
+  const s = session(() => plainBoard([track("t1", "CLK1", "Top", [[5, 10], [20, 10]]), {id: "v1", kind: "via", net: "CLK1", x: 20, y: 10, diameter: .6, drill: .3, layer: "Multi"},
+    track("t2", "CLK1", "Bottom", [[20, 10], [22.45, 10]]), track("t3a", "CLK1", "Bottom", [[22.52, 10], [35, 10]]), track("t3b", "CLK1", "Bottom", [[22.45, 10], [22.45, 17]]),
+    {id: "cut4", kind: "polygon", cutout: true, layer: "Inner 4", points: rect(17.5, 9.6, 22.47, 10.4)}]));
+  s.check("open");
+  const t1 = s.doc.items.find(i => i.id === "t1");
+  s.ed.edit(() => { t1.width = .21; }, s.on([t1])); s.check("the Top track widened");
+});
 test("copper changed under one track of a net reads the net's other tracks on its layer again (a local pour is a reference by the whole run)", () => {
   // Two CLK1 tracks on Top, 10 mm each, the first over a GND fill on Bottom: half the run, so the fill is the
   // run's reference and the second track is over a void. The fill cut back leaves the run with no reference.

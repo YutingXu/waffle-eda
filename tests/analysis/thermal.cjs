@@ -130,6 +130,9 @@ const part = (id, ref, def, x, y, extra = {}) => ({id, kind: "part", ref, def, x
   const hole = layer => ({id: "cut" + layer, kind: "polygon", cutout: true, layer, points: [[12, 12], [28, 12], [28, 28], [12, 28]]});
   const holed = run([hole("Inner 1"), hole("Inner 2")]);
   assert.ok(holed.report.summary.maxRise > bare.report.summary.maxRise * 1.2, "cutouts under the part: " + holed.report.summary.maxRise + " °C against " + bare.report.summary.maxRise);
+  // Cutouts that overlap cut once: the same hole drawn twice is still a hole.
+  const twice = run([hole("Inner 1"), {...hole("Inner 1"), id: "again1"}, hole("Inner 2"), {...hole("Inner 2"), id: "again2"}]);
+  near(twice.report.summary.maxRise, holed.report.summary.maxRise, 1e-6, "a cutout drawn twice");
   log("bare Plane layers: assumed solid, peak rise " + bare.report.summary.maxRise + " °C against " + drawn.report.summary.maxRise + " °C drawn");
 }
 // ---- 6. MCP op and speed on a 100 × 160 mm four-layer board
