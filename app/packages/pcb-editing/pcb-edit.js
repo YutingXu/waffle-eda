@@ -431,6 +431,7 @@ globalThis.WafflePCBEdit = (() => {
   // A part moves, turns and mirrors through the model, which carries a sheet's wires along.
   function poseOf(c, i, pose) {
     const {doc, defs} = c;
+    if (doc.kind !== "schematic" && pose.mirror) return "A component on a board is not mirrored in place. Change its side (layer) instead.";
     const moved = A().transformPart(doc, i, defs.get(i.def), pose, undefined, {defs});
     if ("mirror" in pose && !i.mirror) delete i.mirror;
     if (doc.kind === "schematic") c.wires.moved.push(...moved);
