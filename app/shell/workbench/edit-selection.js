@@ -84,7 +84,7 @@ globalThis.WaffleEditSelection = (() => {
   // detach:true leaves attached wires behind; frameOnly:true leaves a frame's contents; apart:true lets
   // apply(item=>[dx,dy]) move each object by its own step. routes: how many routes conflict() may still try.
   // labels: the user moves net labels only.
-  function translation(doc,defs,objects,{frameOnly=false,detach=false,query=null,existingOnly=false,apart=false,routes={},labels=objects.every(i=>i.kind==="netlabel")}={}){
+  function translation(doc,defs,objects,{frameOnly=false,detach=false,query=null,existingOnly=false,apart=false,routes=/** @type {{left?:number}} */({}),labels=objects.every(i=>i.kind==="netlabel")}={}){
     routes.left??=ROUTES;
     const S=globalThis.WaffleSchObjects,attached=doc.kind==="schematic"&&!detach;
     const frameOf=new Map();
@@ -228,7 +228,7 @@ globalThis.WaffleEditSelection = (() => {
       get landed(){return landed;}, get rerouted(){return rerouted;},
       // Back to the start; settle() then puts back what conflict() let through, so a command checks once and edits after.
       restore(){
-        accepted={pose:copy(),lines:(attachments?.affected||[]).map(item=>({item,was:{...item},stretch:item.points&&A.wireStretchState(item)}))};
+        accepted={pose:copy(),lines:(attachments?.affected||[]).map(item=>({item,was:{...item},stretch:item.points&&A.wireStretchState(/** @type {any} */(item))}))};
         put(start);pose=start;turned=null;step=()=>[0,0];still=true;if(attachments){follow();attachments.finish();}
       },
       settle(){

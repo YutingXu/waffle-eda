@@ -127,7 +127,7 @@ interface WireStretchSession {
   points: Point[];
   spur: boolean;
   apply(start?: Point | null, end?: Point | null): Point[];
-  retract(start: Point | null | undefined, end: Point | null | undefined, far: boolean): (route: (from: Point, to: Point) => Point[]) => void;
+  retract(start: Point | null | undefined, end: Point | null | undefined, far: boolean): (route: (from: Point, to: Point) => Point[] | null) => boolean;
 }
 interface SchematicAttachmentOptions {
   query?: (box: Box) => Item[];
@@ -139,7 +139,7 @@ interface SchematicAttachmentSession {
   /** How many wires, dots and stationary branches the moving terminals meet. */
   readonly linked: number;
   apply(targetFor: (point: Point) => Point | null | undefined, turn?: {pins: Point[]; step: number}): Item[] | null;
-  reroute(targetFor: (point: Point) => Point | null | undefined, route: (from: Point, to: Point) => Point[], options: {only: Set<Item>; far?: boolean; reverse?: boolean}): void;
+  reroute(targetFor: (point: Point) => Point | null | undefined, route: (from: Point, to: Point) => Point[] | null, options: {only: Set<Item>; far?: boolean; reverse?: boolean}): boolean;
   finish(): boolean;
 }
 interface WaffleBoardTransform {
