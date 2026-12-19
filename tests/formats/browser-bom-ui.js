@@ -290,6 +290,8 @@ async function gridLayout(browser, url = appUrl, evidence) {
         await page.waitForFunction(() => WaffleNavHost.project().name === "Sensor interface" &&
           WaffleNavHost.doc().kind === "pcb" && !document.querySelector("dialog.sp-dialog[open]"));
         await page.evaluate(mode => WaffleTheme.set({preset: mode === "dark" ? "dark" : "light", density: mode === "touch" ? "comfortable" : "default"}), mode);
+        // WaffleTheme.set cross-fades even with reduced motion: measure once the fade has ended.
+        await page.waitForFunction(() => !document.documentElement.hasAttribute("data-theme-fading"));
         assert.equal(await page.evaluate(() => matchMedia("(any-pointer:coarse)").matches), mode === "touch");
         const key = mode + "-" + order[0], grids = {};
         for (const feature of order) {

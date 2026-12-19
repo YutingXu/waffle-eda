@@ -52,7 +52,8 @@ function WaffleThermalCore(pdn) {
   "use strict";
   const now = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
   // job: {x0, y0, nx, ny, h, outline:[rings], kCu, plating,
-  //   layers:[{key, t, kd, td, shapes:[rings], tracks:[{pts, w}]}], gaps:[{d, kz}],
+  //   layers:[{key, t, kd, td, shapes:[rings], tracks:[{pts, w}], plane?:{rings, cuts:[ring]}}], gaps:[{d, kz}],
+  //   (plane: an assumed solid plane, its rings less every cut, counted once where cuts overlap)
   //   vias:[{x, y, from, to, drill}], hTop, hBottom, edge:{mode, h}, sinks:[{layer, ring, h?, rise?}],
   //   q:[Float64Array per layer, W per cell], gTop?:[Float64Array|null per layer, W/K per cell], tol, maxIter}
   function prepare(job, progress = () => {}) {
@@ -67,6 +68,12 @@ function WaffleThermalCore(pdn) {
     (() => { for (let c = 0; c < n; c++) bf[c] = bf[c] > 1 ? 1 : bf[c] < ACT ? 0 : bf[c]; })();
     const cu = L.map(l => {
       const a = new Float32Array(n);
+      if (l.plane) {
+        pdn.raster(l.plane.rings, g, a);
+        const cut = l.plane.cuts.length ? new Float32Array(n) : null;
+        for (const r of l.plane.cuts) pdn.raster([r], g, cut);
+        if (cut) for (let c = 0; c < n; c++) a[c] *= 1 - Math.min(1, cut[c]);
+      }
       for (const r of l.shapes) pdn.raster(r, g, a);
       for (const t of l.tracks) for (let i = 2; i < t.pts.length; i += 2) pdn.raster([pdn.capsuleRing(t.pts[i - 2], t.pts[i - 1], t.pts[i], t.pts[i + 1], t.w)], g, a);
       for (let c = 0; c < n; c++) { const v = a[c]; a[c] = v > bf[c] ? bf[c] : v; }
@@ -574,11 +581,11 @@ globalThis.WaffleThermal = (() => {
     if (n * nl > S.maxNodes * 2.5) throw Error("The grid needs " + n * nl + " nodes; raise the pitch.");
     // Copper of every net.
     const P = globalThis.WafflePDN, CS = globalThis.WaffleCopperSolver;
-    const pourLayer = new Set();
+    const pourLayer = new Set(), own = new Set();   // own: layers with a poured region
     const {poured, missingReader} = P?.readPourRings?.(
       doc,
       r => index.has(r.layer),
-      (r, rings) => { L[index.get(r.layer)].shapes.push(rings); if (r.polygon == null) pourLayer.add(r.layer); },
+      (r, rings) => { L[index.get(r.layer)].shapes.push(rings); own.add(index.get(r.layer)); if (r.polygon == null) pourLayer.add(r.layer); },
       r => notes.push("A pour region on " + r.layer + " could not be read.")
     ) || {poured: new Set(), missingReader: Boolean(doc.pcbDrawing?.pours?.length)};
     if (missingReader) notes.push("Poured copper could not be read; polygons are assumed solid.");
@@ -619,6 +626,17 @@ globalThis.WaffleThermal = (() => {
       }
     }
     if (assumed) notes.push(assumed + " unpoured polygon" + (assumed === 1 ? " is" : "s are") + " assumed solid.");
+    // A Plane layer without copper objects (no poured region and no netted polygon or filled shape, as
+    // the return-path check judges it in si.js) is a solid plane less the cutouts drawn on it.
+    const outline = [flat(outer), ...holes.map(flat)], St = globalThis.WaffleStackup;
+    for (const [l, layer] of L.entries()) {
+      if (layer.type !== "Plane" || own.has(l)) continue;
+      const on = (doc.items || []).filter(i => i.layer === layer.key);
+      if (on.some(i => i.net && St.copperFill(i))) continue;
+      const cutouts = on.filter(i => i.kind === "polygon" && i.cutout && !i.shelved && Array.isArray(i.points) && i.points.length >= 3);
+      layer.plane = {rings: outline, cuts: cutouts.map(i => flat(i.points))};
+      notes.push(layer.key + " is a Plane layer without copper objects: assumed a solid plane.");
+    }
     // Heat.
     const q = L.map(() => new Float64Array(n));
     let gTop = null;
@@ -654,7 +672,6 @@ globalThis.WaffleThermal = (() => {
       const ring = s.points ? flat(s.points) : flat([[s.box[0], s.box[1]], [s.box[2], s.box[1]], [s.box[2], s.box[3]], [s.box[0], s.box[3]]]);
       sinks.push({layer: s.side === "bottom" ? nl - 1 : 0, ring, ...(s.mode === "fixed" ? {rise: s.rise} : {h: s.h}), name: s.name || s.id});
     }
-    const outline = [flat(outer), ...holes.map(flat)];
     return {x0, y0, nx, ny, h, outline, kCu: K_CU, plating: S.plating, layers: L, gaps: st.gaps, vias, hTop: S.hTop, hBottom: S.hBottom,
       edge: {mode: S.edge, h: S.hEdge}, sinks, q, ...(gTop ? {gTop} : {}), tol: 1e-6, maxIter: 20000,
       meta: {notes, sources, setup: S, thickness: st.thickness, board: bx}};

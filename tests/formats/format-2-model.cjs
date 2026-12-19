@@ -604,6 +604,17 @@ async function main() {
     assert.equal(P.state(rboard, rdefs, {project: reopened}), "source");
     assert.equal(R.matchesSignature(rboard, rdefs, reopened), true);
   }
+  {
+    // A model named through a variable keeps its whole reference, so KiCad's model folder still finds it
+    // after a save or an import. A path on someone's disk, or one that climbs out of the folder, keeps its name.
+    const model = (id, file) => ({id, name: id, footprint: {name: id, shapes: [], pads: [], model3d: {file, offset: [0, 0, 0], rotation: [0, 0, 0]}}});
+    const kicad = "${KICAD8_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603.step";
+    const project = Waffle.project("Models", [model("kept", kicad), model("windows", kicad.replace(/\//g, "\\")),
+      model("disk", "C:\\Users\\someone\\models\\tray.step"), model("unix", "/home/someone/models/tray.step"),
+      model("climb", "${KICAD8_3DMODEL_DIR}/../secret/tray.step"), model("home", "${HOME}/clients/secret/tray.step")]);
+    M.quantize(project);
+    assert.deepEqual(project.library.map(d => d.footprint.model3d.file), [kicad, kicad, "tray.step", "tray.step", "tray.step", "tray.step"]);
+  }
   console.log("format-2-model: owner, asset, release, closure and worker cursor checks passed");
 }
 require("../support/async-suite.cjs")(main);

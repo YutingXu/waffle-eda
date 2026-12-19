@@ -5,14 +5,10 @@
 .lib-field {display:grid;gap:var(--s-4);color:var(--muted);font-size:var(--fs-11)}
 
 /* ---------------- editors (placement only; control faces come from app/ui/) */
-.fe-body {flex:1;min-height:0;display:grid;grid-template-columns:auto minmax(0,1fr) 300px;grid-template-rows:minmax(0,1fr)}
 .fe-tool {display:flex;gap:var(--s-8);justify-content:space-between;width:100%;text-align:start}
 .fe-tool[aria-pressed=true] .ui-shortcut {--shortcut-ink:var(--selection-ink)}
 .fe-inline {display:grid;grid-template-columns:minmax(0,1fr);margin-top:var(--s-4)}
 .fe-inline select {width:100%}
-.fe-layers {margin-top:var(--s-6);font-size:var(--fs-11);color:var(--muted)}
-.fe-layers summary {display:flex;align-items:center;cursor:default;padding:var(--s-2) 0;list-style:none}
-.fe-layers summary::-webkit-details-marker {display:none}
 .fe-layers-list {display:flex;flex-direction:column;gap:var(--s-2);padding-top:var(--s-2)}
 .fe-swatch {inline-size:var(--chrome-layer-swatch);block-size:var(--chrome-layer-swatch);border-radius:var(--r-sm);background:var(--swatch);flex:none}
 .fe-centre {display:flex;flex-direction:column;min-width:0;min-height:0}
@@ -68,7 +64,6 @@
 
 /* ---------------- wizard */
 .fw-dialog {max-width:1280px}
-.fw-list {position:absolute;z-index:6;inset-inline:0;top:calc(100% + 2px);max-height:min(340px,60vh);overflow:auto;padding:4px;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--panel);box-shadow:var(--elev-2)}
 
 /* ---------------- dock panel (layout & placement only; all faces come from app/ui/) */
 .panel-library {flex:2 1 0;border-top:1px solid var(--divider);min-height:200px;display:flex;flex-direction:column}
@@ -112,8 +107,6 @@
 .lib-facets-popover {position:fixed;z-index:var(--z-popover);display:flex;flex-direction:column;inline-size:min(340px,calc(100vw - 16px))}
 .lib-facets-scroll {overflow:auto;min-block-size:0}
 .lib-facet-row[data-zero] {color:var(--faint)}
-@media (max-width:900px){.fe-body {grid-template-columns:auto minmax(0,1fr)}}
-.se-dialog .fe-body {grid-template-columns:auto minmax(0,1fr) 360px}
 /* Library files: source picker */
 .lib-source {width:100%}
 .lib-editor-surface input:not([type=checkbox],[type=radio]),.lib-editor-surface select,.panel-library select {font-variant-numeric:tabular-nums}

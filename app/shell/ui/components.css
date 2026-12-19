@@ -225,7 +225,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 
 /* ---- Search field: a magnifier inside the field and a clear button once it has text ------------- */
 :is(.ui-search) {position:relative;display:flex;align-items:center;min-inline-size:0}
-.ui-search[data-size=compact] > input {min-block-size:0;block-size:var(--ui-search-height,var(--ctl-h-sm))}
+.ui-search[data-size=compact] > input {--ui-field-box:var(--ui-search-height,var(--ctl-h-sm));min-block-size:0;block-size:var(--ui-field-box)}
 :is(.ui-search) > input.ui-field {flex:1 1 auto;min-inline-size:0;inline-size:100%;padding-inline-start:calc(var(--s-8) + var(--s-16) + var(--s-4))}
 :is(.ui-search) > input.ui-field:not(:placeholder-shown) {padding-inline-end:calc(var(--s-4) + var(--s-16) + var(--s-4))}
 :is(.ui-search) > :where(.icon) {position:absolute;z-index:1;inset-inline-start:var(--s-8);inline-size:var(--s-16);block-size:var(--s-16);color:var(--muted);pointer-events:none}
@@ -257,8 +257,9 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
      own text cannot be trimmed: a search glyph or a select's chevron stays 0.2 to 0.3 px off its capitals. */
 :is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface,.ui-manager-side:has(> .ui-section > .ui-list[data-columns])) :is(.ui-row-title,.ui-row-detail,.ui-row-meta:not(:has(> :is(.ui-badge,.ui-dot,.ui-count,.ui-chip,.icon,img))),.ui-status-text,.ui-prop-value,
     :is(.ui-checkbox-row,.ui-radio-row) > span:not(.ui-option-text),.ui-option-text > span,.ui-switch-row:has(> span)) {text-box:trim-both cap alphabetic;padding-block:round(up,calc((1lh - 1cap) / 2),1px / 64) round(down,calc((1lh - 1cap) / 2),1px / 64);min-block-size:1lh}
-  /* In a table, the text cells of a row that holds row actions (a cell with a field or button keeps its own line). */
-  :is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface,.ui-manager-side:has(> .ui-section > .ui-list[data-columns])) :is(.ui-table) tr:has(> td > .ui-row-actions) > td:not(:has(input,select,textarea,button)) {text-box:trim-both cap alphabetic;padding-block:calc(var(--s-2) + round(up,calc((1lh - 1cap) / 2),1px / 64)) calc(var(--s-2) + round(down,calc((1lh - 1cap) / 2),1px / 64))}
+  /* In a table, the text cells of a row that holds row actions or fields, so a caption cell sits on its field's text
+     line (a cell with a field or button keeps its own line). */
+  :is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface,.ui-manager-side:has(> .ui-section > .ui-list[data-columns])) :is(.ui-table) tr:has(> td > :is(.ui-row-actions,input:not([type=checkbox],[type=radio]),select,.ui-field-measure,.ui-stepper,.ui-search)) > td:not(:has(input,select,textarea,button)) {text-box:trim-both cap alphabetic;padding-block:calc(var(--s-2) + round(up,calc((1lh - 1cap) / 2),1px / 64)) calc(var(--s-2) + round(down,calc((1lh - 1cap) / 2),1px / 64))}
 }
 
 /* ---- Section header: a heading with its actions on the same row and a hairline under it ---------- */
@@ -280,7 +281,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
   font:var(--fw-semibold) var(--fs-12)/var(--lh) var(--font-ui)}
 :is(.ui-section-head) > :is(.ui-section-actions) {display:flex;align-items:center;gap:var(--s-2);flex:none}
 :is(.ui-section-head):is([data-quiet],[data-bleed]) {border-block-end:0}
-:is(.ui-section-note) {margin:0 0 var(--s-8);color:var(--muted);font-size:var(--fs-11);line-height:var(--lh-loose)}
+:is(.ui-section-note) {margin:0 0 var(--s-8);color:var(--muted);font-size:var(--fs-11);line-height:round(var(--lh-loose) * 1em,1px)}
 /* A collapsible section (K.section(title, {collapsible})): the head is the summary, with the library's disclosure
    chevron in place of the native marker; closed, it drops its hairline. */
 details.ui-section > summary.ui-section-head {list-style:none}
@@ -307,11 +308,11 @@ details.ui-section:not([open]) > summary.ui-section-head {border-block-end:0}
    field, a select, a number with its unit, a segmented control, a switch, or a group of fields and selects. Beside
    anything else (read-only text, code, badges, a textarea, a list box) it shares the value's first baseline, so it
    stays on the value's first line. A value that stacks several lines (data-top) is never centred (below). */
-:is(.ui-prop-row):not([data-top]):has(> :is(input:not([type=radio],[type=hidden]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure,.ui-segmented,.ui-switch-row,[role=combobox]), > :not(.ui-prop-value,.ui-prop-error,.ui-prop-help) > :is(input:not([type=radio],[type=hidden]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure)) {align-items:center}
+:is(.ui-prop-row):not([data-top]):has(> :is(input:not([type=radio],[type=hidden]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure,.ui-stepper,.ui-segmented,.ui-switch-row,[role=combobox]), > :not(.ui-prop-value,.ui-prop-error,.ui-prop-help) > :is(input:not([type=radio],[type=hidden]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure)) {align-items:center}
 /* In a centred row the caption is trimmed to its cap height and padded back to its line height, so the row centres
    its capitals exactly in any font (shell/ui/controls.css). */
 @supports (text-box: trim-both cap alphabetic) {
-  :is(.ui-prop-row):not([data-stacked],[data-top]):has(> :is(input:not([type=radio],[type=hidden]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure,.ui-segmented,.ui-switch-row,[role=combobox]), > :not(.ui-prop-value,.ui-prop-error,.ui-prop-help) > :is(input:not([type=radio],[type=hidden]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure)) > :where(:first-child) {
+  :is(.ui-prop-row):not([data-stacked],[data-top]):has(> :is(input:not([type=radio],[type=hidden]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure,.ui-stepper,.ui-segmented,.ui-switch-row,[role=combobox]), > :not(.ui-prop-value,.ui-prop-error,.ui-prop-help) > :is(input:not([type=radio],[type=hidden]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure)) > :where(:first-child) {
     text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2);
   }
 }
@@ -324,7 +325,7 @@ details.ui-section:not([open]) > summary.ui-section-head {border-block-end:0}
 /* A help or error line: one face wherever it sits, under a property row's value, under a stacked value, or after a
    field with no caption (R21). It starts on the value's text edge: a field's text (9 px in: its padding and border),
    a read-only value's text (inset as much), or a stacked read-only value's text (not inset). */
-:is(.ui-prop-help,.ui-prop-error) {display:block;margin:0;font-size:var(--fs-11);line-height:var(--lh)}
+:is(.ui-prop-help,.ui-prop-error) {display:block;margin:0;font-size:var(--fs-11);line-height:round(var(--lh) * 1em,1px)}
 :is(.ui-prop-error) {color:var(--error)}
 :is(.ui-prop-help) {color:var(--muted)}
 :is(.ui-prop-row) > :is(.ui-prop-error) {grid-column:2}
@@ -385,7 +386,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-settings-group) {display:grid;grid-template-columns:minmax(0,1fr)}
 :is(.ui-settings-group) + :is(.ui-settings-group) {margin-block-start:var(--ui-settings-gap,var(--s-24))}
 :is(.ui-settings-group-head) {display:flex;align-items:center;justify-content:space-between;gap:var(--s-12);margin:0 0 var(--s-8)}
-:is(.ui-settings-group-title) {margin:0 0 var(--s-8);padding:0;font:var(--fw-semibold) var(--ui-settings-title-size,var(--fs-13))/1.35 var(--font-ui);color:var(--ink)}
+:is(.ui-settings-group-title) {margin:0 0 var(--s-8);padding:0;font:var(--fw-semibold) var(--ui-settings-title-size,var(--fs-13))/round(var(--lh) * 1em,1px) var(--font-ui);color:var(--ink)}
 :is(.ui-settings-group-head) > :is(.ui-settings-group-title) {margin:0}
 :is(.ui-settings-note) {margin:0 0 var(--s-12);color:var(--muted);font:var(--fs-12)/var(--lh-loose) var(--font-ui)}
 :is(.ui-settings-row) {
@@ -403,7 +404,9 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 }
 :is(.ui-settings-control) {grid-column:-2 / -1;grid-row:1;display:flex;align-items:center;align-self:center;justify-content:flex-end;gap:var(--s-6);min-inline-size:0}
 :is(.ui-settings-row):has(> :is(.ui-settings-help)) > :is(.ui-settings-control) {grid-row:1 / span 2}
-:is(.ui-settings-control) > :is(select.ui-field,input.ui-field) {inline-size:100%;min-inline-size:0;font-size:var(--fs-13)}
+:is(.ui-settings-control) > :is(select.ui-field,input.ui-field) {inline-size:100%;min-inline-size:0}
+/* Every field in a settings row takes the row's 13 px text, also inside a number's box or a search field. */
+:is(.ui-settings-control) :is(select.ui-field,input.ui-field) {font-size:var(--fs-13)}
 :is(.ui-settings-control) > :is(.ui-segmented) {inline-size:100%;display:flex}
 :is(.ui-settings-control) > :is(.ui-segmented) > :is(.ui-segment) {flex:1 1 0;min-inline-size:0;padding-inline:var(--s-6);white-space:nowrap}
 :is(.ui-settings-control) > :is(.ui-stepper) {font-size:var(--fs-13)}
@@ -428,7 +431,8 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 /* A row that applies only when the row above is on: indented, with no hairline between the two. */
 :is(.ui-settings-row)[data-depends] {padding-inline-start:var(--s-16)}
 :is(.ui-settings-row)[data-depends]::before {display:none}
-:is(.ui-settings-label) > :is(.ui-badge) {margin-inline-start:var(--s-6)}
+/* A badge never grows its caption's line: its margins take it out of the line's height, where it stands as before. */
+:is(.ui-settings-label) > :is(.ui-badge) {margin-block:calc(-1 * var(--s-2));margin-inline-start:var(--s-6)}
 /* A field and its button under each other in the control column, the button at the end. */
 :is(.ui-settings-control)[data-stack] {flex-direction:column;align-items:stretch}
 :is(.ui-settings-control)[data-stack] > :is(.ui-button) {align-self:flex-end}
@@ -589,7 +593,7 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 /* ---- Table: a plain data table (lists with columns; the editable grid is shell/ui/spreadsheet.css) ---- */
 :is(.ui-table) {inline-size:100%;border-collapse:separate;border-spacing:0;font-size:var(--fs-12);line-height:var(--lh);font-variant-numeric:tabular-nums}
 :is(.ui-table) :where(th,td) {padding:var(--s-2) var(--s-8);text-align:start;border-block-end:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-:is(.ui-table) :where(thead th) {position:sticky;inset-block-start:0;z-index:var(--z-sticky);background:var(--panel-head);color:var(--muted);font-size:var(--fs-11);font-weight:var(--fw-medium)}
+:is(.ui-table) :where(thead th) {position:sticky;inset-block-start:0;z-index:var(--z-sticky);background:var(--panel-head);color:var(--muted);font-size:var(--fs-11);font-weight:var(--fw-medium);line-height:round(var(--lh) * 1em,1px)}
 :is(.ui-table) :where(td.is-number,th.is-number) {text-align:end}
 /* A row that is not in effect (an ignored column, an excluded part): aria-disabled dims its text and fields, at the
    disabled controls' opacity, without hiding them. */
@@ -1033,9 +1037,9 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-notice) {
   --ui-tone:var(--muted);--ui-tone-fill:var(--button-face,var(--soft));
   display:flex;align-items:flex-start;gap:var(--s-8);min-inline-size:0;margin:0;padding:var(--s-6) var(--s-8);
-  border-radius:var(--r-md);background:var(--ui-tone-fill);color:var(--ink);font-size:var(--fs-12);line-height:var(--lh);
+  border-radius:var(--r-md);background:var(--ui-tone-fill);color:var(--ink);font-size:var(--fs-12);line-height:round(var(--lh) * 1em,1px);
 }
-:is(.ui-notice) > :is(.ui-dot) {margin-block-start:calc((1em * var(--lh) - var(--s-8)) / 2);background:var(--ui-tone)}
+:is(.ui-notice) > :is(.ui-dot) {margin-block-start:calc((1lh - var(--s-8)) / 2);background:var(--ui-tone)}
 :is(.ui-notice-text) {flex:1 1 auto;min-inline-size:0}
 :is(.ui-notice-title) {font-weight:var(--fw-semibold)}
 :is(.ui-notice-actions) {display:flex;flex-wrap:wrap;gap:var(--s-4);flex:none;margin-block:calc(-1 * var(--s-2));--ui-control-height:var(--ctl-h-sm)}
@@ -1161,7 +1165,7 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-pager):dir(rtl) > :is(.ui-icon-button):first-child > :where(.icon) {scale:1 1}
 :is(.ui-pager)[data-editable] > :is(.ui-pager-input) {
   inline-size:calc(var(--ui-pager-digits,2ch) + var(--s-16));min-inline-size:0;block-size:var(--ctl-h-sm);min-block-size:0;
-  padding:0 var(--s-4);text-align:center;font-size:var(--fs-11);font-variant-numeric:tabular-nums;appearance:textfield;
+  --ui-field-box:var(--ctl-h-sm);padding-block:var(--ui-field-text-pad);padding-inline:var(--s-4);text-align:center;font-size:var(--fs-11);font-variant-numeric:tabular-nums;appearance:textfield;
 }
 :is(.ui-pager)[data-editable] > :is(.ui-pager-input)::-webkit-inner-spin-button,
 :is(.ui-pager)[data-editable] > :is(.ui-pager-input)::-webkit-outer-spin-button {appearance:none;margin:0}

@@ -106,5 +106,45 @@ const parts = doc => doc.items.filter(i => i.kind === "part").map(i => i.ref);
   finally { [globalThis.WaffleCalculations, globalThis.WaffleCalculationRecords] = was; }
   assert.equal(seen.at(-1), 4, "the last sync sees the original and the three copies");
 }
+// 6. The gates of one copied package keep one designator and one link: Paste and Duplicate (ES.prepare)
+//    and every Paste Special mode (Altium keeps the gates of a pasted multi-part component together).
+{
+  const quad = {id:"quad", name:"LM324", prefix:"U", symbol:{parts:2, shapes:[], pins:[{number:"1", name:"A", x:0, y:0, part:1}, {number:"2", name:"B", x:0, y:10, part:2}]}};
+  const gates = () => {
+    const p = A.project("Gates", [quad]), sch = p.documents.find(d => d.kind === "schematic"), link = A.id();
+    sch.items.push({id:A.id(), kind:"part", def:"quad", ref:"U1", unit:1, link, value:"LM324", x:0, y:0, angle:0, pinNets:{}}, {id:A.id(), kind:"part", def:"quad", ref:"U1", unit:2, link, value:"LM324", x:20, y:0, angle:0, pinNets:{}});
+    return {p, sch, clip:ES.capture(sch, defsFor(p), new Set(sch.items.map(i => i.id)))};
+  };
+  const pasted = plan => plan.items.filter(i => i.kind === "part").map(i => i.ref + "/" + A.unitOf(i));
+  const links = plan => plan.items.filter(i => i.kind === "part").map(i => i.link);
+  let {p, sch, clip} = gates(), plan = ES.prepare(p, sch, clip, defsFor(p));
+  assert.deepEqual(pasted(plan), ["U2/1", "U2/2"], "paste keeps the gates on one designator");
+  assert.equal(new Set(links(plan)).size, 1, "and on one link"); assert.notEqual(links(plan)[0], sch.items[0].link);
+  for (const [designators, want] of [["increment", ["U2/1", "U2/2", "U3/1", "U3/2"]], ["reannotate", ["U2/1", "U2/2", "U3/1", "U3/2"]], ["keep", ["U1/1", "U1/2", "U1/1", "U1/2"]]]) {
+    ({p, sch, clip} = gates());
+    plan = PS.build(p, sch, clip, defsFor(p), {designators, count:2, dx:40});
+    assert.deepEqual(pasted(plan), want, designators);
+    if (designators !== "keep") assert.deepEqual(new Set(links(plan)).size, 2, designators + ": a link per copy");
+  }
+  // Into another project, where every copy takes the first copy's new definition.
+  const other = A.project("Other", []), into = other.documents.find(d => d.kind === "schematic");
+  plan = PS.build(other, into, clip, defsFor(other), {designators:"increment", count:2, dx:40});
+  assert.deepEqual(pasted(plan), ["U2/1", "U2/2", "U3/1", "U3/2"], "a definition new to the project");
+  plan.commit([0, 0]); A.validate(A.clone(other));
+  // A gate keeps its own value and parameters when it joins its package.
+  ({p, sch, clip} = gates());
+  sch.items[1].value = "LM324B"; sch.items[1].parameters = {Gate:"B only"};
+  clip = ES.capture(sch, defsFor(p), new Set(sch.items.map(i => i.id)));
+  plan = ES.prepare(p, sch, clip, defsFor(p));
+  assert.deepEqual(plan.items.filter(i => i.kind === "part").map(i => [i.ref, i.value, i.parameters?.Gate]), [["U2", "LM324", undefined], ["U2", "LM324B", "B only"]]);
+  // Unannotated gates are not one package: each takes its own designator and keeps what it is.
+  ({p, sch} = gates());
+  Object.assign(sch.items[0], {ref:"U?", link:A.id(), value:"TL072"}); Object.assign(sch.items[1], {ref:"U?", link:A.id(), value:"LM358"});
+  clip = ES.capture(sch, defsFor(p), new Set(sch.items.map(i => i.id)));
+  plan = ES.prepare(p, sch, clip, defsFor(p));
+  const loose = plan.items.filter(i => i.kind === "part");
+  assert.notEqual(loose[0].ref, loose[1].ref, "two unannotated gates stay two parts");
+  assert.deepEqual(loose.map(i => i.value), ["TL072", "LM358"]); assert.notEqual(loose[0].link, loose[1].link);
+}
 
 console.log("PASS paste-special: designator modes, labels, arrays, keep-net-names and image markups");

@@ -420,12 +420,27 @@ def translator_modules(entries, direction):
     return ("headless", "translators", "model", "import-export") + roots + ("translator-adapters", "translator-exports", "translator-manufacturing")
 
 
+_POLLED, _polled = "JSC_usePollingTraps", []
+
+
+def _helper_env():
+    """This server's environment without the engine option load_jsc() set for in-process calls."""
+    return {key: value for key, value in os.environ.items() if key != _POLLED} if _polled else None
+
+
 def load_jsc():
     names = []
     if sys.platform == "darwin":
         names = ["/System/Library/Frameworks/JavaScriptCore.framework/JavaScriptCore"]
     elif sys.platform.startswith("linux"):
         names = [ctypes.util.find_library("javascriptcoregtk-" + version) for version in ("6.0", "4.1", "4.0")]
+    # The execution time limit must reach compiled code. JavaScriptCore's default, a signal sent to the
+    # running thread, never arrives in some host processes (python.org's hardened build on macOS 27), so an
+    # endless loop ran for ever. Polled traps are checked by the code itself and work in every host.
+    # (the jsc helper is stopped by its parent instead, so it starts without the option: _helper_env)
+    if _POLLED not in os.environ:
+        os.environ[_POLLED] = "1"
+        _polled.append(True)
     for name in filter(None, names):
         try:
             return c.CDLL(name)
@@ -734,7 +749,7 @@ class CliWorker:
         self.dir = tempfile.mkdtemp(prefix="atrium-engine-")
         self.seq = 0
         self.process = subprocess.Popen([path, str(HERE / "jsc-worker.js")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.DEVNULL, cwd=self.dir)
+                                        stderr=subprocess.DEVNULL, cwd=self.dir, env=_helper_env())
 
     def alive(self):
         return self.process.poll() is None
