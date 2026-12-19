@@ -141,7 +141,7 @@ COMMANDS = {
                              criteria={"type": "object", "maxProperties": 16,
                              "additionalProperties": {"enum": ["same", "different", "any"]}}, within_ids=IDS), ["id"]),
     "find_replace": cmd("Find and Replace Text in designators, comments, labels, parameters and text. Without replacement it only lists the matches.", "edit",
-                        ("find-replace",),
+                        ("find-replace", "pcb-edit"),
                         dict(query=S(1000, minLength=1), replacement=S(1000), scope={"enum": ["project", "document", "selection"]}, document_id=DOC, ids=IDS,
                              match_case=BOOL, whole_word=BOOL, regex=BOOL,
                              fields={"type": "object", "additionalProperties": False, "properties": {k: BOOL for k in ("designators", "comments", "labels", "parameters", "text")}}),

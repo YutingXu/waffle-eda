@@ -233,7 +233,8 @@ globalThis.WaffleCommandsHeadless = (() => {
       const hits = F.search(p, o);
       const out = {hits: hits.length, matches: hits.slice(0, 200).map(h => ({document_id: h.docId, id: h.id, kind: h.kind, field: h.field, key: h.key, text: h.text}))};
       if (a.replacement == null) return out;
-      return {...out, replaced: F.replace(p, hits, a.replacement, o)};
+      const done = F.replace(p, hits, a.replacement, o);
+      return {...out, replaced: done.changed, ...(done.skipped.length ? {skipped: done.skipped.map(s => ({document_id: s.docId, id: s.id, reason: s.locked ? "locked" : s.reason}))} : {})};
     }},
 
     // ---------------------------------------------------------------- arrange
