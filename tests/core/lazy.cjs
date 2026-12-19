@@ -115,8 +115,9 @@ for (const a of ["cross-probe", "cross-select", "context-menu"]) assert.deepEqua
 const contextMenuFiles = L.files("WaffleContextMenu");
 assert.deepEqual(contextMenuFiles, [...L.files("WaffleLayer"), "shell/workbench/context-menu.js"], "context menus depend only on the shared owner layer");
 assert.ok(!contextMenuFiles.includes("shell/navigation/crossprobe.js"), "laying out ordinary menus keeps Cross Probe cold");
-for (const action of ["select-net", "highlight-net", "net-properties", "delete-net-copper"])
+for (const action of ["select-net", "highlight-net", "net-properties"])
   assert.deepEqual(L.forAction(action, "pcb"), ["WaffleCrossProbe", "WaffleContextMenu"]);
+assert.deepEqual(L.forAction("delete-net-copper", "pcb"), ["WaffleCrossProbe", "WaffleContextMenu", "WaffleAltiumKeys"]);
 assert.ok(L.files().indexOf("packages/import-export-altium/io.js") < L.files().indexOf("packages/translator-worker/import-worker-client.js"), "the import client gets the raw source reader");
 
 // The editor resolves workflow modules only through optional lookups.

@@ -404,7 +404,8 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleCrossProbe"], "cross-probe", "cross-select", "context-menu");
   on(["WaffleNetsPanel"], "net-colours", "nets-panel");
   on({schematic:["WaffleWireEdit"]}, "route", "junction", "split-wire");
-  on(["WaffleCrossProbe", "WaffleContextMenu"], "select-net", "highlight-net", "net-properties", "delete-net-copper");
+  on(["WaffleCrossProbe", "WaffleContextMenu"], "select-net", "highlight-net", "net-properties");
+  on(["WaffleCrossProbe", "WaffleContextMenu", "WaffleAltiumKeys"], "delete-net-copper");
   on(["WaffleContextMenu"], "drc-fix", "drc-explain", "drc-ignore", "drc-waive", "close-project", "add-existing", "reveal-project");
   on(["WaffleInputDiagnostics"],"input-diagnostics");
   on(["WaffleFrameMonitor"],"frame-monitor");
@@ -566,7 +567,7 @@ globalThis.WaffleLazy = (() => {
   on({pcb: ["WaffleDesignatorPlan"]}, "designators-place");
   on(["WafflePalette"], "command-palette", "goto-object", "goto-location");
   on(["WaffleKeymapEditor"], "keyboard-shortcuts");
-  on(["WaffleAltiumKeys"], "net-click", "highlight-filter-clear", "select-net-pick", "move-selection", "drag-object", "board-properties", "layer-next", "layer-prev",
+  on(["WaffleAltiumKeys"], "net-click", "highlight-filter-clear", "select-net-pick", "move-selection", "drag-object", "board-properties",
     "layer-signal-next", "delete-pick", "select-inside", "select-outside", "unroute-all", "unroute-connection", "unroute-component", "unroute-room", "route-width-pick", "route-via-pick");
   // Altium chords part 2, split-pane tab strips (loaded on split), Design › Simulate.
   register("WaffleAltiumTools", {scripts: ["packages/schematic-authoring/altium-tools.js"], css: ["packages/schematic-authoring/altium-tools.css"], deps: ["WaffleAltiumKeys", "WaffleGuides"]},

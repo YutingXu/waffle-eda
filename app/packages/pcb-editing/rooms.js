@@ -493,9 +493,9 @@ globalThis.WaffleRooms = (() => {
     }
     if (a === "rooms-lock") {
       const sel = new Set(H.selection()), picked = rooms.filter(r => members(doc, r).some(p => sel.has(p.id)));
-      const target = picked.length ? picked : rooms, lock = !target.every(r => r.locked);
+      const target = picked.length ? picked : rooms, lock = !target.every(r => r.locked), all = picked.length || rooms.length < 2 ? "" : "all ";
       H.edit(() => {for (const r of target) {if (lock) r.locked = true; else delete r.locked;}}, undefined, roomsHint(doc));
-      H.info((lock ? "Locked " : "Unlocked ") + target.length + " room" + (target.length === 1 ? "" : "s") + "."); return;
+      H.info((lock ? "Locked " : "Unlocked ") + all + target.length + " room" + (target.length === 1 ? "" : "s") + "."); return;
     }
     if (a === "room-delete") return deleteCommand(doc);
   }

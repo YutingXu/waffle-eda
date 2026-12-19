@@ -4957,7 +4957,6 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer.",
    "sources": [
-    "packages/onboarding-compat/altium-keys.js registerAction",
     "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
@@ -4974,7 +4973,6 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer.",
    "sources": [
-    "packages/onboarding-compat/altium-keys.js registerAction",
     "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],

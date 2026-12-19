@@ -749,7 +749,8 @@ globalThis.WaffleDragReroute = (() => {
       const pairs = units.filter(u => u.kind === "pair");
       return {add, remove:[...new Set(remove)], modify, routed, rubber, rigid:rigidChains.length, shoved:shoves.size, status:bad ? "violation" : unrouted ? "partial" : "ok", violations:bad, unrouted,
         rigidIds:rigidChains.flatMap(ch => ch.items.map(x => x.item.id)), coupled:pairs.filter(u => u.coupled).length, pairs:pairs.length, buses:buses.length, labels, ms, glossed:on, ids:conns.map(c => c.id), statusText:out.statusText,
-        message:on ? "Re-routed " + routed + " connection" + (routed === 1 ? "" : "s") + (unrouted ? " · " + unrouted + " left as connection lines (" + (C.capped() ? C.STOPPED : "no clear route") + ")" : "") + (shoves.size ? " · " + shoves.size + " shoved" : "") + (bad ? " · " + bad + " with violations" : "") : "Moved; tracks stretched (re-route off)"};
+        message:(on ? "Re-routed " + routed + " connection" + (routed === 1 ? "" : "s") + (unrouted ? " · " + unrouted + " left as connection lines (" + (C.capped() ? C.STOPPED : "no clear route") + ")" : "") + (shoves.size ? " · " + shoves.size + " shoved" : "") + (bad ? " · " + bad + " with violations" : "") : "Moved; tracks stretched (re-route off)") +
+          (locked.length ? " · " + locked.length + " locked track" + (locked.length === 1 ? "" : "s") + " left behind" : "")};
     }
     function finish() {
       if (!alive) return;
