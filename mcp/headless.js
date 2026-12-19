@@ -1246,8 +1246,18 @@ globalThis.WaffleHeadless = (() => {
     delete_items: ({removed, where, ...r}) => ({removed: removed.map(({ref, ...x}) => x), ...r,
       untrusted_design_text: {designators: Object.fromEntries(removed.filter(x => x.ref).map(x => [x.id, x.ref])), ...(where ? {where} : {})}})
   };
-  // The number of changes a validated copy holds against the saved project: what a plan reports.
-  const planned = copy => { Waffle.validate(copy); return WaffleProposal.build(S.base, copy, {allowV1: false}).ops || 0; };
+  // An edit the folder project cannot save (folder-save.js unsaved) ends a plan, proposal or review as its write does:
+  // {read_only_revision} and nothing of the edit's own result.
+  const unsaved = ops => {
+    const refused = need("WaffleMCPFolderSave", "folder-save.js").unsaved(ops);
+    return refused ? {read_only_revision: refused} : null;
+  };
+  // What a plan reports: the number of changes a validated copy holds against the saved project.
+  function planned(copy) {
+    Waffle.validate(copy);
+    const built = WaffleProposal.build(S.base, copy, {allowV1: false});
+    return built.ops ? unsaved(built.proposal.ops) || {changes: built.ops} : {changes: 0};
+  }
   function author(fn, op, rename = {}) {
     return ({plan, ...a}) => {
       // A plan runs on a throwaway copy and reports the change count (planned).
@@ -1256,7 +1266,8 @@ globalThis.WaffleHeadless = (() => {
       for (const [k, v] of Object.entries(a)) args[rename[k] || AUTHOR_KEYS[k] || k] = v;
       const r = W[fn](p, args), out = UNTRUSTED[op] ? UNTRUSTED[op](r) : r;
       if (!plan) { touched(); return out; }
-      return {...out, changes: planned(p)};
+      const result = planned(p);
+      return result.read_only_revision ? result : {...out, ...result};
     };
   }
   function updatePcb(a) {
@@ -1313,7 +1324,10 @@ globalThis.WaffleHeadless = (() => {
     const wrap = (out, extra) => Array.isArray(out) ? [{result: out[0], kind, ...extra}, out[1]] : {result: out, kind, ...extra};
     if (kind === "read") return wrap(C.run(project(), a.command, a.args));
     const copy = JSON.parse(JSON.stringify(project())), out = C.run(copy, a.command, a.args);
-    if (a.plan) return wrap(out, {changes: planned(copy)});
+    if (a.plan) {
+      const result = planned(copy);
+      return result.read_only_revision ? result : wrap(out, result);
+    }
     Waffle.validate(copy);
     S.work = copy; touched();
     return wrap(out);
@@ -1449,6 +1463,8 @@ globalThis.WaffleHeadless = (() => {
     const built = WaffleProposal.build(S.base, S.work, {source_sha256: S.digest, tool: a.tool, summary: a.summary ?? null,
       allowV1:S.checkedButter ? false : a.allow_v1, ops:S.checkedButter?.ops});
     if (!built.proposal) return [{ops: 0}];
+    const refused = built.proposal.version === 1 ? null : unsaved(built.proposal.ops);
+    if (refused) return [refused];
     return [{ops: built.ops, version: built.proposal.version, summary: built.summary,
       owners: WaffleProposal.memberOwners(built.proposal)}, JSON.stringify(built.proposal, null, 2) + "\n"];
   }
@@ -1500,6 +1516,8 @@ globalThis.WaffleHeadless = (() => {
   function applyProposal(a, body) {
     const proposal = JSON.parse(body), P = WaffleProposal, p = project();
     if (proposal.source_sha256 !== S.digest) fail("The saved project changed since this proposal was drafted. Generate a fresh proposal.");
+    const refused = proposal.version !== 1 && Array.isArray(proposal.ops) ? unsaved(proposal.ops) : null;
+    if (refused) return refused;
     if (a.write) {
       const copy = JSON.parse(JSON.stringify(p)), defs = defsOf(copy);
       P.applyChecked(copy, proposal, {validate:Waffle.validate, trial:false, transform:(d, i, props) => Waffle.transformPart(d, i, defs.get(i.def), props)});

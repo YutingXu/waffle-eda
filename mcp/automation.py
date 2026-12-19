@@ -177,6 +177,14 @@ class ToolError(ValueError):
         self.code = code
 
 
+def refused(head):
+    """Raise the refusal of an edit the saved folder project cannot keep (folder-save.js unsaved), which a plan, proposal or
+    review returns as its write does (headless.js unsaved); otherwise the result itself."""
+    if isinstance(head, dict) and head.get("read_only_revision"):
+        raise ToolError(head["read_only_revision"], "read_only_revision")
+    return head
+
+
 def _hash(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -1881,8 +1889,8 @@ class Automation:
             return self.no_changes(args.get("mode"))
         if args.get("mode") == "write":
             return self.write_project(tool, summary)
-        head, body = self.js("proposal", {"tool": tool, "summary": summary})
-        if not head["ops"]:
+        head, body = self.js("proposal", {"tool": tool, "summary": summary}, modules=("folder-save-mcp",))
+        if not refused(head)["ops"]:
             return {"changes": 0, "proposal_file": None}
         if folder:
             folder.require_editable_format(head["owners"])
@@ -1906,8 +1914,7 @@ class Automation:
         head, body = self.js("save_folder", {"manifest": path.name}, modules=("folder-save-mcp",))
         if head.get("read_only_format"):
             raise ToolError(head["read_only_format"], "read_only_format")
-        if head.get("read_only_revision"):
-            raise ToolError(head["read_only_revision"], "read_only_revision")
+        refused(head)
         targets = json.loads(body) if body else []
         if not targets:
             return {"changes": 0, "written": None}
@@ -3168,7 +3175,8 @@ class Automation:
             raise ToolError("The proposal file changed since review. Review the new file.", "stale_proposal")
         if proposal.get("format2_base") != self.server.folder.proposal_base():
             raise ToolError("The proposal's saved folder base changed. Review a fresh proposal.", "stale_source")
-        result = self.js("apply_proposal", {"write": write, "offset": a.get("offset", 0), "limit": a.get("limit", 50)}, data)[0]
+        result = refused(self.js("apply_proposal", {"write": write, "offset": a.get("offset", 0), "limit": a.get("limit", 50)}, data,
+                                 modules=("folder-save-mcp",))[0])
         if write:
             return dict(self.finish("apply_proposal", a, {"proposal_sha256":digest}), proposal_sha256=digest, verification=verification())
         return dict(result, mode="plan", proposal_sha256=digest, source_sha256=self.loaded[0], verification=verification())
@@ -3195,7 +3203,8 @@ class Automation:
             modules += __import__("commands").WHERE_MODULES
         if mode == "plan":  # delete_items: what would be removed, on a copy; nothing is kept
             self.revision_gate(name, a)
-            return dict(self.js(op, dict(self.args(a), plan=True), modules=modules)[0], mode="plan", file_revision=self.server.digest)
+            return dict(refused(self.js(op, dict(self.args(a), plan=True), modules=modules + ("folder-save-mcp",))[0]), mode="plan",
+                        file_revision=self.server.digest)
         result = self.js(op, self.args(a), modules=modules)[0]
         return self.edited(name, dict(a, mode=mode), result)
 
