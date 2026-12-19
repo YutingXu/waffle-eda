@@ -938,6 +938,8 @@ globalThis.WaffleDRCOnline = (() => {
       const pending = state.pending, tracked = known || !reader.own;
       if (!dirty.size && !pending?.length) {
         if (copperChanged) state.violations = refreshCopper(state.violations, noneDue());
+        // A type a seed left short (a Manual DRC keeps fewer findings per rule) is checked whole now, as after an edit.
+        if (state.capped.size) state.violations = boardWide(state.violations);
         Object.assign(state, deps, {at, lib:defs, revision:geometry?.revision, floor:hint?.floor});
         if (copperChanged || rulesRun) state.issues = state.compiled.measurementIssues.size;
         advance(); keepScan();
