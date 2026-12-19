@@ -3,7 +3,8 @@
 // bus entries, No-ERC markers, graphics, images — enumeration, filtering, editability and bulk apply.
 const assert = require("node:assert/strict");
 const {load, defsOf, appFile, miniNode} = require("./support/helpers.cjs");
-load(["model", "parts", "sch-objects", "nav-common", "pcb-list"]);
+load(["model", "parts", "sch-objects", "nav-common", "pcb-edit", "pcb-list"]);
+const tally = r => [r.changed, r.skipped.length, r.errors];
 
 const A = Waffle, S = WaffleSchObjects, L = WafflePCBList;
 const project = A.project("SCH List", WaffleParts.catalogue);
@@ -85,7 +86,7 @@ for (const special of [
 // 5. Inline / bulk edits via apply().
 const touched = new Set();
 let res = L.apply(sch, defs, [textStr, textFrame, note, richNote, penStroke, highlightStroke, busEntry, noErc, graphic, image, imageMarkup].map(x => x.id), "name", "Updated", {touched});
-assert.deepEqual(res, {changed: 3, skipped: 8, errors: []});
+assert.deepEqual(tally(res), [3, 8, []]);
 assert.deepEqual([textStr.text, textFrame.text, note.text, richNote.text, penStroke.text, highlightStroke.text], ["Updated", "Updated", "Updated", "Rich note", "Pen stroke", "Highlight"]);
 assert.ok(touched.has(textStr) && touched.has(textFrame) && touched.has(note) && !touched.has(richNote) && !touched.has(penStroke) && !touched.has(highlightStroke));
 
@@ -94,13 +95,13 @@ for (const [f, val, prop] of [["layer", "Top", "layer"], ["size", "2mm", "size"]
   assert.ok(res.changed === 0 && res.errors.length === 1 && textStr[prop] === undefined);
 }
 res = L.apply(sch, defs, [orgFrame.id], "name", "x".repeat(301));
-assert.deepEqual([res.changed, res.skipped, orgFrame.text], [0, 1, "Power Supply"]);
+assert.deepEqual([res.changed, res.skipped.length, orgFrame.text], [0, 1, "Power Supply"]);
 res = L.apply(sch, defs, [textStr.id], "name", "   ");
 assert.ok(res.changed === 0 && /Enter a designator or text/.test(res.errors[0]));
 
 const movable = [textStr, textFrame, note, busEntry, noErc, image];
 res = L.apply(sch, defs, [...movable, graphic, imageMarkup].map(x => x.id), "x", "100mil", {unit: "mm"});
-assert.deepEqual(res, {changed: 6, skipped: 2, errors: []});
+assert.deepEqual(tally(res), [6, 2, []]);
 assert.ok(movable.every(i => i.x === 2.54) && graphic.x === undefined && imageMarkup.x === undefined);
 assert.equal(L.apply(sch, defs, movable.map(x => x.id), "y", "12.5", {unit: "mm"}).changed, 6);
 assert.ok(movable.every(i => i.y === 12.5));
@@ -108,7 +109,7 @@ assert.ok(movable.every(i => i.y === 12.5));
 res = L.apply(sch, defs, [busEntry.id, assetImage.id], "rotation", "30");
 assert.ok(res.changed === 0 && /90°/.test(res.errors[0]) && busEntry.angle === 180 && assetImage.angle === 90);
 res = L.apply(sch, defs, [textStr, textFrame, note, busEntry, noErc, image, assetImage, graphic, imageMarkup].map(x => x.id), "rotation", "-90°");
-assert.deepEqual(res, {changed: 3, skipped: 6, errors: []});
+assert.deepEqual(tally(res), [3, 6, []]);
 assert.deepEqual([textStr.angle, busEntry.angle, assetImage.angle, image.angle], [270, 270, 270, 90]);
 A.validate(project);
 

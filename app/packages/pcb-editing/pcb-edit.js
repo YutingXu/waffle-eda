@@ -448,6 +448,7 @@ globalThis.WafflePCBEdit = (() => {
   function setLayer(c, i, value) {
     if (isKeepout(i)) {
       const all = !value || value === "all" || /^keep-?out/i.test(value);
+      if (!all && !isCopper(value)) return "A keep-out covers copper layers only.";
       i.layer = all ? "Keepout" : value;
       if (all) delete i.keepout; else i.keepout = true;
       delete i.net;
