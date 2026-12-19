@@ -270,7 +270,7 @@ globalThis.WaffleKeymap = (() => {
     ["undo","Undo","Edit",{repeatable:true}],["redo","Redo","Edit",{repeatable:true}],["cut","Cut","Edit"],["copy","Copy","Edit"],["paste","Paste","Edit"],
     ["duplicate","Duplicate","Edit"],["select-all","Select all","Edit"],["deselect","Deselect all","Edit"],
     ["delete","Delete selection","Edit"],["rotate","Rotate selection","Edit"],
-    ["mirror-x","Mirror horizontally (X)","Edit",{when:"schematic",short:"Mirror X"}],["mirror-y","Mirror vertically (Y)","Edit",{when:"schematic",short:"Mirror Y"}],
+    ["mirror-x","Mirror horizontally","Edit",{when:"schematic",short:"Mirror X"}],["mirror-y","Mirror vertically","Edit",{when:"schematic",short:"Mirror Y"}],
     ["find","Find in project…","Edit",{short:"Find",palette:"find"}],["search","Quick search…","View",{short:"Quick search",palette:""}],["find-text","Find text…","Edit",{when:"schematic"}],["find-replace","Find and replace text…","Edit"],["paste-special","Paste special…","Edit"],["paste-array","Paste array…","Edit"],
     ["rubber-stamp","Rubber stamp (paste until Escape)","Edit"],["clipboard-picker","Clipboard history (paste an earlier copy)…","Edit",{short:"Clipboard history"}],["sch-auto-increment","Toggle auto-increment on placement","Place",{when:"schematic"}],
     ["rotate-ccw","Rotate anticlockwise","Edit"],["rotate-cw","Rotate clockwise","Edit"],
@@ -293,7 +293,7 @@ globalThis.WaffleKeymap = (() => {
     ["swap-components-origin","Swap selected components by origin","Edit",{short:"Swap by origin"}],
     ["swap-variant","Cycle footprint variant","Edit",{short:"Next footprint variant"}],
     ["swap-variant-back","Cycle footprint variant backwards","Edit",{short:"Previous footprint variant"}],
-    ["swap-variant-pick","Choose footprint variant…","Edit",{short:"Footprint variant"}],
+    ["swap-variant-pick","Change footprint…","Edit",{short:"Footprint variant"}],
     ["swap-library","Replace with library part…","Edit",{short:"Library part"}],
     ["nudge-left","Nudge selection left","Edit",nudge("nudge",[-1,0],1)],["nudge-right","Nudge selection right","Edit",nudge("nudge",[1,0],1)],
     ["nudge-up","Nudge selection up","Edit",nudge("nudge",[0,-1],1)],["nudge-down","Nudge selection down","Edit",nudge("nudge",[0,1],1)],
@@ -472,6 +472,29 @@ globalThis.WaffleKeymap = (() => {
   for(const [id,title,category,extra] of BUILTIN)addCommand({id,title,category,...extra},true);
   const fitDocument=commands.get("fit-document");
   const documentFitBinding=["Mod+"+fitDocument.nativeKey,fitDocument.id];
+
+  // What a command needs from the selection: the one answer to "can it act now", asked by the menu bar, the toolbars,
+  // the context menu, the palette and the command itself (editor.js act). [what to say otherwise, test, commands]; the
+  // test reads the editor's selectionFacts. A command that is not here needs nothing, or asks for its object once started.
+  const NEEDS=new Map([
+    ["Select an object first.",f=>f.items.length>0,"cut copy duplicate delete lock unlock align-grid find-similar move-selection sch-move-detach"],
+    ["Select an object first.",f=>f.items.length>0||f.kind!=="pcb"&&f.kind!=="schematic","camera-zoom-selection"],
+    ["Select one object to rename.",f=>f.items.length===1,"rename-object"],
+    ["Select two or more objects.",f=>f.items.length>1,"align-left align-right align-top align-bottom align-hcenter align-vcenter align-dialog distribute-h distribute-v "+
+      "spacing-h-more spacing-h-less spacing-v-more spacing-v-less make-row make-column union-create"],
+    ["Select a component first.",f=>f.parts.length>0,"swap-variant swap-variant-back swap-variant-pick swap-library arrange-rect"],
+    ["Select two or more components to swap.",f=>f.parts.length>1,"swap-components swap-components-origin"],
+    ["Select components to place their designators, or nothing to place every designator.",f=>!f.items.length||f.parts.length>0,"designators-place"],
+    ["Select a sheet symbol, or double-click one.",f=>f.primary?.kind==="sheetsymbol","sch-hierarchy-down"],
+    ["Select a polygon pour first.",f=>f.pours.length>0,"repour-selected polygon-subtract"],
+    ["Select two or more polygon pours on the same layer and net.",f=>f.pours.length>1&&f.pours.every(p=>p.layer===f.pours[0].layer&&(p.net||"")===(f.pours[0].net||"")),"polygon-combine"],
+    ["The selection has no union.",f=>f.unions>0,"union-break"],
+    ["Select a union member and the objects to add.",f=>f.unions>0&&f.unions<f.items.length,"union-add"],
+    ["Select tracks or lines to measure their length.",f=>f.items.some(i=>(i.kind==="track"||i.kind==="graphic")&&i.points&&!i.fill&&!i.dimension),"measure-selected"],
+    ["Select an object on a net first.",f=>!!f.highlight||f.onNet,"delete-net-copper"]
+  ].flatMap(([say,test,ids])=>ids.split(" ").map(id=>[id,{say,test}])));
+  // "" when the command can act on this selection, else what to tell the user.
+  const refusal=(action,facts)=>{const need=NEEDS.get(action);return !need||need.test(facts)?"":need.say;};
 
   // Default bindings in hint order: [keys, command, when, hint label].
   // On Mac, keep Ctrl+W/M/H distinct from the system's Command+W/M/H.
@@ -1028,6 +1051,7 @@ globalThis.WaffleKeymap = (() => {
   const api={
     CTRL,SHIFT,ALT,META,MODS,MODIFIER,SPACE,ESCAPE,ENTER,
     REACH,eventKey,eventMask,impliesShift:k=>k>=0&&shifted[k],table,isPrefix,live,anyPass,firstPass,hintText,invoke,
+    needs:()=>[...NEEDS.keys()],refusal,
     parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,contextOf,describeWhen,
     commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,categories:()=>CATEGORIES.slice(),
     documentFitRegistration,documentFitEntry,documentFitBinding,

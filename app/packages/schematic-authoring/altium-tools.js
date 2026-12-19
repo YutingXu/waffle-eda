@@ -98,7 +98,10 @@ globalThis.WaffleAltiumTools = (() => {
   // Only copper on the seeds' nets (and net-less copper) is considered, so a 25k-object board stays fast.
   function connection(doc, defs, seedIds, o = {}) {
     const byId = new Map(doc.items.map(i => [i.id, i])), seeds = seedIds.map(id => byId.get(id)).filter(Boolean);
-    const nets = new Set(seeds.map(i => i.net || "")), pads = padsOf(doc, defs).filter(p => nets.has(p.net) || !p.net);
+    // A part is on its pads' nets.
+    const all = padsOf(doc, defs), seedParts = new Set(seeds.filter(i => i.kind === "part").map(i => i.id));
+    const nets = new Set([...seeds.filter(i => i.kind !== "part").map(i => i.net || ""), ...all.filter(p => seedParts.has(p.part)).map(p => p.net)]);
+    const pads = all.filter(p => nets.has(p.net) || !p.net);
     const copper = doc.items.filter(i => copperItem(i) && nets.has(i.net || ""));
     const seen = new Set(), out = [], todo = [];
     const visit = c => {if (!seen.has(c.id)) {seen.add(c.id); out.push(c.id); todo.push(c);}};
@@ -208,8 +211,9 @@ globalThis.WaffleAltiumTools = (() => {
       seeds = [hit.id];
     }
     const ok = new Set(host.selectableItems().map(i => i.id)), ids = connection(host.doc(), host.defs(), seeds, {physical}).filter(id => ok.has(id));
+    if (!ids.length) {info("No routed copper there."); return;}
     host.select(ids);
-    info(ids.length ? plural(ids.length, "copper object") + " selected in the " + (physical ? "physical connection" : "connection") + "." : "No routed copper there.");
+    info(plural(ids.length, "copper object") + " selected in the " + (physical ? "physical connection" : "connection") + ".");
   }
 
   // Align… : one dialog for both axes, applied as one undo step. Each axis is a section of radio rows; Space equally by
@@ -218,7 +222,6 @@ globalThis.WaffleAltiumTools = (() => {
   async function alignDialog() {
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleGuides && L) await L.need("WaffleGuides");
     const d = host.doc(), ids = host.selection();
-    if (ids.length < 2) {info("Select two or more objects to align."); return;}
     const K = await L.need("WaffleUIKit"), U = A().units, unit = host.units();
     const distribute = {value:"distribute", label:"Distribute equally", detail:"Keeps the first and last in place."};
     const group = (title, name, options, gapKey) => {

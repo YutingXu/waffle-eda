@@ -235,8 +235,8 @@ globalThis.WaffleAltiumKeys = (() => {
       const ids = host.picked(host.hitAt(raw(p)));
       if (!ids.length) continue;
       const before = host.doc().items.length;
-      host.select([hit.id]); host.act("delete");
-      if (host.doc().items.length < before) n++;
+      host.select(ids); host.act("delete");
+      n += before - host.doc().items.length;
     }
   }
   async function areaSelect(outside) {
@@ -258,8 +258,9 @@ globalThis.WaffleAltiumKeys = (() => {
     if (d.kind !== "pcb") {host.info("Un-Route works on a board layout."); return;}
     if (scope === "room" && !globalThis.WaffleRooms) {await globalThis.WaffleLazy?.need?.("WaffleRooms").catch(() => {}); if (host.doc() !== d) return;}
     let ids = sel(), point = null;
-    const need = {connection:i => routed(i), component:i => i.kind === "part", room:() => true}[scope];
-    if (need && !d.items.some(i => ids.includes(i.id) && need(i))) {
+    const need = {connection:() => d.items.some(i => ids.includes(i.id) && routed(i)), component:() => d.items.some(i => ids.includes(i.id) && i.kind === "part"),
+      room:() => !globalThis.WaffleRooms || WaffleRooms.roomFor(d, {selection:ids})}[scope];
+    if (need && !need()) {
       const p = await host.pickPoint({connection:"Un-Route Connection: click a track or via of the connection.", component:"Un-Route Component: click a component.",
         room:"Un-Route Room: click inside the room."}[scope] + " Escape cancels.");
       if (!p) return;
@@ -308,7 +309,6 @@ globalThis.WaffleAltiumKeys = (() => {
   async function stickyMove(sel, detach = sel) {
     const d = host.doc();
     if (d.kind === "panel") return;
-    if (sel && !host.selection().length) {host.info("Select the objects to move first."); return;}
     const ids = host.selection();
     const p = await host.pickPoint(sel ? (detach && d.kind === "schematic" ? "Move without wires: click the reference point." : "Move Selection: click the reference point.") : "Drag: click the object to drag."); if (!p) return;
     let item;
@@ -374,7 +374,7 @@ globalThis.WaffleAltiumKeys = (() => {
   function closeMenu(refocus = true) {if (!menu) return; const m = menu; menu = null; m.remove(); if (refocus) host?.canvas()?.focus();}
   function chooser(kind) {
     const R = host.routeTool?.();
-    if (!R) {host.info("Shift+W and Shift+V choose a track width or via size while routing."); return;}
+    if (!R) {host.info("Start a route to choose its track width or via size."); return;}
     const ps = R.presets();
     if (!ps) {host.info("This routing mode has no presets."); return;}
     const U = A().units, unit = host.units(), f = v => U.format(v, unit);

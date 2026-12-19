@@ -5707,8 +5707,7 @@
     "mirror-x"
    ],
    "labels": [
-    "Mirror horizontally",
-    "Mirror horizontally (X)"
+    "Mirror horizontally"
    ],
    "menus": [
     "edit"
@@ -5726,8 +5725,7 @@
     "mirror-y"
    ],
    "labels": [
-    "Mirror vertically",
-    "Mirror vertically (Y)"
+    "Mirror vertically"
    ],
    "menus": [
     "edit"
@@ -10291,8 +10289,7 @@
     "swap-variant-pick"
    ],
    "labels": [
-    "Change footprint\u2026",
-    "Choose footprint variant\u2026"
+    "Change footprint\u2026"
    ],
    "menus": [
     "edit"

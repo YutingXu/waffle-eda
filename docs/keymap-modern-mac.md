@@ -71,8 +71,8 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+R` | Rotate anticlockwise | Selection can rotate, not routing | Rotate the selection without picking it up. |
 | `Mod+Shift+R` | Rotate clockwise | Selection can rotate, not routing | Rotate the selection clockwise. |
 | `F` | Flip component to other side | On boards, outside 3D view, either something selected or while placing or while dragging | KiCad: F flips a part to the other side. In 3D, flip the view. |
-| `Shift+H` | Mirror horizontally (X) | On schematics, either something selected or while placing or while dragging | Figma: flip horizontal (schematic mirror X). |
-| `Shift+V` | Mirror vertically (Y) | On schematics, either something selected or while placing or while dragging | Figma: flip vertical (schematic mirror Y); on boards, the via tool; while routing, the via size chooser. |
+| `Shift+H` | Mirror horizontally | On schematics, either something selected or while placing or while dragging | Figma: flip horizontal (schematic mirror X). |
+| `Shift+V` | Mirror vertically | On schematics, either something selected or while placing or while dragging | Figma: flip vertical (schematic mirror Y); on boards, the via tool; while routing, the via size chooser. |
 | `V` | Select tool | Not routing | Figma: V is the move/select tool. While routing, V adds a via (KiCad). |
 | `H` | Pan tool | Always | Figma: H is the hand tool. |
 | `R` | Route | Not placing, not dragging | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |

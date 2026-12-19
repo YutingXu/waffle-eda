@@ -44,7 +44,6 @@ globalThis.WaffleActiveBarMenu = (() => {
     if (rich) fly.dataset.flyout = "widgets";
     fly.setAttribute("role", "menu");
     fly.setAttribute("aria-label", (button.getAttribute("aria-label") || "Tools") + " tools");
-    const items = [];
     for (const row of list) {
       if (row.sep) { fly.append(C.el("hr")); continue; }
       if (row.heading) {
@@ -64,7 +63,7 @@ globalThis.WaffleActiveBarMenu = (() => {
         if (row.detail) text.append(C.el("span", row.detail, "nav-flyout-detail"));
         b.append(glyph, text);
       } else b.append(C.el("span", row.label));
-      b.setAttribute("aria-label", row.label);
+      b.setAttribute("aria-label", row.label); b.disabled = !row.run && !!G.WaffleNavHost?.refusal(row.id);
       const key = K?.hintKey(row.id, kind);
       const desc = [rich && row.detail, key && K.display(key, true)].filter(Boolean).join(" — ");
       if (desc) b.setAttribute("aria-description", desc);
@@ -73,10 +72,10 @@ globalThis.WaffleActiveBarMenu = (() => {
         close();
         try { run(row); } finally { G.WaffleBars?.choose(button, row, kind); }
       };
-      fly.append(b); items.push(b);
+      fly.append(b);
     }
     fly.addEventListener("keydown", e => {
-      const at = items.indexOf(D.activeElement), step = {ArrowDown:1, ArrowUp:-1}[e.key];
+      const items = [...fly.querySelectorAll("button:enabled")], at = items.indexOf(D.activeElement), step = {ArrowDown:1, ArrowUp:-1}[e.key];
       if (step) {e.preventDefault(); e.stopPropagation(); items[(at + step + items.length) % items.length]?.focus(); return;}
       if (e.key === "Home" || e.key === "End") {e.preventDefault(); e.stopPropagation(); (e.key === "Home" ? items[0] : items.at(-1))?.focus(); return;}
       if (e.key === "Tab") {e.stopPropagation(); close(); return;}
@@ -95,7 +94,7 @@ globalThis.WaffleActiveBarMenu = (() => {
     const CM = G.WaffleContextMenu;
     if (CM) CM.fitMenu(fly); else G.WaffleLazy?.need("WaffleContextMenu").then(m => { if (fly.isConnected) m.fitMenu(fly); }, () => {});
     G.WaffleSurfaceMotion?.popover(fly, true, {instant:switching});
-    items[0]?.focus();
+    fly.querySelector("button:enabled")?.focus();
   }
   // A flyout closes when a click or focus lands elsewhere, or when its button goes away (a kind
   // change, a re-drawn bar).

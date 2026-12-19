@@ -896,6 +896,7 @@ async function main(){
     await require("./checks/browser-problem-hover.js")(browser);
     await require("./editor/browser-canvas-hover.js")(browser);
     await require("./editor/browser-cursor-ownership.js")(browser);
+    await require("./editor/browser-command-targets.cjs")(browser);
     await require("./editor/browser-mirror-window-tools.js")(browser);
     await require("./checks/browser-annular-problems.js")(browser);
     await require("./checks/browser-drc-messages.js")(browser);

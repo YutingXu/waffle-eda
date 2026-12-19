@@ -7,7 +7,7 @@ globalThis.WaffleEditorKeys = (() => {
   const isForm=el=>!!(el?.isContentEditable||el?.closest?.("input,textarea,select,[contenteditable=true],[contenteditable=plaintext-only],[role=textbox]"));
   const ownsHistory=el=>el?.hasAttribute?.("data-editor-history")===true&&!isForm(el);
   // Lists and trees with rows of their own. A grid that edits the design (ownsHistory) counts as the drawing.
-  const LISTS="[role=tree],[role=listbox],[role=grid],[role=treegrid],[role=table]";
+  const LISTS="#projects-tree,[role=tree],[role=listbox],[role=grid],[role=treegrid],[role=table]";
   // The one focus rule: where the keyboard is, and the commands whose `reach` (keymap.js) takes their keys there.
   function placeOf(e,s){
     const el=e.target;

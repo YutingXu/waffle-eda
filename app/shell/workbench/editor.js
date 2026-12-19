@@ -883,7 +883,7 @@
   function useTool(t){if(tool===t)return;tool=t;navEmit("tool",t);syncToolCursor();}
   // edited: the call follows an edit that changed only objects (refreshEdited). The controls are then those
   // of the last sync, and they are visited again only when a state they show has moved since.
-  let toolState=null,toolNodes=null,layerState=null,checkState=null,checkNodes=null;
+  let toolState=null,toolNodes=null,toolAsks=[],layerState=null,checkState=null,checkNodes=null;
   function syncTools(edited=false){chromeTools=false;if(!edited)pcbEdit?.sync?.();const h=globalThis.WaffleCollabLive?.historyAvailability?.();
     selectComponent();
     // What the layer control shows: the lists are the same objects for as long as the board uses the same layers.
@@ -891,11 +891,14 @@
     const layers=edited&&layerState&&layersNow();
     if(!layers||layers.some((v,i)=>v!==layerState[i])){syncLayerControl();layerState=layersNow();}
     toolControls??=actionSelector(["select","pan","route","via","label","junction","split-wire","measure","grid","library",
-      "toggle-left","toggle-right","undo","redo","close-project","rotate","delete","layer-mode","copy","cut","duplicate","paste"]);
+      "toggle-left","toggle-right","undo","redo","close-project","rotate","layer-mode","paste",...WaffleKeymap.needs()]);
     const board=pcb(), item=active(),classes=document.body.classList;
+    const nodes=controlsOf(toolControls);
+    if(nodes!==toolNodes){const shown=new Set(nodes.map(n=>n.dataset.action));toolAsks=WaffleKeymap.needs().filter(a=>shown.has(a));}
+    const refused=new Map(toolAsks.map(a=>[a,!!refusal(a)]));
     const state=[tool,grid,classes.contains("hide-left"),classes.contains("hide-right"),h?h.undo:!!history.length,h?h.redo:!!future.length,
-      starter,!!pending,selectedIds.size,item?.kind,!!board,layerMode,doc().kind].join("|");
-    const nodes=controlsOf(toolControls),stands=state===toolState&&nodes===toolNodes;
+      starter,!!pending,selectedIds.size,item?.kind,!!board,layerMode,doc().kind,[...refused.values()]].join("|");
+    const stands=state===toolState&&nodes===toolNodes;
     if(edited&&stands)return;
     toolState=state;toolNodes=nodes;
     if(!stands)for(const n of nodes){
@@ -908,10 +911,10 @@
       if((a==="toggle-left"||a==="toggle-right")&&n.getAttribute("role")!=="menuitemcheckbox")chromeAttribute(n,"aria-expanded",String(!document.body.classList.contains(a==="toggle-left"?"hide-left":"hide-right")));
       if(a==="undo")chromeFlag(n,"disabled",!(h?h.undo:history.length));if(a==="redo")chromeFlag(n,"disabled",!(h?h.redo:future.length));
       if(a==="close-project")chromeFlag(n,"disabled",starter);
-      if(a==="rotate")chromeFlag(n,"disabled",!pending&&(selectedIds.size!==1||item?.kind!=="part"));if(a==="delete")chromeFlag(n,"disabled",!item);
+      if(a==="rotate")chromeFlag(n,"disabled",!pending&&(selectedIds.size!==1||item?.kind!=="part"));
       if(a==="via"||a==="layer-mode")chromeFlag(n,"hidden",!board);
       if(a==="junction"||a==="split-wire")chromeFlag(n,"hidden",board);
-      if(["copy","cut","duplicate"].includes(a))chromeFlag(n,"disabled",!selectedIds.size);
+      if(refused.has(a))chromeFlag(n,"disabled",refused.get(a));
       if(a==="paste")chromeFlag(n,"disabled",false);
       if(a==="layer-mode")chromeAttribute(n,"title","Layer display · "+({all:"All layers",dim:"Dim other layers",single:"Active layer only"})[layerMode]);
     }
@@ -975,6 +978,16 @@
     if(byId)for(const id of selectedIds){const i=byId.get(id);if(i)out.push(i);}
     return out.length===selectedIds.size?out:d.items.filter(i=>selectedIds.has(i.id));
   }
+  // What the commands' needs (keymap.js NEEDS) read of the selection, kept until the selection or the document changes.
+  let facts=null,factsKey="";
+  function selectionFacts(){
+    const key=[selectionVersion,revision,current].join("|");if(key===factsKey)return facts;
+    const d=doc(),items=selectedItems();factsKey=key;
+    return facts={kind:d.kind,items,primary:active(),parts:items.filter(i=>i.kind==="part"),pours:items.filter(i=>i.kind==="polygon"&&!i.cutout),
+      unions:items.filter(i=>i.unionId||String(i.groupId).startsWith("union:")).length,get highlight(){return highlight;},
+      onNet:items.some(i=>i.kind!=="part"&&i.net)};
+  }
+  const refusal=a=>WaffleKeymap.refusal(a,selectionFacts());
   const inspectorHost=WaffleInspectorHost.create({
     doc,active,defs:()=>defs,project:()=>project,view:()=>view,pcb,unit,
     unitsUtil:U,len,unitLabel,
@@ -1386,6 +1399,13 @@
   const boxOf=(a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];
   const pastePoint=p=>touchFree()?p:p.map(v=>A.snap(v,A.snapStep(doc())));
   function selectable(i,opts=lineOpts()){return view.selectable(i,doc(),opts,defs)&&(!pcbEdit||pcbEdit.selectable(i));}
+  // What picking these objects selects: each with its whole union and group, less what the filter or a hidden layer
+  // keeps out. Every route that picks by place asks it; navHost.select takes the ids as given.
+  function picked(items){
+    const opts=lineOpts(),hits=[].concat(items??[]).filter(i=>selectable(i,opts));
+    if(!pcbEdit||!hits.some(i=>i.groupId||i.unionId))return hits.map(i=>i.id);
+    return pcbEdit.mates(doc(),hits).filter(i=>selectable(i,opts)).map(i=>i.id);
+  }
   function pruneSelection(){const opts=lineOpts();assignSelection(doc().items.filter(i=>selectedIds.has(i.id)&&selectable(i,opts)).map(i=>i.id),selected,true);}
   // (The selected objects by id, not by a pass over the document: a nudge costs what it moves. Inside an edit the
   // journal's index waits for the edit, so a caller there looks them up before it: nudgeSelection.)
@@ -1398,13 +1418,6 @@
     if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Nudge",()=>nudgeSelection(dx,dy)))return;
     const items=selectedItems();
     let moved=[];edit(()=>{const d=doc(),t=makeTranslation(false,false,items);const beforePolys=schSnapshot(d,t.affected);t.apply(dx,dy);t.finish();const schAuto=schWireFinish(d,t.affected,!drag,beforePolys);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
-  }
-  // What picking these objects selects: each with its whole union and group, less what the filter or a hidden layer
-  // keeps out. Every route that picks by place asks it; navHost.select takes the ids as given.
-  function picked(items){
-    const opts=lineOpts(),hits=[].concat(items??[]).filter(i=>selectable(i,opts));
-    if(!pcbEdit||!hits.some(i=>i.groupId||i.unionId))return hits.map(i=>i.id);
-    return pcbEdit.mates(doc(),hits).filter(i=>selectable(i,opts)).map(i=>i.id);
   }
   // What smart guides read at the start of a drag: the selected objects in list order (by the journal's places for
   // them) and the objects near the view (the spatial index), not the whole list; nothing when the journal
@@ -2127,6 +2140,7 @@
   }
   function dispatchAction(a){
     if(drag?.finishing&&!/^(?:save|save-all|save-as)$/.test(a))return afterWorkspaceGesture(()=>dispatchAction(a));
+    const unmet=refusal(a);if(unmet){info(unmet);return;}
     if(folder()&&(a==="save"||a==="save-all"||a==="save-as"))return save({all:a==="save-all",as:a==="save-as"});
     if(acting||!(UNDO||=globalThis.WaffleUndoStore))return act0(a);
     const before=snapshot(),n=history.length,top=history[n-1];
@@ -3276,7 +3290,7 @@
     requireProjectClosure:o=>folder()?.requireClosure(o)||Promise.resolve(project),
     selection:()=>[...selectedIds],selectedItems,fieldFocus,tool:()=>tool,
     // The tool buttons' pressed, disabled, hidden and named states, as after an action (bars.js redraws the Active Bar).
-    syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks,units:unit,info,edit,act,executeKey,toolShortcut,revealInspector,prepareWorkbench,
+    syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks,units:unit,info,edit,act,refusal,executeKey,toolShortcut,revealInspector,prepareWorkbench,
     // A transparent native window is occluded until its first frame is ready.
     async prepareLaunch(){
       await prepareWorkbench();
