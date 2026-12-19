@@ -82,6 +82,16 @@ function makeBoardFixture() {
     history,
     future
   };
+  // The part of editor.js drag3D that a face snap uses, as one edit.
+  let held, steps;
+  ctx.drag = {
+    begin(item) { held = item; steps = []; },
+    lift: () => true,
+    ready: run => run(),
+    change(run) { steps.push(() => run([])); },
+    move(p) { const from = [held.x, held.y]; steps.push(() => { held.x += p[0] - from[0]; held.y += p[1] - from[1]; }); },
+    end() { const done = []; ctx.edit(() => { for (const s of steps) done.push(s()); }, "Snap", () => [{doc, ...done[0]}]); }
+  };
   return {project, doc, ctx};
 }
 
@@ -134,7 +144,7 @@ function buildWorldScene(project, doc) {
     move(p, free) { calls.push(["move", ...p.map(v => +v.toFixed(6)), free]); point = p; const was = JSON.parse(start); put(doc.items.map((i, k) => ({...i, x: was[k].x + p[0], y: was[k].y + p[1]}))); },
     turn(op) { calls.push(["turn", op]); PE.applyTransform(doc, project, PE.transformPlan(doc, ctx.defsOf(), [...sel], op), ctx.defsOf()); put(doc.items); },
     change(run) { const {items} = run(); calls.push(["change", items.length]); put(doc.items); },
-    end(cancel) { calls.push(["end", cancel]); if (cancel) doc.items = JSON.parse(start); hooks.ended(); }
+    end(cancel, done) { calls.push(["end", cancel]); if (done) said.push(done); if (cancel) doc.items = JSON.parse(start); hooks.ended(); }
   };
   let at = [0, 0], hit = null, upright = false;
   const canvas = {classList: {toggle() {}, remove() {}}, ownerDocument: {createElement: () => ({})}, focus() {}};

@@ -2576,7 +2576,10 @@
     move:(p,free)=>shiftDrag(drag,gridDelta(drag,p,free?0:moveStep())),
     turn:op=>pcbEdit.transform(op),
     change:run=>pcbEditContext.turnDrag(run),
-    end:endDrag
+    // Runs now, or once the router the tracks need has loaded, if the drag still stands then.
+    ready(run){const d=drag;if(d.reroutePending)d.rerouteLoad.then(()=>{if(drag===d&&!d.finishing)run();});else run();},
+    // done: what the caller did, for the status line; what became of the tracks follows it.
+    end(cancel,done){if(done){drag.done=done;info(done);}endDrag(cancel);}
   };
   function move(e){
     if(drag?.finishing){
@@ -2717,7 +2720,7 @@
         const plan=d.reroute.commit();
         const touched=[];
         if(plan.modify.length||plan.add.length||plan.remove.length)WaffleRouter.apply(doc(),plan,touched);
-        if(plan.message)info(plan.message);
+        if(plan.message)info([d.done,plan.message].filter(Boolean).join(" · "));
         return touched;
       }catch(error){info(error.message);return false;}
     }

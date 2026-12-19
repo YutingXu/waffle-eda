@@ -307,17 +307,6 @@ globalThis.WaffleView3DEdit = (() => {
     return false;
   }
 
-  function transformPartInDoc(doc, defs, part, props, opts = {}) {
-    const def = defs.get(part.def);
-    if (G.Waffle?.transformPart && def) {
-      return G.Waffle.transformPart(doc, part, def, props, undefined, {defs, avoidPinShorts: true, ...opts});
-    }
-    if (props.x != null) part.x = props.x;
-    if (props.y != null) part.y = props.y;
-    if (props.angle != null) part.angle = normAngle(props.angle);
-    return [part];
-  }
-
   // Raises parts by z, or sets their standoff to it (absolute), inside an edit: the parts it changed, and the document's
   // fields when they took their footprint's bodies over.
   function applyStandoff(doc, defs, ids, z, absolute) {
@@ -1060,42 +1049,31 @@ globalThis.WaffleView3DEdit = (() => {
     };
   }
 
-  // Commit a computed face snap plan undoably through ctx.edit.
-  function applyFaceSnap(ctx, plan) {
+  // Commit a computed face snap plan as one undo step. A part that moves on the board goes as a drag would take it
+  // (ctx.drag), so its tracks follow or are said to be left behind.
+  function applyFaceSnap(ctx, plan, hooks = {moved() {}, ended() {}}) {
     if (!plan?.ok || !plan.partId) return {ok: false, message: plan?.message || "Invalid snap plan."};
     const doc = docOf(ctx), project = projectOf(ctx), defs = defsOf(ctx);
     const part = doc?.items?.find(i => i.id === plan.partId);
     if (!part) return {ok: false, message: "Component no longer exists."};
-    const has2dChange = !!(plan.to && (part.x !== plan.to.x || part.y !== plan.to.y || (part.angle || 0) !== plan.to.angle));
-    if (!plan.flipSide && !has2dChange && !plan.model3d && !plan.bodies3d) {
-      return {ok: false, changed: [], message: plan.message || "No 3D transform to apply."};
+    const to = plan.to || part, mirror = !!plan.flipSide, turn = normAngle((to.angle || 0) - (mirror ? -1 : 1) * (part.angle || 0));
+    const moves = mirror || turn || part.x !== to.x || part.y !== to.y;
+    if (!moves && !plan.model3d && !plan.bodies3d) {
+      return {ok: false, message: plan.message || "No 3D transform to apply."};
     }
-    if (!guardLocked(ctx, doc, [part.id], "Snap face in 3D")) return {ok: false, locked: true};
-    let changed = [], library = false;
-    const state = {bodyModelsChanged: false};
-    const ok = runEdit(ctx, () => {
-      const live = doc.items.find(i => i.id === plan.partId);
-      if (!live) return;
-      if (plan.flipSide) {
-        const PE = G.WafflePCBEdit, flip = PE.transformPlan(doc, defs, [live.id], {mirror: true});
-        changed.push(...PE.applyTransform(doc, project, flip, defs));
-        library = flip.library;
-      }
-      if (plan.to && (live.x !== plan.to.x || live.y !== plan.to.y || (live.angle || 0) !== plan.to.angle)) {
-        changed.push(...transformPartInDoc(doc, defs, live, {x: plan.to.x, y: plan.to.y, angle: plan.to.angle}));
-      } else if (!changed.includes(live)) {
-        changed.push(live);
-      }
-      const def = defs.get(live.def);
+    const change = riders => {
+      const state = {bodyModelsChanged: false}, items = [part], def = defs.get(part.def);
+      const turned = (mirror || turn) && G.WafflePCBEdit.transformPlan(doc, defs, [part.id], {turn, mirror, riders});
+      if (turned) items.push(...G.WafflePCBEdit.applyTransform(doc, project, turned, defs));
       if (plan.model3d) {
-        const m3 = ensureOwnModel3d(live, def);
+        const m3 = ensureOwnModel3d(part, def);
         if (m3) {
           m3.offset = plan.model3d.offset.slice();
           m3.rotation = plan.model3d.rotation.slice();
         }
       }
       if (plan.bodies3d) {
-        const bodies = ensureOwnBodies3d(doc, live, def, state);
+        const bodies = ensureOwnBodies3d(doc, part, def, state);
         if (bodies) {
           for (let k = 0; k < bodies.length && k < plan.bodies3d.length; k++) {
             const u = plan.bodies3d[k];
@@ -1107,9 +1085,25 @@ globalThis.WaffleView3DEdit = (() => {
           }
         }
       }
-      changed.push(...(ctx.followDesignators?.([live.id]) || []));
-    }, plan.summary || "Snap STEP face in 3D", () => state.bodyModelsChanged ? undefined : [{doc, items: changed, library}]);
-    return {ok: !!ok, changed, plan};
+      return {items, library: turned?.library || false, fields: [...(turned?.fields || []), ...(state.bodyModelsChanged ? ["bodyModels"] : [])]};
+    };
+    const label = plan.summary || "Snap STEP face in 3D";
+    if (!moves) {
+      if (!guardLocked(ctx, doc, [part.id], "Snap face in 3D")) return {ok: false, locked: true};
+      let done;
+      const ok = !!runEdit(ctx, () => { done = change(); }, label, () => [{doc, ...done}]);
+      if (ok) ctx.info?.(label);
+      return {ok};
+    }
+    const from = [part.x, part.y];
+    ctx.drag.begin(part, from, hooks);
+    if (!ctx.drag.lift()) return {ok: false, locked: true};
+    ctx.drag.ready(() => {
+      ctx.drag.change(change);
+      ctx.drag.move([to.x + from[0] - part.x, to.y + from[1] - part.y], true);
+      ctx.drag.end(false, label);
+    });
+    return {ok: true};
   }
 
   // ------------------------------------------------------------------ interactive 3D viewer controller
@@ -1360,6 +1354,11 @@ globalThis.WaffleView3DEdit = (() => {
       viewer.recolor();
       viewer.hudText();
     }
+    // Notes what a drag takes hold of; returns what ctx.drag.begin calls back.
+    function hold(ids, at) {
+      dragState = {ids, lifted: false, dropped: false, delta: [0, 0], dz: 0, drawn: collectDragged(viewer.scene(), ids), stop: null, ...at};
+      return {moved: d => { dragState.delta = d.lastDelta || [0, 0]; showDragged(); }, ended: dragEnded};
+    }
     // False when the editor will not move them; the drag is then over (dragEnded).
     function liftHeld() {
       const ds = dragState;
@@ -1395,6 +1394,7 @@ globalThis.WaffleView3DEdit = (() => {
       // Pan (middle button or Shift+left) stays available even in Move/Snap modes.
       if (e.button !== 0 || e.shiftKey) return false;
 
+      if (dragState) return true;
       if (mode === "snap") {
         if (!guardEditable("STEP face snap")) { setMode(null); return true; }
         handleSnapClick(p[0], p[1]);
@@ -1403,7 +1403,6 @@ globalThis.WaffleView3DEdit = (() => {
 
       if (mode === "move") {
         if (!guardEditable("3D move")) { setMode(null); return true; }
-        if (dragState) return true;
         ctx.activate?.();
         const hit = viewer.pickAt(p[0], p[1], false), id = hit.inst?.kind === "component" && hit.inst.id;
         let ids = selectedIds();
@@ -1418,17 +1417,10 @@ globalThis.WaffleView3DEdit = (() => {
         const plane = boardPlane(item.layer === "Bottom" ? "Bottom" : "Top", scene.thickness);
         const start = hit.point || rayPlaneIntersect(hit.ray.o, hit.ray.d, plane.origin, plane.normal)?.point;
         if (!start) return false;
-        dragState = {
-          pointerId: e.pointerId, ids,
-          startScreen: p.slice(), startPoint: start.slice(),
-          plane: dragPlaneFor(start, zAxisLock), vertical: zAxisLock,
-          lifted: false, dropped: false, delta: [0, 0], dz: 0,
-          drawn: collectDragged(scene, ids), stop: null
-        };
-        ctx.drag.begin(item, boardPoint(start), {
-          moved: d => { dragState.delta = d.lastDelta || [0, 0]; showDragged(); },
-          ended: dragEnded
-        });
+        ctx.drag.begin(item, boardPoint(start), hold(ids, {
+          pointerId: e.pointerId, startScreen: p.slice(), startPoint: start.slice(),
+          plane: dragPlaneFor(start, zAxisLock), vertical: zAxisLock
+        }));
         if (G.WafflePointerDrag?.follow) {
           const toCanvasPos = ev => { const r = canvas.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
           dragState.stop = G.WafflePointerDrag.follow(canvas, e, {
@@ -1474,8 +1466,7 @@ globalThis.WaffleView3DEdit = (() => {
         ds.dropped = true;
         ctx.drag.change(() => raised = applyStandoff(doc, defs, ds.ids, ds.dz, false));
       }
-      ctx.drag.end(!drop);
-      if (raised) ctx.info?.("Moved " + raised.items.length + (raised.items.length === 1 ? " component" : " components") + " (ΔZ " + fmtSignedLen(ds.dz, displayUnit() === "mil" ? 1 : 3) + ")");
+      ctx.drag.end(!drop, raised && "Moved " + raised.items.length + (raised.items.length === 1 ? " component" : " components") + " (ΔZ " + fmtSignedLen(ds.dz, displayUnit() === "mil" ? 1 : 3) + ")");
     }
 
     function scheduleSnapHover(x, y) {
@@ -1567,13 +1558,12 @@ globalThis.WaffleView3DEdit = (() => {
         seatingZ, seatingZOf: viewer.seatingZOf, geometryView
       }, {mode: snapMode, gap: snapGap, unit: displayUnit()});
       if (!plan.ok) { ctx.info?.(plan.message || "Could not align those faces."); return; }
-      const applied = applyFaceSnap(ctx, plan);
-      if (applied.ok) {
-        ctx.info?.(plan.summary);
-        viewer.refresh?.();
-      } else if (applied.message && !applied.locked) {
-        ctx.info?.(applied.message);
-      }
+      viewer.select?.([item.id]);
+      const hooks = hold([item.id], {pointerId: null, startPoint: [item.x, -item.y, scene.thickness], lifted: true});
+      const applied = applyFaceSnap(ctx, plan, hooks);
+      if (!applied.ok) dragState = null;
+      if (applied.message) ctx.info?.(applied.message);
+      viewer.refresh?.();
       // Reset to step 1 so user can snap another face or press Esc to finish.
       snapState = {step: 1, srcFace: null, srcInst: null, hoverFace: null};
       viewer.hudText?.();
