@@ -424,6 +424,8 @@ async function coreSecurityAndFieldsRegressions() {
     assert.deepEqual(labelSheet.items.filter(compiled.plan.matches).map(i=>i.id),expected,source);
     assert.equal((await Q.count(source,{project:labelProj,documentId:"ls",revision:2})).count,expected.length,source+" (indexed)");
   }
+  // WaffleQuery.run (List, Filter panel) finds the same notes.
+  for (const source of ["note","note where y > 1 mm"]) assert.deepEqual(WaffleQuery.run(labelProj,labelSheet,source).ids,["nt"],source+" (run)");
 }
 // A pad row on a turned part: rotation is the pad's world angle as the board draws it (WaffleResolvedLand.place),
 // width and height its own size (Altium's pad rotation and X/Y size); a mirrored part turns its pads the other way.
