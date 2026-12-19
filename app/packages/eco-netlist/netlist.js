@@ -433,6 +433,8 @@ globalThis.WaffleNetlist = (() => {
     if (!board && o.board != null) fail("No board is called " + o.board + ".");
     let boardAdded = false;
     if (!board) { board = A.sheet("pcb", "Board layout"); p.documents.push(board); boardAdded = true; }
+    const lent = new Map();  // designator -> its one board part's parameters (none when two parts share it)
+    for (const i of board.items) if (i.kind === "part" && annotated(i.ref)) lent.set(up(i.ref), lent.has(up(i.ref)) ? null : i.parameters);
     let name = String(o.sheet_name || o.sheetName || "Netlist import").trim() || "Netlist import";
     const names = new Set(p.documents.map(d => up(d.name)));
     for (let k = 2; names.has(up(name)); k++) name = (o.sheet_name || o.sheetName || "Netlist import") + " " + k;
@@ -452,7 +454,8 @@ globalThis.WaffleNetlist = (() => {
       const at = [A.snap(x - b[0] + 3 * G, G), A.snap(y - b[1] + 2 * G, G)];
       const item = A.instantiate(p, r.def, at, 0);
       item.ref = c.ref; item.value = c.value || r.def.value || "";
-      const params = Object.fromEntries(Object.entries(c.parameters || {}).filter(([k, v]) => k && v != null).map(([k, v]) => [String(k).slice(0, 128), String(v).slice(0, 512)]));
+      // The board part of this designator lends the parameters the netlist does not carry, so Update PCB finds the two sides agree.
+      const params = {...lent.get(up(c.ref)), ...Object.fromEntries(Object.entries(c.parameters || {}).filter(([k, v]) => k && v != null).map(([k, v]) => [String(k).slice(0, 128), String(v).slice(0, 512)]))};
       if (Object.keys(params).length) item.parameters = params;
       delete item.pinNets;
       sheet.items.push(item);

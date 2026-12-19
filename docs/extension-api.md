@@ -163,6 +163,7 @@ Users can stop everything with **Ctrl/⌘+Shift+Esc**, **Esc** three times while
 | [`api.items.count`](#api-items-count) | read:project |
 | [`api.defs.list`](#api-defs-list) | read:project |
 | [`api.defs.get`](#api-defs-get) | read:project |
+| [`api.parts.list`](#api-parts-list) | read:project |
 | [`api.parts.pins`](#api-parts-pins) | read:project |
 | [`api.nets.list`](#api-nets-list) | read:project |
 | [`api.nets.items`](#api-nets-items) | read:project |
@@ -440,6 +441,21 @@ console.log(def.footprint?.pads.length);
 ## Parts
 
 Pins and pads of a placed component.
+
+<a id="api-parts-list"></a>
+### `api.parts.list(filter)`
+
+The placed components of a document: `items.list` with the kind fixed to `part`.
+
+- **Permission:** read:project
+- **Parameters:**
+  - `filter` (object): As `items.list`, without `kind` and `kinds`.
+- **Returns:** `[object]`: each a copy with the requested `fields` (all fields when omitted).
+- **Limit:** Objects per read: 20,000; page with `limit` and `offset`, or narrow the filter.
+
+```js
+const parts = await api.parts.list({doc: boardId, fields: ["id", "ref", "value", "x", "y"]});
+```
 
 <a id="api-parts-pins"></a>
 ### `api.parts.pins(partId)`
@@ -1818,4 +1834,4 @@ There is no `document`, `window`, `localStorage`, `indexedDB`, `importScripts`, 
 | `context.settings` | The settings' values when the extension activated (read fresh ones with `api.settings.get()`). |
 | `context.subscriptions` | Push anything with `dispose()` here; it is disposed when the extension stops, reloads or is disabled. |
 
-_99 calls._
+_100 calls._

@@ -295,6 +295,14 @@ globalThis.WaffleFormat2Model = (() => {
     if (typeof value.assetId === "string") return local?.(value.assetId);
     return undefined;
   }
+  // A model's file is stored by name: a path names a disk the next reader does not have. A reference through
+  // KiCad's model folder variable (${KICAD8_3DMODEL_DIR}/Lib.3dshapes/R.step) names no disk and is the only
+  // way to find the model again, so it is kept whole, with forward slashes.
+  const VARIABLE_FILE = /^\$\{KICAD[0-9]*_3DMODEL_DIR\}(?:\/(?!\.)[^/<>:"|?*$\u0000-\u001f\u007f]+)+$/i;
+  const modelFile = file => {
+    const whole = file.length <= 2100 ? file.replace(/\\/g, "/") : "";
+    return VARIABLE_FILE.test(whole) ? whole : file.split(/[\\/]/).at(-1);
+  };
   function modelLink(value, state, blobs) {
     const data = fields(value, new Set(["sha256", "stepText", "zlib", "assetId", "model", "checksum"]));
     const model = modelFor(value, state, blobs);
@@ -302,7 +310,7 @@ globalThis.WaffleFormat2Model = (() => {
     else if (state && typeof data.file === "string" && data.file) {
       state.modelDiagnostics.push({name: data.file.split(/[\\/]/).at(-1), reason: "Missing model payload."});
     }
-    if (typeof data.file === "string") data.file = data.file.split(/[\\/]/).at(-1);
+    if (typeof data.file === "string") data.file = modelFile(data.file);
     return data;
   }
   function resolveAliases(models, state, blobs) {
@@ -320,8 +328,8 @@ globalThis.WaffleFormat2Model = (() => {
     return models.map(entry => {
       const alias = fields(entry, new Set(["sha256", "stepText", "zlib", "assetId", "model", "checksum"]));
       const model = resolve(entry.id);
-      if (typeof alias.file === "string") alias.file = alias.file.split(/[\\/]/).at(-1);
-      if (!model && state && alias.file) state.modelDiagnostics.push({id: alias.id, name: alias.file, reason: "Missing model payload."});
+      if (typeof alias.file === "string") alias.file = modelFile(alias.file);
+      if (!model && state && alias.file) state.modelDiagnostics.push({id: alias.id, name: alias.file.split("/").at(-1), reason: "Missing model payload."});
       return model ? {...alias, model} : alias;
     });
   }

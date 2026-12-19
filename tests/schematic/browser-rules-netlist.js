@@ -145,13 +145,13 @@ function metrics(project) {
             } else {await view.locator("pre").focus();await page.keyboard.press("Escape");}
           }
           if(label==="sensor"){
-            await choose("rules");const dlg=page.getByRole("dialog",{name:"Rules and Constraints Editor"});
-            await dlg.getByRole("treeitem",{name:"Rule Hints",exact:true}).click();
+            await choose("rules");const dlg=page.getByRole("dialog",{name:"Rules and constraints"});
+            await dlg.getByRole("treeitem",{name:"Rule hints",exact:true}).click();
             for(const t of ["Impossible scope","Priority shadow","Contradictory limits","No board matches"])await dlg.locator("strong").filter({hasText:t}).first().waitFor();
             await shot("rules");await dlg.locator(".rules-hints").getByRole("button",{name:"Input and ground",exact:true}).click();
             assert.equal(await dlg.getByLabel("Rule name",{exact:true}).inputValue(),"Input and ground");
             await dlg.getByLabel("Scope query",{exact:true}).fill('object where net.name = "VIN"');
-            await dlg.getByRole("treeitem",{name:"Rule Hints",exact:true}).click();
+            await dlg.getByRole("treeitem",{name:"Rule hints",exact:true}).click();
             assert.equal(await dlg.locator(".rules-hints strong").filter({hasText:"Impossible scope"}).count(),0);
             assert.ok((await dlg.locator(".rules-hints li").filter({hasText:"Input and ground"}).textContent()).includes("Priority shadow"));
           }

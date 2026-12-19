@@ -95,19 +95,17 @@ globalThis.WafflePrefsStorage = (() => {
     const after = clear();
     return [...new Set([...before, ...after])].sort();
   }
-  // Preferences › General › Settings sync: the Reset all settings row.
+  // Preferences › General › Settings sync: the All settings row.
   function render(group, api) {
-    const r = api.el("div", "prf-row prf-link");
-    r.dataset.search = "reset all settings defaults factory clear remembered";
     const runReset = () => {
       const n = resetAll().length;
       G.WafflePrefs?.open?.("general");
       G.WaffleNavHost?.info?.("Restored the default settings" + (n ? " and cleared " + n + " remembered tool settings" : "") + ". Open tools pick this up the next time they start.");
     };
-    r.append(api.button("Reset all settings…", async () => {
+    api.actionRow(group, "All settings", "Reset all settings…", async () => {
       const text = "Return every preference, the appearance, the panel layout and each tool's remembered settings to the defaults? Projects, libraries, fab profiles and the key map are kept.";
       if (G.WaffleShell?.dialog) {
-        const accept = "Reset All Settings";
+        const accept = "Reset all settings";
         const warning = G.WaffleShell.dialog({title: "Reset all settings?", body: [api.el("p", null, text)],
           actions: [{label: "Cancel", default: false}, {label: accept, variant: "danger", default: false}]});
         if (await warning.done !== accept) return;
@@ -116,8 +114,7 @@ globalThis.WafflePrefsStorage = (() => {
       }
       if (typeof G.confirm === "function" && !G.confirm(text)) return;
       runReset();
-    }, "prf-button"), api.el("small", "prf-help", "Projects, libraries, fab profiles and the key map are kept. Export first to keep a copy."));
-    group.append(r);
+    }, {help: "Projects, libraries, fab profiles and the key map are kept. Export first to keep a copy.", search: "reset all settings defaults factory clear remembered"});
   }
   const api = Object.freeze({register, kind, keys, collect, restore, clear, resetAll});
   try { G.WafflePrefs?.extend?.("storage", {collect, restore, render}); } catch {}

@@ -150,7 +150,7 @@ module.exports = async function run(browser) {
     // (< 50 ms, before 160 ms debounce) and returning to the rule must preserve the edited query.
     await scopeInput.fill("track where width < 0.8 mm");
     await dialog.locator('[data-key="checks:"]').click();
-    await dialog.getByRole("heading", {name: "Check Selection"}).waitFor();
+    await dialog.getByRole("heading", {name: "Check selection"}).waitFor();
     await dialog.locator(`[data-key="rule:${widthId}"]`).click();
     await scopeInput.waitFor();
     assert.equal(await scopeInput.inputValue(), "track where width < 0.8 mm", "typed valid query survives immediate Check Selection navigation");
@@ -161,7 +161,7 @@ module.exports = async function run(browser) {
     await scopeInput.press("Enter");
     assert.equal(await scopeInput.inputValue(), "InNet('GND')");
     await dialog.locator('[data-key="checks:"]').click();
-    await dialog.getByRole("heading", {name: "Check Selection"}).waitFor();
+    await dialog.getByRole("heading", {name: "Check selection"}).waitFor();
     await dialog.locator(`[data-key="rule:${widthId}"]`).click();
     await scopeInput.waitFor();
     assert.equal(await scopeInput.inputValue(), 'object where in net "GND"', "accepted query survives immediate Check Selection navigation");
@@ -172,7 +172,7 @@ module.exports = async function run(browser) {
     await page.waitForFunction(() => {
       const el = document.querySelector("dialog[open] .rules-query-input");
       const st = document.querySelector("dialog[open] .rules-query-status");
-      const fb = document.querySelector("dialog[open] .rules-feedback");
+      const fb = document.querySelector("dialog[open] .rules-footer .ui-status-line[data-tone=danger]");
       return el?.getAttribute("aria-invalid") === "true" && st?.dataset.tone === "danger" && st.textContent.trim().length > 0 && fb?.textContent.trim().length > 0;
     });
     assert.equal(await preview.isVisible(), false, "preview hides on invalid syntax");
@@ -209,7 +209,7 @@ module.exports = async function run(browser) {
     await secondScope.locator(".ui-select-list[data-completion]").waitFor({state: "hidden"});
     assert.equal(await dialog.isVisible(), true);
 
-    await dialog.getByRole("button", {name: "Close", exact: true}).click();
+    await page.evaluate(() => WaffleDocViews.close("rules")); // the tab's ×, without saving
 
     // 4b. Uncommitted working net class autocomplete, validation & live preview (imported into working before Apply).
     await page.evaluate(() => {
@@ -228,7 +228,7 @@ module.exports = async function run(browser) {
     });
     dialog = page.locator("dialog[open]").filter({has: page.locator(".rules-node")});
     await dialog.waitFor();
-    await page.waitForFunction(() => /Imported draft\.waffle-rules/i.test(document.querySelector("dialog[open] .rules-status")?.textContent || ""));
+    await page.waitForFunction(() => /Imported draft\.waffle-rules/i.test(document.querySelector("dialog[open] .rules-footer .ui-status-text")?.textContent || ""));
     await dialog.locator(`[data-key="rule:${widthId}"]`).click();
     await dialog.getByRole("combobox", {name: "Where the object matches: object kind"}).selectOption("query");
     const workingInput = dialog.getByRole("textbox", {name: "Scope query"});
@@ -245,7 +245,7 @@ module.exports = async function run(browser) {
     });
     // Confirm DraftPowerRail is still uncommitted in project!
     assert.equal(await page.evaluate(() => !!WaffleRules.stored(WaffleNavHost.doc(), WaffleNavHost.project()).netClasses?.DraftPowerRail), false);
-    await dialog.getByRole("button", {name: "Close", exact: true}).click();
+    await page.evaluate(() => WaffleDocViews.close("rules")); // the tab's ×, without saving
 
     // 5. Works cleanly with butter.query === false (no Inspect in Query button, full autocomplete + preview + cross-probe).
     await page.evaluate(() => WafflePrefs.set("butter.query", false));
@@ -267,7 +267,7 @@ module.exports = async function run(browser) {
     await page.evaluate(() => { WaffleNavHost.select([]); WaffleNavHost.setHighlight(""); });
     await dialog.locator(".rules-query-sample").first().click();
     await page.waitForFunction(() => WaffleNavHost.selection().length > 0 || !!WaffleNavHost.highlight());
-    await dialog.getByRole("button", {name: "Close", exact: true}).click();
+    await page.evaluate(() => WaffleDocViews.close("rules")); // the tab's ×, without saving
 
     // 6. P1-1 regression: committed WaffleSignals net classes & diff pairs appear in autocomplete and validate cleanly.
     await page.evaluate(() => {
@@ -311,7 +311,7 @@ module.exports = async function run(browser) {
       const b = document.querySelector("dialog[open] .rules-query-count");
       return el?.getAttribute("aria-invalid") === null && b && !b.hidden && /^[1-9]\d* match/.test(b.textContent);
     });
-    await dialog.getByRole("button", {name: "Close", exact: true}).click();
+    await page.evaluate(() => WaffleDocViews.close("rules")); // the tab's ×, without saving
 
     assert.deepEqual(errors, [], "No uncaught page errors");
     console.log("PASS browser-rules-query-ui: dual-syntax autocomplete, live preview, cross-probe, dual-scope, field hints, signal-model/working classes, immediate nav persistence and butter.query=false");

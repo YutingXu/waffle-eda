@@ -511,7 +511,7 @@ globalThis.WaffleCollabPresence = (() => {
         g.append(check(PREF_ON, "Lock the documents I open", "Other people get a read-only view of these files.", true));
         const live = api.group ? api.group(c, "Real-time co-editing") : c;
         // The group's state, a neutral badge after its title.
-        if (api.group) live.previousElementSibling.append(" ", G.WaffleUI.badge("Prototype"));
+        if (api.group) live.querySelector(".ui-settings-group-title").append(" ", G.WaffleUI.badge("Prototype"));
         live.append(check(PREF_LIVE, "Enable live sessions", "Edit together with people you invite.", false));
         const input = el("input", null, "ui-field"), tested = el("small", "", "prf-help");
         input.type = "url"; input.placeholder = "wss://collab.example.org"; input.value = pref(PREF_RELAY, "") || "";
@@ -523,19 +523,19 @@ globalThis.WaffleCollabPresence = (() => {
           if (message) input.setAttribute("aria-invalid", "true");
           else { input.removeAttribute("aria-invalid"); setPref(PREF_RELAY, u); }
         };
-        // Test connection and its result line follow the address they test, on a row of their own: a field stacked over
-        // its button (the settings row's data-stack) leaves the field off its caption's line (a library gap).
-        const row = field(PREF_RELAY, "Relay server", input, "Leave blank to use pairing codes.", "address wss turn webrtc invitation");
-        const actions = el("div", null, "prf-row prf-link"), test = button("Test connection", async () => {
+        // Test connection sits under the address it tests (a stacked control), its result a second help line.
+        const test = button("Test connection", async () => {
           const u = input.value.trim();
           if (!relayAddress(u)) { tested.textContent = "Enter the relay server's address first."; return; }
           test.disabled = true; tested.textContent = "Connecting to " + u + "…";
           try { tested.textContent = await Live.testRelay(u); } finally { test.disabled = false; }
         });
-        test.classList.add("prf-button");
-        actions.dataset.search = "relay server address wss turn webrtc invitation test connection";
+        input.id = prefId(PREF_RELAY);
+        const row = api.setting(live, "Relay server", [input, test], {id: input.id, stack: true, help: "Leave blank to use pairing codes.",
+          search: "relay server leave blank to use pairing codes address wss turn webrtc invitation test connection"});
+        tested.classList.add("ui-settings-help");
         tested.setAttribute("aria-live", "polite");
-        actions.append(test, tested);
+        row.append(tested);
         // A private relay's host invitation (waffle-collab add-host), set by opening its link.
         const invited = hostInvite();
         if (invited) {
@@ -544,8 +544,8 @@ globalThis.WaffleCollabPresence = (() => {
           const remove = btn("Remove", () => { setHostInvite(null); invitation.remove(); });
           remove.classList.add("prf-button");
           invitation.append(el("span", "Host invitation"), el("small", (invited.name ? invited.name + " — " : "") + "you can start sessions on " + invited.relay + ".", "prf-help"), remove);
-          live.append(row, actions, invitation);
-        } else live.append(row, actions);
+          live.append(invitation);
+        }
         const path = el("select", null, "ui-field");
         for (const [value, text] of [["auto", "Direct, relay as fallback"], ["turn", "TURN only"], ["relay", "Relay server only"]]) {
           const opt = el("option", text); opt.value = value; path.append(opt);

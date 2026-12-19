@@ -114,7 +114,7 @@ globalThis.WaffleAPI = (() => {
       documents: {list: m("documents.list"), active: m("documents.active"), get: m("documents.get"), activate: m("documents.activate")},
       items: {page: m("items.page"), list: m("items.list"), get: m("items.get"), count: m("items.count")},
       defs: {list: m("defs.list"), get: m("defs.get")},
-      parts: {pins: m("parts.pins")},
+      parts: {list: m("parts.list"), pins: m("parts.pins")},
       nets: {list: m("nets.list"), items: m("nets.items")},
       selection: {get: m("selection.get"), set: m("selection.set"), items: m("selection.items")},
       layers: {list: m("layers.list")},
@@ -1371,6 +1371,7 @@ globalThis.WaffleAPI = (() => {
       "items.get": [R, (id, o = {}) => { const [d, i] = find(id); return i ? {...pick(i, o.fields), document: d.id} : null; }],
       "defs.list": [R, (o = {}) => project().library.map(d => o.fields ? pick(d, o.fields) : {id: d.id, name: d.name, prefix: d.prefix, value: d.value, category: d.category, symbol: !!d.symbol, footprint: d.footprint?.name || (d.footprint ? d.name : null)})],
       "defs.get": [R, id => defs().get(id) || null],
+      "parts.list": [R, f => filterItems({...f, kind: "part", kinds: null}).map(i => pick(i, f?.fields))],  // items.list, components only
       "parts.pins": [R, partPins],
       "nets.list": [R, (o = {}) => {
         const d = docOf(o.doc);

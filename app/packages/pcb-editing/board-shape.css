@@ -31,9 +31,6 @@
 .bsh-gaps li {display:flex;justify-content:space-between;align-items:center;gap:var(--s-8);padding:var(--s-4) var(--s-8);font-size:var(--fs-12);border-block-end:1px solid var(--soft);font-variant-numeric:tabular-nums}
 .bsh-gaps li:last-child {border-block-end:0}
 .bsh-table-wrap {max-height:190px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-md);background:var(--field);margin:var(--s-4) 0 var(--s-8)}
-.bsh-table {width:100%;border-collapse:collapse;font-size:var(--fs-12)}
-.bsh-table th {position:sticky;top:0;padding:var(--s-4) var(--s-6)}
-.bsh-table td {padding:var(--s-4) var(--s-6);border-block-end:1px solid var(--soft);overflow-wrap:anywhere}
 .bsh-table tr.is-empty td {color:var(--faint)}
 .bsh-message {min-height:0;padding:0;display:flex;align-items:center;min-inline-size:0}
 .bsh-message:empty {display:none}

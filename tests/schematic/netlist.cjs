@@ -130,6 +130,19 @@ assert.ok(twice.issues.some(s => /is on A and B/.test(s)));
 assert.deepEqual(netSet(twice), {A: ["R1-1", "R2-1"], B: ["R2-2"]});
 assert.throws(() => N.importInto(p, kp, {board: "nope"}), /No board/);
 
+// A netlist need not carry parameters: a board part of the same designator lends its own to the imported part, so the
+// next Update PCB removes none (a board parameter the schematic part lacks is otherwise removed).
+{
+  const first = A.validate(JSON.parse(JSON.stringify(p))), [s, b] = first.documents;
+  const text = N.protel(N.extract(first, {source: "pcb"}), {name: "X", date: "2026-01-01T00:00:00Z"});
+  s.items = s.items.filter(i => i.kind !== "part");
+  const boardParts = b.items.filter(i => i.kind === "part");
+  for (const x of boardParts) x.parameters = {LCSC: "C" + x.ref};
+  const got = N.importInto(first, N.parse(text), {board: b.id, starter: []}), made = first.documents.find(d => d.id === got.sheet_id).items.filter(i => i.kind === "part");
+  assert.ok(made.length && made.every(i => i.parameters.LCSC === "C" + i.ref), "imported parts take the board's parameters");
+  assert.deepEqual(E.plan(first, {board: b.id, scope: got.sheet_id}).changes.filter(c => c.action === "param"), []);
+}
+
 // Pipeline protelGroups handles both hyphenated refs (U1-A-1) and '-' prefixed pins (BAT--, J1--1).
 {
   const {protelGroups} = require("../e2e/pipeline.cjs");

@@ -196,7 +196,7 @@ async function toolbarsPage(browser) {
       return {count:WafflePrefs.get("workbench.bars").active.schematic.length, status:document.querySelector(".prf-page [role=status]")?.textContent};
     });
     assert.equal(full.count, 24); assert.match(full.status, /at most 24/);
-    // Reset puts this kind back with its faces; Restore Defaults clears every bar and the remembered faces.
+    // Reset puts this kind back with its faces; Restore defaults clears every bar and the remembered faces.
     await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Reset").click());
     await settle(page);
     assert.equal(await stored(), null);
@@ -207,18 +207,18 @@ async function toolbarsPage(browser) {
       [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Pan").click();
       await new Promise(r => setTimeout(r, 100));
     });
-    // An uncustomised bar with a face: Restore Defaults clears it at once.
+    // An uncustomised bar with a face: Restore defaults clears it at once.
     await chooseFace();
     assert.deepEqual(await page.evaluate(() => [WafflePrefs.get("workbench.bars") ?? null, WafflePref.get("workbench.barFaces") ?? null]), [null, {schematic:{select:"pan"}}]);
     const restore = async () => {
-      await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => /Restore Defaults/.test(b.textContent)).click());
-      await page.waitForFunction(() => [...document.querySelectorAll("dialog[open] button")].some(b => b.textContent === "Restore Defaults"));
-      await page.evaluate(() => [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Restore Defaults").click());
+      await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => /Restore defaults/.test(b.textContent)).click());
+      await page.waitForFunction(() => [...document.querySelectorAll("dialog[open] button")].some(b => b.textContent === "Restore defaults"));
+      await page.evaluate(() => [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Restore defaults").click());
       await settle(page);
     };
     await restore();
     assert.deepEqual(await page.evaluate(() => [WafflePref.get("workbench.barFaces") ?? null, document.querySelector('#tools > [data-action]').dataset.action]), [null, "select"],
-      "Restore Defaults clears a face on an uncustomised bar at once");
+      "Restore defaults clears a face on an uncustomised bar at once");
     // A kind's Reset clears that kind's faces only.
     await chooseFace();
     await page.evaluate(() => WafflePref.set("workbench.barFaces", {...WafflePref.get("workbench.barFaces"), pcb:{select:"pan"}}));
@@ -237,7 +237,7 @@ async function toolbarsPage(browser) {
     assert.equal((await visible(page))[0], "pan");
     await restore();
     assert.deepEqual(await page.evaluate(() => [WafflePrefs.get("workbench.bars") ?? null, (WafflePref.get("workbench.barFaces") ?? null)]), [null, null],
-      "Restore Defaults clears the bars and the remembered faces");
+      "Restore defaults clears the bars and the remembered faces");
     assert.equal((await visible(page))[0], "select", "the face is the default at once");
     // The list removed mid-drag (its dialog closed under a lifted row): the drag ends without a move and
     // leaves no lifted row, no drop line and no listener on the document or the window.

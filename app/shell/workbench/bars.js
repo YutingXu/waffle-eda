@@ -7,10 +7,10 @@
 //       changed. An item is a command id, a "power:<net>" key (the palette's and key map's own key for
 //       Place › Power port › <net>), "|" (a separator) or {face, more:[id…]} (a button and its flyout).
 //       At most 24 items per bar and 16 per flyout. Unknown ids are kept and not drawn; a malformed
-//       value draws the default. Settings export, import and Restore Defaults carry it as any preference.
+//       value draws the default. Settings export, import and Restore defaults carry it as any preference.
 //       "seen":{<kind>:[id…]} lists the extension buttons a customised bar has already met: a new one is
 //       added once at the end, and one the user removed stays removed.
-//   "workbench.barFaces" (WafflePrefs, beside the bars: the Toolbars page's Restore Defaults, Reset all,
+//   "workbench.barFaces" (WafflePrefs, beside the bars: the Toolbars page's Restore defaults, Reset all,
 //       export and import carry it as any preference) {<kind>:{<slot>:face}}: the last flyout choice per
 //       button (sticky flyouts), separate from the bars, so a choice is not an edit to a bar. A face is a
 //       command id, or {id, label, icon, group} for an entry a module provides (the notebook's Widgets);
@@ -147,7 +147,7 @@ globalThis.WaffleBars = (() => {
   const defaultList = k => defaults(entries().filter(e => e.sep || !hiddenOn(k).has(e.id)), k, extNodes().map(n => ({id:idOf(n), when:n.dataset.when || ""})), allows);
   const effective = k => listFor(k) ?? defaultList(k);
   // Commands come and go (macros, extensions): a stored bar draws what exists now.
-  // The bars and the faces change through their preferences (an edit, a flyout choice, Restore Defaults,
+  // The bars and the faces change through their preferences (an edit, a flyout choice, Restore defaults,
   // Reset all, a settings import) and commands through the key map: a microtask after either, the bar is
   // drawn again when the stored bar or the faces differ from what it shows.
   let pending = 0, drawn = "[null,null]"; // the markup, until the first drawing

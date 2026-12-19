@@ -41,12 +41,7 @@ async function choose(page, trigger, file) {
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), trigger.click()]);
   await chooser.setFiles(file);
 }
-// The Install menu's exit, started as its item opens the file chooser, stays paused at its first frame (half faded,
-// inert) for as long as the consent dialog that follows is open, so it is still in the document when the next Install
-// menu opens. motion.js ends an exit in a hidden document or when it is cancelled; this exit is neither (library gap).
-const menusSettled = page => page.waitForFunction(() => !document.querySelector(".nav-menu[inert]"));
 async function consent(page, m) {
-  await menusSettled(page);
   await button(m, "Install").click();
   await choose(page, page.getByRole("menuitem", {name:"Install from package…", exact:true}),
     {name:"silk-labels.waffle-extension", mimeType:"application/json", buffer:samplePackage});
@@ -380,7 +375,6 @@ async function panelReopen(browser) {
       manifest.contributes.panels[0].location = "dialog";
       return {manifest, files:{"main.js":out["main.js"]}};
     });
-    await menusSettled(page);
     await button(m, "Install").click();
     await choose(page, page.getByRole("menuitem", {name:"Install from package…", exact:true}), {name:"inspect.waffle-extension", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(files))});
     await button(dialog(page, "Install Inspect Parts?"), "Install").click();

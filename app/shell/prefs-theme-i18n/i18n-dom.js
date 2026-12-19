@@ -32,14 +32,14 @@ globalThis.WaffleI18nDOM = (() => {
     {selector: ".fps-dialog", namespaces: ["fab", "dfm"]},
     {selector: '.ui-tool-surface[data-tool-surface="thermal"], [data-tool="thermal"]', namespaces: ["thermal"]},
     {selector: ".si-dialog, [data-extension=\"waffle.si\"]", namespaces: ["si"]},
-    {selector: ".gp-dialog, .gp-bind, .gp-finalise, .gp-addpart", namespaces: ["generic"]},
+    {selector: ".gp-dialog, .gp-generic", namespaces: ["generic"]},
     {selector: ".cmdbar", namespaces: ["cmdbar"]},
     {selector: ".rset-dialog, .rgrp", namespaces: ["rules"]},
     {selector: ".rel-dialog", namespaces: ["related"]},
     {selector: ".msg-panel", namespaces: ["messages", "dfm", "status"]},
     {selector: "#inspector", namespaces: ["props", "status"]},
     {selector: ".statusbar", namespaces: ["status", "shell"]},
-    {selector: ".appbar, .pane-heading, .active-bar, .layer-bar, .editor-tabbar, .tree-folder > summary, .ui-toast, #library-dialog", namespaces: ["shell", "status"]},
+    {selector: ".appbar, .pane-heading, .active-bar, .layer-bar, .editor-tabbar, .tree-folder > summary, .ui-toast", namespaces: ["shell", "status"]},
     // Tool surfaces (WaffleShell.openTool) took over from dialogs: their own chrome is "shell" text
     // and their bodies keep the common words (Apply, Close…) the dialog scope gave them.
     {selector: ".ui-tool-surface", namespaces: ["shell"]},

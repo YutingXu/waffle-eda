@@ -135,7 +135,8 @@ SOURCES = [
     ("app/shell/canvas-host/canvas-gpu-pref.js", "prefs", r'(?:now\.textContent = .*? \? |actual\.startsWith\("2D:"\) \? )' + STR),
     ("app/shell/canvas-host/camera.js", "prefs", r'(?:title: |group\(|(?:select|range|check)\(\w+, "[\w.]+", )' + STR),
     ("app/shell/canvas-host/camera.js", "prefs", r'check\(\w+, "[\w.]+", "[^"\n]+", ' + STR),
-    ("app/packages/collab-ui/collab-presence.js", "prefs", r'(?:api\.group\(c, |id: "collaboration", title: |(?:check|field)\(PREF_\w+, )' + STR),
+    ("app/packages/collab-ui/collab-presence.js", "prefs", r'(?:api\.group\(c, |api\.setting\(live, |id: "collaboration", title: |(?:check|field)\(PREF_\w+, )' + STR),
+    ("app/packages/collab-ui/collab-presence.js", "prefs", r'api\.setting\(live, "Relay server", \[input, test\], \{[^}]*?help: ' + STR),
     ("app/packages/collab-ui/collab-presence.js", "prefs", r'(?:check\(PREF_\w+, "[^"\n]+", |field\(PREF_\w+, "[^"\n]+", (?:input|path|nameInput\(\)), )' + STR),
     *((source, "prefs", r'(?:title: |api\.group\(c, |api\.el\("(?:label|small)", "prf-(?:label|help)", )' + STR) for source in
       ("app/shell/canvas-host/canvas-gpu-pref.js", "app/packages/editor-tools/clip-history.js", "app/packages/history-diff-merge/history-panel.js")),
@@ -450,10 +451,11 @@ def harvest(cat):
     return uses, shell
 
 
-# Local plural helpers that route through WaffleI18n.plural (i18n-core.js): each call with literal
+# Local plural helpers that route through WaffleI18n.plural (i18n-core.js), behind ?. where the module
+# may run on the eager shim, or called directly where WaffleI18nCore is its dependency: each call with literal
 # words becomes "plural.<slug>": "{count, plural, one {# word} other {# words}}". The slug matches
 # the JS one in i18n-core.js (lower case, runs of other characters become "_").
-PLURAL_HELPER = re.compile(r"(?:const|let)\s+(\w+)\s*=\s*\(([^)]*)\)\s*=>\s*globalThis\.WaffleI18n\?\.plural\?\.")
+PLURAL_HELPER = re.compile(r"(?:const|let)\s+(\w+)\s*=\s*\(([^)]*)\)\s*=>\s*globalThis\.WaffleI18n\??\.plural(?:\?\.)?\(")
 
 
 def plural_key(one):

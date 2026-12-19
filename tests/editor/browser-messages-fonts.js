@@ -72,7 +72,7 @@ module.exports = async function messagesFonts(browser) {
         text:f(tr.querySelector(".msg-col-text span") || tr.querySelector(".msg-col-text")),
         details:[...tr.querySelectorAll(".msg-col-document, .msg-col-source")].map(f),
         numbers:[...tr.querySelectorAll(".msg-col-time, .msg-col-no")].map(f)}));
-      const head = [...panel.querySelectorAll(".msg-tab, .msg-filter, .msg-chip")].map(n => ({label:n.textContent.trim(), font:f(n)}));
+      const head = [...panel.querySelectorAll(".msg-tab, .msg-filter, .msg-counter, .msg-chip")].map(n => ({label:n.textContent.trim(), font:f(n)}));
       return {mono, rows, head};
     }, fontOf.toString());
     const logTab = messages.getByRole("tab", {name:"Log", exact:true});

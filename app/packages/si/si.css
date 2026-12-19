@@ -14,15 +14,11 @@
 /* Left pane: tabbed results table */
 .si-main {display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--field)}
 .si-table-wrap {flex:1 1 0;overflow:auto;min-height:0}
-.si-table {font-size:var(--fs-12);font-variant-numeric:tabular-nums}
-.si-table th {position:sticky;top:0;z-index:var(--z-sticky);padding:var(--s-6) var(--s-8);white-space:nowrap}
-.si-table td {padding:var(--s-6) var(--s-8);border-bottom:1px solid var(--line);color:var(--ink);white-space:nowrap;vertical-align:middle}
-.si-table :is(th,td).is-number {text-align:right}
 .si-row {cursor:default}
 .si-row:hover td {background:var(--hover)}
 .si-row[aria-selected="true"] td {background:color-mix(in srgb,var(--selection) 42%,var(--field));color:var(--ink)}
 .si-row:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
-.si-detail-col {white-space:normal;min-width:180px;color:var(--muted)}
+.si-detail-col {inline-size:100%;max-inline-size:0;color:var(--muted)}
 .si-empty-wrap {flex:1 1 auto;display:flex;align-items:center;justify-content:center;padding:var(--s-24)}
 .si-hint {margin:0;padding:var(--s-6) var(--s-16);font-size:var(--fs-11);color:var(--muted);border-top:1px solid var(--line);background:var(--panel);flex:0 0 auto;line-height:var(--lh)}
 

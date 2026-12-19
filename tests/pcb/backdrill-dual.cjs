@@ -489,4 +489,4 @@ async function backdrillUI() {
   assert.deepEqual(swRep.rows[0].used, ["Top", "Inner 2"], "via-stubs resolves switchable footprintName pad on Top");
 }
 
-backdrillUI().then(() => console.log("PASS dual-side backdrilling and Backdrill Pairs table."), error => { console.error(error); process.exitCode = 1; });
+require("../support/async-suite.cjs")(async () => { await backdrillUI(); console.log("PASS dual-side backdrilling and Backdrill Pairs table."); });

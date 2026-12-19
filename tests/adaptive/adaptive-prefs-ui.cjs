@@ -153,6 +153,11 @@ function makeFakeDocument() {
   return doc;
 }
 
+// The page's actions by their labels (heading actions first, then the action rows).
+const action = (container, label) => container.querySelectorAll("button").find(b => b.textContent === label);
+
+const fakeApi = require("./support/fake-prefs-api.cjs");
+const fakePrefsApi = container => fakeApi(container, globalThis.WafflePrefs);
 // ---- Load Waffle modules ------------------------------------------------------
 require("../../app/kernel/model/model.js");
 require("../../app/shell/prefs-theme-i18n/prefs.js");
@@ -262,39 +267,11 @@ async function testUI() {
     }
   };
 
-  const dispose = AdaptivePrefs.renderPage(container, P, {
-    el(tag, cls, text) {
-      const n = doc.createElement(tag);
-      if (cls) n.className = cls;
-      if (text != null) n.textContent = String(text);
-      return n;
-    },
-    group(parent, title) {
-      const sec = doc.createElement("section");
-      sec.className = "prf-group ui-settings-group";
-      const h = doc.createElement("h3");
-      h.className = "prf-heading ui-settings-group-title";
-      h.textContent = title;
-      const card = doc.createElement("div");
-      card.className = "prf-card";
-      sec.append(h, card);
-      parent.append(sec);
-      return card;
-    },
-    button(text, fn, cls, title) {
-      const b = doc.createElement("button");
-      b.type = "button";
-      b.className = cls ? "ui-button " + cls : "ui-button";
-      b.textContent = text;
-      b.onclick = fn;
-      if (title) b.title = title;
-      return b;
-    }
-  });
+  const dispose = AdaptivePrefs.renderPage(container, P, fakePrefsApi(container));
 
   // Groups
   const headings = container.querySelectorAll("h3").map(h => h.textContent);
-  assert.deepEqual(headings, ["Adaptive & preemptive processing", "Learned locally"]);
+  assert.deepEqual(headings, ["Adaptive and preemptive processing", "Learned locally"]);
 
   // Switches: master + 5 sub-switches
   const switches = container.querySelectorAll(".ui-switch");
@@ -343,18 +320,20 @@ async function testUI() {
   assert.equal(list.getAttribute("role"), "list");
   assert.deepEqual(list.querySelectorAll("li").map(li => li.textContent), summary);
 
-  // Buttons in .prf-inline-actions
-  const buttons = container.querySelectorAll("button");
-  assert.deepEqual(buttons.map(b => b.textContent), [
-    "Clear timing data",
-    "Clear all learned data…",
-    "Export habits…",
-    "Import habits…"
-  ]);
-  for (const b of buttons) {
+  // Export and Import habits on the Learned locally heading row (quiet), the two clears as action rows (secondary)
+  const buttons = ["Clear timing data", "Clear all learned data…", "Export habits…", "Import habits…"].map(label => action(container, label));
+  assert.ok(buttons.every(Boolean), "all four actions are present");
+  const learned = container.querySelectorAll("section")[1];
+  for (const b of buttons.slice(2)) {
+    assert.equal(b.parentNode, learned, b.textContent + " is on the Learned locally heading row");
+    assert.equal(b.dataset.variant, "quiet", b.textContent + " is a quiet heading action");
+  }
+  for (const b of buttons.slice(0, 2)) {
     assert.ok(b.hasClass("ui-button"), "Standard .ui-button soft-fill face");
     assert.equal(b.dataset.variant, undefined, "Secondary soft-fill default");
+    assert.ok(b.parentNode.hasClass("ui-settings-row"), b.textContent + " is an action row");
   }
+  assert.deepEqual(learned.querySelectorAll(".ui-settings-label").map(l => l.textContent), ["Timing data", "All learned data"]);
 
   // Click Clear timing data
   buttons[0].onclick();
@@ -366,7 +345,10 @@ async function testUI() {
   await buttons[1].onclick();
   assert.deepEqual(clearCalls[1], ["all", {includeDomains: true}]);
   assert.match(statusEl.textContent, /cleared/i);
-  assert.match(list.querySelectorAll("li")[0].textContent, /Nothing learned yet/);
+  assert.equal(list.hidden, true, "Nothing learned: the list gives way to the empty state");
+  const none = container.querySelector(".ui-empty");
+  assert.equal(none.hidden, false);
+  assert.match(none.textContent, /Nothing learned yet/);
 
   // Click Export habits…
   await buttons[2].onclick();
@@ -417,8 +399,8 @@ async function testUI() {
   delete globalThis.WaffleShell;
 
   // Privacy note
-  const note = container.querySelector(".prf-note");
-  assert.ok(note, "Privacy note uses .prf-note");
+  const note = container.querySelector(".ui-settings-note");
+  assert.ok(note, "Privacy note is the Learned locally group's note");
   assert.match(note.textContent, /never exported/i);
   assert.match(note.textContent, /Design rules/i);
   assert.match(note.textContent, /idle/i);
@@ -445,7 +427,7 @@ async function testUI() {
       {id: "empty-domain", title: "Empty domain", lines: []}
     ]
   });
-  const disposeDom = AdaptivePrefs.renderPage(domContainer, P);
+  const disposeDom = AdaptivePrefs.renderPage(domContainer, P, fakePrefsApi(domContainer));
   const domItems = domContainer.querySelector("ul").querySelectorAll("li").map(li => li.textContent);
   assert.deepEqual(domItems, [
     "drag-pause: p50 180 ms (12 samples)",
@@ -479,7 +461,7 @@ async function testUI() {
 
     // Render into a DETACHED container first (just like prefs.js:pageBody)
     const detachedBody = doc.createElement("div");
-    AdaptivePrefs.renderPage(detachedBody, P);
+    AdaptivePrefs.renderPage(detachedBody, P, fakePrefsApi(detachedBody));
     assert.equal(detachedBody.querySelectorAll(".prf-status").length, 0, "Detached render does not eagerly append fallback .prf-status");
 
     // Append into dialog synchronously after renderPage()
@@ -487,7 +469,7 @@ async function testUI() {
     assert.equal(dlg2.querySelectorAll(".prf-status").length, 1, "Appending into <dialog> produces no duplicate .prf-status");
 
     // Trigger status message: writes to dialog's own .prf-status, still no duplicate
-    detachedBody.querySelectorAll("button")[0].onclick();
+    action(detachedBody, "Clear timing data").onclick();
     assert.match(dlg2Status.textContent, /timing/i);
     assert.equal(dlg2.querySelectorAll(".prf-status").length, 1, "Status update reuses dialog .prf-status");
 
@@ -505,7 +487,7 @@ async function testUI() {
     // Detached -> attached -> microtask binds close listener directly
     dlg2.open = true;
     const detachedBody2 = doc.createElement("div");
-    AdaptivePrefs.renderPage(detachedBody2, P);
+    AdaptivePrefs.renderPage(detachedBody2, P, fakePrefsApi(detachedBody2));
     dlg2.append(detachedBody2);
     await Promise.resolve();
     assert.equal(adaptiveListeners.size, 1);
@@ -514,7 +496,7 @@ async function testUI() {
 
     // Discarded search probe (rendered detached and never attached) auto-disposes on microtask
     const probe = doc.createElement("div");
-    AdaptivePrefs.renderPage(probe, P);
+    AdaptivePrefs.renderPage(probe, P, fakePrefsApi(probe));
     assert.equal(adaptiveListeners.size, 1);
     await Promise.resolve();
     assert.equal(adaptiveListeners.size, 0, "Discarded detached search probe auto-disposes with zero listener leak");
@@ -523,12 +505,12 @@ async function testUI() {
   // ---- 7. Standalone render & disconnect auto-cleanup --------------------------
   const container2 = doc.createElement("div");
   doc.body.append(container2);
-  AdaptivePrefs.renderPage(container2, P);
+  AdaptivePrefs.renderPage(container2, P, fakePrefsApi(container2));
   await Promise.resolve();
   assert.equal(adaptiveListeners.size, 1);
   // Standalone render does NOT eagerly append .ui-status-line until status() is invoked
   assert.equal(container2.querySelector(".ui-status-line"), null, "No eager fallback .ui-status-line before status()");
-  container2.querySelectorAll("button")[0].onclick();
+  action(container2, "Clear timing data").onclick();
   const fallbackSt = container2.querySelector(".ui-status-line");
   assert.ok(fallbackSt, "Standalone render lazily creates .ui-status-line fallback when status() is called");
   assert.equal(fallbackSt.getAttribute("role"), "status");
@@ -541,11 +523,11 @@ async function testUI() {
   delete globalThis.WaffleIO;
   const container3 = doc.createElement("div");
   doc.body.append(container3);
-  const dispose3 = AdaptivePrefs.renderPage(container3, P);
+  const dispose3 = AdaptivePrefs.renderPage(container3, P, fakePrefsApi(container3));
   const list3 = container3.querySelector("ul");
   assert.equal(list3.querySelectorAll("li").length, 1);
   assert.match(list3.querySelectorAll("li")[0].textContent, /Adaptive processing is ready/i);
-  const clearBtn3 = container3.querySelectorAll("button")[0];
+  const clearBtn3 = action(container3, "Clear timing data");
   clearBtn3.onclick();
   assert.equal(container3.querySelector(".ui-status-line").dataset.tone, "danger");
   dispose3();
@@ -595,37 +577,20 @@ async function testUI() {
     const rowContainer = doc.createElement("div");
     doc.body.append(rowContainer);
     let rowCalls = 0;
-    const disposeRow = AdaptivePrefs.renderPage(rowContainer, P, {
-      row(parent, key, label, help) {
-        rowCalls++;
-        const wrap = doc.createElement("div");
-        wrap.className = "prf-row prf-check";
-        const input = doc.createElement("input");
-        input.className = "ui-switch";
-        input.type = "checkbox";
-        input.setAttribute("role", "switch");
-        input.checked = !!P.get(key);
-        input.onchange = () => { P.set(key, input.checked); input.dispatchEvent("change"); };
-        const restore = doc.createElement("button");
-        restore.className = "ui-button prf-reset";
-        restore.hidden = true;
-        wrap.append(input, restore);
-        parent.append(wrap);
-        return input;
-      }
-    });
+    const api = fakePrefsApi(rowContainer), row = api.row;
+    const disposeRow = AdaptivePrefs.renderPage(rowContainer, P, {...api, row(...args) { rowCalls++; return row(...args); }});
     assert.equal(rowCalls, 6, "Delegates all 6 switch rows to api.row when provided");
     const rowSwitches = rowContainer.querySelectorAll(".ui-switch");
     rowSwitches[0].checked = false;
     rowSwitches[0].onchange();
     assert.equal(P.get("adaptive.enabled"), false);
     assert.equal(rowSwitches[1].disabled, true, "api.row sub-switches still disable when master is OFF");
-    const masterRow = rowSwitches[0].closest(".prf-row");
-    assert.equal(masterRow.querySelector(".prf-reset").hidden, false, "api.row per-row Reset reveals when modified");
+    const masterRow = rowSwitches[0].closest(".ui-settings-row");
+    assert.equal(masterRow.querySelector(".ui-settings-reset").hidden, false, "api.row per-row Reset reveals when modified");
     P.reset(["adaptive.enabled"]);
     assert.equal(rowSwitches[0].checked, true);
     assert.equal(rowSwitches[1].disabled, false);
-    assert.equal(masterRow.querySelector(".prf-reset").hidden, true, "External reset hides api.row per-row Reset");
+    assert.equal(masterRow.querySelector(".ui-settings-reset").hidden, true, "External reset hides api.row per-row Reset");
     disposeRow();
   }
 
@@ -671,14 +636,14 @@ async function testUI() {
     {
       const dExport = defer();
       globalThis.WaffleIO = {exportFile: () => dExport.promise};
-      const disp = AdaptivePrefs.renderPage(staleContainer, P);
+      const disp = AdaptivePrefs.renderPage(staleContainer, P, fakePrefsApi(staleContainer));
       // Also verify empty-domain placeholders are filtered out cleanly
       assert.deepEqual(
         staleContainer.querySelector("ul").querySelectorAll("li").map(li => li.textContent),
         ["drag.pause (select, mouse): p50 150 ms (10 samples)"],
         "Empty domain placeholder lines are omitted when other summary items exist"
       );
-      const exportBtn = staleContainer.querySelectorAll("button")[2];
+      const exportBtn = action(staleContainer, "Export habits…");
       const pending = exportBtn.onclick();
       disp();
       dExport.resolve(true);
@@ -692,8 +657,8 @@ async function testUI() {
       const dExportErr = defer();
       globalThis.WaffleIO = {exportFile: () => dExportErr.promise};
       staleContainer.replaceChildren();
-      const disp = AdaptivePrefs.renderPage(staleContainer, P);
-      const exportBtn = staleContainer.querySelectorAll("button")[2];
+      const disp = AdaptivePrefs.renderPage(staleContainer, P, fakePrefsApi(staleContainer));
+      const exportBtn = action(staleContainer, "Export habits…");
       const pending = exportBtn.onclick();
       disp();
       dExportErr.reject(new Error("late failure"));
@@ -707,8 +672,8 @@ async function testUI() {
       const dPick = defer();
       globalThis.WaffleIO = {pickFile: () => dPick.promise};
       staleContainer.replaceChildren();
-      const disp = AdaptivePrefs.renderPage(staleContainer, P);
-      const importBtn = staleContainer.querySelectorAll("button")[3];
+      const disp = AdaptivePrefs.renderPage(staleContainer, P, fakePrefsApi(staleContainer));
+      const importBtn = action(staleContainer, "Import habits…");
       const pending = importBtn.onclick();
       disp();
       dPick.resolve({text: async () => JSON.stringify({format: "waffle-adaptive-habits", version: 1})});
@@ -722,8 +687,8 @@ async function testUI() {
       const dText = defer();
       globalThis.WaffleIO = {pickFile: async () => ({text: () => dText.promise})};
       staleContainer.replaceChildren();
-      const disp = AdaptivePrefs.renderPage(staleContainer, P);
-      const importBtn = staleContainer.querySelectorAll("button")[3];
+      const disp = AdaptivePrefs.renderPage(staleContainer, P, fakePrefsApi(staleContainer));
+      const importBtn = action(staleContainer, "Import habits…");
       const pending = importBtn.onclick();
       await Promise.resolve(); // allow pickFile to resolve and enter await file.text()
       disp();
@@ -738,11 +703,11 @@ async function testUI() {
       const dConfirm = defer();
       globalThis.WaffleShell = {dialog: () => ({done: dConfirm.promise})};
       staleContainer.replaceChildren();
-      const disp = AdaptivePrefs.renderPage(staleContainer, P);
-      const clearAllBtn = staleContainer.querySelectorAll("button")[1];
+      const disp = AdaptivePrefs.renderPage(staleContainer, P, fakePrefsApi(staleContainer));
+      const clearAllBtn = action(staleContainer, "Clear all learned data…");
       const pending = clearAllBtn.onclick();
       disp();
-      dConfirm.resolve("Clear All Learned Data");
+      dConfirm.resolve("Clear all learned data");
       await pending;
       assert.equal(clearAfterDispose, 0, "Disposed dialog does not clear data after confirmation resolves");
       assert.equal(staleStatus.textContent, "initial status");
@@ -759,7 +724,7 @@ async function testUI() {
         onChange: fn => { burstListeners.add(fn); return () => burstListeners.delete(fn); }
       };
       staleContainer.replaceChildren();
-      const disp = AdaptivePrefs.renderPage(staleContainer, P);
+      const disp = AdaptivePrefs.renderPage(staleContainer, P, fakePrefsApi(staleContainer));
       assert.equal(describeCalls, 1, "Initial render calls describe once");
       for (let i = 0; i < 1000; i++) for (const fn of [...burstListeners]) fn({ type: "timing" });
       assert.equal(describeCalls, 1, "Synchronous burst does not rebuild DOM inline");

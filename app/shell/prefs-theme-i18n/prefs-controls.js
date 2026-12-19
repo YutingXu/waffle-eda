@@ -8,7 +8,7 @@ globalThis.WafflePrefsControls = (() => {
     "prefs.imported_settings": "Imported settings",
     "prefs.keep_off": "Keep off",
     "prefs.the_imported_file_also_asks_to_turn_on_these_set": "The imported file also asks to turn on these settings. They stay off unless you tick them.",
-    "prefs.turn_on_ticked": "Turn on ticked",
+    "prefs.turn_on": "Turn on",
     "prefs.turn_these_on": "Turn these on?"
   });
   // Help that names a key reads "Press [key] …" with the inline keycap. The plain sentence stays when no key is bound.
@@ -32,22 +32,18 @@ globalThis.WafflePrefsControls = (() => {
   globalThis.WaffleKeymap?.onChange(() => refreshKeyHelp());
   new MutationObserver(() => refreshKeyHelp()).observe(doc.documentElement, {attributes:true, attributeFilter:["lang"]});
 
-  // The confirmation for held switches (F8): unticked boxes; only ticked ones are turned on.
+  // The confirmation for held switches (F8): unticked boxes; only ticked ones are turned on. Each option is the setting's
+  // name with its preference key as inline source on the muted line under it.
   async function chooseHeld(held) {
-    const boxes = held.map(([key, label]) => {
-      const row = doc.createElement("label"), box = doc.createElement("input"), caption = doc.createElement("span"), code = doc.createElement("code");
-      row.className = "ui-checkbox-row";
-      box.className = "ui-checkbox";
-      box.type = "checkbox";
-      // The preference key is inline source (.ui-code) after the label, not a second parenthesis inside it.
+    const K = WaffleUIKit, boxes = held.map(([key, label]) => {
+      const row = K.checkbox(label, {detail: ""}), code = doc.createElement("code");
       code.className = "ui-code";
       code.textContent = key;
-      caption.append(label + " ", code);
-      row.append(box, caption);
+      row.querySelector(".ui-row-detail").append(code);
       return row;
     });
     boxes[0].querySelector("input").autofocus = true;
-    const note = doc.createElement("p"), accept = t("prefs.turn_on_ticked");
+    const note = doc.createElement("p"), accept = t("prefs.turn_on");
     note.className = "prf-note";
     note.textContent = t("prefs.the_imported_file_also_asks_to_turn_on_these_set");
     const dialog = WaffleShell.dialog({title:t("prefs.turn_these_on"), label:t("prefs.imported_settings"),
@@ -95,44 +91,20 @@ globalThis.WafflePrefsControls = (() => {
 
   function enhance(container) {
     refreshKeyHelp(container);
-    for (const [sel, cls] of [
-      [".prf-group", "ui-settings-group"], [".prf-heading", "ui-settings-group-title"],
-      [".prf-row", "ui-settings-row"], [".prf-label", "ui-settings-label"],
-      [".prf-help", "ui-settings-help"], [".prf-control", "ui-settings-control"],
-      [".prf-reset", "ui-settings-reset"],
-    ]) for (const node of container.querySelectorAll(sel)) node.classList.add(cls);
-    for (const input of container.querySelectorAll('.prf-control > input[type="number"]')) {
+    for (const input of container.querySelectorAll('.ui-settings-control > input[type="number"]')) {
       if (doc.activeElement === input) {
         input.addEventListener("blur", () => enhance(container), {once:true});
         continue;
       }
-      const control = input.parentElement, unit = control.querySelector(".prf-unit");
-      const label = (input.labels?.[0] || control.closest(".prf-row")?.querySelector("label"))?.textContent.trim() || input.getAttribute("aria-label");
+      const control = input.parentElement, unit = control.querySelector(".ui-field-unit");
+      const label = (input.labels?.[0] || control.closest(".ui-settings-row")?.querySelector("label"))?.textContent.trim() || input.getAttribute("aria-label");
       if (input.placeholder && input.dataset.defaultValue) {
         input.title = input.placeholder;
         input.placeholder = input.dataset.defaultValue;
       }
-      const abbreviate = unit?.textContent === "connections";
-      const box = WaffleUIKit.adoptStepper(input, {
-        unit: abbreviate ? null : unit,
-        label,
-        boxClass: "prf-stepper",
-        valueClass: "prf-step-value",
-        buttonClass: "prf-step-button"
-      });
-      if (abbreviate) {
-        const description = doc.createElement("span");
-        description.className = "visually-hidden";
-        description.textContent = unit.textContent;
-        description.id = input.id + "-unit";
-        unit.title = unit.textContent;
-        unit.textContent = "conn.";
-        unit.setAttribute("aria-hidden", "true");
-        unit.classList.add("ui-field-unit");
-        const described = (input.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
-        if (!described.includes(description.id)) input.setAttribute("aria-describedby", [description.id, ...described].join(" "));
-        box.querySelector(".ui-stepper-value").append(description, unit);
-      }
+      const box = WaffleUIKit.adoptStepper(input, {unit, label, boxClass: "prf-stepper", valueClass: "prf-step-value", buttonClass: "prf-step-button"});
+      // A unit longer than a symbol (connections) gets the stepper's wider width, its word whole inside the field.
+      if (unit?.textContent.length > 4) box.dataset.wide = "";
     }
   }
   function makeMovable(dialog, handle) {
@@ -167,8 +139,8 @@ globalThis.WafflePrefsControls = (() => {
   async function confirmDefaults(title) {
     const WaffleI18n = globalThis.WaffleI18n, t = WaffleI18n.define({
       "prefs.restore.prompt": "Restore defaults for {page}?",
-      "prefs.restore.explanation": "This restores the default preferences for {page}.",
-      "prefs.restore.action": "Restore Defaults",
+      "prefs.restore.explanation": "Every setting on the {page} page returns to its default. Your projects and the other pages are not changed.",
+      "prefs.restore.action": "Restore defaults",
       "prefs.restore.complete": "Restored the defaults for {page}."
     });
     const page = WaffleI18n.text(title, ["prefs"]);

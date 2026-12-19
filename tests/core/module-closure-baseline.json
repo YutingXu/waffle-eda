@@ -48,7 +48,6 @@
   "packages/history-diff-merge/merge-ui.js|WaffleFolderProjectUI": 1,
   "packages/history-diff-merge/project-history-summary.js|WaffleDiff": 4,
   "packages/history-diff-merge/project-history-summary.js|WaffleHistorySource": 1,
-  "packages/history-diff-merge/revisions-ui.js|WaffleRelease": 4,
   "packages/import-export-altium/io.js|CFB": 1,
   "packages/import-export-altium/io.js|WaffleSourceFile": 2,
   "packages/import-export-eagle-easyeda/import-easyeda.js|WaffleSourceFile": 1,

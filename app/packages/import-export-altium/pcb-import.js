@@ -15,6 +15,8 @@ globalThis.WafflePCB = (() => {
   const primitiveLocked=(bytes,base=0)=>(bytes[base+1]&4)===0;
   const layer = R.pcbLayerFromAltium;
   function copper(l) {return l==="Top" || l==="Bottom" || l==="Multi" || /^Inner \d+$/.test(l);}
+  // Non-copper layers whose solid polygons import as artwork from their stored fill.
+  const ARTWORK_FILMS=["Silk","Bottom silk","Top mask","Bottom mask","Top paste","Bottom paste"];
   function mm(s) {
     if(s===undefined || s==="")return 0;
     const m=/^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(mil|mm|in|inch|um|µm)?\s*$/i.exec(String(s));
@@ -2158,9 +2160,10 @@ globalThis.WafflePCB = (() => {
       let converted=0,hatched=0,necks=0;
       if(!isLib)zones.forEach((p,i)=>{
         const src=dataPath("polygons")+"#"+i, film=layer(p.LAYER);
-        // Altium also stores solid silkscreen polygons as generated regions.
-        // Their faces are editable artwork rather than electrical pours.
-        if(drawing&&["Silk","Bottom silk"].includes(film)&&/^polygon$/i.test(p.POLYGONTYPE||"Polygon")&&
+        // Altium also stores solid polygons on silkscreen, solder mask and paste layers as generated
+        // regions (a mask polygon is an opening, such as an exposed-copper logo). Their faces are
+        // editable artwork rather than electrical pours.
+        if(drawing&&ARTWORK_FILMS.includes(film)&&/^polygon$/i.test(p.POLYGONTYPE||"Polygon")&&
             /^solid$/i.test(p.HATCHSTYLE||"")&&!truth(p.SHELVED)&&!truth(p.KEEPOUT)){
           artworkZones.set(i,{src,film,regions:0});
           return;
@@ -2306,7 +2309,7 @@ globalThis.WafflePCB = (() => {
               }
             }
             const obj=regionItem(kind,r.layer,g,p);
-            const target=put({obj,owner,net,locked:r.locked,union:unionIndex(p)},null,ref);evidence?.(overlay?"Silkscreen polygon region":"Region",ref,warning?"approximated":"kept",target,warning);
+            const target=put({obj,owner,net,locked:r.locked,union:unionIndex(p)},null,ref);evidence?.(overlay?"Artwork polygon region":"Region",ref,warning?"approximated":"kept",target,warning);
             if(kind==="polygon cutout")cutouts++;
             else if(kind==="keepout")keepouts++;
             else if(overlay)artwork.regions++;
@@ -2328,13 +2331,14 @@ globalThis.WafflePCB = (() => {
         if(raw?.length)mapped.add("regions");
         if(authored?.length)mapped.add("shapebasedregions");
       }
-      let retainedArtwork=0;
-      for(const {src,regions} of artworkZones.values()){
-        retainedArtwork+=regions;
-        evidence?.("Silkscreen polygon",src,regions?"approximated":"dropped",null,
+      const artworkByFilm=new Map();
+      for(const {src,film,regions} of artworkZones.values()){
+        if(regions)artworkByFilm.set(film,(artworkByFilm.get(film)||0)+regions);
+        evidence?.("Artwork polygon",src,regions?"approximated":"dropped",null,
           regions?"Stored fill imported as editable artwork.":"No compatible stored fill was present.");
       }
-      if(retainedArtwork)notes.push(retainedArtwork+" stored silkscreen polygon region(s) imported as artwork.");
+      const retainedArtwork=[...artworkByFilm.values()].reduce((a,b)=>a+b,0);
+      if(retainedArtwork)notes.push(retainedArtwork+" stored polygon region(s) on non-copper layers imported as artwork ("+[...artworkByFilm].map(([l,n])=>l+" "+n).join(", ")+").");
       const ruleData=streams.get("rules6/data");
       if(ruleData?.length && globalThis.WaffleAltiumRules){
         try{

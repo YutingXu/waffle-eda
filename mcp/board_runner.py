@@ -420,12 +420,27 @@ def translator_modules(entries, direction):
     return ("headless", "translators", "model", "import-export") + roots + ("translator-adapters", "translator-exports", "translator-manufacturing")
 
 
+_POLLED, _polled = "JSC_usePollingTraps", []
+
+
+def _helper_env():
+    """This server's environment without the engine option load_jsc() set for in-process calls."""
+    return {key: value for key, value in os.environ.items() if key != _POLLED} if _polled else None
+
+
 def load_jsc():
     names = []
     if sys.platform == "darwin":
         names = ["/System/Library/Frameworks/JavaScriptCore.framework/JavaScriptCore"]
     elif sys.platform.startswith("linux"):
         names = [ctypes.util.find_library("javascriptcoregtk-" + version) for version in ("6.0", "4.1", "4.0")]
+    # The execution time limit must reach compiled code. JavaScriptCore's default, a signal sent to the
+    # running thread, never arrives in some host processes (python.org's hardened build on macOS 27), so an
+    # endless loop ran for ever. Polled traps are checked by the code itself and work in every host.
+    # (the jsc helper is stopped by its parent instead, so it starts without the option: _helper_env)
+    if _POLLED not in os.environ:
+        os.environ[_POLLED] = "1"
+        _polled.append(True)
     for name in filter(None, names):
         try:
             return c.CDLL(name)
@@ -491,6 +506,21 @@ def _peak_rss():
 
 class ToolLimit(ValueError):
     """An in-process call ran past its time or memory limit; its JavaScript state is discarded."""
+
+
+MEMORY_MB_MAX = 16384
+
+
+class MemoryLimit(int):
+    """A memory limit in bytes that ATRIUM_MCP_MEMORY_MB sets, so its message says how to raise it."""
+    def hint(self):
+        mb = self >> 20
+        return "" if mb >= MEMORY_MB_MAX else (" To allow more, set ATRIUM_MCP_MEMORY_MB (megabytes, now %d, at most %d), for example to %d."
+                                               % (mb, MEMORY_MB_MAX, min(MEMORY_MB_MAX, mb * 2)))
+
+
+def _memory_hint(memory):
+    return memory.hint() if isinstance(memory, MemoryLimit) else ""
 
 
 class JavaScriptCore:
@@ -627,7 +657,7 @@ class JavaScriptCore:
         protected = []
         exc = c.c_void_p()
         group = self.lib.JSContextGetGroup(self.context) if (timeout or memory) and self.timer and not self.armed else None
-        guard, self.stopped = None, None
+        guard, self.stopped, self.stopped_hint = None, None, ""
         if group:
             started, base = time.monotonic(), _peak_rss()
 
@@ -636,6 +666,7 @@ class JavaScriptCore:
                     self.stopped = "its time limit of %g s" % timeout
                 elif memory and _peak_rss() - base > memory:
                     self.stopped = "its memory limit of %d MB" % (memory >> 20)
+                    self.stopped_hint = _memory_hint(memory)
                 if self.stopped is None:  # Returning false does not re-arm the watchdog: arm it again.
                     self.lib.JSContextGroupSetExecutionTimeLimit(group, 0.25, c.cast(guard, c.c_void_p), None)
                 return self.stopped is not None
@@ -654,7 +685,7 @@ class JavaScriptCore:
                 self.lib.JSContextGroupSetExecutionTimeLimit(group, 0.25, c.cast(guard, c.c_void_p), None)
             result = self.lib.JSObjectCallAsFunction(self.context, self.function(entry), None, len(payloads), args, c.byref(exc))
             if self.stopped:
-                raise ToolLimit("The operation exceeded " + self.stopped + " and was stopped.")
+                raise ToolLimit("The operation exceeded " + self.stopped + " and was stopped." + self.stopped_hint)
             if exc.value:
                 message = self.value_text(exc.value)
                 if (group or self.armed) and "terminat" in message.lower():
@@ -734,7 +765,7 @@ class CliWorker:
         self.dir = tempfile.mkdtemp(prefix="atrium-engine-")
         self.seq = 0
         self.process = subprocess.Popen([path, str(HERE / "jsc-worker.js")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.DEVNULL, cwd=self.dir)
+                                        stderr=subprocess.DEVNULL, cwd=self.dir, env=_helper_env())
 
     def alive(self):
         return self.process.poll() is None
@@ -789,7 +820,7 @@ class CliWorker:
                 if memory and base is not None:
                     now = _resident(self.process.pid)
                     if now is not None and now - base > memory:
-                        raise ToolLimit("The operation exceeded its memory limit of %d MB and was stopped." % (memory >> 20))
+                        raise ToolLimit("The operation exceeded its memory limit of %d MB and was stopped." % (memory >> 20) + _memory_hint(memory))
             if not self.process.stdout.readline():
                 raise WorkerStopped("The design engine stopped unexpectedly.")
             with open(out, "rb") as fp:
@@ -1170,7 +1201,7 @@ class BoardRunner:
             request["modules"] = [str(path) for name, path in resolve(modules) if name != "headless"]
             command = [self.node, *_node_sandbox_flags(self.node, memory), str(MODULES["headless"][0]), "--translate"]
         else:
-            request.update(modules=modules, timeoutS=timeout, memory=memory)
+            request.update(modules=modules, timeoutS=timeout, memory=memory, memoryHint=_memory_hint(memory))
             command = [sys.executable, "-I", str(Path(__file__).resolve()), "--translate"]
         head = json.dumps(request, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
         parts = (head, body) if companion is None else (head, body, companion)
@@ -1295,7 +1326,7 @@ def _run_child(command, parts, timeout, task="script", output=None, cancel_event
     if cancel_event is not None and cancel_event.is_set():
         raise TranslationCancelled("Import cancelled before the destination was published.")
     if oom is not None and oom.is_set():
-        raise ValueError("The %s used more than %d MB of memory and was stopped." % (task, memory >> 20))
+        raise ValueError("The %s used more than %d MB of memory and was stopped." % (task, memory >> 20) + _memory_hint(memory))
     if output is not None:
         output.seek(0)
         out = output.readline()
@@ -1353,12 +1384,12 @@ def _node_sandbox_flags(node, memory=SCRIPT_MEMORY, allow_child_process=False):
     return flags
 
 
-def _memory_guard(limit, task="script"):
+def _memory_guard(limit, task="script", hint=""):
     """Stop this process once its peak resident memory passes `limit` bytes."""
     import resource
     import threading
     scale = 1 if sys.platform == "darwin" else 1024
-    error = "The %s used more than %d MB of memory and was stopped." % (task, limit >> 20)
+    error = "The %s used more than %d MB of memory and was stopped." % (task, limit >> 20) + hint
     result = {"log": [], "error": error, "result": None} if task == "script" else {"error": error}
     message = json.dumps(result).encode("ascii") + b"\n"
 
@@ -1412,7 +1443,7 @@ def _translate_child():
     header_size, body_size, companion_size = _frame_header(stream=stream)
     request = json.loads(stream.read(header_size))
     modules, timeout, memory = tuple(request.pop("modules")), request.pop("timeoutS"), request.pop("memory")
-    _memory_guard(memory, task="translation")
+    _memory_guard(memory, task="translation", hint=request.pop("memoryHint", ""))
     success = False
     try:
         lib = load_jsc()

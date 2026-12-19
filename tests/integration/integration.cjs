@@ -305,8 +305,10 @@ async function run(){
   button("#inspector button","Show on board");assert.equal(node("#doc-name").textContent,"Sensor board");
   assert.equal(node('[aria-label="Comment"]').value,"47 kΩ");
   const baseline=await save(), board=p=>p.documents.find(d=>d.kind==="pcb");
-  for(const [cmd,title] of [["mcp","AI integration"],["rules","Rules and Constraints Editor"],["blocks","Layout blocks"],["symbols","Symbol styles"]]){
-    action(cmd);await until(()=>document.querySelector("dialog[open] h2"),"open "+cmd);assert.equal(node("dialog[open] h2").textContent.toLowerCase(),title.toLowerCase());
+  for(const [cmd,title] of [["mcp","AI integration"],["rules","Rules and constraints"],["blocks","Layout blocks"],["symbols","Symbol styles"]]){
+    action(cmd);await until(()=>document.querySelector(cmd==="rules"?"dialog.rules-window[open]":"dialog[open] h2"),"open "+cmd);
+    // The Rules editor is a document tab: the tab and the dialog's name are its title.
+    assert.equal((cmd==="rules"?node("dialog[open]").getAttribute("aria-label"):node("dialog[open] h2").textContent).toLowerCase(),title.toLowerCase());
     if(cmd==="rules"){
       const stylesheet=node('head link[rel="stylesheet"][href="packages/drc/rules-editor.css"]');
       assert.equal(stylesheet.nextElementSibling?.id,"lazy-style:packages/drc/rules-editor.css",
@@ -366,16 +368,16 @@ async function run(){
   async function stageRule(){
     ruleFiles.push(new File([ruleFile],"bench.RUL"));action("rules");
     await until(()=>document.querySelector("dialog.rules-window[open]"),"open Rules editor");
-    button("dialog[open] button","Import rules");
+    button("dialog[open] button","Import rules…");
     await until(()=>document.querySelector("dialog[open] .source-rule"),"Altium rule import");
     const row=node("dialog[open] .source-rule");assert.match(row.textContent,/Bench width/);
     button("dialog[open] .source-rule button","Use ");
   }
-  await stageRule();button("dialog[open] button","Close");assert.equal(board(await save()).sourceRules,undefined);
+  await stageRule();WaffleDocViews.close("rules");await step();assert.equal(board(await save()).sourceRules,undefined);
   assert.deepEqual(host.folderProject().importIndexes(),[],"closing the staged file retains nothing");
   await stageRule();
-  // Apply keeps the non-modal editor open; OK applies and closes (as Altium's editor).
-  const apply=[...document.querySelectorAll("dialog[open] .work-actions button, dialog[open] button")].find(n=>n.textContent==="OK");
+  // Apply keeps the editor open; Save applies and closes (as Altium's editor).
+  const apply=[...document.querySelectorAll("dialog[open] .rules-footer button, dialog[open] button")].find(n=>n.textContent==="Save");
   assert.ok(apply);apply.click();await until(()=>!document.querySelector("dialog[open]"),"rule commit");
   const updated=await save();assert.equal(board(updated).sourceRules,undefined,"source records stay outside the native board");assert.equal(board(updated).rules,undefined,"rules live in the project rule book");
   assert.ok(updated.rules.list.some(r=>r.type==="width"&&[r.min,r.preferred].includes(.254)),"the used source rule is in the book");
@@ -383,9 +385,9 @@ async function run(){
   await folders.reopen();
   await host.selectDocument(sampleBoard.id);
   action("rules");await until(()=>document.querySelector("dialog.rules-window[open]"),"reopen original rules in editor");
-  button(".rules-window [role=treeitem]","Altium Source Rules");
+  button(".rules-window [role=treeitem]","Altium source rules");
   assert.match(node(".rules-window .source-rule").textContent,/Bench width/);
-  button(".rules-window .work-actions button","Close");await step();
+  WaffleDocViews.close("rules");await step();
   const entry=WaffleImportReports.recent(sampleBoard.id),archive=await WaffleLazy.need("WaffleProjectArchiveUI");
   assert.deepEqual(entry.names,["bench.RUL"]);assert.deepEqual(WaffleImportReports.sourceDocument(host.doc()).sourceRules,[rul]);
   const [original]=await archive.originalFiles(entry.index);
@@ -450,7 +452,7 @@ async function run(){
     const pcb=all.documents.find(d=>d.kind==="pcb");
     await host.selectDocument(pcb.id);await host.folderProject().ensureImportReports();
     const designScope=WaffleImportReports.recent(pcb.id).scopeId;
-    await stageRule();button(".rules-window .work-actions button","OK");
+    await stageRule();button(".rules-window .rules-footer button[data-variant=primary]","Save");
     await until(()=>!document.querySelector("dialog.rules-window[open]"),"apply rules to imported board");
     await save();await folders.reopen();await host.selectDocument(pcb.id);await host.folderProject().ensureImportReports();
     assert.equal(WaffleImportReports.recent(pcb.id).scopeId,designScope,"a standalone rule file preserves the PCB's design report");

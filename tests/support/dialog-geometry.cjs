@@ -141,10 +141,11 @@ async function fields(page, session, scope) {
           rightBorder:parseFloat(style.borderRightWidth)};
       }
       let palette = null;
-      if (node.matches("#palette > .nav-palette-query > input[role=combobox][aria-controls=nav-palette-list]")) {
+      // Quick search's query, and any palette frame's (the colour theme picker takes Quick search's markup).
+      if (node.matches(".nav-palette > .nav-palette-query > input[role=combobox][aria-controls]")) {
         const header = node.parentElement, icon = header.querySelector(":scope > .nav-palette-search-icon");
         const previous = [...header.children].slice(0, [...header.children].indexOf(node)).filter(visible).at(-1);
-        const touch = matchMedia("(any-pointer:coarse)").matches || node.closest("#palette").dataset.palettePointer === "touch";
+        const touch = matchMedia("(any-pointer:coarse)").matches || node.closest(".nav-palette").dataset.palettePointer === "touch";
         const x = box.left + Math.min(32,box.width / 2);
         const edges = [box.top + 1, box.bottom - 1].map(y => Number(document.elementFromPoint(x, y) === node));
         palette = {fontSize:parseFloat(style.fontSize), systemFont:Number(/(?:system-ui|-apple-system|BlinkMacSystemFont|Segoe UI)/i.test(style.fontFamily)),
@@ -265,7 +266,7 @@ const CLIPPED_FIELDS = [
   ["Bill of materials · Sensor interface", "Filter Line #"],
   ["Bill of materials · Sensor interface", "Manufacturer part number"],
   ["Bill of materials · Sensor interface", "Supplier part number"],
-  ["Constraint Manager", "Filter Status"],
+  ["Constraint manager", "Filter Status"],
   ["Panelize", "Check against"],
   ["To-do list", "Linked object"],
 ];
@@ -317,7 +318,8 @@ async function preferenceGeometry(page, {narrow = false} = {}) {
       const labelBoxes = visible(label) ? textRects(label) : [];
       const helpBoxes = visible(help) ? textRects(help) : [];
       if (controlBox) {
-        if (!narrow && control.matches(".prf-control")) result.push(metric("preference control column width", caption, controlBox.width, 240));
+        // A lone switch, button or badge fits its column (data-fit); every other control fills the 240 px column.
+        if (!narrow && control.matches(".prf-control") && !row.matches("[data-fit]")) result.push(metric("preference control column width", caption, controlBox.width, 240));
         result.push(metric("preference control trailing edge", caption, controlBox.right, right));
         if (labelBoxes.length && !narrow) result.push(metric("preference label left of control", caption,
           Number(labelBoxes.every(rect => rect.right <= controlBox.left - .5)), 1));
@@ -369,19 +371,20 @@ async function preferenceGeometry(page, {narrow = false} = {}) {
       }
     }
     if (page.dataset.shown === "keyboard") {
-      const actions = [...page.querySelectorAll(".prf-link > .prf-button:only-of-type")].filter(visible);
+      const actions = [...page.querySelectorAll(".prf-row[data-fit] > .prf-control > .ui-button:only-child")].filter(visible);
       result.push(metric("preference keyboard actions", name, Number(actions.length >= 3), 1));
       for (const action of actions) {
-        const caption = action.textContent.trim(), help = action.parentElement.querySelector(".prf-help");
+        const caption = action.textContent.trim(), help = action.closest(".prf-row").querySelector(".prf-help");
         result.push(metric("preference keyboard action trailing edge", caption, box(action).right, right));
         if (visible(help)) result.push(metric("preference keyboard help left of action", caption,
           Number(box(help).right <= box(action).left - .5), 1));
       }
     }
-    const groups = [...page.querySelectorAll(".prf-group,.thp-group")].filter(visible);
+    const groups = [...page.querySelectorAll(".ui-settings-group,.thp-group")].filter(visible);
     for (const group of groups) {
-      const heading = group.querySelector(":scope > .prf-heading,:scope > .thp-heading,:scope > legend");
-      const bodyRows = rows.filter(row => row.closest(".prf-group") === group);
+      // A heading with actions sits in its head row, which stands for it.
+      const heading = group.querySelector(":scope > .ui-settings-group-head,:scope > .ui-settings-group-title,:scope > .thp-heading,:scope > legend");
+      const bodyRows = rows.filter(row => row.closest(".ui-settings-group,.thp-group") === group);
       const title = heading?.textContent.trim() || name;
       // No cards or rules between sections: the space above a heading separates it from the previous list.
       let previous = group.previousElementSibling;
@@ -389,7 +392,7 @@ async function preferenceGeometry(page, {narrow = false} = {}) {
       if (visible(heading) && previous && !previous.matches(".prf-content-head")) {
         result.push(metric("preference section gap", title, box(heading).top - box(previous).bottom, 32));
       }
-      // The first list under the heading; a toolbar on the heading's own line (Color theme) sits beside it, not below.
+      // The first list under the heading; a toolbar on the heading's own line (Colour theme) sits beside it, not below.
       const beside = node => visible(heading) && box(node).left >= box(heading).right - .5;
       const content = [...group.children].find(node => node !== heading && visible(node) && !node.matches("hr,.prf-divider") && !beside(node));
       if (visible(heading) && content) result.push(metric("preference heading to list", title, box(content).top - box(heading).bottom, 8));
@@ -538,6 +541,115 @@ async function sectionHeads(scope) {
   return scope.evaluate(measureSectionHeads, {...textReaderSource(), tolerance:SECTION_HEAD_TOLERANCE});
 }
 
+// Tables (docs/ui-library.md#table, 2026-12-19). The header and a text row are 28 px, a row that holds a field 36 px,
+// a table of title-over-detail rows 36 px, each a whole pixel; a row that holds something taller than a field (an empty
+// state, stacked fields) is only a whole pixel. No cell wraps. Each text cell's capitals are centred on its row, within
+// the engine's 1/64 px layout unit; a control's box (a checkbox, badge, field) within 0.5 px, as an odd-sized box cannot
+// be centred on whole pixels. The first column's text (the header's and the first row's) starts on the text edge of the
+// heading above the table, within 0.5 px (text runs lie on sub-pixel positions). No box in a cell, the cell included,
+// clips the ink of its own text at the top or the bottom (a descender, an accent over a capital): each text run's font
+// box lies inside every box between it and the cell that clips, exactly. The first row starts on a whole pixel, so no
+// hairline is smeared over two pixel rows (exact, at device scale 1).
+const TABLE_CENTRE_TOLERANCE = 1 / 64;
+
+function measureTables(root, {reader, measure, tolerance}) {
+  const doc = root.ownerDocument, texts = new Function("return " + reader)()(doc, measure);
+  const visible = node => !!node?.getClientRects().length && getComputedStyle(node).visibility === "visible";
+  const FIELDS = "input:not([type=checkbox],[type=radio]),select,.ui-field-measure,.ui-stepper,.ui-search";
+  const CONTROL = "input,select,textarea,button,.ui-badge,.ui-dot,.ui-count,.ui-chip,.ui-row-actions,.ui-field-measure,.ui-stepper,.ui-search,.ui-shortcut";
+  const HEADING = "h1,h2,h3,h4,h5,.ui-dialog-title,.ui-section-title,.ui-manager-bar,.ui-workspace-stage-hd,.ui-workspace-sec-hd";
+  const runs = node => {
+    const walker = doc.createTreeWalker(node, NodeFilter.SHOW_TEXT, {acceptNode:text => text.nodeValue.trim() ? 1 : 2}), found = [];
+    while (walker.nextNode()) if (visible(walker.currentNode.parentElement) && !walker.currentNode.parentElement.closest(`${CONTROL},.visually-hidden,.sr-only`)) found.push(walker.currentNode);
+    return found;
+  };
+  const coarse = doc.defaultView.matchMedia("(any-pointer:coarse)").matches;
+  const contentStart = cell => cell.getBoundingClientRect().left + parseFloat(getComputedStyle(cell).borderLeftWidth) + parseFloat(getComputedStyle(cell).paddingLeft);
+  const result = [];
+  try {
+    for (const table of root.querySelectorAll("table.ui-table")) {
+      if (!visible(table)) continue;
+      const box = table.getBoundingClientRect(), label = [...table.classList].filter(name => name !== "ui-table").join(".") || "ui-table";
+      const twoLine = !!table.querySelector(":scope > tbody > tr > td > .ui-row-text");
+      const rows = [...table.querySelectorAll(":scope > thead > tr, :scope > tbody > tr")].filter(visible);
+      for (const row of rows) {
+        const rowBox = row.getBoundingClientRect(), centre = rowBox.top + rowBox.height / 2, head = row.parentElement.localName === "thead";
+        const name = `${label} / ${head ? "header" : row.cells[0]?.textContent.trim().slice(0, 40)}`;
+        // Taller than a field's 28 px: anything in a cell but a title over its detail (a 44 px touch target, shown or
+        // not, an empty state, a drawing; wrapped text, which the wrap check reports), or controls stacked in one cell
+        // from the first one's top to the last one's bottom.
+        const tall = [...row.querySelectorAll(":scope > :is(td,th) *")].some(node => !node.closest(".ui-row-text") &&
+            node.getClientRects().length && node.getBoundingClientRect().height > 28.5) ||
+          [...row.cells].some(cell => {
+            const boxes = [...cell.children].filter(visible).map(node => node.getBoundingClientRect());
+            return boxes.length > 1 && Math.max(...boxes.map(b => b.bottom)) - Math.min(...boxes.map(b => b.top)) > 28.5;
+          });
+        // Under a coarse pointer a row of fields keeps the 44 px touch row its feature gives it today (touch sizing
+        // lands separately).
+        const expected = coarse && rowBox.height === 44 ? 44 : row.querySelector(`:scope > :is(td,th) > :is(${FIELDS})`) || !head && twoLine ? 36 : 28;
+        result.push(tall
+          ? {kind:"table row whole pixel", label:name, actual:rowBox.height - Math.round(rowBox.height), expected:0, tolerance:0}
+          : {kind:head ? "table header height" : "table row height", label:name, actual:rowBox.height, expected, tolerance:0});
+        for (const cell of row.cells) {
+          if (!visible(cell)) continue;
+          for (const control of tall ? [] : cell.querySelectorAll(`:scope > :is(${CONTROL})`)) if (visible(control)) {
+            const own = control.getBoundingClientRect();
+            result.push({kind:"table control off its row's centre", label:name, control:control.getAttribute("aria-label") || control.className || control.localName,
+              actual:(own.top + own.bottom) / 2 - centre, expected:0, tolerance:.5});
+          }
+          if (cell.querySelector(":scope > .ui-row-text")) continue;
+          const [run] = runs(cell), text = run && texts.read(run);
+          if (!text) continue;
+          // Lines by their tops: text cut by an ellipsis reports a second box on the same line.
+          const range = doc.createRange(); range.selectNodeContents(run);
+          const lines = new Set([...range.getClientRects()].filter(rect => rect.width > 0).map(rect => Math.round(rect.top))).size;
+          result.push({kind:"table cell wrapped", label:name, actual:lines, expected:1, tolerance:0});
+          if (!tall) result.push({kind:"table cell text off its row's centre", label:name, cell:text.text.slice(0, 30), actual:texts.capCentre(text) - centre, expected:0, tolerance});
+        }
+      }
+      const firstRow = rows[0]?.getBoundingClientRect().top;
+      if (firstRow != null) result.push({kind:"table starts between pixels", label, actual:firstRow - Math.round(firstRow), expected:0, tolerance:0});
+      for (const cell of table.querySelectorAll(":scope > * > tr > :is(td,th)")) {
+        if (!visible(cell)) continue;
+        const walker = doc.createTreeWalker(cell, NodeFilter.SHOW_TEXT, {acceptNode:text => text.nodeValue.trim() ? 1 : 2});
+        while (walker.nextNode()) {
+          const run = walker.currentNode;
+          if (!visible(run.parentElement) || run.parentElement.closest(".visually-hidden,.sr-only")) continue;
+          const range = doc.createRange(); range.selectNodeContents(run);
+          const ink = [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0);
+          if (!ink.length) continue;
+          const top = Math.min(...ink.map(rect => rect.top)), bottom = Math.max(...ink.map(rect => rect.bottom));
+          for (let box = run.parentElement; box; box = box === cell ? null : box.parentElement) {
+            const style = getComputedStyle(box);
+            if (style.display === "inline" || style.overflowY === "visible") continue;
+            const clip = box.getBoundingClientRect(), inner = clip.top + box.clientTop, under = inner + box.clientHeight;
+            const cut = Math.max(0, inner - top, bottom - under);
+            result.push({kind:"table cell clips its text's ink", label:`${label} / ${run.data.trim().slice(0, 30)}`, box:box.localName + "." + box.className,
+              actual:cut, expected:0, tolerance:0});
+          }
+        }
+      }
+      // The heading above: the nearest heading before the table whose text edge lies at its start (a manager bar's edge
+      // is its own inset, which its first control or its title starts on); one in another column does not count.
+      const first = rows.map(row => row.cells[0]).filter(cell => cell && visible(cell) && cell.colSpan === 1);
+      const heading = [...root.querySelectorAll(HEADING)].filter(node => visible(node) && node.getBoundingClientRect().bottom <= box.top + 1 &&
+        node.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).map(node => {
+        const run = runs(node)[0], x = node.matches(".ui-manager-bar") ? contentStart(node) : run && texts.read(run)?.x;
+        return x >= box.left - .5 && x <= box.left + 24 ? {node, x} : null;
+      }).filter(Boolean).at(-1);
+      if (heading) for (const cell of first.slice(0, 2)) result.push({kind:"table first column off the heading's text edge", label:`${label} / ${cell.textContent.trim().slice(0, 40)}`,
+        heading:heading.node.textContent.trim().slice(0, 40), actual:contentStart(cell) - heading.x, expected:0, tolerance:.5});
+    }
+    return result;
+  } finally {
+    texts.done();
+  }
+}
+
+async function tableGeometry(scope) {
+  return scope.evaluate(measureTables, {...textReaderSource(), tolerance:TABLE_CENTRE_TOLERANCE});
+}
+
 // The surface's own box lies inside the layout viewport, so a dialog or popover with no fields, sections or key
 // lists still fails when it opens partly or wholly off screen.
 async function viewportGeometry(scope) {
@@ -605,4 +717,4 @@ async function shiftsByPixel(locator, axis, measure, label) {
 module.exports = {FIELD, near, fields, fieldResults, measureFieldText, fieldTextResults, assertFieldTextPerturbations,
   assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
   preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, assertLauncher, failures, changesByPixel, shiftsByPixel,
-  sectionHeads, allowedClip, staleClippedFields};
+  sectionHeads, tableGeometry, allowedClip, staleClippedFields};

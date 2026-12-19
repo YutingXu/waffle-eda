@@ -5,6 +5,8 @@
 // Built strictly from WaffleUIKit (.ui-list, .ui-row, .ui-tree-row, .ui-row-icons, .ui-badge, .ui-count, .ui-dot).
 globalThis.WaffleLibraryRows = (() => {
   const K = () => globalThis.WaffleUIKit;
+  // The full WaffleI18n (WaffleI18nCore, a dependency of this module in lazy.js): the eager shim has no plural.
+  const plural = (n, w) => globalThis.WaffleI18n.plural(n, w);
   const closedNodes = new Set();
   const openFamilies = new WeakMap();
   let branchIds = 0;
@@ -53,10 +55,10 @@ globalThis.WaffleLibraryRows = (() => {
     const k = K(), def = o.def, f = o.facts || {};
     const life = lifecycleInfo(def);
     const title = o.variant?.label || def.name || def.id;
-    const metaText = [f.prefix && f.prefix + "?", f.pkg, f.pins ? f.pins + " pins" : "", !f.pins && f.pads ? f.pads + " pads" : ""].filter(Boolean).join(" · ");
+    const metaText = [f.prefix && f.prefix + "?", f.pkg, f.pins ? plural(f.pins, "pin") : "", !f.pins && f.pads ? plural(f.pads, "pad") : ""].filter(Boolean).join(" · ");
     // A placed count leads the detail line, which ends in an ellipsis with its full text as the tooltip.
     const detail = o.variant
-      ? (o.variant.description || [f.pins ? f.pins + " pins" : "", f.pads ? f.pads + " pads" : ""].filter(Boolean).join(" · "))
+      ? (o.variant.description || [f.pins ? plural(f.pins, "pin") : "", f.pads ? plural(f.pads, "pad") : ""].filter(Boolean).join(" · "))
       : [o.used ? o.used + " placed" : "", o.detail ?? (metaText || def.category || "")].filter(Boolean).join(" · ");
     const badges = k.el("span", "ui-row-meta lib-badges");
     if (o.issues) {

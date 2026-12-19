@@ -38,15 +38,15 @@ async function waivers(browser) {
     // Waive… on a violation, from the marker's dialog.
     await step(page, "waive a violation", async () => {
       await page.evaluate(pick, "clearance");
-      await page.evaluate(() => { WaffleDRCWaivers.waiveDialog(WaffleNavHost, globalThis.__v); });
+      await page.evaluate(async () => { await WaffleDRCWaivers.waiveDialog(WaffleNavHost, globalThis.__v); });
       await page.locator("dialog.drc-waive-dialog[open] textarea").fill("checked");
       await press(page, "Waive", "dialog.drc-waive-dialog[open]");
     });
     // The waivers dialog: Remove one, then (after undo brought it back) Remove All.
     await violations(page);
-    await step(page, "remove a waiver", async () => { await page.evaluate(() => { WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
+    await step(page, "remove a waiver", async () => { await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove", "dialog.drc-waivers-dialog[open] .ui-row"); await closeDialogs(page); });
     await page.evaluate(() => WaffleNavHost.act("undo"));
-    await step(page, "remove all waivers", async () => { await page.evaluate(() => { WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove All", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
+    await step(page, "remove all waivers", async () => { await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove all", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
     await page.evaluate(() => WaffleNavHost.act("undo"));
     // The violation inspector removes the waiver of a waived violation.
     await violations(page);
@@ -60,10 +60,10 @@ async function waivers(browser) {
     await violations(page);
     const stale = async () => { await violations(page); await page.waitForFunction(() => { const d = WaffleNavHost.doc(); return WaffleDRCWaivers.list(d, WaffleDRCView.violations(d.id).concat(WaffleDRCView.waived(d.id) || [])).some(w => w.state === "stale"); }); };
     await stale();
-    await step(page, "keep a stale waiver", async () => { await page.evaluate(() => { WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Keep", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
+    await step(page, "keep a stale waiver", async () => { await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Keep", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await stale();
-    await step(page, "remove stale waivers", async () => { await page.evaluate(() => { WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove Stale", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
+    await step(page, "remove stale waivers", async () => { await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove stale", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
   } finally { await page.close(); }
 }
 
@@ -87,12 +87,13 @@ async function fixes(browser) {
     const fix = (label, type, id, fixId) => step(page, label, async () => {
       await violations(page);
       await page.waitForFunction(({type, id}) => WaffleDRCView.violations(WaffleNavHost.doc().id).some(v => v.type === type && v.id === id), {type, id});
-      await page.evaluate(({type, id, fixId}) => {
+      await page.evaluate(async ({type, id, fixId}) => {
+        await WaffleLazy.need("WaffleUIKit");
         const h = WaffleNavHost, d = h.doc(), v = WaffleDRCView.violations(d.id).find(v => v.type === type && v.id === id);
         const rules = WaffleRules.stored(d, h.project()) || WaffleRules.defaults();
         const f = WaffleDRCFixes.fixesFor(d, h.defs(), rules, v).find(f => f.id.startsWith(fixId)) || (() => { throw Error("No fix " + fixId); })();
         if (!WaffleDRCFixes.offer(h, v, {x: 400, y: 300})) throw Error("No fix offered for " + type);
-        const b = [...document.querySelectorAll(".drc-fix-pop .drc-fix-button")].find(b => b.children[1].textContent === f.label) || (() => { throw Error("No button for " + f.label); })();
+        const b = [...document.querySelectorAll(".drc-fix-pop .ui-row")].find(b => b.querySelector(".ui-row-title").textContent === f.label) || (() => { throw Error("No button for " + f.label); })();
         b.click();
       }, {type, id, fixId});
     });
@@ -116,7 +117,7 @@ async function ruleRecords(browser) {
     await page.evaluate(() => { globalThis.prompt = () => "House rules"; WaffleNavHost.act("rule-sets"); });
     const sets = "dialog.rset-dialog[open]";
     await page.locator(sets).waitFor();
-    await press(page, "Fab & Library Presets", sets);
+    await press(page, "Fab and library presets", sets);
     await step(page, "rule sets: save the board rules as a set", () => press(page, "Save board rules", sets));
     await step(page, "rule sets: make a set active", () => press(page, "Make active", sets));
     await step(page, "rule sets: add a set to the board", () => press(page, "Add to board", sets));
@@ -125,17 +126,17 @@ async function ruleRecords(browser) {
       await page.locator(".nav-menu [role=menuitem], .nav-menu button").filter({hasText: item}).first().click();
     };
     await step(page, "rule sets: delete a set", () => menu("Library preset actions", "Delete"));
-    await press(page, "Board Sets", sets);
-    await step(page, "board rule sets: create a set", async () => { await page.locator(sets + ' input[aria-label="Rule set name"]').fill("Bench"); await press(page, "New", sets); });
+    await press(page, "Board sets", sets);
+    await step(page, "board rule sets: create a set", async () => { await page.locator(sets + ' button[aria-label="New rule set"]').click(); await page.locator(sets + ' input[aria-label="Rule set name"]').fill("Bench"); await page.keyboard.press("Enter"); });
     await step(page, "board rule sets: duplicate a set", () => menu("Board set actions", "Duplicate"));
     await closeDialogs(page);
     // A constraint cell is a rule: the edit stores the board's rules.
     await page.evaluate(() => WaffleNavHost.act("constraints"));
-    const cell = page.locator('dialog.cm-dialog[open] tr[data-key="A1"] td.editable[data-c="widthMax"]');
+    const cell = page.locator('.cm-tool tr[data-key="A1"] td.editable[data-c="widthMax"]');
     await cell.waitFor();
     await step(page, "constraints: set a cell", async () => {
       await cell.evaluate(td => td.dispatchEvent(new MouseEvent("dblclick", {bubbles: true})));
-      await page.locator("dialog.cm-dialog[open] input[data-grid-editing]").fill("0.5");
+      await page.locator(".cm-tool input[data-grid-editing]").fill("0.5");
       await page.keyboard.press("Enter");
     });
     await closeDialogs(page);
@@ -145,7 +146,7 @@ async function ruleRecords(browser) {
     await page.locator(erc).waitFor();
     await step(page, "ERC options: change a check's level", async () => {
       await page.evaluate(erc => { const b = [...document.querySelectorAll(erc + " button")].find(b => b.textContent.trim() === "Fatal" && b.getAttribute("aria-pressed") !== "true" && b.getAttribute("aria-checked") !== "true"); b.click(); }, erc);
-      await page.evaluate(erc => { [...document.querySelectorAll(erc + " button")].find(b => b.textContent.trim() === "OK").click(); }, erc);
+      await page.evaluate(erc => { [...document.querySelectorAll(erc + " button")].find(b => b.textContent.trim() === "Save").click(); }, erc);
     });
   } finally { await page.close(); }
 }

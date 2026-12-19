@@ -21,7 +21,7 @@ The Active Bar hard-codes three things in markup and constants. Each already has
 | When a button shows | `data-scope="pcb"` on the button; `when` on extension buttons | The command's compiled `when` test, plus the document kind |
 | Which commands share a flyout | The `GROUPS` constant in `app/shell/workbench/active-bar-menu.js` | Bar data (below); `GROUPS` stays as the default |
 | Where the choice is stored | Nowhere | `AtriumPrefs`, as the dock does with `workbench.layout` |
-| Export, import, reset, unknown-key safety | — | The existing settings bundle and Restore Defaults, which already cover every preference |
+| Export, import, reset, unknown-key safety | — | The existing settings bundle and Restore defaults, which already cover every preference |
 | Customise UI | — | A Preferences page built from `AtriumUIKit` (`search`, `list`, `row`, `dragHandle`, `segmented`) |
 | Drag feedback | — | `ui/spatial-motion` (`.ui-drag-lift`) and `K.dropState` |
 
@@ -128,7 +128,7 @@ makes it that button's face, with its icon, name and shortcut. A click on the bu
 shown tool; long-press, right-click and ArrowDown still open the flyout. The last choice is
 remembered per document kind in its own preference, `workbench.barFaces`, beside `workbench.bars`
 and separate from it, so a choice is not an edit to the stored bar. Being a preference of the
-Toolbars page, it is cleared by Restore Defaults and Reset all settings and carried by settings export
+Toolbars page, it is cleared by Restore defaults and Reset all settings and carried by settings export
 and import; a kind's Reset clears that kind's faces, and an edit back to the default keeps them. A face
 naming a command that is gone is kept and not drawn.
 
@@ -171,7 +171,7 @@ A **Toolbars** page in Preferences, registered with `registerPage` like the othe
   a drag handle and a remove button. A group row expands to show its flyout members (`row` already
   has `expanded` and `depth`).
 - A `search` field adds commands, using the palette's search index so aliases work.
-- Restore Defaults for this bar, using the page's existing reset pattern.
+- Restore defaults for this bar, using the page's existing reset pattern.
 - The real bar updates as you edit; Preferences is already modeless.
 
 Entry points: **View › Customise active bar…**, the same command in the palette (so it can be bound

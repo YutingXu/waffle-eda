@@ -1502,7 +1502,7 @@ globalThis.WaffleDiffView = (() => {
       const switching = !S.pop.hidden, r = anchor.getBoundingClientRect(), rr = S.root.getBoundingClientRect();
       const pop = K.popover({title, body, table, onClose: hidePop});
       pop.classList.add("dv-pop"); pop.dataset.kind = kind; pop.hidden = true;
-      pop.style.left = Math.max(8, r.left - rr.left) + "px"; pop.style.top = (r.bottom - rr.top + 4) + "px";
+      pop.style.left = Math.round(Math.max(8, r.left - rr.left)) + "px"; pop.style.top = Math.round(r.bottom - rr.top + 4) + "px";
       S.pop.replaceWith(pop); S.pop = pop; S.popAnchor = anchor;
       setPop(true, switching);
       (pop.querySelector(":scope > :not(.ui-popover-head) button") || pop.querySelector("button")).focus();

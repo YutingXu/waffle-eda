@@ -204,20 +204,37 @@ async function editorPanels(page, audit, kind) {
   await page.keyboard.press("ArrowDown");
   assert.ok(await nets.getAttribute("aria-activedescendant"), "Nets exposes the active grid row");
   await audit("Nets");
-  const netsTab = page.getByRole("tab", {name:"Nets", exact:true});
-  const closeNets = page.getByRole("button", {name:"Close Nets", exact:true});
-  await netsTab.focus();
-  await page.keyboard.press("Tab");
-  await focusRing(closeNets, "the active dock tab's close button is a distinct control");
-  await page.keyboard.press("Enter");
-  await nets.waitFor({state:"hidden"});
+  // A tab too narrow for its × beside its label is tight (dock.js markTight, #584): it shows no close button, to
+  // keyboard and touch alike, and closes with Delete, which every dock tab names in aria-keyshortcuts. A tab of
+  // ordinary width keeps its close button as the next tab stop. Which of the two "Nets" is depends on the font.
+  const closesByButton = async (name, panel) => {
+    const tab = page.getByRole("tab", {name, exact:true});
+    await tab.focus();
+    if (await tab.evaluate(node => node.closest(".ui-tab-wrap").hasAttribute("data-tight"))) {
+      assert.equal(await page.getByRole("button", {name:`Close ${name}`, exact:true}).count(), 0, `the tight ${name} tab offers no close button`);
+      assert.match(await tab.getAttribute("aria-keyshortcuts") || "", /\bDelete\b/, `the tight ${name} tab names Delete as its way to close`);
+      return false;
+    }
+    await page.keyboard.press("Tab");
+    await focusRing(page.getByRole("button", {name:`Close ${name}`, exact:true}), "the active dock tab's close button is a distinct control");
+    await page.keyboard.press("Enter");
+    await panel.waitFor({state:"hidden"});
+    return true;
+  };
+  if (!await closesByButton("Nets", nets)) {
+    await page.keyboard.press("Delete");
+    await nets.waitFor({state:"hidden"});
+  }
 
   await chooseMenu(page, "window", "Panels", "library-panel");
   await page.locator(".panel-library:visible").waitFor();
   await audit("Library");
-  await page.locator('.dock-tab[data-dock-tab="library"][aria-selected=true][aria-keyshortcuts~="Delete"]').focus();
-  await page.keyboard.press("Delete");
-  await page.locator(".panel-library:visible").waitFor({state:"hidden"});
+  const library = page.locator(".panel-library:visible");
+  if (!await closesByButton("Library", library)) {
+    await page.locator('.dock-tab[data-dock-tab="library"][aria-selected=true][aria-keyshortcuts~="Delete"]').focus();
+    await page.keyboard.press("Delete");
+    await library.waitFor({state:"hidden"});
+  }
 
   if (kind !== "pcb") return;
   await chooseMenu(page, "window", "Panels", "pour-manager");
@@ -253,18 +270,18 @@ async function editorPanels(page, audit, kind) {
 async function editorViews(page, audit, kind, theme, screenshotDir) {
   if (kind === "pcb") {
     await chooseMenu(page, "design", "rules");
-    const rules = page.getByRole("dialog", {name:"Rules and Constraints Editor"});
+    const rules = page.getByRole("dialog", {name:"Rules and constraints"});
     const tree = rules.getByRole("tree", {name:"Design rules"});
     await tree.waitFor();
     await audit("Rules and Constraints");
     await page.keyboard.press("ArrowDown");
-    const hints = tree.getByRole("treeitem", {name:"Rule Hints", exact:true});
+    const hints = tree.getByRole("treeitem", {name:"Rule hints", exact:true});
     assert.ok(await focused(hints), "Rules exposes hints through its keyboard tree");
     await audit("Rule Hints");
     await screenshot(page, screenshotDir, "rule-hints-" + theme);
     await page.keyboard.press("Escape");
     await rules.waitFor({state:"hidden"});
-    const tab = page.getByRole("tab", {name:"Rules and Constraints", exact:true});
+    const tab = page.getByRole("tab", {name:"Rules and constraints", exact:true});
     await tab.focus();
     await page.keyboard.press("Delete");
     await tab.waitFor({state:"hidden"});

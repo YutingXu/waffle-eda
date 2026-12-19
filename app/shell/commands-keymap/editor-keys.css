@@ -9,21 +9,20 @@
 .km-scroll {min-width:0;min-height:0;overflow:auto;background:var(--surface)}
 .km-table thead th:nth-child(1) {width:36%}
 .km-table thead th:nth-child(2) {width:25%}
-.km-table td {white-space:normal;vertical-align:middle}
+.km-table td.km-when {inline-size:100%;max-inline-size:0}
 .km-table tbody tr[data-state=recording] {--ui-recorder-fill:transparent}
 .km-table tbody tr[data-state=recording] > td {background:var(--tint-accent)}
 .km-table tbody tr[data-state=conflict] > td:first-child {box-shadow:inset var(--s-2) 0 var(--error)}
-.km-group th {padding-block:var(--s-12) var(--s-4);color:var(--head-ink);font-weight:var(--fw-semibold);font-size:var(--fs-12);background:var(--surface)}
-/* The command's name over its id, a muted code line (the library's code face is a filled chip; none is plain). */
-.km-name-wrap {display:flex;flex-direction:column;align-items:flex-start}
-.km-name-wrap > small {color:var(--muted);font:var(--fs-10)/var(--lh-tight) var(--mono)}
-.km-chips,.km-contexts {display:flex;align-items:center;gap:var(--s-4);flex-wrap:wrap}
+.km-group th {color:var(--head-ink);font-weight:var(--fw-semibold);font-size:var(--fs-12);background:var(--surface)}
+/* The command's name over its id: the id in the code face (the library's code face is a filled chip; none is plain). */
+.km-name .ui-row-detail {font-family:var(--mono)}
+.km-chips,.km-contexts {display:flex;align-items:center;gap:var(--s-4)}
 .km-dash {color:var(--faint)}
-.km-ctx-static {color:var(--muted)}
+.km-ctx-static {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
 /* A long context ends in an ellipsis; its button's tooltip holds the whole expression. */
 .km-ctx {max-inline-size:180px;overflow:hidden;text-overflow:ellipsis}
 .km-when input {width:100%;min-width:120px;font:var(--fs-11) var(--mono)}
-.km-table td.km-actions {white-space:nowrap;text-align:end;width:1%}
+.km-table td.km-actions {text-align:end;width:1%}
 @media (max-width:680px) {
   .km-body {grid-template-columns:minmax(0,1fr)}
   .km-rail,.km-body > .ui-splitter {display:none}

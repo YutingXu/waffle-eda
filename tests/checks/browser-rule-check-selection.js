@@ -64,11 +64,11 @@ async function run(browser) {
     // 1. Check Selection tree node exists with no exclusion count badge initially.
     const checksNode = dialog.locator('[data-key="checks:"]');
     await checksNode.waitFor();
-    assert.equal(await checksNode.locator(".rules-count").count(), 0, "no exclusion count badge when all enabled");
+    assert.equal(await checksNode.locator(".ui-row-meta .ui-count").count(), 0, "no exclusion count badge when all enabled");
 
     // Open Check Selection matrix view.
     await checksNode.click();
-    await dialog.getByRole("heading", {name: "Check Selection"}).waitFor();
+    await dialog.getByRole("heading", {name: "Check selection"}).waitFor();
 
     // Verify batch-only checks show disabled Online checkbox, and Built-in Checks are present.
     const unroutedOnline = dialog.getByRole("checkbox", {name: "Un-Routed Net Online DRC (batch only)"});
@@ -99,7 +99,7 @@ async function run(browser) {
     assert.equal(await widthOnline.isChecked(), true);
     assert.equal(await widthBatch.isChecked(), true);
     await widthOnline.uncheck();
-    assert.equal(await checksNode.locator(".rules-count").textContent(), "1", "tree badge reflects 1 excluded check");
+    assert.equal(await checksNode.locator(".ui-row-meta .ui-count").textContent(), "1", "tree badge reflects 1 excluded check");
 
     // 4. Open individual Width rule: verify contextual .ui-notice and Check Selection jump button.
     const widthRuleId = await page.evaluate(() => WaffleRules.effective(WaffleNavHost.doc(), WaffleNavHost.project()).list.find(r => r.type === "width").id);
@@ -107,14 +107,14 @@ async function run(browser) {
     const notice = dialog.locator(".rules-check-notice");
     await notice.waitFor();
     assert.match(await notice.innerText(), /Online DRC is off for Width on this board/);
-    await notice.getByRole("button", {name: "Check Selection"}).click();
-    await dialog.getByRole("heading", {name: "Check Selection"}).waitFor();
+    await notice.getByRole("button", {name: "Check selection"}).click();
+    await dialog.getByRole("heading", {name: "Check selection"}).waitFor();
     assert.equal(await dialog.getByRole("checkbox", {name: "Width Online DRC"}).isChecked(), false);
     assert.equal(await dialog.getByRole("checkbox", {name: "Width Batch DRC"}).isChecked(), true);
 
     // 5. Commit with OK: online DRC markers clear Width (Clearance remains); manual Batch DRC still reports Width.
     const historyBefore = await page.evaluate(() => WaffleNavHost.undoSteps().history.length);
-    await dialog.getByRole("button", {name: "OK", exact: true}).click();
+    await dialog.getByRole("button", {name: "Save", exact: true}).click();
     await dialog.waitFor({state: "hidden"});
 
     const afterCommit = await page.evaluate(() => ({
@@ -147,15 +147,15 @@ async function run(browser) {
 
     // 7. Reopen directly to section:"checks", disable Clearance Batch + Width Online, Apply, then Enable all deletes ruleCheckSelection.
     const dlg2 = await openRules("checks");
-    await dlg2.getByRole("heading", {name: "Check Selection"}).waitFor();
+    await dlg2.getByRole("heading", {name: "Check selection"}).waitFor();
     await dlg2.getByRole("checkbox", {name: "Width Online DRC", exact: true}).uncheck();
     await dlg2.getByRole("checkbox", {name: "Clearance Batch DRC", exact: true}).uncheck();
     await dlg2.getByRole("button", {name: "Apply", exact: true}).click();
     assert.deepEqual(await page.evaluate(() => WaffleNavHost.doc().ruleCheckSelection), {batch: ["clearance"], online: ["width"]});
 
     await dlg2.getByRole("button", {name: "Enable all", exact: true}).click();
-    assert.equal(await dlg2.locator('[data-key="checks:"] .rules-count').count(), 0);
-    await dlg2.getByRole("button", {name: "OK", exact: true}).click();
+    assert.equal(await dlg2.locator('[data-key="checks:"] .ui-row-meta .ui-count').count(), 0);
+    await dlg2.getByRole("button", {name: "Save", exact: true}).click();
     await dlg2.waitFor({state: "hidden"});
     assert.equal(await page.evaluate(() => "ruleCheckSelection" in WaffleNavHost.doc()), false,
       "Enable all deletes doc.ruleCheckSelection");
