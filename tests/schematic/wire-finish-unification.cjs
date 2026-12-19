@@ -8,7 +8,7 @@ const {load, defsOf, wire, nl} = require("./support/helpers.cjs");
 
 load([
   "model", "parts", "theme", "prefs", "sch-objects", "sch-harness", "hierarchy", "erc",
-  "wire-edit", "sch-place", "edit-selection", "sch-author",
+  "wire-edit", "auto-wire", "sch-place", "edit-selection", "sch-author",
   "pcb-appearance", "pcb-edit", "pcb-list", "smart-guides",
   "legacy-command-contract", "commands-headless",
   "library-panel", "generic-definitions", "footprint-wizard", "generic-parts", "rules", "atrium-api", "proposal", "ai",
@@ -191,52 +191,44 @@ function rAt(p, x, y, angle = 0) {
   assert.ok(touched.has(w) && touched.size >= 3, "pcb-list reports split wires in touched");
 }
 
-// 3c. smart-guides applyPlan (align resistor onto wire)
+// 3c. smart-guides applyPlan refuses to align a resistor onto a wire: nothing is cut or joined
 {
   const {p, sch, defs} = makeSheet("SmartGuidesSplit");
   const w = wire([0, 0], [30.48, 0]);
   const r = rAt(p, 15.24, 10.16);
   sch.items.push(w, r);
-  const touched = new Set();
-  G.applyPlan(sch, defs, {moves: [{id: r.id, dx: 0, dy: -10.16}]}, null, touched);
-  const conn = A.connectivity(sch, defs);
-  assert.notEqual(conn.byPin.get(r.id + "/1"), conn.byPin.get(r.id + "/2"), "smart-guides applyPlan splits wire under 2-pin part");
-  assert.ok(touched.has(w) && touched.size >= 3, "smart-guides reports split wires in touched");
+  const touched = new Set(), before = JSON.stringify(sch);
+  assert.equal(G.applyPlan(sch, defs, {moves: [{id: r.id, dx: 0, dy: -10.16}]}, touched), r.ref + ".1 and " + r.ref + ".2 would be joined");
+  assert.equal(JSON.stringify(sch), before);
+  assert.equal(touched.size, 0);
 }
 
-// 3d. sch-place mirrorItems without `touched` argument still finishes stretched wires
+// 3d. sch-place transformItems without `touched` argument still finishes the wires
 {
   const {p, sch, defs} = makeSheet("MirrorNoTouched");
   const r = rAt(p, 10.16, 0);
-  const [p1, p2] = A.pins(r, R_DEF, "schematic").map(x => x.at);
-  const wPin = wire(p1.slice(), [p1[0] - 5.08, p1[1]]);
-  // Place a vertical bus at p2.x so mirroring r across its centre stretches wPin across it or forms a T-join
+  const [p1] = A.pins(r, R_DEF, "schematic").map(x => x.at);
   const wBus = wire([p1[0], -10.16], [p1[0], 10.16]);
-  sch.items.push(r, wPin, wBus);
-  // Create auto-junction where wPin meets wBus at p1, then mirror r so wPin moves off p1 without passing touched
-  const jBefore = WE.autoJunctions(sch, [wPin], {force: true});
-  assert.equal(jBefore.length, 1);
-  // Shift pivot so wPin detaches its T-point along wBus
-  SP.mirrorItems(sch, defs, new Set([r.id]), "y", [10.16, 5.08]); // no `touched` arg!
+  sch.items.push(r, wBus, {id: A.id(), kind: "junction", x: p1[0], y: p1[1], auto: true});
+  SP.transformItems(sch, defs, new Set([r.id]), "y", [10.16, 7.62], undefined, {detach: true}); // no `touched` arg!
   assert.equal(sch.items.filter(i => i.kind === "junction").length, 0,
-    "sch-place.mirrorItems without touched still prunes orphaned auto-junction on stretched wire");
+    "sch-place.transformItems without touched still prunes the orphaned auto-junction");
 }
-// 3d2. A mirror in the middle of a drag (split: false) leaves a wire the part passes over to the drop
+// 3d2. A mirror cuts a wire the part lands across only with split: true, else it is refused
 {
   const {p, sch, defs} = makeSheet("MirrorMidDrag");
   const w = wire([0, 0], [30.48, 0]), r = rAt(p, 15.24, 0);
   sch.items.push(w, r);
   const pins = () => A.connectivity(sch, defs).byPin;
-  SP.mirrorItems(sch, defs, new Set([r.id]), "x", undefined, new Set(), {split: false});
-  assert.equal(sch.items.filter(i => i.kind === "wire").length, 1, "mid-drag mirror does not cut the wire");
+  SP.transformItems(sch, defs, new Set([r.id]), "x");
+  assert.equal(sch.items.filter(i => i.kind === "wire").length, 1, "a mirror in place does not cut the wire");
   assert.equal(pins().get(r.id + "/1"), pins().get(r.id + "/2"));
   // A wire is cut only where a pin newly lands on it: mirroring in place over the wire the part
   // already sat on keeps the net whole; mirroring it onto another wire cuts that one.
-  SP.mirrorItems(sch, defs, new Set([r.id]), "x");
+  SP.transformItems(sch, defs, new Set([r.id]), "x", undefined, undefined, {split: true});
   assert.equal(pins().get(r.id + "/1"), pins().get(r.id + "/2"), "a mirror in place over the wire it sat on does not cut it");
-  const w2 = wire([0, 10.16], [30.48, 10.16]);
-  sch.items.push(w2);
-  SP.mirrorItems(sch, defs, new Set([r.id]), "y", [15.24, 5.08]);
+  sch.items = [r, wire([0, 10.16], [30.48, 10.16])];
+  SP.transformItems(sch, defs, new Set([r.id]), "y", [15.24, 5.08], undefined, {split: true});
   assert.equal(r.y, 10.16);
   assert.notEqual(pins().get(r.id + "/1"), pins().get(r.id + "/2"), "a mirror that lands the part across another wire cuts it");
 }
@@ -380,8 +372,8 @@ function rAt(p, x, y, angle = 0) {
     return {...s, bar, stem, H, V, dot, joined: () => { const n = A.connectivity(s.sch, s.defs).wireGroup; return n.get(H.id) === n.get(V.id); }};
   };
   // The editor's move: snapshot, translate (with what is attached), finish.
-  const move = (s, objects, dx, dy) => {
-    const t = ES.translation(s.sch, s.defs, objects), before = WE.wireSnapshot(s.sch, s.defs, t.affected);
+  const move = (s, objects, dx, dy, detach = false) => {
+    const t = ES.translation(s.sch, s.defs, objects, {detach}), before = WE.wireSnapshot(s.sch, s.defs, t.affected);
     t.apply(dx, dy); t.finish();
     return WE.finish(s.sch, s.defs, t.affected, {allowSplit: objects.length === 1, beforePolys: before});
   };
@@ -457,7 +449,7 @@ function rAt(p, x, y, angle = 0) {
     const s = makeSheet("PrunedLater", [A_, W, T]);
     WE.finish(s.sch, s.defs, [A_, W, T]);
     const j = dotsAt({sch: s.sch}, [16 * g, 3 * g])[0];
-    move(s, [W, j], 0, -3 * g);
+    move(s, [W, j], 0, -3 * g, true);
     const n = A.connectivity(s.sch, s.defs).wireGroup;
     assert.deepEqual([s.sch.items.filter(i => i.kind === "junction" && !i.auto).map(i => A.same([i.x, i.y], [16 * g, 0])), n.get(A_.id) === n.get(W.id)], [[true], true],
       "a moved dot is not judged against an automatic dot the same finish prunes");
