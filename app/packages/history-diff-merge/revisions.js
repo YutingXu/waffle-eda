@@ -341,7 +341,12 @@ globalThis.WaffleRevisions = (() => {
     const {revision, ...rest} = designPart(p); void revision;
     const rec = {...w, id: w.id || newId(), status: "draft"};
     const enc = store(p, {...rest, revision: rec});
-    const entry = {id: rec.id, letter: rec.letter, status: "draft", date: rec.date || today(), root: enc.root, stored: enc.stored};
+    // What it keeps of its own: the chunks no other revision reads (a draft parked again reuses its earlier chunks).
+    const others = new Set();
+    for (const r of list(p)) if (r.id !== rec.id) reach(p.revisionStore, r.root, others);
+    const mine = [...reach(p.revisionStore, enc.root)].filter(h => !others.has(h));
+    const entry = {id: rec.id, letter: rec.letter, status: "draft", date: rec.date || today(), root: enc.root,
+      stored: {chunks: mine.length, bytes: mine.reduce((n, h) => n + p.revisionStore[h].length, 0)}};
     if (rec.notes) entry.notes = rec.notes;
     if (rec.from) entry.from = rec.from;
     if (!Array.isArray(p.revisions)) p.revisions = [];
@@ -491,8 +496,15 @@ globalThis.WaffleRevisions = (() => {
   }
   // What the revisions keep: the sum of what each added when it was frozen (its stored record), so it reads the same
   // before a folder project's chunks are read.
+  // With the chunks read: every chunk a revision reads, once. Before: the sum of what each revision added.
   function storeStats(p) {
     let chunks = 0, bytes = 0;
+    if (plain(p?.revisionStore) && list(p).length) {
+      const all = new Set();
+      for (const r of list(p)) reach(p.revisionStore, r.root, all);
+      for (const h of all) { chunks++; bytes += p.revisionStore[h].length; }
+      return {chunks, bytes};
+    }
     for (const r of list(p)) { chunks += r.stored?.chunks || 0; bytes += r.stored?.bytes || 0; }
     return {chunks, bytes};
   }
