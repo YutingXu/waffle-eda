@@ -145,9 +145,11 @@ globalThis.WaffleDesignWorker = (() => {
     }
     function open() {
       if (worker) return worker;
-      const opened = embedded ? G.WaffleWorkerPool.blobWorker(G.WaffleDesignWorkerSource) :
+      const opened = embedded ? G.WaffleDesignWorkerSource != null && G.WaffleWorkerPool.blobWorker(G.WaffleDesignWorkerSource) :
         G.WaffleWorkerPool.script("shell/loader-workers/design-worker.js");
       if (!opened) throw Error("The design worker could not start.");
+      // Its source text is let go once the worker has it: seed loads it again only to start a worker (after close).
+      if (embedded) G.WaffleLazy.release("WaffleDesignWorkerSource");
       worker=opened;
       const failed = event => {
         event.preventDefault?.();
@@ -184,7 +186,7 @@ globalThis.WaffleDesignWorker = (() => {
       next.promise=(async()=>{
         let opened;
         try {
-          if (embedded && !G.WaffleDesignWorkerSource) await G.WaffleLazy.need("WaffleDesignWorkerSource");
+          if (embedded && !worker && !G.WaffleDesignWorkerSource) await G.WaffleLazy.need("WaffleDesignWorkerSource");
           if (!wanted()) throw abort();
           opened=open();
           let row;

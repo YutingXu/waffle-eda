@@ -343,6 +343,16 @@ async function main() {
   assert.equal(globalThis.WaffleMaskOpenings?.from, "kernel/geometry/mask-openings.js");
   assert.ok(L.files().indexOf("packages/pcb-placement/designator-place.js") < L.files().indexOf("packages/pcb-editing/pcb-draw.js"), "board rendering loads authored designators first");
   await assert.rejects(L.need("WaffleNope"), /not available/);
+  // A data-only module (a worker's source text) let go is loaded again by the next need().
+  L.register("WaffleExampleWorkerSource", {scripts:["example-worker-source.js"]}); defines["example-worker-source.js"] = "WaffleExampleWorkerSource";
+  await L.need("WaffleExampleWorkerSource");
+  assert.equal(L.release("WaffleExampleWorkerSource"), true);
+  assert.equal(globalThis.WaffleExampleWorkerSource, undefined);
+  assert.equal(L.has("WaffleExampleWorkerSource"), false);
+  assert.equal(L.release("WaffleExampleWorkerSource"), false, "nothing is held to let go");
+  appended.length = 0;
+  assert.equal((await L.need("WaffleExampleWorkerSource")).from, "example-worker-source.js");
+  assert.deepEqual(appended, ["example-worker-source.js"], "its script runs again");
   // A name another module of the same request defines (WaffleProjectRules comes with WaffleRules) is
   // looked for once that module has loaded, whatever the order of the names.
   L.register("WaffleBundle", {scripts: ["bundle.js"]}); defines["bundle.js"] = "WaffleBundle"; alsoDefines["bundle.js"] = ["WaffleBundleRecords"];
