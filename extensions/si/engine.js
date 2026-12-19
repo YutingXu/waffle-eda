@@ -33,14 +33,14 @@
   const kindOf = p => { const k = String(p.ref || "").match(/^[A-Za-z]+/)?.[0].toUpperCase() || ""; return k === "FB" ? "L" : k[0]; };
   // A part's elements as pin pairs: a two-pin passive is one; a part with more pins has one per pair in the
   // host's `series` and `rails` (none for a bussed resistor network). A `rails` pair is [signal pin, rail pin] and
-  // carries rail: true: the host says which end is the rail, whatever the net is called. null: not such a part,
-  // or an older host that sends no `series`.
+  // carries rail: true and the rail's volts: the host says which end is the rail and what it is at, whatever the
+  // net is called. null: not such a part, or an older host that sends no `series`.
   function elementsOf(p) {
     if (isPassive(p)) return [p.pins];
     if (p.pins.length <= 2 || !Array.isArray(p.series)) return null;
     const pin = n => p.pins.find(x => x.pin === String(n)), network = NETWORK.test(p.ref || "");
-    const of = (list, rail) => (Array.isArray(list) ? list : []).map(([a, b]) => Object.assign([pin(a), pin(b)], {rail})).filter(([a, b]) => a && b);
-    const pairs = [...of(p.series, false), ...of(p.rails, true)];
+    const list = l => (Array.isArray(l) ? l : []);
+    const pairs = [...list(p.series).map(([a, b]) => [pin(a), pin(b)]), ...list(p.rails).map(r => Object.assign([pin(r.signal), pin(r.rail)], {rail: true, volts: r.volts}))].filter(([a, b]) => a && b);
     return pairs.length || network ? pairs : null; // pairs that name no pin of the part: its pins stay endpoints
   }
   // The pins of a network element in reports, so that the elements of RN1 can be told apart.
@@ -134,7 +134,9 @@
             series.push({part: p, pins: on.map(x => x.pin), kind, value: val, a: padNode.get(p.id + "/" + on[0].pin), b: padNode.get(p.id + "/" + on[1].pin)});
           } else if (pair.rail ? other === pair[1] : CH.isRail(other.net)) {
             if (!(val > 0)) warn(p.ref + " (" + (p.value || "no value") + ") has no usable value; it is left out.");
-            shunts.push({part: p, pins: [on[0].pin, other.pin], kind, value: val, node: padNode.get(p.id + "/" + on[0].pin), rail: other.net, v: CH.railVoltage(other.net)});
+            const v = pair.rail && Number.isFinite(pair.volts) ? pair.volts : CH.railVoltage(other.net);
+            if (pair.rail && v == null && !CH.isRail(other.net) && !/VTT|VREF/i.test(other.net)) warn(other.net + " is a rail of unknown voltage; " + p.ref + " is taken to pull to the driver's supply.");
+            shunts.push({part: p, pins: [on[0].pin, other.pin], kind, value: val, node: padNode.get(p.id + "/" + on[0].pin), rail: other.net, v});
           } else warnings.push(p.ref + (isPassive(p) ? "" : " (" + pair[0].pin + "-" + pair[1].pin + ")") + " connects " + on[0].net + " to " + (other.net || "nothing") + ", which is not simulated; it is left out.");
         }
         for (const x of pins) if (!elements.some(pair => pair.includes(x))) warnings.push(p.ref + "." + x.pin + " (" + x.net + ") is in no series pin pair of " + p.ref + "; it is left out.");

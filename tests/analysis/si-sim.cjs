@@ -420,14 +420,17 @@ const done = (async () => {
     assert.deepEqual(p1.warnings, ["RN1.2 (B1) is in no series pin pair of RN1; it is left out."]);
     // An isolated array that terminates the lines to a rail: one shunt per line, no endpoint, no warning, and
     // the rail is not followed, whatever it is called (the host says which end is the rail).
-    for (const rail of ["VTT", "DDR_VTT"]) {
+    for (const rail of ["VTT", "DDR_VTT", "GND_DDR", "VEE"]) {
       const term = apiOf(bus({pullup: false, term: rail}));
       const rn3 = (await term.call("simulation.channel", ["B0", {}], false)).parts.find(p => p.ref === "RN3");
-      assert.deepEqual([rn3.series, rn3.rails], [[], [["1", "8"], ["2", "7"], ["3", "6"], ["4", "5"]]]);
+      assert.deepEqual([rn3.series, rn3.rails.map(r => [r.signal, r.rail])], [[], [["1", "8"], ["2", "7"], ["3", "6"], ["4", "5"]]]);
+      assert.equal(rn3.rails[0].volts, rail === "GND_DDR" ? 0 : null, rail + ": the host gives a ground as 0 V");
       const {recs: rt, plan: pt} = await busLine(term, 1);
       assert.deepEqual(rt.map(r => r.net), ["B1", "B1_R"], rail + " is not followed");
       assert.deepEqual(pt.shunts.map(s => [s.part.ref, s.pins, s.rail, s.kind, s.value]), [["RN3", ["2", "7"], rail, "R", 39]]);
-      assert.deepEqual(pt.endpoints.map(e => e.ref + "." + e.pin), ["U4.2", "U5.2"]); assert.deepEqual(pt.warnings, []);
+      assert.deepEqual(pt.endpoints.map(e => e.ref + "." + e.pin), ["U4.2", "U5.2"]);
+      if (rail === "GND_DDR") assert.equal(pt.shunts[0].v, 0, "a pull-down array pulls to 0 V, not to the supply");
+      assert.deepEqual(pt.warnings, rail === "VEE" ? ["VEE is a rail of unknown voltage; RN3 is taken to pull to the driver's supply."] : []);
     }
     // Pairs that name no pin of a part that is not a network leave its pins as endpoints.
     const named = await hb.call("simulation.channel", ["B0", {}], false);
