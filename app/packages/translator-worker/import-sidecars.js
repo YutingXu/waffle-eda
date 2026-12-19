@@ -542,7 +542,7 @@ globalThis.WaffleImportSidecars = (() => {
     try {
       const lines = dec.decode(raw(value)).split("\n").map(line => line.replace(/\r$/,"")), header = JSON.parse(lines[0]);
       if (header?.kind === HEADER_KIND && header.id === ref.id)
-        for (const line of lines.slice(1)) { if (!line.startsWith('{"kind":"input"')) break; inputs.push(input(JSON.parse(line))); }
+        for (const line of lines.slice(1, MAX_FILES + 1)) { if (!line.startsWith('{"kind":"input"')) break; inputs.push(input(JSON.parse(line))); }
     } catch { inputs = []; } // silent: probe (the path's digest below)
     const digest = /^\.waffle\/imports\/([0-9a-f]{64})\/bindings-/.exec(ref.path)?.[1];
     // Only a guess: the closure treats that original as optional (format-2-closure.js).

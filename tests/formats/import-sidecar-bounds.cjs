@@ -89,6 +89,9 @@ assert.match(S.unreadableNote(damaged).text, /could not be read: Incomplete reta
 assert.deepEqual(damaged.inputs.map(r => r.sha256), [sha256]);
 assert.deepEqual(S.unreadable(enc.encode("not json"), overRef, Error("bad")).inputs, [{kind:"input", id:"input-000000", sha256, guessed:true}],
   "a record with no readable header keeps the original its path names");
+// Its input rows are read no further than a readable record's (500 files).
+const crowded = enc.encode([header, ...Array.from({length:600}, (_, i) => ({...inputRow, id:"input-" + String(i).padStart(6, "0")})), projection].map(S.canonical).join("\n") + "\n");
+assert.equal(S.unreadable(crowded, overRef, Error("bad")).inputs.length, 500);
 
 async function main() {
   // A project whose record cannot be read opens without it, with the record and its original as members.
