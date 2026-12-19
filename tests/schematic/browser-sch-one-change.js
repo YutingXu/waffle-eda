@@ -131,6 +131,10 @@ module.exports = async function oneChange(browser) {
     await drag(at(10, 11), at(13, 14));
     after = await state();
     check(after.status === "Wires rerouted to keep the nets.", "says " + after.status);
+    await act("undo"); await act("move-object");
+    await move(at(10, 11)); await page.mouse.down(); await page.mouse.up(); await move(at(13, 14)); await page.mouse.down(); await page.mouse.up(); await page.waitForTimeout(60);
+    after = await state();
+    check(after.steps === 1 && after.status === "Wires rerouted to keep the nets.", "Move object says " + after.status);
     assert.deepEqual(errors, []);
     assert.deepEqual(failures, [], failures.length + " of " + checks + " checks failed");
     console.log("PASS schematic edits are one change each: " + Object.keys(EDITS).join(", ") + "; " + checks + " checks");

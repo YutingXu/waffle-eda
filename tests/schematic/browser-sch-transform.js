@@ -106,6 +106,8 @@ module.exports = async function transform(browser) {
         check(held.items === locked.items && held.steps === locked.steps, "changed");
         check(/locked/.test(held.status) || same && action === "rotate back", "says " + held.status);
 
+        // A nudge doesn't act on what is held; browser-sch-one-change.js checks a command given during a drag.
+        if (action === "nudge") continue;
         for (const [gesture, hold] of Object.entries(HOLD)) {
           what = kind + ", " + action + " in " + gesture;
           await open(items(), ["a"]);
@@ -121,7 +123,7 @@ module.exports = async function transform(browser) {
           check(after.nets === start.nets, "nets " + start.nets + " became " + after.nets);
           check(after.items !== start.items, "did not move");
           // One wire slides by the segment pressed, which has no turn.
-          const acts = !unchanged?.test(action) && action !== "nudge" && kind !== "wire";
+          const acts = !unchanged?.test(action) && kind !== "wire";
           check((after.items !== plain.items) === acts, acts ? "did not turn" : "changed more than the move");
           if (!acts) check(action === "rotate back" || status !== "--" && !/^1 /.test(status), "says " + status);
           check(after.steps - start.steps === 1, after.steps - start.steps + " undo steps");
@@ -134,7 +136,6 @@ module.exports = async function transform(browser) {
           check(cancelled.items === start.items && cancelled.steps === start.steps, "Escape does not restore the sheet");
           await page.keyboard.press("Escape");
         }
-        if (action === "nudge") continue;
         what = kind + ", " + action + " on the cursor";
         const pasted = async turn => {
           await open(items(), ["a"]);

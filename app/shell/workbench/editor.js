@@ -2451,7 +2451,7 @@
     const d=drag,picked=tool==="move-object";endDrag(false);
     if(drag?.finishing)return;
     if(picked){setTool("select");choose(d.item.id);}
-    if(!d.refused)info(d.before?"Moved.":"Ready");
+    info(d.says||(d.before?"Moved.":"Ready"));
   }
   const gripCursor=g=>!g?"":g.v===.5?"ew-resize":g.u===.5?"ns-resize":g.u===g.v?"nwse-resize":"nesw-resize";
   function meanderGripCursor(grip){
