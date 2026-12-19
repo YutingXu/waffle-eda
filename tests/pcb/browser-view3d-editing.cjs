@@ -1,0 +1,255 @@
+"use strict";
+// Editing in the 3D view gives what the 2D board gives (#609), with real keys and pointer: the same edits made in 2D, in
+// 3D and by the MCP command, compared object by object; what 3D refuses changes nothing; and no command of the
+// catalogue starts a tool or moves the 2D view behind the 3D one. Then the 2D view flipped and turned: nudge,
+// keyboard cursor and marquee follow the screen.
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const {pathToFileURL} = require("node:url");
+const {appFile} = require("../support/app-source-paths.cjs");
+
+const URL = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
+const DEF = {id: "d1", name: "R", prefix: "R", symbol: {pins: [], shapes: []}, footprint: {name: "R", pads: [
+  {number: "1", x: -1, y: 0, w: .8, h: 1, shape: "rect", layer: "Top"}, {number: "2", x: 1.5, y: 0, w: .8, h: 1, shape: "rect", layer: "Top"}],
+  shapes: [{kind: "path", layer: "Silk", points: [[-2, -1], [2, -1], [2, 1]], width: .15}]}};
+const part = (id, x, y, extra) => ({id, kind: "part", def: "d1", ref: id, value: "", x, y, angle: 0, showRef: false, pinNets: {1: "A", 2: "B"}, ...extra});
+const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", width: .25, net, points});
+const via = (id, x, y) => ({id, kind: "via", x, y, diameter: .8, drill: .4, net: ""});
+const MOVE = [8, 3], ONLY_2D = "Press 2 to return to the 2D layout for that command.";
+// name: [objects, the selected ones (the first is dragged)]
+const BOARDS = {
+  "one part": [[part("a", 20, 20)], ["a"]],
+  "two parts and a via": [[part("a", 20, 20), part("b", 27, 22, {angle: 30}), via("v", 24, 26)], ["a", "b", "v"]],
+  "a routed part": [[part("a", 20, 20), track("ta", "A", [8, 20], [19, 20]), track("tb", "B", [21.5, 20], [40, 20])], ["a"]],
+  "two parts joined by a track": [[part("a", 20, 20, {pinNets: {2: "B"}}), part("b", 30, 20, {pinNets: {1: "B"}}), track("tb", "B", [21.5, 20], [29, 20])], ["a", "b"]],
+  "a part of a union": [[part("a", 20, 20, {unionId: "u"}), part("b", 30, 20, {unionId: "u"})], []],
+  "a locked part": [[part("a", 20, 20, {locked: true}), part("b", 27, 22)], ["a", "b"]]
+};
+// name: [what the pointer moves by, the keys pressed on the way, or at rest]
+const EDITS = {
+  move: {by: MOVE}, "move and Space": {by: MOVE, keys: ["Space"]}, "move and L": {by: MOVE, keys: ["l"]}, "move, Space, L, Space": {by: MOVE, keys: ["Space", "l", "Space"]},
+  "Space and no movement": {by: [0, 0], keys: ["Space"]}, rotate: {action: "rotate-cw", mcp: ["rotate", {angle: 90}]}, flip: {action: "flip-side", mcp: ["flip_side", {}]}
+};
+
+module.exports = async function run(browser) {
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}, reducedMotion: "reduce"});
+  const errors = [], failures = [];
+  page.on("pageerror", e => errors.push(e.message));
+  page.setDefaultTimeout(30000);
+  try {
+    await page.addInitScript(() => {
+      globalThis.ATRIUM_UNDO_VERIFY = "throw";
+      localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1, values: {"general.efficiency": "always", "general.startPage": "never", "pcb.smartGuides": false, "pcb.snapObjects": false}}));
+    });
+    await page.goto(URL);
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
+    await page.evaluate(() => WaffleLazy.need(["WafflePCBEdit", "WaffleStackup", "WafflePastePlan", "WafflePCBDraw", "WaffleCanvasInput", "WaffleCamera", "WaffleAltiumKeys", "WaffleAltiumTools", "Waffle3D", "WaffleView3DEdit"]));
+    // What the MCP server runs; the app itself does not load it.
+    for (const f of ["legacy-command-contract.js", "commands-headless.js"]) await page.addScriptTag({path: appFile(f)});
+    const frame = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))));
+    const key = async k => { await page.keyboard.press(k); await frame(); };
+    const act = async a => { await page.evaluate(a => { WaffleNavHost.act(a); }, a); await frame(); };
+    const state = () => page.evaluate(() => ({items: JSON.parse(JSON.stringify(WaffleNavHost.doc().items)), steps: WaffleNavHost.undoSteps().history.length, status: document.querySelector("#status").textContent,
+      selection: [...WaffleNavHost.selection()], tool: WaffleNavHost.tool(), camera: (({cx, cy, scale, flipped}) => [cx, cy, scale, flipped])(WaffleNavHost.view().camera())}));
+    async function open(items, selection = []) {
+      await page.evaluate(async ({items, selection, def}) => {
+        globalThis.Waffle3D?.close();
+        const project = Waffle.project("3D", [def]), d = project.documents.find(x => x.kind === "pcb");
+        Object.assign(d, {grid: .5, outline: [[0, 0], [60, 0], [60, 40], [0, 40]], stackup: WaffleStackup.preset(4), items});
+        await WaffleNavHost.openProject(project); await WaffleNavHost.selectDocument(d.id);
+        const v = WaffleNavHost.view(); v.restoreCamera({...v.camera(), cx: 30, cy: 20, scale: 14, rotation: 0, flipped: false}); WaffleNavHost.redraw();
+        WaffleNavHost.select(selection, selection[0]); WaffleNavHost.canvas().focus();
+      }, {items: JSON.parse(JSON.stringify(items)), selection, def: DEF});
+      await frame();
+    }
+    const open3D = async () => {
+      await act("view-3d");
+      await page.waitForFunction(() => { const v = [...Waffle3D.viewers.values()][0]; return v?.stats && v.lastMatrices && !v.pending(); }, null, {timeout: 60000});
+      await page.evaluate(() => [...Waffle3D.viewers.values()][0].ensureEdit()); await page.locator(".v3d-canvas").focus();
+    };
+    const at2 = p => page.evaluate(p => { const h = WaffleNavHost, box = h.canvas().getBoundingClientRect(), s = h.view().worldToScreen(p); return [box.left + s[0], box.top + s[1]]; }, p);
+    // Where the body over a board point is on screen, and where it is once it has moved over the board by `by`.
+    const at3 = (p, by = [0, 0]) => page.evaluate(([p, by]) => {
+      const v = [...Waffle3D.viewers.values()][0], c = v.canvas, r = c.getBoundingClientRect(), project = q => Waffle3D.math.project(v.lastMatrices.vp, q, c.clientWidth, c.clientHeight);
+      const hit = v.pickAt(...project([p[0], -p[1], 1.6]), false), from = hit.inst ? hit.point : [p[0], -p[1], 1.6], s = project([from[0] + by[0], from[1] - by[1], from[2]]);
+      return [r.left + s[0], r.top + s[1]];
+    }, [p, by]);
+    const settled = () => page.waitForFunction(() => !WaffleNavHost.drag());
+    async function drag(in3D, grab, by, keys = [], end) {
+      if (in3D && !await page.evaluate(() => [...Waffle3D.viewers.values()][0].edit().mode() === "move")) await act("view3d-move");
+      const at = in3D ? [await at3(grab), await at3(grab, [2, 1]), await at3(grab, by)] : [await at2(grab), await at2([grab[0] + 2, grab[1] + 1]), await at2([grab[0] + by[0], grab[1] + by[1]])];
+      await page.mouse.move(...at[0]); await page.mouse.down(); await page.mouse.move(...at[1]); await frame();
+      for (const k of keys) await key(k);
+      await page.mouse.move(...at[2]); await frame();
+      if (end) await end(); else { await page.mouse.up(); await settled(); }
+      await frame();
+    }
+    const round = v => JSON.parse(JSON.stringify(v), (_, x) => typeof x === "number" ? Math.round(x * 1e6) / 1e6 + 0 : x);
+    const plain = items => round(items).map(({link, ...i}) => i).sort((a, b) => a.id < b.id ? -1 : 1);
+    const check = async (name, fn) => { try { await fn(); } catch (e) { failures.push(name + ": " + e.message.slice(0, 900)); await page.keyboard.press("Escape"); await page.mouse.up(); } };
+
+    await check("the first drag in 3D waits for the router and takes the tracks along", async () => {
+      assert.equal(await page.evaluate(() => !!globalThis.WaffleRouter), false, "not loaded yet");
+      await open(BOARDS["a routed part"][0], ["a"]); await open3D(); await drag(true, [20, 20], MOVE);
+      const s = await state(), {x, y} = s.items.find(i => i.id === "a"); assert.deepEqual([x, y, s.steps], [28, 23, 1]);
+      assert.ok(s.items.some(i => i.kind === "track" && i.net === "A" && i.points.some(p => Math.hypot(p[0] - 27, p[1] - 23) < 1e-6)), "the track reaches the pad");
+    });
+
+    // ---- the same edit by every route
+    const onlyTable = process.argv.includes("--view3d-table");
+    for (const [board, [items, selected]] of Object.entries(BOARDS)) for (const [edit, {by, keys, action, mcp}] of Object.entries(EDITS)) await check(board + ", " + edit, async () => {
+      if (action && !selected.length) return;   // at rest an edit needs a selection; the union is taken by the press
+      const ran = [];
+      for (const in3D of [false, true]) {
+        await open(items, selected); if (in3D) await open3D();
+        if (by) await drag(in3D, [20, 20], by, keys); else await act(action);
+        ran.push(await state());
+      }
+      const [flat, solid] = ran, names = ({items, status, steps, selection}) => ({items: plain(items).map(({id, def, ...i}) => i), status, steps, selection: selection.length});
+      assert.deepEqual(names(solid), names(flat));
+      if (board === "a locked part") { assert.deepEqual(solid.items, items, "nothing moved"); assert.match(solid.status, /locked/); assert.equal(solid.steps, 0); return; }
+      assert.equal(solid.steps, 1); assert.notDeepEqual(plain(solid.items), plain(items));
+      if (by && /routed|joined/.test(board)) {
+        const loose = await page.evaluate(() => { const h = WaffleNavHost, d = h.doc(); return d.items.filter(i => i.kind === "part").flatMap(part => Waffle.pins(part, h.defs().get(part.def), "pcb").filter(p => part.pinNets[p.number] && !d.items.some(t => t.kind === "track" && t.layer === (part.layer || "Top") && [t.points[0], t.points.at(-1)].some(q => Math.hypot(q[0] - p.at[0], q[1] - p.at[1]) < 1e-6))).map(p => part.id + "." + p.number)); });
+        if (board === "a routed part" && keys?.includes("l")) assert.match(solid.status, /2 tracks left behind/); else assert.deepEqual(loose, [], "pads their track does not reach");
+      }
+      await act("undo"); assert.deepEqual(plain((await state()).items), plain(items), "one undo brings it back");
+      if (mcp) {
+        await open(items, selected);
+        const made = await page.evaluate(([name, o, ids]) => { const p = JSON.parse(JSON.stringify(WaffleNavHost.project())), d = p.documents.find(x => x.id === WaffleNavHost.doc().id); WaffleCommandsHeadless.run(p, name, {document_id: d.id, ids, ...o}); return d.items; }, [...mcp, selected]);
+        const places = list => plain(list).filter(i => i.kind !== "track").map(i => [i.id, i.x, i.y, i.angle || 0, i.layer || "Top"]);
+        assert.deepEqual(places(made), places(solid.items), "the MCP command");
+      }
+    });
+
+    await check("the 3D picture follows the drag and returns when Escape ends it", async () => {
+      await open(BOARDS["a routed part"][0], ["a"]); await open3D(); const before = await state();
+      const drawn = () => page.evaluate(() => [...[...Waffle3D.viewers.values()][0].scene().parts.find(i => i.id === "a").matrix].map(v => +v.toFixed(3) + 0)), start = await drawn();
+      let held;
+      await drag(true, [20, 20], MOVE, ["Space"], async () => { held = await drawn(); await key("Escape"); await page.mouse.up(); });
+      assert.notDeepEqual(held.slice(0, 2), start.slice(0, 2), "turned"); assert.equal(await page.evaluate(() => !!WaffleNavHost.drag()), false);
+      assert.deepEqual(await drawn(), start); assert.deepEqual((await state()).items, before.items); assert.equal((await state()).steps, before.steps);
+      await drag(true, [20, 20], MOVE); const after = await drawn(); assert.deepEqual([after[12] - start[12], start[13] - after[13]].map(v => +v.toFixed(3)), MOVE);
+    });
+    await check("2 during a 3D drag drops nothing and closes the view", async () => {
+      await open(BOARDS["one part"][0], ["a"]); await open3D(); const before = await state();
+      await drag(true, [20, 20], MOVE, [], async () => { await key("2"); await page.mouse.up(); });
+      assert.deepEqual((await state()).items, before.items); assert.equal(await page.evaluate(() => Waffle3D.isOpen()), false);
+    });
+    await check("a folded board refuses every edit", async () => {
+      const [items, selected] = BOARDS["a routed part"]; await open(items, selected); await open3D();
+      await act("view3d-move"); await page.evaluate(() => [...Waffle3D.viewers.values()][0].fold(1, false));
+      for (const a of ["rotate", "rotate-cw", "rotate-ccw", "flip-side", "view3d-rotate", "view3d-move", "move-object", "view3d-snap-face"]) { await act(a); assert.match((await state()).status, /folded/, a); }
+      for (const k of ["Space", "l"]) { await key(k); assert.match((await state()).status, /folded/, k); }
+      const s = await state(); assert.deepEqual(s.items, items); assert.equal(s.steps, 0); assert.equal(s.tool, "select");
+    });
+    if (onlyTable) { assert.deepEqual(failures, []); return; }
+
+    // ---- selection
+    await check("a click in 3D takes the whole union, and nothing the selection filter leaves out", async () => {
+      await open([...BOARDS["a part of a union"][0], part("c", 45, 20)]); await open3D();
+      await page.mouse.click(...await at3([20, 20])); assert.deepEqual((await state()).selection.sort(), ["a", "b"]);
+      await page.mouse.click(...await at3([45, 20])); assert.deepEqual((await state()).selection, ["c"]);
+      await page.keyboard.down("Control"); await page.mouse.click(...await at3([30, 20])); await page.keyboard.up("Control"); assert.deepEqual((await state()).selection.sort(), ["a", "b", "c"]);
+      await page.evaluate(() => WafflePCBEdit.setFilter("parts", false));
+      try { await page.mouse.click(...await at3([45, 20])); assert.deepEqual((await state()).selection, []); } finally { await page.evaluate(() => WafflePCBEdit.setFilter("parts", true)); }
+    });
+
+    await check("a paste, a stamp and a library part are refused in 3D; a tool ends when the 3D view opens", async () => {
+      const [items, selected] = BOARDS["one part"]; await open(items, selected); await act("copy"); await open3D();
+      for (const run of [() => act("paste"), () => act("duplicate"), () => act("rubber-stamp"), () => page.evaluate(() => { WaffleNavHost.placeDef(WaffleNavHost.project().library[0], "pcb"); }), () => page.evaluate(() => { WaffleNavHost.routeSelectedNet("A"); })]) {
+        await page.evaluate(() => WaffleNavHost.info("Ready")); await run(); await page.waitForFunction(t => document.querySelector("#status").textContent === t, ONLY_2D); assert.equal((await state()).tool, "select");
+      }
+      await act("view-2d"); await act("pcb-line"); assert.equal((await state()).tool, "pcb-draw"); await open3D(); assert.equal((await state()).tool, "select");
+    });
+    await check("zoom at the cursor, Flip board and the wheel preferences act on the 3D camera", async () => {
+      await open(BOARDS["one part"][0], ["a"]); await open3D(); const flat = (await state()).camera;
+      const camera = () => page.evaluate(() => { const {dist, pitch, target} = [...Waffle3D.viewers.values()][0].camera(); return {dist, pitch, target: target.map(v => +v.toFixed(3))}; });
+      const was = await camera(); await key("PageUp"); const near = await camera(); assert.ok(Math.abs(near.dist - was.dist / 1.25) < 1e-6); await key("PageDown"); assert.ok(Math.abs((await camera()).dist - was.dist) < 1e-6);
+      await act("flip-board"); await page.waitForFunction(p => Math.abs([...Waffle3D.viewers.values()][0].camera().pitch + p) < 1e-6, was.pitch);
+      assert.deepEqual((await state()).camera, flat);
+      await page.mouse.move(...await at3([20, 20]));
+      const roll = async prefs => { await page.evaluate(p => { for (const [k, v] of Object.entries(p)) WaffleCamera.setPref(k, v); }, prefs); const a = await camera(); await page.mouse.wheel(0, 120); await frame(); const b = await camera(); return {zoom: Math.sign(Math.round((b.dist - a.dist) * 1e6)), panned: String(a.target) !== String(b.target)}; };
+      try {
+        assert.equal((await roll({})).zoom, 1); assert.equal((await roll({"mouse.invertZoom": true})).zoom, -1);
+        assert.deepEqual(await roll({"mouse.invertZoom": false, "mouse.wheel": "altium"}), {zoom: 0, panned: true});
+      } finally { await page.evaluate(() => { WaffleCamera.setPref("mouse.invertZoom", false); WaffleCamera.setPref("mouse.wheel", "zoom"); }); }
+    });
+    await check("a menu shows the key that works in the view it opens over", async () => {
+      const hints = () => page.evaluate(() => ["flip-side", "view-back", "fit", "view3d-flip"].map(a => WaffleKeymap.hintKey(a, "pcb")));
+      await page.evaluate(() => WaffleKeymap.setPreset("modern")); await open(BOARDS["one part"][0], ["a"]);
+      try { const flat = await hints(); assert.equal(flat[0], "F"); await open3D(); const solid = await hints(); assert.equal(solid[0], ""); assert.equal(solid[3], "F"); } finally { await page.evaluate(() => WaffleKeymap.setPreset("altium")); }
+      const solid = await hints(); assert.equal(solid[0], "L"); assert.equal(solid[1], "");
+    });
+
+    // ---- the 2D view flipped and turned
+    const turned = [["as it opens", 0, false], ["flipped", 0, true], ["a quarter turn", 90, false], ["turned by 200°", 200, false], ["flipped and turned by 80°", 80, true], ["turned by 45°", 45, false]];
+    for (const [name, degrees, flipped] of turned) {
+      const look = () => page.evaluate(([rad, flipped]) => { const v = WaffleNavHost.view(), c = v.camera(); v.restoreCamera({...c, flipped, rotation: rad}); WaffleNavHost.redraw(); }, [degrees * Math.PI / 180, flipped]);
+      await check("nudge and the keyboard cursor, " + name, async () => {
+        await open([part("a", 30, 20)], ["a"]); await look();
+        const where = async () => { const i = (await state()).items[0]; return at2([i.x, i.y]); };
+        for (const [k, dx, dy] of [["nudge-left", -1, 0], ["nudge-right", 1, 0], ["nudge-up", 0, -1], ["nudge-down", 0, 1]]) {
+          const a = await where(); await page.evaluate(k => { const c = WaffleKeymap.command(k); WaffleNavHost.executeKey(c.action, c.param); }, k); await frame(); const b = await where();
+          const along = (b[0] - a[0]) * dx + (b[1] - a[1]) * dy, across = Math.abs((b[0] - a[0]) * dy) + Math.abs((b[1] - a[1]) * dx);
+          assert.ok(along > 0 && across <= along + .5, k + " moved by " + [b[0] - a[0], b[1] - a[1]].map(Math.round));
+          await page.evaluate(k => { const c = WaffleKeymap.command(k.replace("nudge", "cursor")); WaffleNavHost.centerOn([30, 20]); const at = WaffleNavHost.view().worldToScreen(WaffleNavHost.pointer()); WaffleNavHost.executeKey(c.action, c.param); const to = WaffleNavHost.view().worldToScreen(WaffleNavHost.pointer()); globalThis.__step = [to[0] - at[0], to[1] - at[1]]; }, k);
+          const step = await page.evaluate(() => globalThis.__step); assert.ok(step[0] * dx + step[1] * dy > 0 && Math.abs(step[0] * dy) + Math.abs(step[1] * dx) <= step[0] * dx + step[1] * dy + .5, "cursor " + k + " " + step.map(Math.round));
+          await look();
+        }
+        const back = (await state()).items[0]; assert.deepEqual([back.x, back.y], [30, 20], "four nudges go round");
+      });
+      await check("the marquee takes what it shows around, " + name, async () => {
+        await open([via("a", 24, 16), via("b", 36, 24), via("c", 30, 20), via("out", 30, 8)]); await look();
+        const p = await Promise.all([[24, 16], [36, 24], [30, 20]].map(at2)), out = await at2([30, 8]), xs = p.map(q => q[0]), ys = p.map(q => q[1]);
+        const box = [Math.min(...xs) - 14, Math.min(...ys) - 14, Math.max(...xs) + 14, Math.max(...ys) + 14], inside = out[0] > box[0] + 6 && out[0] < box[2] - 6 && out[1] > box[1] + 6 && out[1] < box[3] - 6;
+        await page.mouse.move(box[0], box[1]); await page.mouse.down(); await page.mouse.move(box[2], box[3], {steps: 3}); await page.mouse.up(); await frame();
+        assert.deepEqual((await state()).selection.sort(), inside ? ["a", "b", "c", "out"] : ["a", "b", "c"]);
+      });
+    }
+
+    // ---- snapping, nudging and single-layer mode in 2D
+    await check("grid snap off moves freely with smart guides on", async () => {
+      await page.evaluate(() => { WafflePCBEdit.setSnap("grid", false); WaffleNavHost.act("smart-guides"); });
+      try { await open([part("a", 20, 20)], ["a"]); await drag(false, [20, 20], [5.23, 3.17]); const {x, y} = (await state()).items[0]; assert.ok(Math.abs(x - 25.23) < .08 && Math.abs(y - 23.17) < .08 && (x * 2 % 1 || y * 2 % 1), x + ", " + y); }
+      finally { await page.evaluate(() => { WafflePCBEdit.setSnap("grid", true); WaffleNavHost.act("smart-guides"); }); }
+    });
+    await check("a nudge while the pointer holds the part does nothing", async () => {
+      const nudge = () => page.evaluate(() => { const c = WaffleKeymap.command("nudge-right"); WaffleNavHost.executeKey(c.action, c.param); });
+      await open([part("a", 20, 20)], ["a"]); await drag(false, [20, 20], MOVE, [], async () => { await nudge(); await page.mouse.up(); await settled(); });
+      let s = await state(); assert.deepEqual([s.items[0].x, s.items[0].y, s.steps], [28, 23, 1]);
+      await open([part("a", 20, 20)], ["a"]); await act("move-object"); await page.mouse.click(...await at2([20, 20])); await page.mouse.move(...await at2([24, 22])); await nudge(); await page.mouse.click(...await at2([25, 22])); await frame();
+      s = await state(); assert.deepEqual([s.items[0].x, s.items[0].y, s.steps], [25, 22, 1]);
+    });
+    await check("single-layer mode says what it deselects", async () => {
+      await open([track("t", "", [10, 10], [20, 10]), {...track("u", "", [10, 14], [20, 14]), layer: "Bottom"}], ["t", "u"]);
+      await act("layer-mode"); await act("layer-mode"); const s = await state(); assert.deepEqual(s.selection, ["t"]); assert.equal(s.status, "Active layer only. 1 hidden object no longer selected."); await act("layer-mode");
+    });
+    // ---- every command while the 3D view covers the board; last, because it runs every toggle
+    await check("no command starts a tool or moves the 2D view under the 3D one", async () => {
+      const [items, selected] = BOARDS["a routed part"], wrong = [];
+      const skip = /^(new|open|save|save-all|save-as|close-project|close-document|reopen-document|print|export|export-pdf|import|discard|extensions|scripting|toggle-console|next-project|prev-project|doc-|doc:|mcp|about|licenses|quick-open|escape$|view-2d|view-planning|undo|redo|split-|select-all$)/;
+      const fresh = async () => { await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); }); await page.keyboard.press("Escape"); await open(items, selected); await open3D(); };
+      await fresh();
+      const commands = await page.evaluate(() => WaffleKeymap.commands().filter(c => !c.focus && !c.run).map(({id, action, param, when}) => ({id, action, param, when: when || ""})));
+      let refused = 0;
+      for (const c of commands) {
+        if (skip.test(c.id) || /schematic$/.test(c.when) && !/pcb/.test(c.when)) continue;
+        const before = await state();
+        await page.evaluate(c => { WaffleNavHost.executeKey(c.action, c.param); }, c); await frame();
+        const after = await state(), only2D = after.status === ONLY_2D;
+        if (only2D) refused++;
+        if (after.tool !== "select") wrong.push(c.id + " started " + after.tool);
+        if (JSON.stringify(after.camera) !== JSON.stringify(before.camera)) wrong.push(c.id + " moved the 2D view");
+        const changed = JSON.stringify(after.items) !== JSON.stringify(before.items);
+        if (only2D && (changed || after.steps !== before.steps)) wrong.push(c.id + " was refused and done");
+        if (changed || after.tool !== "select" || String(after.selection) !== String(before.selection) || await page.evaluate(() => !Waffle3D.isOpen() || !!document.querySelector("dialog[open],.ui-popover:not([hidden]):not(.v3d-pop),.ui-menu:not([hidden])"))) await fresh();
+        else await page.evaluate(() => WaffleNavHost.info("Ready"));
+      }
+      assert.deepEqual(wrong, []); assert.ok(refused > 50, refused + " refused");
+    });
+    assert.deepEqual(failures, []);
+    assert.deepEqual(errors, []);
+    console.log("ok 3D editing: " + Object.keys(BOARDS).length + " boards × " + Object.keys(EDITS).length + " edits in 2D and 3D, refusals, the command sweep, selection, hints, " + turned.length + " view orientations");
+  } finally { await page.close(); }
+};
