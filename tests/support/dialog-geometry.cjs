@@ -546,7 +546,10 @@ async function sectionHeads(scope) {
 // state, stacked fields) is only a whole pixel. No cell wraps. Each text cell's capitals are centred on its row, within
 // the engine's 1/64 px layout unit; a control's box (a checkbox, badge, field) within 0.5 px, as an odd-sized box cannot
 // be centred on whole pixels. The first column's text (the header's and the first row's) starts on the text edge of the
-// heading above the table, within 0.5 px (text runs lie on sub-pixel positions).
+// heading above the table, within 0.5 px (text runs lie on sub-pixel positions). No box in a cell, the cell included,
+// clips the ink of its own text at the top or the bottom (a descender, an accent over a capital): each text run's font
+// box lies inside every box between it and the cell that clips, exactly. The first row starts on a whole pixel, so no
+// hairline is smeared over two pixel rows (exact, at device scale 1).
 const TABLE_CENTRE_TOLERANCE = 1 / 64;
 
 function measureTables(root, {reader, measure, tolerance}) {
@@ -602,6 +605,28 @@ function measureTables(root, {reader, measure, tolerance}) {
           const lines = new Set([...range.getClientRects()].filter(rect => rect.width > 0).map(rect => Math.round(rect.top))).size;
           result.push({kind:"table cell wrapped", label:name, actual:lines, expected:1, tolerance:0});
           if (!tall) result.push({kind:"table cell text off its row's centre", label:name, cell:text.text.slice(0, 30), actual:texts.capCentre(text) - centre, expected:0, tolerance});
+        }
+      }
+      const firstRow = rows[0]?.getBoundingClientRect().top;
+      if (firstRow != null) result.push({kind:"table starts between pixels", label, actual:firstRow - Math.round(firstRow), expected:0, tolerance:0});
+      for (const cell of table.querySelectorAll(":scope > * > tr > :is(td,th)")) {
+        if (!visible(cell)) continue;
+        const walker = doc.createTreeWalker(cell, NodeFilter.SHOW_TEXT, {acceptNode:text => text.nodeValue.trim() ? 1 : 2});
+        while (walker.nextNode()) {
+          const run = walker.currentNode;
+          if (!visible(run.parentElement) || run.parentElement.closest(".visually-hidden,.sr-only")) continue;
+          const range = doc.createRange(); range.selectNodeContents(run);
+          const ink = [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0);
+          if (!ink.length) continue;
+          const top = Math.min(...ink.map(rect => rect.top)), bottom = Math.max(...ink.map(rect => rect.bottom));
+          for (let box = run.parentElement; box; box = box === cell ? null : box.parentElement) {
+            const style = getComputedStyle(box);
+            if (style.display === "inline" || style.overflowY === "visible") continue;
+            const clip = box.getBoundingClientRect(), inner = clip.top + box.clientTop, under = inner + box.clientHeight;
+            const cut = Math.max(0, inner - top, bottom - under);
+            result.push({kind:"table cell clips its text's ink", label:`${label} / ${run.data.trim().slice(0, 30)}`, box:box.localName + "." + box.className,
+              actual:cut, expected:0, tolerance:0});
+          }
         }
       }
       // The heading above: the nearest heading before the table whose text edge lies at its start (a manager bar's edge

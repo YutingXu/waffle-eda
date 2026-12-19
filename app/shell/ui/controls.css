@@ -177,7 +177,9 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 .ui-field[data-field-face=paper] {min-height:36px;max-width:100%;color:var(--ink);background:var(--sheet);border:1px solid var(--line)}
 :where(.ui-field)::placeholder {color:var(--muted)}
 /* A dialog, popover or tool sizes its text boxes; none has a resize grip. */
-:is(.ui-dialog,.work-dialog,.ui-popover,.ui-tool-surface) textarea {resize:none}
+/* A textarea's lines are whole pixels and it stands on no text line (top-aligned, so the line it sits in is exactly as
+   tall as it is), so what follows it starts on a whole pixel too. */
+:is(.ui-dialog,.work-dialog,.ui-popover,.ui-tool-surface) textarea {resize:none;line-height:round(var(--lh) * 1em,1px);vertical-align:top}
 /* Disabled fields read as unavailable: a hairline instead of the field line, a muted well and muted text.
    Read-only fields hold a value to read or copy: no box line, ink text on a quiet well. Both outrank the
    shared face above (same :is() specificity plus the state). */
@@ -634,10 +636,11 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 :where(dialog:is(.ui-dialog,.work-dialog,.message-dialog),#library-dialog)::backdrop {background:var(--backdrop)}
 /* Only the topmost modal dims the window: dialog.js marks each modal under it. */
 dialog[data-ui-covered]::backdrop {background:transparent}
-/* Snap centered sheets in CSS without changing the native focus or top-layer behavior. The palette, the quick
-   theme picker and the clipboard picker place themselves, so the centring translate would move them off their spot. */
+/* Snap centered sheets in CSS without changing the native focus or top-layer behavior, also while a closed one paints
+   its exit. The palette, the quick theme picker and the clipboard picker place themselves, so the centring translate
+   would move them off their spot. */
 @supports (translate:round(down,-50%,1px)) {
-  :where(dialog.ui-dialog:modal:not(#palette,.thq-dialog,.clip-picker)) {
+  :where(dialog.ui-dialog:is(:modal,:not([open],[data-ui-modeless])):not(#palette,.thq-dialog,.clip-picker)) {
     inset:round(nearest,calc(var(--dialog-safe-top) + var(--dialog-avail-h) / 2),1px) auto auto round(nearest,50vw,1px);margin:0;
     translate:round(down,-50%,1px) round(down,-50%,1px);
     block-size:calc-size(auto,round(up,size,1px));

@@ -12,7 +12,7 @@
 .ext-panel-body {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:6px 8px 8px;font-size:var(--fs-12)}
 
 /* Declarative view elements */
-.ext-heading {margin:8px 0 6px;font-size:var(--fs-12);font-weight:600;color:var(--ink)}
+.ext-heading {margin:8px 0 6px;font-size:var(--fs-12);line-height:round(var(--lh) * 1em,1px);font-weight:600;color:var(--ink)}
 .ext-text {margin:6px 0;line-height:1.45;color:var(--ink);overflow-wrap:anywhere}
 .ext-text.is-muted {color:var(--muted)}
 .ext-text.is-error {color:var(--ext-error)}

@@ -245,7 +245,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
   :is(.ui-section-head,.ui-section-actions) > :where(span:not(:has(> *),.ui-badge[data-outline])) {text-box:trim-both cap alphabetic}
   :is(.ui-chip) > :is(.ui-chip-label),
   :is(.ui-search-count),
-  :where(.ui-section-head) > :is(.ui-section-title) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
+  :where(.ui-section-head) > :is(.ui-section-title) {text-box:trim-both cap alphabetic;padding-block:round(up,calc((1lh - 1cap) / 2),1px / 64) round(down,calc((1lh - 1cap) / 2),1px / 64)}
   /* Text a control is centred against sits on its capitals (settled 2026-12-17): the line is trimmed to its cap height
      and padded back by the same amount on both sides, so it keeps its height and its capitals are centred in it.
      Untrimmed, the font's ascent and descent and the engine's whole-pixel half-leading put the capitals of 12 px text
@@ -278,7 +278,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
   font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--ink);background:linear-gradient(var(--divider),var(--divider)) bottom/100% 1px no-repeat;
 }
 :is(.ui-section-title) {flex:1 1 auto;min-inline-size:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  font:var(--fw-semibold) var(--fs-12)/var(--lh) var(--font-ui)}
+  font:var(--fw-semibold) var(--fs-12)/round(var(--lh) * 1em,1px) var(--font-ui)}
 :is(.ui-section-head) > :is(.ui-section-actions) {display:flex;align-items:center;gap:var(--s-2);flex:none}
 :is(.ui-section-head):is([data-quiet],[data-bleed]) {border-block-end:0}
 :is(.ui-section-note) {margin:0 0 var(--s-8);color:var(--muted);font-size:var(--fs-11);line-height:round(var(--lh-loose) * 1em,1px)}
@@ -602,6 +602,11 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
    cell is 4 px inside the row above it and 3 px plus the hairline below. */
 :where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table) {line-height:round(var(--lh) * 1em,1px)}
 :where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table) :where(th,td) {box-sizing:border-box;block-size:28px;padding-block:1px 0;vertical-align:middle}
+/* A text button in a cell (a rule's name as a link) cuts its label with an ellipsis at the cell's end, sideways only: a
+   button's label is trimmed to its capitals, so a box that clipped both ways would cut its descenders and accents. */
+:where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table) :where(td) > :is(button,.ui-button):not(.ui-icon-button) {max-inline-size:100%;overflow:clip visible;text-overflow:ellipsis}
+/* A before-and-after value keeps its one line in a cell: cut at the cell's end, the whole of it in the tooltip. */
+:where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table) :where(td) .ui-diff {flex-wrap:nowrap}
 /* A badge, dot or count adds nothing to its cell's line, so text beside it keeps its capitals on the centre line. */
 :where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table) :where(th,td) > :is(.ui-badge,.ui-dot,.ui-count) {margin-block:calc(-1 * var(--s-8))}
 :where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table) :where(th,td):where(:has(> :is(input,select,textarea,button,.ui-row-actions,.ui-field-measure,.ui-stepper,.ui-search,.ui-chip,.ui-shortcut)):not(:has(> :not(input,select,textarea,button,.ui-row-actions,.ui-field-measure,.ui-stepper,.ui-search,.ui-chip,.ui-shortcut,.ui-badge,.ui-dot,.ui-count)))) {line-height:0}
@@ -843,7 +848,7 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :where(.ui-manager-main > .ui-manager-bar) ~ :is(.ui-section,.ui-prop-row,.ui-settings-group,.ui-list):where([data-columns],:not(.ui-list)):where(:last-child) {margin-block-end:var(--s-12)}
 :is(.ui-manager-bar) {
   display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);flex-wrap:wrap;flex:none;
-  padding:var(--s-8) var(--s-16);border-block-end:1px solid var(--line);
+  padding:var(--s-8) var(--s-16);border-block-end:1px solid var(--line);line-height:round(var(--lh) * 1em,1px);
 }
 :is(.ui-manager-bar) :where(.ui-button:not([data-size=sm])) {min-block-size:var(--field-height)}
 /* A K.toolbar in the bar is inset by the bar: it adds no padding of its own, so its last control ends on the edge (E2). */
@@ -1211,7 +1216,7 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 
 /* ---- Inline error span (query text, formulas, expressions) and inline code ---------------------- */
 :is(.ui-error-span) {text-decoration:underline wavy var(--error);text-decoration-skip-ink:none;text-underline-offset:var(--s-2)}
-:is(.ui-code) {font:var(--fs-11)/var(--lh) var(--mono);padding-inline:var(--s-2);border-radius:var(--r-sm);background:var(--button-face,var(--soft))}
+:is(.ui-code) {font:var(--fs-11)/round(var(--lh) * 1em,1px) var(--mono);padding-inline:var(--s-2);border-radius:var(--r-sm);background:var(--button-face,var(--soft))}
 /* Code and logs (K.codeBlock): one soft well, outdented 8 px so its text sits on the text edge, as a flush list's does.
    The surface fixes its height; it scrolls. [class] lifts the rule to (0,2,0), so a hand-built dialog's legacy rule
    for every pre (0,1,1) cannot restyle it. In a property row's value the value lets it overflow, so its outdent is not
