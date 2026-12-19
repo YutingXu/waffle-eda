@@ -279,7 +279,7 @@
   "cmd.fit-objects.pcb": "Fit board",
   "cmd.flip-board": "Flip board view",
   "cmd.flip-board.short": "Flip board",
-  "cmd.flip-side": "Flip component to other side",
+  "cmd.flip-side": "Flip to other side",
   "cmd.flip-side.short": "Flip side",
   "cmd.focus-extensions": "Show extensions",
   "cmd.focus-pane-next": "Focus next pane",
