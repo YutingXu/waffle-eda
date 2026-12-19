@@ -227,6 +227,20 @@ L.update(largeIndex,large,[{t:"e",node:{path:"items",doc:{ref:largeDoc}},ref:fir
 const editMs = performance.now()-start, after = largeIndex.stats();
 assert.equal(after.records-before.records,1);
 assert.equal(largeIndex.backlinks(address).length,99);
+// Backlinks read with no index cost nothing for an object that holds no reference (a track, a via): selecting
+// an object on a large board with no links must not allocate per object of the board.
+{
+  require("node:v8").setFlagsFromString("--expose-gc");
+  const gc = require("node:vm").runInNewContext("gc");
+  const plain = A.project("Plain board", []), plainBoard = plain.documents[1];
+  for (let i = 0; i < 50000; i++) plainBoard.items.push({id:A.id(),kind:"track",net:"N",layer:"Top",width:.2,points:[[i,0],[i + 1,0]]});
+  const target = {projectId:plain.id,objectId:plainBoard.items[7].id};
+  for (let i = 0; i < 3; i++) L.backlinkPage(plain,target);
+  gc();
+  const heap = process.memoryUsage().heapUsed, page = L.backlinkPage(plain,target), grown = process.memoryUsage().heapUsed - heap;
+  assert.equal(page.total,0);
+  assert.ok(grown < 1 << 20, "the backlinks of a board with no references allocated " + grown + " bytes for 50,000 objects");
+}
 console.log(`Links passed: address, edit/Undo/move, ambiguous/missing, pins/nets and 50,000 sources in ${buildMs.toFixed(2)} ms, one touched row in ${editMs.toFixed(3)} ms.`);
 
 async function authoredBacklinkParity() {

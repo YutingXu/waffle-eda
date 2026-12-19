@@ -89,18 +89,21 @@ globalThis.WaffleLinks = (() => {
   function query(value, field) {
     for (const ref of G.WaffleDesignQueryRecord.references(value, from)) add(ref.target, field);
   }
-  const SCOPES = ["scope", "scope2", "scopeRecord"];
   function recordTargets(record, projectId, project) {
     found = null; from = projectId;
     text(record.text);
     text(record.source);
     text(record.notes);
-    for (const block of list(record.richText?.blocks)) for (const run of list(block.runs)) {
+    // (indexed loops and tests before them: an iterator would be allocated for each record)
+    const blocks = record.richText?.blocks;
+    if (Array.isArray(blocks)) for (const block of blocks) for (const run of list(block.runs)) {
       text(run.href);
       text(run.text);
       binding(run.binding, "field");
     }
-    for (const key of SCOPES) if (record[key]?.bindings) query(record[key], key);
+    if (record.scope?.bindings) query(record.scope, "scope");
+    if (record.scope2?.bindings) query(record.scope2, "scope2");
+    if (record.scopeRecord?.bindings) query(record.scopeRecord, "scopeRecord");
     if (record.query) query(record.scope ? record : record.query, "query");
     if (G.WaffleCalculationRecords.isBlock(record)) for (const {source, bindings, field} of G.WaffleCalculationRecords.references(record)) {
       text(source, field);
@@ -120,7 +123,7 @@ globalThis.WaffleLinks = (() => {
     if (record.source?.kind === "savedView") local(record.source.savedViewId, "source");
     if (record.source?.kind === "frame") local(record.source.frameId, "source");
     if (record.documentId) local(record.documentId, "document");
-    for (const objectId of list(record.selection)) local(objectId, "selection");
+    if (Array.isArray(record.selection)) for (const objectId of record.selection) local(objectId, "selection");
     const filter = record.filter?.scope;
     if (filter?.savedQueryId) local(filter.savedQueryId, "filter");
     else if (filter) query(filter, "filter");
@@ -304,6 +307,7 @@ globalThis.WaffleLinks = (() => {
     const want = bucket(target), rows = [];
     function visit(record, doc, key, kind) {
       const refs = recordTargets(record, project.id, project);
+      if (!refs.length) return;
       let row, location;
       for (const [name, ref] of refs) {
         if (bucket(ref.target) !== want) continue;
@@ -314,7 +318,7 @@ globalThis.WaffleLinks = (() => {
         if (backlinkOf(target, edge, excludeCommits)) rows.push(edge);
       }
     }
-    for (const doc of list(project.documents)) for (const item of list(doc.items)) visit(item, doc);
+    for (const doc of list(project.documents)) { const items = list(doc.items); for (let k = 0; k < items.length; k++) visit(items[k], doc); }
     for (const [key, kind, values] of projectCollections) for (const record of values(project)) visit(record, null, key, kind);
     for (const record of entries(project.links)) {
       if (!validRecord(record) || bucket(record.target) !== want) continue;
