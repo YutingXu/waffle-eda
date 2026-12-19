@@ -465,7 +465,7 @@ globalThis.WaffleCreepage = (() => {
       const r = (p.bore + bd.d + p.radius) / 2;
       return [bd.f[0] + n[0] * r, bd.f[1] + n[1] * r];
     };
-    const segTo = (edges, rad, box, rg, boreOwner) => rg.grid.query(box, (r, i) => {
+    const segTo = (f, rad, box, rg, boreOwner) => rg.grid.query(box, (r, i) => {
       const ring = rg.rings[r], n = ring.length >> 1, j = (i + 1) % n, u = [ring[2 * i], ring[2 * i + 1]], v = [ring[2 * j], ring[2 * j + 1]];
       if (boreOwner?.bore) {
         const du = boreDist(boreOwner, u), dv = boreDist(boreOwner, v);
@@ -478,14 +478,14 @@ globalThis.WaffleCreepage = (() => {
           return;
         }
       }
-      for (const [s, e] of edges) { const c = K.closestSegments(s, e, u, v), d = Math.max(0, c.d - rad); if (d < best.d) best = {d, pa: shift(c.pa, c.pb, rad), pb: c.pb}; }
+      for (let k = 0, n = K.sideCount(f); k < n; k++) { const c = K.closestSegments(K.sideA(f, k), K.sideB(f, k), u, v), d = Math.max(0, c.d - rad); if (d < best.d) best = {d, pa: shift(c.pa, c.pb, rad), pb: c.pb}; }
     });
     if (b.rings && a.rings) {
       gridOf(b);
       const p0 = [a.rings[0][0], a.rings[0][1]], q0 = [b.rings[0][0], b.rings[0][1]];
       if (inRings(p0[0], p0[1], b.rings)) return {d: 0, pa: p0, pb: p0};
       if (inRings(q0[0], q0[1], a.rings)) return {d: 0, pa: q0, pb: q0};
-      for (const ed of ringEdges(a, b.box, need)) segTo([ed], 0, [Math.min(ed[0][0], ed[1][0]) - need, Math.min(ed[0][1], ed[1][1]) - need, Math.max(ed[0][0], ed[1][0]) + need, Math.max(ed[0][1], ed[1][1]) + need], b);
+      for (const ed of ringEdges(a, b.box, need)) segTo({core: ed}, 0, [Math.min(ed[0][0], ed[1][0]) - need, Math.min(ed[0][1], ed[1][1]) - need, Math.max(ed[0][0], ed[1][0]) + need, Math.max(ed[0][1], ed[1][1]) + need], b);
       return best;
     }
     if (b.rings) {
@@ -501,7 +501,7 @@ globalThis.WaffleCreepage = (() => {
           const q = [b.rings[0][0], b.rings[0][1]];
           if ((!p.bore || boreDist(p, q).d >= p.bore) && K.containsConvex(q, p.core)) return {d: 0, pa: q, pb: q};
         }
-        segTo(p.edges, p.radius, [p.box[0] - need, p.box[1] - need, p.box[2] + need, p.box[3] + need], b, p);
+        segTo(p, p.radius, [p.box[0] - need, p.box[1] - need, p.box[2] + need, p.box[3] + need], b, p);
       }
       return best;
     }
@@ -522,8 +522,8 @@ globalThis.WaffleCreepage = (() => {
       if (boreB) { if (boreB.d < best.d) best = {d: boreB.d, pa: boreB.pb, pb: boreB.pa}; continue; }
       if (K.containsConvex(p.core[0], q.core)) return {d: 0, pa: p.core[0], pb: p.core[0]};
       if (K.containsConvex(q.core[0], p.core)) return {d: 0, pa: q.core[0], pb: q.core[0]};
-      for (const [s, e] of p.edges) for (const [u, v] of q.edges) {
-        const c = K.closestSegments(s, e, u, v), d = Math.max(0, c.d - p.radius - q.radius);
+      for (let i = 0, ni = K.sideCount(p); i < ni; i++) for (let j = 0, nj = K.sideCount(q); j < nj; j++) {
+        const c = K.closestSegments(K.sideA(p, i), K.sideB(p, i), K.sideA(q, j), K.sideB(q, j)), d = Math.max(0, c.d - p.radius - q.radius);
         if (d < best.d) best = {d, pa: shift(c.pa, c.pb, p.radius), pb: shift(c.pb, c.pa, q.radius)};
       }
     }
@@ -586,7 +586,7 @@ globalThis.WaffleCreepage = (() => {
     return false;
   }
   // Distance from a feature (or region) to a point.
-  function toPoint(f, p, K) { const pt = {core: [p], edges: [[p, p]], radius: 0, box: [p[0], p[1], p[0], p[1]]}; return closest(f, pt, Infinity, K).d; }
+  function toPoint(f, p, K) { const pt = {core: [p], radius: 0, box: [p[0], p[1], p[0], p[1]]}; return closest(f, pt, Infinity, K).d; }
   // The surface path between two features around the slots in the way (Dijkstra through slot corners).
   function surfacePath(a, b, c, slots, K) {
     if (!slots.length || !c.pa || !blocked(c.pa, c.pb, slots)) return c.d;
