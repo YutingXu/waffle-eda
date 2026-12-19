@@ -229,6 +229,15 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(handed.length, 1, "a truncated or changed download never reaches the host");
   if (process.versions.node) await checkManifestBuilder();
 
+  // Open <dialog>s as the restart lock sees them: modal or not, their classes, a title.
+  function surface(classes, {modal = false, label = null, title = null} = {}) {
+    const names = new Set(classes.split(" "));
+    return {open: true, getAttribute: k => (k === "aria-label" ? label : null), querySelector: () => (title ? {textContent: title} : null),
+      matches: sel => sel === ":modal" ? modal : sel.split(",").some(s => names.has(s.trim().slice(1)))};
+  }
+  const doc = dialogs => ({readyState: "complete", documentElement: {inert: false}, activeElement: {blur() {}},
+    querySelectorAll: sel => (assert.equal(sel, "dialog[open]"), dialogs)});
+
   // ---- the dialog: Install Update once, and never again once Waffle is restarting ---------------------------------------
   const element = tag => ({tag, textContent: "", children: [], disabled: false, attributes: {},
     append(...c) { this.children.push(...c); }, prepend(c) { this.children.unshift(c); }, replaceChildren(...c) { this.children = c; },
@@ -249,6 +258,7 @@ require("../support/async-suite.cjs")(async () => {
   globalThis.WaffleLazy = {need: async name => { assert.equal(name, "WaffleUIKit"); return kit; }};
   let dialog;
   globalThis.WaffleShell = {dialog: options => (dialog = options)};
+
   const said = status => status.children.map(c => c.textContent).join("");
   try {
     const dialogFiles = {...files, "Atrium-macOS.zip": bytes("Atrium-macOS.zip")};
@@ -277,12 +287,44 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(said(restarting.status), "Restarting Waffle…");
     assert.equal(restarting.install.disabled, true, "Install stays disabled once Waffle is restarting");
     assert.equal(restarting.now.disabled, true, "and so does Check Now");
+    // An open modal other than this dialog and Home is closed first; the host is not asked.
+    const blocking = await offer({...can, platform: "macos", asset: "Atrium-macOS.zip"});
+    globalThis.document = doc([surface("update-dialog", {modal: true}), surface("ui-dialog polygon-pour-dialog", {modal: true, label: "Polygon pour"})]);
+    blocking.host.outcome = {outcome: "restarting"};
+    await blocking.install.onclick();
+    assert.equal(said(blocking.status), "Close “Polygon pour”, then click Install update again.");
+    assert.equal(blocking.asked.length, 0, "the host is not asked while a modal holds edits");
+    globalThis.document = {};
     const cancelled = await opened({outcome: "cancelled"});
     assert.equal(said(cancelled.status), "Install cancelled.");
     assert.equal(cancelled.install.disabled, false, "a cancelled install can be tried again");
   } finally {
     if (globals.navigator) Object.defineProperty(globalThis, "navigator", globals.navigator); else delete globalThis.navigator;
     Object.assign(globalThis, {WaffleNavCommon: globals.common, WaffleShell: globals.shell, document: globals.document, WaffleLazy: globals.lazy});
+  }
+
+  // ---- the restart lock: only a modal or unsaved state stops it --------------------------------------------------------
+  {
+    const clean = {isDirty: () => false, hasAnyDirty: () => false, savedWritePending: () => false, folderProject: () => null};
+    const element = surface;
+    // Help › Check for updates… over Home, with a dock tool, a document tab and a stage card open: it locks.
+    const open = doc([element("work-dialog sp-dialog", {modal: true}), element("work-dialog shell-dialog update-dialog", {modal: true}),
+      element("ui-dialog work-dialog rules-editor rules-window", {label: "Rules and constraints"}), element("ui-panel lib-editor-surface"),
+      element("shell-dialog constraint-manager", {title: "Constraint manager"}), element("stage-card")]);
+    assert.deepEqual(U.lockForRestart({document: open, editor: clean}), {locked: true});
+    assert.equal(open.documentElement.inert, true, "a locked window takes no input");
+    assert.equal(U.blockingDialog(doc([element("sp-dialog", {modal: true}), element("update-dialog", {modal: true})])), null, "Home alone over the update dialog");
+    const modal = doc([element("update-dialog", {modal: true}), element("ui-dialog polygon-pour-dialog", {modal: true, label: "Polygon pour"})]);
+    assert.deepEqual(U.lockForRestart({document: modal, editor: clean}), {dialog: "Polygon pour"});
+    assert.equal(modal.documentElement.inert, false);
+    assert.deepEqual(U.lockForRestart({document: doc([element("work-dialog", {modal: true, title: "Layer stack manager"})]), editor: clean}), {dialog: "Layer stack manager"});
+    assert.deepEqual(U.lockForRestart({document: doc([element("work-dialog", {modal: true})]), editor: clean}), {dialog: "the open dialog"});
+    assert.deepEqual(U.lockForRestart({document: doc([]), editor: {...clean, savedWritePending: () => true}}), {saving: true});
+    assert.deepEqual(U.lockForRestart({document: doc([]), editor: {...clean, folderProject: () => ({pendingSave: true})}}), {saving: true});
+    assert.deepEqual(U.lockForRestart({document: doc([]), editor: {...clean, hasAnyDirty: () => true}}), {unsaved: true}, "another project's changes");
+    assert.deepEqual(U.lockForRestart({document: doc([]), editor: {...clean, isDirty: () => true}}), {unsaved: true});
+    assert.deepEqual(U.lockForRestart({document: {...doc([]), readyState: "loading"}, editor: clean}), {loading: true});
+    assert.deepEqual(U.lockForRestart({document: doc([]), editor: {}}), {loading: true}, "a page whose workbench hasn't started");
   }
 
   // ---- startup: What's New after an update; no network unless enabled ---------------------------------------------------

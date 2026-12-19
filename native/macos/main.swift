@@ -2174,17 +2174,12 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         case .success(let (update, lock)): pending.staged = update; pending.lock = lock
         }
         guard !pending.cancelled, let version = pending.staged?.version else { Self.finishUpdate(pending, ["outcome": "cancelled"]); return }
-        guard let window, webProcessAvailable, window.attachedSheet == nil else {
-            Self.finishUpdate(pending, error: "Close the open dialog, then click Install update again."); return
-        }
-        let unsaved = Self.editors.contains { $0.needsSaveReview }
-        let alert = NSAlert()
+        if let cause = notReadyForUpdate() { Self.refuseUpdate(pending, self, cause); return }
+        let unsaved = Self.editors.contains { $0.needsSaveReview }, alert = NSAlert()
         alert.messageText = "Restart Waffle to install Waffle \(version)?"
         alert.informativeText = (unsaved ? "Waffle saves your open documents first. " : "") +
             "Waffle quits, installs the update and opens again. If the new version doesn’t start, Waffle puts this version back."
-        // Cancel is the default button (an owner rule for guard prompts): Return and Escape cancel, only a click installs.
-        alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
-        alert.addButton(withTitle: unsaved ? "Save All and Restart" : "Restart").keyEquivalent = ""
+        let cancel = alert.addButton(withTitle: "Cancel"), restart = alert.addButton(withTitle: unsaved ? "Save All and Restart" : "Restart")
         let escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak alert] event in
             guard event.keyCode == 53, let alert, event.window === alert.window else { return event }
             alert.buttons[0].performClick(nil)
@@ -2197,46 +2192,73 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             guard response == .alertSecondButtonReturn, !pending.cancelled else { Self.finishUpdate(pending, ["outcome": "cancelled"]); return }
             self.saveAllForUpdate(pending)
         }
+        // Cancel is the default button (an owner rule for guard prompts): Return and Escape cancel, only a click
+        // installs. Set once the sheet is up: NSAlert assigns its own key equivalents when it lays the sheet out.
+        cancel.keyEquivalent = "\r"
+        restart.keyEquivalent = ""
+        alert.window.defaultButtonCell = cancel.cell as? NSButtonCell
     }
 
-    /// Save All through each window's own save for closing, front window first. Any save that doesn't finish cancels.
+    /// Why `editor` can't be part of the restart yet, as the start of one sentence, or nil.
+    private func notReadyForUpdate() -> String? {
+        let name = "“\(displayName)”"
+        if !webProcessAvailable { return "\(name) stopped responding: reload or close it" }
+        if !initialPageReady || openingProject { return "Wait for \(name) to finish opening" }
+        if closePrompt != nil || closeSave != nil || closeWhenClean != nil || window.attachedSheet != nil { return "Answer the open question in \(name)" }
+        return nil
+    }
+
+    /// Refuses the install naming the window, and brings that window forward.
+    private static func refuseUpdate(_ pending: PendingUpdate, _ editor: Desktop?, _ cause: String) {
+        editor?.window.makeKeyAndOrderFront(nil)
+        finishUpdate(pending, error: String(cause.prefix(240)) + ", then click Install update again.")
+    }
+
+    /// Save All through each window's own save for closing, as a quit does. Every ready window's page is asked, not
+    /// only those marked edited, so the page's own unsaved state decides; a window with nothing unsaved answers at once.
     private func saveAllForUpdate(_ pending: PendingUpdate) {
         if let imported = Self.editors.first(where: { $0.needsSaveReview && $0.foreignImportID != nil }) {
-            Self.finishUpdate(pending, error: "Save or close “\(imported.displayName)” first: it was imported from another program."); return
+            Self.refuseUpdate(pending, imported, "Save or close “\(imported.displayName)”, which was imported from another program"); return
         }
-        var queue = Self.editors.filter { $0.needsSaveReview && !$0.isWorkspacePeer }
+        var queue = Self.editors.filter { !$0.isWorkspacePeer }
         func next() {
             guard !pending.cancelled, Self.pendingUpdate === pending else { Self.finishUpdate(pending, ["outcome": "cancelled"]); return }
             guard !queue.isEmpty else { lockForUpdate(pending); return }
             let editor = queue.removeFirst()
-            guard Self.editors.contains(where: { $0 === editor }), editor.needsSaveReview else { next(); return }
-            guard editor.closePrompt == nil, editor.closeSave == nil, editor.closeWhenClean == nil, editor.window.attachedSheet == nil else {
-                Self.finishUpdate(pending, ["outcome": "cancelled"]); return
-            }
-            editor.window.makeKeyAndOrderFront(nil)
+            // Gone, still opening or stopped: the lock below names it.
+            guard Self.editors.contains(where: { $0 === editor }), editor.webProcessAvailable, editor.initialPageReady else { next(); return }
+            if let cause = editor.notReadyForUpdate() { Self.refuseUpdate(pending, editor, cause); return }
+            if editor.needsSaveReview { editor.window.makeKeyAndOrderFront(nil) }
             editor.saveForClose { saved in saved ? next() : Self.finishUpdate(pending, ["outcome": "cancelled"]) }
         }
         next()
     }
 
-    /// Every window clean and inert (no new edits), and every folder write applied, before the hand-off.
-    private func lockForUpdate(_ pending: PendingUpdate) {
+    /// Every window's page locked (WaffleUpdate.lockForRestart: no modal holding edits, nothing unsaved, input inert)
+    /// and every folder write applied, before the hand-off. A save still finishing is waited for, up to 10 s.
+    private func lockForUpdate(_ pending: PendingUpdate, attempt: Int = 0) {
         let editors = Self.editors
         Self.updateInputLocked = true
-        var remaining = editors.count, clean = true
+        var answers: [(Desktop, [String: Any]?)] = [], remaining = editors.count
         let script = """
-            const editor = window.WaffleNavHost;
-            // Another open dialog may hold edits not yet applied; the update dialog and Home hold none.
-            if (!editor || [...document.querySelectorAll('dialog[open]')].some(d => !d.matches('.update-dialog, .sp-dialog'))) return false;
-            document.activeElement?.blur();
-            if (editor.isDirty() || editor.savedWritePending?.() || editor.folderProject?.()?.pendingSave) return false;
-            document.documentElement.inert = true;
-            return true;
+            const update = await window.WaffleLazy?.need?.("WaffleUpdate").catch(() => null);
+            return update?.lockForRestart?.() ?? {loading: true};
             """
-        let checked = {
-            remaining -= 1
-            guard remaining == 0 else { return }
-            guard clean else { Self.finishUpdate(pending, error: "Save your changes and close other dialogs, then click Install update again."); return }
+        let settled = {
+            guard !pending.cancelled, Self.pendingUpdate === pending else { Self.finishUpdate(pending, ["outcome": "cancelled"]); return }
+            for (editor, answer) in answers {
+                let name = "“\(editor.displayName)”"
+                if let cause = editor.notReadyForUpdate() { Self.refuseUpdate(pending, editor, cause); return }
+                if answer?["locked"] as? Bool == true || answer?["saving"] != nil { continue }
+                if let title = answer?["dialog"] as? String { Self.refuseUpdate(pending, editor, "Close “\(title.prefix(80))” in \(name)"); return }
+                if answer?["unsaved"] != nil { Self.refuseUpdate(pending, editor, "Save your changes in \(name)"); return }
+                Self.refuseUpdate(pending, editor, "Wait for \(name) to finish opening"); return
+            }
+            if let (saving, _) = answers.first(where: { $0.1?["saving"] != nil }) {
+                guard attempt < 40 else { Self.refuseUpdate(pending, saving, "Wait for “\(saving.displayName)” to finish saving"); return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.lockForUpdate(pending, attempt: attempt + 1) }
+                return
+            }
             // Folder Save acknowledges a durable journal before it applies the changes: let each writer finish.
             let writes = DispatchGroup()
             for editor in editors { editor.folderQueue.async(group: writes) {} }
@@ -2246,24 +2268,30 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             }
         }
         for editor in editors {
-            guard editor.initialPageReady, editor.webProcessAvailable, let web = editor.web, editor.window.attachedSheet == nil else {
-                clean = false; checked(); continue
+            guard editor.notReadyForUpdate() == nil, let web = editor.web else {
+                answers.append((editor, nil)); remaining -= 1; continue
             }
             web.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
-                if case .success(let value) = result, value as? Bool == true {} else { clean = false }
-                checked()
+                if case .success(let value) = result { answers.append((editor, value as? [String: Any])) } else { answers.append((editor, nil)) }
+                remaining -= 1
+                if remaining == 0 { settled() }
             }
         }
+        if remaining == 0 { settled() }
     }
 
     private func handOffUpdate(_ pending: PendingUpdate, _ editors: [Desktop], _ finished: Bool) {
         guard !pending.cancelled, Self.pendingUpdate === pending, let staged = pending.staged else { Self.finishUpdate(pending, ["outcome": "cancelled"]); return }
-        guard finished, editors.elementsEqual(Self.editors, by: ===), editors.allSatisfy({
-            $0.webProcessAvailable && !$0.window.isDocumentEdited && !$0.openingProject && $0.applyingFolders.isEmpty }) else {
-            Self.finishUpdate(pending, error: "Waffle still has unsaved or pending changes. Wait for the saves to finish, then click Install update again."); return
+        guard editors.elementsEqual(Self.editors, by: ===) else {
+            Self.refuseUpdate(pending, nil, "A window opened or closed while Waffle was getting ready to restart"); return
+        }
+        if let editor = editors.first(where: { $0.notReadyForUpdate() != nil }) { Self.refuseUpdate(pending, editor, editor.notReadyForUpdate()!); return }
+        if !finished || editors.contains(where: { !$0.applyingFolders.isEmpty }) {
+            let editor = editors.first { !$0.applyingFolders.isEmpty }
+            Self.refuseUpdate(pending, editor, "Wait for “\(editor?.displayName ?? "Waffle")” to finish saving"); return
         }
         guard !UpdateRestart.otherInstance(Bundle.main.bundleURL), let executable = Bundle.main.executableURL else {
-            Self.finishUpdate(pending, error: "Quit the other copy of Waffle, then click Install update again."); return
+            Self.refuseUpdate(pending, nil, "Quit the other copy of Waffle"); return
         }
         pending.handingOff = true
         DispatchQueue.global(qos: .userInitiated).async {

@@ -52,7 +52,8 @@ globalThis.WaffleUpdate = (() => {
     "update.downloading": "Downloading {file}…",
     "update.saved": "Checked and saved. {how}",
     "update.never_installs": "Waffle never installs updates by itself. To go back to this version later, see {where}.",
-    "update.installs_on_click": "Waffle installs an update only when you click Install update. To go back to this version later, see {where}."
+    "update.installs_on_click": "Waffle installs an update only when you click Install update. To go back to this version later, see {where}.",
+    "update.close_first": "Close “{title}”, then click Install update again."
   });
 
   // ---- versions --------------------------------------------------------------------------------------
@@ -266,6 +267,30 @@ globalThis.WaffleUpdate = (() => {
     return (o.host || G.WaffleHost).installUpdate({manifest: signed.manifest, signature: signed.signature, data: bytes});
   }
 
+  // ---- before the host restarts into an update ----------------------------------------------------------------------
+  // An open modal other than this dialog and Home may hold edits not yet applied, so it is closed first. Modeless
+  // surfaces (dock and floating tools, document tabs, stage cards, the Library editors) are open <dialog>s too; they
+  // are judged by the project's own unsaved state, as a quit judges them. -> the modal's title, or null.
+  const RESTART_OK = ".update-dialog, .sp-dialog";
+  function blockingDialog(doc = G.document) {
+    const d = [...(doc?.querySelectorAll?.("dialog[open]") || [])].find(n => n.matches(":modal") && !n.matches(RESTART_OK));
+    return d ? (d.getAttribute("aria-label") || d.querySelector(".ui-dialog-title, h2")?.textContent?.trim() || "the open dialog") : null;
+  }
+  // One window, after Save All (native/macos/main.swift lockForUpdate): {locked: true} with its input made inert,
+  // or why not: {dialog: title}, {saving: true} (a save still finishing), {unsaved: true} or {loading: true}.
+  // o: {document, editor} (tests).
+  function lockForRestart(o = {}) {
+    const doc = o.document || G.document, editor = o.editor || G.WaffleNavHost;
+    if (typeof editor?.isDirty !== "function" || !doc?.documentElement || doc.readyState === "loading") return {loading: true};
+    const dialog = blockingDialog(doc);
+    if (dialog) return {dialog};
+    if (editor.savedWritePending?.() || editor.folderProject?.()?.pendingSave) return {saving: true};
+    if (editor.hasAnyDirty?.() || editor.isDirty()) return {unsaved: true};
+    doc.activeElement?.blur?.();
+    doc.documentElement.inert = true;
+    return {locked: true};
+  }
+
   // ---- state ------------------------------------------------------------------------------------------------------
   const storage = o => { if (o?.storage) return o.storage; try { return G.localStorage || null; } catch { return null; } };
   function readState(o) {
@@ -387,6 +412,8 @@ globalThis.WaffleUpdate = (() => {
         if (named.length === 1) {
           const a = named[0], b = K.button(t("update.install", {size: mb(a)}));
           b.onclick = async () => {
+            const blocked = blockingDialog();
+            if (blocked) { say(t("update.close_first", {title: blocked}), true); return; }
             b.disabled = true; say(t("update.downloading", {file: a.name}));
             try {
               const done = await install(a, r.signed, o);
@@ -427,5 +454,5 @@ globalThis.WaffleUpdate = (() => {
   }
   G.WaffleNavCommon?.ready?.(host => host.registerAction("check-updates", () => open(host)));
   return Object.freeze({APP_VERSION, PUBLIC_KEY, MANIFEST_URL, STORE, PREF, FORMATS, compare, sha256, sha512, verify, parseManifest, readManifest, signatureText, check, notes, download,
-    installer, install, platform, startup, open});
+    installer, install, blockingDialog, lockForRestart, platform, startup, open});
 })();

@@ -5058,6 +5058,7 @@
   "update.check_for_updates": "Check for updates",
   "update.check_now": "Check now",
   "update.checking_more": "Checking…",
+  "update.close_first": "Close “{title}”, then click Install update again.",
   "update.contacts_github_com_once_a_day_nothing_is_sent_u": "Contacts github.com once a day. Nothing is sent until you turn this on.",
   "update.download": "Download {file} ({size} MB)",
   "update.download_cancelled": "Download cancelled.",
