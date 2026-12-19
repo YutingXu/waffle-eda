@@ -198,7 +198,7 @@ function rAt(p, x, y, angle = 0) {
   const r = rAt(p, 15.24, 10.16);
   sch.items.push(w, r);
   const touched = new Set(), before = JSON.stringify(sch);
-  assert.equal(G.applyPlan(sch, defs, {moves: [{id: r.id, dx: 0, dy: -10.16}]}, touched), r.ref + ".1 and " + r.ref + ".2 would be joined");
+  assert.equal(G.applyPlan(sch, defs, {moves: [{id: r.id, dx: 0, dy: -10.16}]}, touched).why, r.ref + ".1 and " + r.ref + ".2 would be joined");
   assert.equal(JSON.stringify(sch), before);
   assert.equal(touched.size, 0);
 }
@@ -210,7 +210,7 @@ function rAt(p, x, y, angle = 0) {
   const [p1] = A.pins(r, R_DEF, "schematic").map(x => x.at);
   const wBus = wire([p1[0], -10.16], [p1[0], 10.16]);
   sch.items.push(r, wBus, {id: A.id(), kind: "junction", x: p1[0], y: p1[1], auto: true});
-  SP.transformItems(sch, defs, new Set([r.id]), "y", [10.16, 7.62], undefined, {detach: true}); // no `touched` arg!
+  SP.transformItems(sch, defs, new Set([r.id]), "y", [10.16, 7.62]); // no `touched` arg!
   assert.equal(sch.items.filter(i => i.kind === "junction").length, 0,
     "sch-place.transformItems without touched still prunes the orphaned auto-junction");
 }

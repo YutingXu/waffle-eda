@@ -158,18 +158,18 @@ globalThis.WaffleCommandsHeadless = (() => {
     if (required && out.size < min) fail(min > 1 ? "Give at least " + min + " objects (ids or designators)." : "Give the objects (ids or designators).");
     return [...out];
   }
-  const moved = (doc, plan) => ({document_id: doc.id, moved: plan.moves.length, moves: plan.moves.slice(0, 200).map(m => ({id: m.id, dx: round(m.dx), dy: round(m.dy)})),
-    locked_moved: plan.locked || []});
+  const moved = (doc, {moves, left, why}, locked) => ({document_id: doc.id, moved: moves.length, moves: moves.slice(0, 200).map(m => ({id: m.id, dx: round(m.dx), dy: round(m.dy)})),
+    locked_moved: (locked || []).filter(id => !left.includes(id)), ...(left.length ? {skipped: left, kept: [why]} : {})});
   const unmoved = why => fail("Nothing changed: " + why + ".");
   function guided(fn) {
     return (p, a) => {
       const G = need("WaffleGuides", "packages/pcb-editing/smart-guides.js"), doc = docOf(p, a), defs = defsOf(p);
       const PE = doc.kind === "pcb" ? need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js") : null, plan = fn(G, doc, defs, a);
       if (plan.locked?.length && !a.include_locked) fail("Locked objects would move: " + plan.locked.slice(0, 10).join(", ") + ". Pass include_locked or unlock them.");
-      const refused = G.applyPlan(doc, defs, plan);
-      if (refused) unmoved(refused);
-      if (plan.moves.length) PE?.settle(doc, p, defs);
-      return moved(doc, plan);
+      const done = G.applyPlan(doc, defs, plan);
+      if (done.left.length && !done.moves.length) unmoved(done.why);
+      if (done.moves.length) PE?.settle(doc, p, defs);
+      return moved(doc, done, plan.locked);
     };
   }
   // rotate (by degrees) and mirror (by "x" or "y") on a schematic sheet.
