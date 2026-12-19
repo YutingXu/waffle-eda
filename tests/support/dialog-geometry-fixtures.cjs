@@ -469,7 +469,7 @@ function cases(page) {
       name:"Appearance preferences",
       async open() {
         await page.evaluate(() => WaffleNavHost.act("theme-preferences"));
-        await page.locator("dialog.prf-dialog[open]").getByRole("radiogroup", {name:"Color theme", exact:true}).waitFor();
+        await page.locator("dialog.prf-dialog[open]").getByRole("radiogroup", {name:"Colour theme", exact:true}).waitFor();
       },
     },
     {
@@ -631,7 +631,7 @@ function cases(page) {
           WafflePrefs.open("adaptive");
         });
         await button(page.locator(".prf-dialog[open]"), "Clear all learned data…").click();
-        await button(dialog("Clear all learned data?"), "Clear All Learned Data").waitFor();
+        await button(dialog("Clear all learned data?"), "Clear all learned data").waitFor();
       },
     },
     {

@@ -69,6 +69,16 @@ module.exports = async function prefsSearch(browser) {
     assert.ok(s.rows.length > 0, "the shown page shows its matching rows");
     assert.ok(s.rows.every(text => text.includes("grid") || text.includes("schematic")), "only matching rows show: " + s.rows);
 
+    // Every page is found by its own title, and listed in the nav.
+    for (const {id, title} of await page.evaluate(() => WafflePrefs.pages())) {
+      await search.fill(title);
+      s = await state();
+      assert.ok(s.nav.split("|").includes(title), `searching “${title}” lists its page: ${s.nav}`);
+      await page.locator(".prf-nav-item", {hasText: title}).first().click();
+      assert.equal((await state()).shown, id, `searching “${title}” shows its page`);
+    }
+    await search.fill("");
+
     // A page found by a row alone, and its listener: one body listens while it is shown, none once closed.
     await search.fill("zz probe");
     s = await state();

@@ -161,5 +161,7 @@ const size=require("node:fs").readFileSync(require("../support/app-source-paths.
 // 57,500 on 2026-11-29: the list of Butter features out of beta (GRADUATED), which get() and startup read before any lazy module loads.
 // 58,000 on 2026-11-30: Routing › Interactive routing defaults (conflictMode, glossEffort, pushVias) in DEFAULTS, CHOICES and READERS.
 // 60,500 on 2026-12-07: Schematic › separate visible/electrical grid defaults, autoSplitWire and convertSpecialStrings on the existing Schematic page.
-assert.ok(size<60500,"prefs.js "+size+" bytes");
+// 61,000 on 2026-12-18: the page api builds rows from the library's settings parts (setting, actionRow, a group's actions
+// and note), which the pages in other modules now use instead of their own row markup.
+assert.ok(size<61000,"prefs.js "+size+" bytes");
 console.log("SHIM-OK prefs");

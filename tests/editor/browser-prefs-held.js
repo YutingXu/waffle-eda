@@ -11,7 +11,7 @@ module.exports = async function heldSettings(browser) {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.evaluate(async () => (await WaffleLazy.need("WafflePrefs")).open("general"));
-    const input = page.locator("dialog.prf-dialog[open] .prf-row input[type=file]");
+    const input = page.locator("dialog.prf-dialog[open] #prf-settings-sync input[type=file]");
     const confirm = page.locator("dialog.prf-held[open]");
     const current = () => page.evaluate(() => ["extensions.developerMode","general.updateCheck"].map(key=>WafflePrefs.get(key) === true));
     const file = {name:"held.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({
@@ -31,7 +31,7 @@ module.exports = async function heldSettings(browser) {
     const dev = confirm.getByRole("checkbox",{name:/Developer mode/});
     await dev.check();
     assert.deepEqual(await current(),[false,false],"ticking requires a separate confirmation");
-    await confirm.getByRole("button",{name:"Turn on ticked",exact:true}).click();
+    await confirm.getByRole("button",{name:"Turn on",exact:true}).click();
     await confirm.waitFor({state:"hidden"});
     await page.waitForFunction(() => WafflePrefs.get("extensions.developerMode") === true);
     assert.deepEqual(await current(),[true,false],"only the approved guard is enabled");

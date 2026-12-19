@@ -18,7 +18,6 @@
   "dialog | app/shell/extension-host/extension-dev.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/extension-host/extensions.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/prefs-theme-i18n/prefs.js |  | hand-built <dialog>": 1,
-  "dialog | app/shell/prefs-theme-i18n/theme-editor.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/prefs-theme-i18n/theme-picker.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/project-io-staging/editor-files.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/project-io-staging/recover.js |  | hand-built <dialog>": 1,

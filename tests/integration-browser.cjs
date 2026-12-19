@@ -401,7 +401,7 @@ async function firstUseDialogs(browser){
     assert.equal(await prefsPage.evaluate(()=>!!globalThis.WaffleThemePicker),false,"General leaves the Appearance gallery unloaded");
     await search.press("ArrowDown");await prefsPage.keyboard.press("ArrowDown");
     assert.ok(await prefs.getByRole("button",{name:"Appearance",exact:true}).evaluate(b=>b===document.activeElement&&b.getAttribute("aria-current")==="page"));
-    await search.fill("unpacked");await prefs.getByRole("button",{name:"Extensions and Tools",exact:true}).click();
+    await search.fill("unpacked");await prefs.getByRole("button",{name:"Extensions and tools",exact:true}).click();
     await waitFor(prefs.getByRole("switch",{name:"Developer mode: load unpacked extensions from a folder",exact:true}));
     assert.deepEqual(errors,[]);
   }finally{releaseSettings();await prefsPage.close();}

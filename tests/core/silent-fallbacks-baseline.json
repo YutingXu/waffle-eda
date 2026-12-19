@@ -620,7 +620,7 @@
   "shell/prefs-theme-i18n/theme-editor.js|dependency": 9,
   "shell/prefs-theme-i18n/theme-library.js|catch": 6,
   "shell/prefs-theme-i18n/theme-picker.js|catch": 7,
-  "shell/prefs-theme-i18n/theme-picker.js|dependency": 13,
+  "shell/prefs-theme-i18n/theme-picker.js|dependency": 12,
   "shell/prefs-theme-i18n/theme.js|.catch": 2,
   "shell/prefs-theme-i18n/theme.js|catch": 22,
   "shell/prefs-theme-i18n/theme.js|dependency": 3,

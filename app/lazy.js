@@ -625,7 +625,7 @@ globalThis.WaffleLazy = (() => {
   // Colour themes (docs/themes.md): the theme library (schema, built-in themes, registry), the picker
   // (Ctrl/⌘+K Ctrl/⌘+T) with the Appearance gallery, and the theme editor. theme.js stays eager and tiny.
   register("WaffleThemes", {scripts: ["shell/prefs-theme-i18n/theme-library.js"]});
-  register("WaffleThemePicker", {scripts: ["shell/prefs-theme-i18n/theme-picker.js"], css: ["shell/prefs-theme-i18n/theme-ui.css"], deps: ["WaffleThemes"]}, ["theme-picker"]);
+  register("WaffleThemePicker", {scripts: ["shell/prefs-theme-i18n/theme-picker.js"], css: ["shell/palette-search/search.css", "shell/prefs-theme-i18n/theme-ui.css"], deps: ["WaffleThemes", "WaffleUIKit"]}, ["theme-picker"]);
   register("WaffleThemeEditor", {scripts: ["shell/prefs-theme-i18n/theme-editor.js"], css: ["shell/prefs-theme-i18n/theme-ui.css"], deps: ["WaffleThemes", "WaffleThemePicker"]}, ["theme-editor"]);
   // VS Code keys (vscode-keys.js): quick open, the Ctrl+Tab switcher, close/reopen document, focus, F2 rename and
   // the cheat sheet overlay. Prefetched when idle so the document history starts with the session.

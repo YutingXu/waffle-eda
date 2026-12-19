@@ -208,12 +208,12 @@ module.exports = async function adaptiveBrowser(browser) {
     await dialog.getByRole("button", {name: "Clear all learned data…", exact: true}).click();
     const confirmDlg = page.getByRole("dialog", {name: "Clear all learned data?", exact: true});
     await confirmDlg.waitFor({state: "visible"});
-    await confirmDlg.getByRole("button", {name: "Clear All Learned Data", exact: true}).click();
+    await confirmDlg.getByRole("button", {name: "Clear all learned data", exact: true}).click();
     await confirmDlg.waitFor({state: "hidden"});
 
     const afterClearAllText = await summaryItems.allTextContents();
-    assert.equal(afterClearAllText.length, 1, "Clear all updates ul.ui-list to single empty-state item: " + JSON.stringify(afterClearAllText));
-    assert.match(afterClearAllText[0], /Nothing learned yet/i, "ul.ui-list shows empty state after Clear all");
+    assert.deepEqual(afterClearAllText, [], "Clear all empties ul.ui-list: " + JSON.stringify(afterClearAllText));
+    await dialog.locator(".ui-empty", {hasText: "Nothing learned yet"}).waitFor();
     const timersAfterClearAll = await page.evaluate(() => ({
       adaptiveTimers: WaffleAdaptive.activeTimerCount(),
       sensorTimers: WaffleAdaptiveSensors.activeTimerCount(),

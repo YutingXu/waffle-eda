@@ -252,7 +252,7 @@ function collect(root, {selector, source}) {
     if (structure === "centred") {
       let row = named.text.node;
       while (row && !row.contains(node)) row = row.parentElement;
-      const outer = row.getBoundingClientRect(), field = (node.closest(".ui-stepper,.prf-stepper") || node).getBoundingClientRect();
+      const outer = row.getBoundingClientRect(), field = (node.closest(".ui-stepper,.prf-stepper,.ui-settings-control[data-stack]") || node).getBoundingClientRect();
       centreOffset = field.top + field.height / 2 - (outer.top + outer.height / 2);
     }
     const unitScope = node.closest(".ui-field-measure,.ui-stepper-value,.prf-step-value");
@@ -260,6 +260,8 @@ function collect(root, {selector, source}) {
     const stepper = node.closest(".ui-stepper,.prf-stepper"), frame = stepper ? stepper.getBoundingClientRect() : box;
     mirror.pairs[index] = {control:node, frame:stepper || node, caption:named?.text.textNode, unit:unit?.textNode};
     const boxData = {top:frame.top,bottom:frame.bottom,left:frame.left,right:frame.right};
+    // A settings row's stacked control (a field over its button, data-stack) is what its caption centres on.
+    const stack = node.closest(".ui-settings-control[data-stack]")?.getBoundingClientRect();
     const family = segmented ? "segmented" : node.matches("select") ? "native-select" :
       node.matches("textarea") ? "textarea" : node.matches('input[type=number],input[inputmode=decimal]') ? "numeric" :
       native ? "text-edit" : node.matches("output") ? "output" : node.matches('[role=combobox]') ? "custom-combo" :
@@ -274,7 +276,7 @@ function collect(root, {selector, source}) {
       font:`${optionStyle.fontStyle} ${optionStyle.fontWeight} ${optionStyle.fontSize} ${optionStyle.fontFamily}`,
       fontFamily:optionStyle.fontFamily, fontSize:optionStyle.fontSize} : null;
     const matrix = node.closest(".fw-row")?.querySelectorAll(selector).length > 1;
-    return {index, native, value:value || "", segmented, probed, outer:boxData, wrappedEditor:!!stepper,
+    return {index, native, value:value || "", segmented, probed, outer:boxData, captionFrame:stack ? {top:stack.top, bottom:stack.bottom} : null, wrappedEditor:!!stepper,
       multilineField:node.matches("textarea") || optionList,
       label:named?.text.text || node.getAttribute("aria-label") || node.name || node.id || node.placeholder || node.tagName,
       control:node.getAttribute("aria-label") || node.name || node.id || (node.type && node.tagName + "[" + node.type + "]") || node.tagName,
@@ -473,7 +475,8 @@ function centres(item) {
   const capCentre = text => (text.baseline - text.capHeight + (item.multilineField ? text.baseline : text.lastBaseline)) / 2;
   const captionCentre = capCentre(caption);
   // Beside a multiline field the caption's first line is centred on the field's first text line.
-  const fieldCentre = item.multilineField ? (valueText ? capCentre(valueText) : null) : (outer.top + outer.bottom) / 2;
+  const frame = item.captionFrame || outer;
+  const fieldCentre = item.multilineField ? (valueText ? capCentre(valueText) : null) : (frame.top + frame.bottom) / 2;
   return {captionCentre, fieldCentre, captionOffset:fieldCentre === null ? null : captionCentre - fieldCentre};
 }
 
