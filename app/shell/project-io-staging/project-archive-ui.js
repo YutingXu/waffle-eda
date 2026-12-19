@@ -12,16 +12,24 @@ globalThis.WaffleProjectArchiveUI = (() => {
     return G.WaffleBase64.decode(v);
   }
   const packed = G.WaffleBase64.encode;
+  // An index this reader cannot use is kept as it is: not rewritten, not removed (format-2-closure.js).
+  function readable(bytes,ref) {
+    try { return {binding:S.parse(bytes,ref)}; }
+    catch(error) { return {note:S.unreadableNote(ref.path,error.message)}; } // silent: probe (the caller shows the note)
+  }
   async function sidecarPlan({host,entries,prior=[],read,signal}) {
-    const was=[],previous=new Map();
+    const was=[],previous=new Map(),kept=[];
     for(const ref of prior) {
       const file=await read(ref.path);check(file!=null,"Missing retained index: "+ref.path);
-      const bytes=unpack(file),binding=S.parse(bytes,ref);was.push(binding);previous.set(ref.path,{bytes,binding});
+      const bytes=unpack(file),{binding}=readable(bytes,ref);
+      if(!binding){kept.push({ref:{kind:"importIndex",id:ref.id,path:ref.path},sha256:await S.sha(bytes)});continue;}
+      was.push(binding);previous.set(ref.path,{bytes,binding});
     }
     // A new import can be added before the existing reports have ever been opened.
     if(!entries && was.length && !R.capture()?.loadedRetained)R.installRetained(host.fileSession(),was.map(S.restore));
     // Persist authorized input bytes. Repository membership is never part of a save plan.
     const prepared=await S.prepare(entries || R.retained(),{signal});
+    for(const note of prepared.notes)host?.info?.(note);
     const now=prepared.refs.map(r=>S.parse(prepared.files.get(r.path),r)),plan=[];
     const indexes=new Map(now.map(binding=>[binding.ref.path,binding])),logicalHashes=new Map();
     const oldIgnore=await read(S.IGNORE);
@@ -58,13 +66,19 @@ globalThis.WaffleProjectArchiveUI = (() => {
       identities.set(b.ref.path,logicalHashes.get(b.ref.path)??await S.sha(prepared.files.get(b.ref.path)));
       for(const m of S.dependencies(b))identities.set(m.path,m.sha256);
     }
-    return {refs:prepared.refs,plan,members:[...identities].map(([path,sha256])=>({path,sha256}))};
+    for(const {ref,sha256} of kept)identities.set(ref.path,sha256);
+    return {refs:[...prepared.refs,...kept.map(k=>k.ref)],plan,members:[...identities].map(([path,sha256])=>({path,sha256}))};
   }
   async function restoreSidecars({host,session,refs,lease,signal}) {
     const entries=[];
-    for(const ref of refs) {const [f]=await lease.read([ref.path],{signal,purpose:"import report"});entries.push(S.restore(S.parse(unpack(f),ref)));}
+    const notes=[];
+    for(const ref of refs) {
+      const [f]=await lease.read([ref.path],{signal,purpose:"import report"}),{binding,note}=readable(unpack(f),ref);
+      if(binding)entries.push(S.restore(binding));else notes.push(note);
+    }
     if(host.fileSession()!==session)throw Error("The project changed while loading import reports.");
-    R.installRetained(session,entries);
+    R.installRetained(session,entries,notes);
+    for(const note of notes)host.info?.(note);
   }
   async function originalFiles(binding,{host=G.WaffleNavHost,signal,lease:inLease}={}) {
     const lease=inLease||await folderOf(host).readLease({signal,purpose:"retained original"});
@@ -344,7 +358,9 @@ globalThis.WaffleProjectArchiveUI = (() => {
     }
     const verified=await Z.verifyClosure({manifestPath:name,read,signal});
     if(!verified.files.has(S.IGNORE))verified.files.set(S.IGNORE,await read(S.IGNORE));
-    return openFolder((await G.WaffleLazy.need("WaffleBrowserProject")).create(name,verified.files));
+    const opened=await openFolder((await G.WaffleLazy.need("WaffleBrowserProject")).create(name,verified.files));
+    if(opened)for(const {path,reason} of verified.unreadable)G.WaffleNavHost.info(S.unreadableNote(path,reason));
+    return opened;
   }
   return Object.freeze({save,discard,open,openManifest,chooseReference,sidecarPlan,restoreSidecars,originalFiles,useOriginal,chooseSavedExportSnapshot,acquireSavedExportSnapshot});
 })();

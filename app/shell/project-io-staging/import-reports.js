@@ -250,8 +250,9 @@ globalThis.WaffleImportReports = (() => {
     });
   }
   function retained() { return retainedForSession(null); }
-  function installRetained(session, entries) {
-    const old=sessions.get(session), s={...empty(),loadedRetained:true};
+  // unreadable: notes for the project's import records this reader could not use (import-sidecars.js).
+  function installRetained(session, entries, unreadable = []) {
+    const old=sessions.get(session), s={...empty(),loadedRetained:true,unreadable};
     if(old?.loadedRetained)return;
     const present=new Set((old?.all || []).map(e=>e.scopeId));
     for (const entry of [...entries.filter(e=>!present.has(e.scopeId)),...(old?.all || [])]) {
@@ -511,5 +512,6 @@ globalThis.WaffleImportReports = (() => {
     h.registerAction("import-report", () => openDocument());
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
-  return Object.freeze({remember, show, showImport, recent, available, availableForSession, retained, retainedForSession, installRetained, discard, withOriginals, selectedFile:f=>fileGrants.get(f), capture:state, restore, setSourceRules, needsProjection, snapshot, storageVersion, openDocument, sourceDocument, comparison, restoreAppearance, bindSource, provenance, kicadHistoryScope, attach});
+  const unreadable = () => state()?.unreadable || [];
+  return Object.freeze({remember, show, showImport, recent, available, availableForSession, retained, retainedForSession, installRetained, unreadable, discard, withOriginals, selectedFile:f=>fileGrants.get(f), capture:state, restore, setSourceRules, needsProjection, snapshot, storageVersion, openDocument, sourceDocument, comparison, restoreAppearance, bindSource, provenance, kicadHistoryScope, attach});
 })();

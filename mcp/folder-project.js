@@ -42,6 +42,8 @@ globalThis.WaffleMCPFolder = (() => {
     opened.cursor = null;
     opened.version = state.value.sha256;
     opened.members = state.value.members;
+    const I = globalThis.WaffleImportSidecars;
+    opened.importNotes = state.value.unreadable.map(({path, reason}) => I.unreadableNote(path, reason));
     return {source_sha256: opened.version};
   }
 
@@ -130,6 +132,7 @@ globalThis.WaffleMCPFolder = (() => {
     return [{source_rule_counts: counts, source_sha256: version, project_id: opened.root.header.id, project_format: opened.root.header.formatVersion,
       ...(modelDiagnostics.size && {model_diagnostics: [...modelDiagnostics]}),
       ...(formatDiagnostics.length && {format_diagnostics:formatDiagnostics}),
+      ...(opened.importNotes?.length && {import_notes:opened.importNotes}),
       opaque_documents: manifest.members.filter(ref => ref.kind === "opaque").map(({id, fileKind, name}) => ({id, kind: fileKind, name, read_only: true})),
       ...(version && {members: opened.members.map(({path, sha256}) => [path, sha256]),
         manifest_sha256: F.sha256(F.serialize(opened.root))})}, JSON.stringify(result)];
@@ -175,7 +178,7 @@ globalThis.WaffleMCPFolder = (() => {
     const I = globalThis.WaffleImportSidecars;
     const entries = opened.bindings.map(I.restore).filter(entry => !documentId || entry.documents.includes(documentId));
     const groups = entries.map(I.exportProvenance);
-    const head = {source_sha256: opened.version};
+    const head = {source_sha256: opened.version, ...(opened.importNotes.length && {import_notes: opened.importNotes})};
     if (originals) head.originals = entries.flatMap(({index}) => index.inputs.map(input => ({
       kind: "source", path: I.logical(input.sha256), bindingPath: index.ref.path, inputId: input.id,
       sha256: input.sha256, byteLength: input.byteLength})));
@@ -204,7 +207,7 @@ globalThis.WaffleMCPFolder = (() => {
     members.set(I.IGNORE, encoder.encode(I.ignoreText));
     const files = Array.from(members, ([path, data]) => ({path, data: base64(data)}));
     return [{manifest: converted.manifestPath, version, bytes: [...members.values()].reduce((n, data) => n + data.length, 0),
-      retained_inputs: inputs.length}, JSON.stringify(files)];
+      retained_inputs: inputs.length, ...(retained.notes.length && {notes: retained.notes})}, JSON.stringify(files)];
   }
 
   // open_project create: the editor's template, validated, for initial() to write.

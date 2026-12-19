@@ -316,6 +316,10 @@ globalThis.WaffleImportExport = (() => {
       usedFeatures:true,provenance,signal,...(edition ? {edition} : {})};
     const result = await writer(format,snapshot(project),options);
     signal?.throwIfAborted();
+    // An import record the project could not read leaves its exact values out of this export: say so in its report.
+    const unreadable = G.WaffleImportReports?.unreadable?.() || [];
+    if (unreadable.length && Array.isArray(result?.report?.kinds)) result.report.kinds.push({kind:"Exact source values",approximated:unreadable.length,
+      references:unreadable.map(reason => ({status:"approximated",reason}))});
     if (result?.report?.direction !== "export" || result.report.translator !== format || !Array.isArray(result.report.kinds) || (!result.details?.binding && !result.files?.length))
       throw Error(t("import_export.noOutput"));
     return {...result,format,formatLabel:formatName(format,result.details?.edition || edition),name:result.files.length ? nameOf(project,result) : "",summary:summary(result.report)};

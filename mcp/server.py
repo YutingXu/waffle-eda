@@ -1001,7 +1001,8 @@ class Server:
                     **({"source_bridge": self.foreign_project.summary_info()} if self.foreign_project is not None else {}),
                     **({"opaque_documents":self.folder.last["opaque_documents"]} if self.folder and self.folder.last["opaque_documents"] else {}),
                     **({"format_diagnostics":self.folder.last["format_diagnostics"]}
-                       if self.folder and "format_diagnostics" in self.folder.last else {})}
+                       if self.folder and "format_diagnostics" in self.folder.last else {}),
+                    **({"import_notes":self.folder.last["import_notes"]} if self.folder and "import_notes" in self.folder.last else {})}
         if name == "list_library":
             return dict(page([{"id": d["id"], "name": d["name"], "symbol": bool(d.get("symbol")), "footprint": (d.get("footprint") or {}).get("name")} for d in self.defs.values()], a), untrusted_design_text=True)
         if name == "inspect_library_def":
