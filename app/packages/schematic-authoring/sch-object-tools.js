@@ -25,7 +25,7 @@ globalThis.WaffleSchObjectTools = (() => {
     state = {mode, opts, points:[], angle:opts.angle || 0, direction:opts.direction};
     // The status bar's tool name (editor toolName) was set before this state existed: name it now.
     {const tv = typeof document !== "undefined" && document.getElementById("tool-value"); if (tv) tv.textContent = "Place " + (COMMANDS["sch-" + mode] || {sheetsymbol:"sheet symbol", busentry:"bus entry", entry:"sheet entry", textframe:"text frame", harnessconnector:"harness connector", harnessentry:"harness entry", signalharness:"signal harness", compilemask:"compile mask", directive:"directive"}[mode] || mode).toLowerCase();}
-    ctx.info((prompt || "Click to place " + (COMMANDS["sch-" + mode] || mode).toLowerCase() + ".") + (mode === "frame" ? " Escape cancels." : " Space rotates. Escape or right-click ends."));
+    ctx.info((prompt || "Click to place " + (COMMANDS["sch-" + mode] || mode).toLowerCase() + ".") + (mode === "frame" ? " Escape cancels." : (globalThis.WaffleSchObjects.floatingTurns() && ctx.keyHint?.("rotate-ccw", "rotates") || "") + " Escape or right-click ends."));
     ctx.draw();
   }
   async function editNotebookObject(owner, item) {
@@ -291,13 +291,7 @@ globalThis.WaffleSchObjectTools = (() => {
     else ctx.draw();
     return true;
   }
-  function rotate(step) {
-    if (!state) return false;
-    if (state.mode === "power") state.direction = (((state.direction ?? (["gnd", "signal", "earth"].includes(state.opts.style) ? 3 : 1)) + (step < 0 ? 1 : 3)) % 4);
-    else state.angle = ((state.angle || 0) + (step < 0 ? 270 : 90)) % 360;
-    return true;
-  }
   const cancel = () => {++formRequest; state = null;};
   const active = () => !!state;
-  return {command, click, preview, finish, rotate, cancel, active, floating: () => state, arcPoints};
+  return {command, click, preview, finish, cancel, active, floating: () => state, arcPoints};
 })();

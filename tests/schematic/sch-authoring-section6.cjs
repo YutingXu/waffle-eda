@@ -174,7 +174,7 @@ const makeProject = (name = "Sec6", lib = [R_DEF, C_DEF, U_DEF]) => {
   PE.applyField(sch, project, [lbl.id, nlbl.id, pt.id], "angle", 90, defs);
   assert.deepEqual([lbl.angle, nlbl.angle, pt.angle], [90, 90, 90]);
   assert.ok(S.rotatable(lbl) && S.rotatable(nlbl));
-  S.rotateItem(lbl, 90); S.rotateItem(nlbl, 90);
+  WaffleSchPlace.transformItems(sch, defs, [lbl.id], 90); WaffleSchPlace.transformItems(sch, defs, [nlbl.id], 90);
   assert.deepEqual([lbl.angle, nlbl.angle], [180, 180]);
 }
 
@@ -365,7 +365,7 @@ const makeProject = (name = "Sec6", lib = [R_DEF, C_DEF, U_DEF]) => {
   close(blkPoly.x, 15); close(blkPoly.points[0][0], 15);
   PL.apply(sch, defs, [blkPoly.id], "y", "45");
   close(blkPoly.y, 45); close(blkPoly.points[2][1], 57);
-  WaffleSchPlace.mirrorItems(sch, defs, [blkPoly.id], "x");
+  WaffleSchPlace.transformItems(sch, defs, [blkPoly.id], "x");
   const mb = A.bounds(blkPoly.points);
   close(blkPoly.x, mb[0]); close(blkPoly.y, mb[1]); close(blkPoly.w, mb[2] - mb[0]); close(blkPoly.h, mb[3] - mb[1]);
   A.moveItem(blkPoly, 5 - blkPoly.x, 35 - blkPoly.y);
@@ -373,7 +373,7 @@ const makeProject = (name = "Sec6", lib = [R_DEF, C_DEF, U_DEF]) => {
   // Rect compilemask, rect blanket & directive mirror cleanly about an explicit axis
   const mCm = S.make("compilemask", [0, 0], {w: 10, h: 10}), mBl = S.make("blanket", [20, 0], {w: 10, h: 10}), mDir = S.make("directive", [35, 0], {directiveKind: "netClass", netClass: "PWR"});
   const mSch = A.sheet("schematic", "MirrorTest"); mSch.items.push(mCm, mBl, mDir);
-  assert.equal(WaffleSchPlace.mirrorItems(mSch, new Map(), [mCm.id, mBl.id, mDir.id], "x", [20, 0]), 3);
+  assert.equal(WaffleSchPlace.transformItems(mSch, new Map(), [mCm.id, mBl.id, mDir.id], "x", [20, 0]).items.length, 3);
   assert.deepEqual([mCm.x, mBl.x, mDir.x], [30, 10, 5]);
 
   // Altium import (Records 22, 211, 225) & Format-2 native round-trip

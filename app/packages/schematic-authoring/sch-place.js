@@ -1,18 +1,17 @@
 "use strict";
 // Schematic placement (Altium-style, clean-room): repeat placement with auto-increment,
 // the Tab properties popover for the object on the cursor, net label placement without a
-// prompt per click, and Mirror X / Mirror Y for parts, wires and graphics.
+// prompt per click, and rotate, Mirror X and Mirror Y for everything on a sheet.
 //
 // The editor calls in while a tool is active:
 //   beginPart(def)                      a new Place Component session (resets the template)
 //   ghostPart(def, project)             {ref, value, mirror} for the floating part
 //   decorate(part, def, project)        applies the template to a part about to be placed
-//   mirrorGhost(axis, angle)            X/Y while placing a part -> the new ghost angle
-//   mirrorFloating(axis)                X/Y while placing a power port, port, off sheet or bus entry
 //   placeLabel(p, ctx) / labelGhost(p)  net label tool on schematics
 //   placed(mode, opts)                  sch-objects.js after each power port, port or off sheet
 //   popover(ctx)                        Tab: the non-modal properties popover
-//   mirrorItems(doc, defs, ids, axis, pivot?)  mirror objects in place; returns the count
+//   transformItems(doc, defs, ids, by, ...)  turns or mirrors objects in place
+//   transformCommand(action, ctx)       rotate-cw, rotate-ccw, mirror-x and mirror-y, for what is held or selected
 // A part stores mirroring as `mirror: true` (a flip of the symbol's local X before its
 // rotation), which model.js honours in Waffle.world(), so pins, wires and nets follow.
 globalThis.WaffleSchPlace = (() => {
@@ -168,14 +167,10 @@ globalThis.WaffleSchPlace = (() => {
       if (k === "ref") {part.pkgRef = ""; part.sheetId = null;}
     }
   }
-  function mirrorGhost(axis, angle = 0) {
-    part.mirror = !part.mirror;
-    return axis === "x" ? (360 - angle) % 360 : (540 - angle) % 360;
-  }
 
   // ------------------------------------------------------------------ power, ports, labels
   const POWER_PRESETS = [["GND", "gnd"], ["VCC", "bar"], ["+3V3", "bar"], ["+5V", "bar"], ["+12V", "bar"], ["AGND", "signal"], ["EARTH", "earth"]];
-  let lastPower = {text:"GND", style:"gnd"}, names = {port:"PORT1", offsheet:"NET1"}, label = "NetLabel1";
+  let lastPower = {text:"GND", style:"gnd"}, names = {port:"PORT1", offsheet:"NET1"}, label = "NetLabel1", labelAngle = 0;
   const power = () => ({...lastPower});
   const lastName = kind => names[kind] || "NET1";
   // After each placement: power ports remember the net; ports and off sheet connectors step.
@@ -187,9 +182,9 @@ globalThis.WaffleSchPlace = (() => {
     }
     return o;
   }
-  function labelGhost(p) {return {id:"preview", kind:"netlabel", x:p[0], y:p[1], text:label};}
+  function labelGhost(p) {return {id:"preview", kind:"netlabel", x:p[0], y:p[1], text:label, ...(labelAngle && {angle:labelAngle})};}
   function placeLabel(p, ctx) {
-    const item = {id:Waffle.id(), kind:"netlabel", x:p[0], y:p[1], text:label};
+    const item = {...labelGhost(p), id:Waffle.id()};
     ctx.edit(() => ctx.doc().items.push(item), undefined, [item]);
     const was = label;
     if (prefs().autoIncrement) label = increment(label, prefs().step);
@@ -197,268 +192,134 @@ globalThis.WaffleSchPlace = (() => {
     return item;
   }
 
-  // ------------------------------------------------------------------ mirror
-  const norm = a => ((Math.round(a) % 360) + 360) % 360;
-  function mirrorable(i, kind) {
-    if (kind !== "schematic") return false;
-    return i.kind === "part" || !!i.points || ["netlabel", "label", "junction", "power", "port", "offsheet", "busentry", "noerc", "directive", "sheetsymbol", "textframe", "image", "compilemask", "blanket"].includes(i.kind);
+  // ------------------------------------------------------------------ turn and mirror
+  // `by` is degrees clockwise, or "x" / "y" to mirror about the vertical / horizontal line through the centre.
+  const norm = a => ((Math.round(a) % 360) + 360) % 360, r6 = v => +v.toFixed(6);
+  const pointMap = (by, [cx, cy]) => by === "x" ? ([x, y]) => [r6(2 * cx - x), y] : by === "y" ? ([x, y]) => [x, r6(2 * cy - y)]
+    : ([x, y]) => {const q = Waffle.rotate([x - cx, y - cy], by); return [r6(cx + q[0]), r6(cy + q[1])];};
+  // The angle of what points along +x at 0°.
+  const turned = (angle, by) => norm(by === "x" ? 180 - (angle || 0) : by === "y" ? -(angle || 0) : (angle || 0) + by);
+  // A component's, whose mirror flag flips its symbol before it turns.
+  const partAngle = (angle, by) => typeof by === "number" ? turned(angle, by) : norm((by === "x" ? 360 : 540) - (angle || 0));
+  const powerDirection = (d, by) => [0, 90, 180, 270].findIndex(a => a === norm(-turned(-90 * d, by)));
+  const SIDES = ["right", "bottom", "left", "top"], sideOf = (side, by) => SIDES[turned(90 * SIDES.indexOf(side), by) / 90];
+  const setAngle = (i, angle) => {if (norm(i.angle || 0) !== angle) i.angle = angle;};
+  // Turns or mirrors one object, its points mapped by `to`; returns what it could not do.
+  function transformItem(i, by, to) {
+    const S = globalThis.WaffleSchObjects, turn = typeof by === "number";
+    if (turn && by % 90 && i.kind !== "part") return "only components turn by other than 90°";
+    if (turn && S?.upright(i)) return i.kind === "image" ? "an embedded image can't turn" : S.isFrame(i) ? "a frame can't turn" : "a text frame can't turn";
+    if (i.points) {
+      const o = to([0, 0]), along = v => to(v).map((n, k) => r6(n - o[k]));
+      i.points = i.points.map(to);
+      if (i.ellipse) i.ellipse = {...i.ellipse, a:along(i.ellipse.a), b:along(i.ellipse.b)};
+      if (i.bezier) i.bezier = {...i.bezier, controlPoints:i.bezier.controlPoints.map(along)};
+      if (i.kind === "blanket") {const b = Waffle.bounds(i.points); Object.assign(i, {x:b[0], y:b[1], w:r6(b[2] - b[0]), h:r6(b[3] - b[1])});}
+      return "";
+    }
+    if (i.kind === "image" && i.asset) {
+      const at = to([i.x + i.w / 2, i.y + i.h / 2]);
+      Object.assign(i, {x:r6(at[0] - i.w / 2), y:r6(at[1] - i.h / 2)});
+      setAngle(i, turn ? norm((i.angle || 0) + by) : norm(-(i.angle || 0)));
+    } else if (Number.isFinite(i.w)) {
+      const H = i.kind === "harnessconnector" ? globalThis.WaffleSchHarness : null, at = H ? H.entryPoint : S?.entryPoint;
+      const b = Waffle.bounds([to([i.x, i.y]), to([i.x + i.w, i.y + i.h])]);
+      const place = (point, side) => {const q = to(point), k = side === "left" || side === "right" ? 1 : 0; return {side, offset:r6(q[k] - b[k])};};
+      const entries = i.entries?.map(e => ({...e, ...place(at(i, e), sideOf(e.side || (H ? H.oppositeSide(H.pinSide(i)) : "left"), by))}));
+      if (H) Object.assign(i, place(H.pinPoint(i), sideOf(H.pinSide(i), by)));
+      Object.assign(i, {x:b[0], y:b[1], w:r6(b[2] - b[0]), h:r6(b[3] - b[1])}, entries && {entries});
+    } else if (Number.isFinite(i.x)) [i.x, i.y] = to([i.x, i.y]);
+    else return "some objects can't be turned or mirrored";
+    if (i.kind === "part") {
+      setAngle(i, partAngle(i.angle, by));
+      if (!turn) {if (i.mirror) delete i.mirror; else i.mirror = true;}
+    } else if (i.kind === "power") {
+      const d = powerDirection(i.direction || 0, by);
+      if (d !== (i.direction || 0)) i.direction = d;
+    } else if (["port", "offsheet", "directive"].includes(i.kind)) setAngle(i, turned(i.angle, by));
+    else if (i.kind === "busentry") setAngle(i, turn ? turned(i.angle, by) : norm((by === "x" ? 270 : 90) - (i.angle || 0)));
+    else if (["label", "netlabel"].includes(i.kind) && turn) setAngle(i, turned(i.angle, by));
+    return i.kind === "image" && !turn ? "an image's picture is not mirrored" : "";
   }
-  function refPoint(i) {return i.points ? i.points[0] : [i.x, i.y];}
-  function pivotOf(doc, defs, items) {
-    if (items.length === 1 && !items[0].points) return refPoint(items[0]).slice();
-    const pts = [];
-    for (const i of items) {const b = Waffle.bounds(Waffle.itemPoints(i, defs.get?.(i.def), "schematic")); if (b) pts.push([b[0], b[1]], [b[2], b[3]]);}
-    const b = Waffle.bounds(pts) || [0, 0, 0, 0], g = (doc.grid || 1.27) / 2;
-    return [Waffle.snap((b[0] + b[2]) / 2, g), Waffle.snap((b[1] + b[3]) / 2, g)];
+  // The centre a selection turns or mirrors about: one object's own origin, else the middle of the box around the
+  // origin or points of every object that can turn. A turn needs a grid point or the middle of a grid cell to keep
+  // the grid, so it takes the nearest; of equally near ones, the one nearest the objects in document order.
+  function centreOf(doc, items, by) {
+    const free = typeof by === "number" ? items.filter(i => !globalThis.WaffleSchObjects?.upright(i)) : items;
+    if (free.length) items = free;
+    const anchors = items.flatMap(i => i.points || (Number.isFinite(i.w) ? [[i.x, i.y], [i.x + i.w, i.y + i.h]] : [[i.x, i.y]]));
+    if (anchors.length === 1) return anchors[0].slice();
+    const b = Waffle.bounds(anchors), c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+    if (typeof by !== "number") return c;
+    const g = doc.grid || 1.27, far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]), options = [];
+    for (const half of [0, g / 2]) {
+      const at = c.map(v => Math.floor((v - half) / g + 1e-6) * g + half);
+      for (const dx of [0, g]) for (const dy of [0, g]) options.push([r6(at[0] + dx), r6(at[1] + dy)]);
+    }
+    let best = options;
+    for (const anchor of [c, ...anchors]) {
+      const near = Math.min(...best.map(p => far(p, anchor)));
+      best = best.filter(p => far(p, anchor) < near + 1e-6);
+      if (best.length === 1) break;
+    }
+    return best[0];
   }
-  // Mirror the objects among `ids` about a vertical (axis "x") or horizontal ("y") line
-  // through `pivot` (default: a single object's origin, or the selection's centre). Wires
-  // that are not mirrored themselves keep their ends on the moved pins, and a power port, port
-  // or net label sitting on a pin alone (Waffle.pinTags) goes with it; avoidPinShorts: false
-  // leaves both to the plain wire stretch. split: false (mid-drag) leaves cutting a wire under a lone
-  // part to the drop; wired collects what the wire finish changed.
-  function mirrorItems(doc, defs, ids, axis, pivot, touched, {avoidPinShorts = true, detach = false, split = true, wired = null} = {}) {
-    const A = Waffle, set = ids instanceof Set ? ids : new Set(ids);
-    const items = doc.items.filter(i => set.has(i.id) && mirrorable(i, doc.kind || "schematic"));
-    if (!items.length) return 0;
-    const WE = globalThis.WaffleWireEdit;
-    const beforePolys = WE?.wireSnapshot?.(doc, defs, items) || [];
-    const changed = new Set(items);
-    if (touched) for (const item of items) touched.add(item);
-    const c = pivot || pivotOf(doc, defs, items), fx = axis === "x";
-    const m = v => +(2 * (fx ? c[0] : c[1]) - v).toFixed(6);
-    const P = ([x, y]) => fx ? [m(x), y] : [x, m(y)];
-    const regularWires = detach ? [] : doc.items.filter(i => i.kind === "wire" && !set.has(i.id) && !A.isImplicitWire?.(i));
-    const tagsPlan = new Map(), partTags = new Set();
-    if (avoidPinShorts && !detach) {
-      for (const i of items) if (i.kind === "part") {
-        const list = A.pinTags(doc, defs, i, set);
-        tagsPlan.set(i, list);
-        for (const t of list) partTags.add(t.id);
-      }
+  const differs = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].some(k => a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+  // Turns or mirrors the objects among `ids` as one group about `pivot` (default: centreOf). Wires that are not among
+  // them keep their ends on what moved, and a net tag alone on a pin goes with it. Nothing changes when a net
+  // would (refused says why) or with trial:true. Locked objects stay. detach:true leaves attached wires behind;
+  // split:true lets a lone part cut a wire it lands across.
+  // -> {items: the objects that changed, kept: why others did not, refused, wired: what the wire finish changed}
+  function transformItems(doc, defs, ids, by, pivot, touched, {detach = false, split = false, trial = false, query = null} = {}) {
+    const A = Waffle, set = new Set(ids), WE = globalThis.WaffleWireEdit, kept = new Set(), wired = [];
+    const chosen = doc.items.filter(i => set.has(i.id) && i.kind !== "imageMarkup"), items = chosen.filter(i => !i.locked);
+    if (items.length < chosen.length) kept.add("locked objects stay");
+    const result = {items:[], kept, refused:"", wired};
+    if (!items.length) return result;
+    const to = pointMap(by, pivot || centreOf(doc, items, by)), before = items.map(i => ({...i}));
+    let session, beforePolys;
+    // A net tag where a wire ends on the pin stays, unless that would change a net.
+    for (const wiredTags of [false, true]) {
+      const tags = detach ? [] : items.flatMap(i => i.kind === "part" ? A.pinTags(doc, defs, i, set, query, wiredTags) : []);
+      session = WaffleEditSelection.translation(doc, defs, [...items, ...tags], {frameOnly:true, detach, query});
+      beforePolys = WE?.wireSnapshot?.(doc, defs, session.affected, query) || [];
+      session.turn(i => {
+        if (tags.includes(i)) [i.x, i.y] = to([i.x, i.y]);
+        else {const why = transformItem(i, by, to); if (why) kept.add(why);}
+      }, to);
+      result.refused = session.conflict({joins:split});
+      if (!result.refused) break;
+      session.restore();
     }
-    const implicitPlan = new Map();
-    const allImplicit = detach ? [] : doc.items.filter(i => A.isImplicitWire?.(i) && !set.has(i.id));
-    if (allImplicit.length) {
-      const pinTargets = new Map();
-      for (const i of items) if (i.kind === "part") {
-        const a = i.angle || 0, at = P([i.x, i.y]), def = defs.get(i.def);
-        const beforePins = A.pins(i, def, "schematic");
-        const afterPins = A.pins({...i, x:at[0], y:at[1], angle:fx ? norm(360 - a) : norm(540 - a), mirror:!i.mirror}, def, "schematic");
-        for (let k = 0; k < beforePins.length; k++) {
-          if (!A.same(beforePins[k].at, afterPins[k].at)) pinTargets.set(A.pointKey(beforePins[k].at), i);
-        }
-      }
-      const singleArm = new Map();
-      for (const w of regularWires) {
-        if (!w.points || w.points.length < 2 || w.points.every(p => A.same(p, w.points[0]))) continue;
-        for (const end of [w.points[0], w.points.at(-1)]) {
-          const k = A.pointKey(end);
-          if (!pinTargets.has(k) || A.wireArms(end, w.points) !== 1) continue;
-          if (!singleArm.has(k)) singleArm.set(k, new Set());
-          singleArm.get(k).add(w.id);
-        }
-      }
-      for (const w of allImplicit) {
-        const k = A.pointKey(w.points[0]), owner = pinTargets.get(k);
-        if (!owner) continue;
-        const movingAt = new Set([...set, ...partTags, ...(singleArm.get(k) || [])]);
-        if (A.implicitExclusive(doc, defs, w.points[0], movingAt, null, 0)) {
-          if (!implicitPlan.has(owner)) implicitPlan.set(owner, []);
-          implicitPlan.get(owner).push(w);
-        }
-      }
-    }
-    const movedIds = new Set(set);
-    for (const i of items) {
-      if (i.kind === "part") {
-        const a = i.angle || 0, at = P([i.x, i.y]), def = defs.get(i.def);
-        const old = A.pins(i, def, "schematic").map(q => q.at), keys = new Set(old.map(A.pointKey));
-        const attached = regularWires.filter(w => !w.points.every(p => A.same(p, w.points[0])) && (keys.has(A.pointKey(w.points[0])) || keys.has(A.pointKey(w.points.at(-1)))));
-        const saved = attached.map(w => w.points.map(q => q.slice()));
-        const tags = avoidPinShorts ? (tagsPlan.get(i) || []) : [];
-        const before = attached.length || tags.length ? A.pinGroups(doc.items, defs) : null;
-        const partImplicit = implicitPlan.get(i) || [];
-        const moved = A.transformPart({kind:"schematic", items:doc.items, grid:doc.grid}, i, def, {x:at[0], y:at[1], angle:fx ? norm(360 - a) : norm(540 - a), mirror:!i.mirror}, [...regularWires, ...partImplicit, ...tags], {defs, avoidPinShorts, selected: movedIds});
-        for (const obj of moved) { movedIds.add(obj.id); changed.add(obj); if (touched) touched.add(obj); }
-        if (!i.mirror) delete i.mirror;
-        // Pins that swapped sides drag their wires across each other; when that would join or
-        // split nets, each wire leaves its pin outward and loops around instead, if that keeps them.
-        if (before && !A.sameGroups(before, A.pinGroups(doc.items, defs))) {
-          const routed = attached.map(w => w.points);
-          attached.forEach((w, n) => {w.points = saved[n];});
-          detour(doc, defs, i, def, old, attached, saved, before);
-          if (A.sameGroups(before, A.pinGroups(doc.items, defs))) {for (const wire of attached) {changed.add(wire); if (touched) touched.add(wire);}}
-          else attached.forEach((w, n) => {w.points = routed[n];});
-        }
-        continue;
-      }
-      if (i.points) {
-        i.points = i.points.map(P);
-        if (i.kind === "blanket" && i.points.length >= 3) {
-          const b = A.bounds(i.points);
-          i.x = b[0]; i.y = b[1]; i.w = b[2] - b[0]; i.h = b[3] - b[1];
-        }
-        continue;
-      }
-      switch (i.kind) {
-        case "sheetsymbol": {
-          // Wires that are not mirrored themselves keep their ends on the moved entries, unless
-          // their new routes would join or split nets; then they stay where they were.
-          const follow = detach ? null : globalThis.WaffleSchObjects?.entryWires(doc, defs, i, set);
-          const held = (follow?.affected || []).map(o => [o, o.points, o.x, o.y]);
-          const nets = () => {const c = A.connectivity({kind:"schematic", items:doc.items}, defs); return held.map(([o]) => c.byWire.get(o.id) || "");};
-          const before = held.length ? {nets:nets(), pins:A.pinGroups(doc.items, defs)} : null;
-          if (fx) i.x = m(i.x + i.w); else i.y = m(i.y + i.h);
-          for (const e of i.entries || []) {
-            if (fx) {if (e.side === "left" || e.side === "right") e.side = e.side === "left" ? "right" : "left"; else e.offset = +(i.w - e.offset).toFixed(6);}
-            else if (e.side === "top" || e.side === "bottom") e.side = e.side === "top" ? "bottom" : "top"; else e.offset = +(i.h - e.offset).toFixed(6);
-          }
-          if (!follow) break;
-          follow.apply(); follow.finish();
-          if (before && (shorted(before.nets, nets()) || !A.sameGroups(before.pins, A.pinGroups(doc.items, defs)))) {
-            const added = new Set(follow.affected.filter(o => !held.some(([h]) => h === o)));
-            for (const [o, points, x, y] of held) if (points) o.points = points; else [o.x, o.y] = [x, y];
-            let n = 0;
-            for (const o of doc.items) if (!added.has(o)) doc.items[n++] = o;
-            doc.items.length = n;
-          } else for (const obj of follow.affected) {changed.add(obj); if (touched) touched.add(obj);}
-          break;
-        }
-        case "textframe": case "image": case "compilemask": case "blanket": {
-          const x0 = Math.min(i.x, i.x + i.w), y0 = Math.min(i.y, i.y + i.h), w = Math.abs(i.w), h = Math.abs(i.h);
-          i.x = fx ? m(x0 + w) : x0; i.y = fx ? y0 : m(y0 + h); i.w = w; i.h = h;
-          break;
-        }
-        default: {
-          const at = P([i.x, i.y]); i.x = at[0]; i.y = at[1];
-          if (i.kind === "power") {
-            const d = i.direction || 0;
-            if (fx && (d === 0 || d === 2)) i.direction = 2 - d;
-            if (!fx && (d === 1 || d === 3)) i.direction = 4 - d;
-          } else if (i.kind === "port" || i.kind === "offsheet" || i.kind === "directive") i.angle = fx ? norm(180 - (i.angle || 0)) : norm(-(i.angle || 0));
-          else if (i.kind === "busentry") i.angle = fx ? norm(270 - (i.angle || 0)) : norm(90 - (i.angle || 0));
-        }
-      }
-    }
-    if (WE?.finish) {
-      const finished = WE.finish(doc, defs, changed, {allowSplit: split && items.length === 1 && items[0].kind === "part", beforePolys});
-      if (touched) for (const j of finished) touched.add(j);
-      wired?.push(...finished);
-    }
-    return items.length;
+    if (result.refused) return result;
+    result.items = items.filter((i, n) => differs(before[n], i));
+    if (trial) {session.restore(); return result;}
+    session.finish();
+    const changed = [...result.items, ...session.affected.filter(i => !items.includes(i))];
+    wired.push(...WE?.finish?.(doc, defs, changed, {allowSplit:split && items.length === 1, forceSplit:split, beforePolys, query}) || []);
+    for (const item of [...changed, ...wired]) touched?.add(item);
+    return result;
   }
-  // True when two wires on different nets (or unconnected) now share one.
-  function shorted(before, after) {
-    for (let x = 0; x < after.length; x++) for (let y = x + 1; y < after.length; y++)
-      if (after[x] && after[x] === after[y] && before[x] !== before[y]) return true;
-    return false;
+  const sentence = text => text[0].toUpperCase() + text.slice(1) + ".";
+  function report({items, kept, refused = ""}, by) {
+    const done = by === "x" ? "mirrored horizontally" : by === "y" ? "mirrored vertically" : "rotated";
+    if (refused) return "Not " + done + ": " + refused + ". Move or select the wires too.";
+    return [items.length ? items.length + (items.length === 1 ? " object " : " objects ") + done + "."
+      : kept.size ? "" : "Nothing changes when this selection is " + done + ".", ...[...kept].map(sentence)].filter(Boolean).join(" ");
   }
-  // Re-route each wire end from its old pin position to the pin's new one. The wire is cut
-  // back one step from the old pin (which the other pin now occupies), or to the nearest
-  // T-join before that, keeping the T-joins along it, and reconnected with a side step
-  // (alternating sides, widening).
-  function detour(doc, defs, part, def, old, attached, saved, before) {
-    const A = Waffle, now = A.pins(part, def, "schematic").map(q => q.at), g = Math.max(doc.grid || 1.27, 1.27) * 2;
-    const moved = new Map(old.map((q, n) => [A.pointKey(q), now[n]]));
-    const r6 = q => q.map(c => +c.toFixed(6)), moving = new Set([part.id]);
-    const xs = [...now.map(q => q[0]), part.x], ys = [...now.map(q => q[1]), part.y];
-    const bx0 = Math.min(...xs), bx1 = Math.max(...xs), by0 = Math.min(...ys), by1 = Math.max(...ys);
-    const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
-    const ends = [];
-    for (let wi = 0; wi < attached.length; wi++) {
-      const w = attached[wi], base = saved ? saved[wi] : w.points;
-      for (const end of [0, 1]) {
-        const pts = end ? base.slice().reverse() : base.slice(), O = pts[0], T = moved.get(A.pointKey(O));
-        if (!T || A.same(T, O) || pts.length < 2) continue;
-        ends.push({wi, w, end, pts, O, T});
-      }
+  // Turns or mirrors the object on the cursor of a Place tool; false when it looks the same either way.
+  function transformFloating(by) {
+    const s = globalThis.WaffleSchObjects?.floating?.();
+    if (s?.mode === "power") {
+      const was = s.direction ?? (["gnd", "signal", "earth"].includes(s.opts.style || "gnd") ? 3 : 1);
+      s.direction = powerDirection(was, by);
+      return s.direction !== was;
     }
-    const attempts = [];
-    for (const bypassAll of [false, true]) for (const step of [g, g / 2, g / 4, g * 1.5]) for (const sideSign of [1, -1]) attempts.push([step, sideSign, bypassAll]);
-    for (const [step, sideSign, bypassAll] of attempts) {
-      if (saved) attached.forEach((w, n) => { w.points = saved[n].map(q => q.slice()); });
-      // Compute raw tap clearance and edge grouping for each wire end.
-      const edgeLists = new Map(), oEdgeLists = new Map();
-      const info = ends.map(item => {
-        const {w, end, O, T} = item;
-        const pts = end ? w.points.slice().reverse() : w.points.slice();
-        const horizontal = Math.abs(T[0] - cx) >= Math.abs(T[1] - cy);
-        const dir = horizontal ? (T[0] >= cx ? 1 : -1) : (T[1] >= cy ? 1 : -1);
-        const eKey = (horizontal ? "h" : "v") + dir;
-        if (!edgeLists.has(eKey)) edgeLists.set(eKey, []);
-        edgeLists.get(eKey).push(item);
-        const oHoriz = Math.abs(O[0] - cx) >= Math.abs(O[1] - cy);
-        const oDir = oHoriz ? (O[0] >= cx ? 1 : -1) : (O[1] >= cy ? 1 : -1);
-        const oKey = (oHoriz ? "h" : "v") + oDir;
-        if (!oEdgeLists.has(oKey)) oEdgeLists.set(oKey, []);
-        oEdgeLists.get(oKey).push(item);
-        const adj = pts[1], len = Math.hypot(adj[0] - O[0], adj[1] - O[1]);
-        const maxTap = Math.min(step, len * 0.75, ...A.wireTaps(doc.items, defs, {id: w.id, points: [O, adj]}, moving).map(p => Math.hypot(p[0] - O[0], p[1] - O[1])));
-        return {item, pts, horizontal, dir, eKey, oKey, adj, len, maxTap, tap: 0};
-      });
-      const oRank = new Map();
-      for (const [, list] of oEdgeLists) {
-        const n = list.length;
-        list.forEach((it, idx) => oRank.set(it, {idx, n}));
-      }
-      // Reserve [0, minGap/2) for outward P1 lanes and [minGap/2, minGap] for staggered R0 drops
-      // so no outward pin turn overlaps any drop corner or surviving wire segment.
-      const minGap = new Map();
-      for (const row of info) {
-        const {item, len, maxTap, oKey} = row;
-        const {idx, n} = oRank.get(item);
-        const frac = 0.55 + 0.4 * (n - idx) / (n + 1);
-        row.tap = len > 1e-6 && maxTap > 1e-6 ? Math.max(Math.min(maxTap, 0.2), maxTap * frac) : 0;
-        if (row.tap > 0) minGap.set(oKey, Math.min(minGap.get(oKey) ?? Infinity, maxTap * 0.5));
-      }
-      const edgeCounts = new Map();
-      let bypassIdx = 0;
-      for (const row of info) {
-        const {item, pts, horizontal, dir, eKey, adj, len, tap} = row;
-        const {w, end, O, T} = item;
-        const edgeIdx = edgeCounts.get(eKey) || 0, edgeTotal = edgeLists.get(eKey).length;
-        edgeCounts.set(eKey, edgeIdx + 1);
-        const rest = len > tap && tap > 0 ? [r6([O[0] + (adj[0] - O[0]) / len * tap, O[1] + (adj[1] - O[1]) / len * tap]), ...pts.slice(1)] : pts.slice(1);
-        const avail = minGap.get(eKey);
-        const laneStep = avail ? avail / (edgeTotal + 1) : step / 2;
-        const outDist = (horizontal ? (dir > 0 ? bx1 - T[0] : T[0] - bx0) : (dir > 0 ? by1 - T[1] : T[1] - by0)) + (edgeIdx + 1) * laneStep;
-        const P1 = horizontal ? [T[0] + dir * outDist, T[1]] : [T[0], T[1] + dir * outDist], R0 = rest[0];
-        const collinear = horizontal ? Math.abs(P1[1] - R0[1]) < 1e-6 : Math.abs(P1[0] - R0[0]) < 1e-6;
-        const sameSide = (collinear || !bypassAll) && (horizontal ? (dir > 0 ? R0[0] >= bx1 - 1e-6 : R0[0] <= bx0 + 1e-6) : (dir > 0 ? R0[1] >= by1 - 1e-6 : R0[1] <= by0 + 1e-6));
-        let mid;
-        if (sameSide) {
-          mid = [P1, horizontal ? [P1[0], R0[1]] : [R0[0], P1[1]]];
-        } else {
-          const s = sideSign * (bypassIdx % 2 ? -1 : 1), bOff = (1 + (bypassIdx >> 1)) * step;
-          bypassIdx++;
-          if (horizontal) {
-            const by = s > 0 ? by1 + bOff : by0 - bOff;
-            mid = [P1, [P1[0], by], [R0[0], by]];
-          } else {
-            const bx = s > 0 ? bx1 + bOff : bx0 - bOff;
-            mid = [P1, [bx, P1[1]], [bx, R0[1]]];
-          }
-        }
-        const route = [T, ...mid, ...rest].map(r6);
-        const clean = route.filter((q, n) => !n || !A.same(q, route[n - 1]));
-        w.points = end ? clean.reverse() : clean;
-      }
-      if (!before || A.sameGroups(before, A.pinGroups(doc.items, defs))) return;
-    }
-  }
-  // X / Y on a power port, port, off sheet connector or bus entry on the cursor.
-  function mirrorFloating(axis) {
-    const s = globalThis.WaffleSchObjects?.floating?.(), fx = axis === "x";
-    if (!s) return false;
-    if (s.mode === "power") {
-      const d = s.direction ?? (["gnd", "signal", "earth"].includes(s.opts.style || "gnd") ? 3 : 1);
-      if (fx && (d === 0 || d === 2)) s.direction = 2 - d; else if (!fx && (d === 1 || d === 3)) s.direction = 4 - d; else s.direction = d;
-      return true;
-    }
-    if (s.mode === "port" || s.mode === "offsheet" || s.mode === "directive") {s.angle = fx ? norm(180 - (s.angle || 0)) : norm(-(s.angle || 0)); return true;}
-    if (s.mode === "busentry") {s.angle = fx ? norm(270 - (s.angle || 0)) : norm(90 - (s.angle || 0)); return true;}
-    return false;
+    if (!globalThis.WaffleSchObjects?.floatingTurns() || s.mode === "text" && typeof by !== "number") return false;
+    const item = {kind:s.mode === "text" ? "label" : s.mode, x:0, y:0, angle:s.angle || 0}, was = item.angle;
+    transformItem(item, by, p => p);
+    s.angle = item.angle;
+    return s.angle !== was;
   }
 
   // ------------------------------------------------------------------ No ERC on unused pins
@@ -636,7 +497,8 @@ globalThis.WaffleSchPlace = (() => {
     row("", go);
     // The keys while placing, in inline keycaps: Enter resumes as the button does.
     const hint = el("p", null, "ui-section-note"), key = k => WaffleShortcut.render(k, {variant: "inline-keycap", node: el("span")});
-    hint.append(key("Enter"), " resumes · ", key("Space"), " rotates · ", key("X"), " / ", key("Y"), " mirror");
+    const rotate = globalThis.WaffleKeymap?.hintKey("rotate-ccw", "schematic"), flips = !["label", "text"].includes(kind);
+    hint.append(key("Enter"), " resumes", ...(rotate ? [" · ", key(rotate), " rotates"] : []), ...(flips ? [" · ", key("X"), " / ", key("Y"), " mirror"] : []));
     section.append(hint);
     form.onsubmit = e => {e.preventDefault(); closePopover(ctx); ctx.info("Click to place. Escape or right-click ends.");};
     box.addEventListener("keydown", e => {if (e.key === "Escape") {e.preventDefault(); e.stopPropagation(); closePopover(ctx);}});
@@ -664,46 +526,46 @@ globalThis.WaffleSchPlace = (() => {
     return true;
   }
 
-  function mirrorCommand(action,{doc,defs,pcb,tool,pending,paste,drag,movingObject,pointer,selection,ghostAngle,
-    setGhostAngle,edit,invalidateViews,makeTranslation,draw,info}) {
-    const axis = action === "mirror-x" ? "x" : "y", word = axis === "x" ? "horizontally" : "vertically";
-    if (pcb()) {info("Mirror X/Y is for schematics. On boards, L flips a component to the other side."); return;}
-    if (tool === "place" && pending) {setGhostAngle(mirrorGhost(axis,ghostAngle)); info("Mirrored " + word + "."); draw(); return;}
-    if (tool === "sch-place") {info(mirrorFloating(axis) ? "Mirrored " + word + "." : "This object does not mirror."); draw(); return;}
+  const ACTIONS = {"rotate-cw":90, "rotate-ccw":-90, "mirror-x":"x", "mirror-y":"y"};
+  function transformCommand(action, {doc, defs, tool, pending, paste, drag, field, selection, ghostAngle, setGhostAngle, liftDrag, guardLocked, query,
+    edit, invalidateViews, draw, info}) {
+    const by = ACTIONS[action], turn = typeof by === "number", done = report({items:[], kept:new Set()}, by).replace(/^.* is /, "").replace(".", "");
+    const say = changed => {info(changed ? sentence(done) : turn ? "This object has no direction to turn." : "This object looks the same mirrored."); draw();};
+    if (field) {if (turn) field(by); else info("A component's text does not mirror."); return;}
+    if (tool === "place" && pending) {
+      if (!turn) part.mirror = !part.mirror;
+      setGhostAngle(partAngle(ghostAngle, by)); say(true);
+      return;
+    }
+    if (tool === "sch-place") {say(transformFloating(by)); return;}
+    if (tool === "label") {if (turn) labelAngle = norm(labelAngle + by); say(turn); return;}
     if (tool === "paste" && paste) {
-      mirrorItems({kind:"schematic",grid:doc().grid,items:paste.items},paste.defs,new Set(paste.items.map(item => item.id)),axis,[0,0]);
-      paste.bounds = Waffle.docBounds({...doc(),outline:[],items:paste.items},paste.defs);
-      draw();
+      const result = transformItems({kind:"schematic", grid:doc().grid, items:paste.items}, paste.defs, paste.items.map(i => i.id), by, [0, 0]);
+      paste.bounds = Waffle.docBounds({...doc(), outline:[], items:paste.items}, paste.defs);
+      info(report(result, by)); draw();
       return;
     }
-    if (drag?.kind === "move" && drag.before && !drag.segment) {
-      const touched = drag.mirrorItems ??= new Set();
-      for (const item of drag.translation.affected) touched.add(item);
-      drag.translation.apply(0,0);
-      drag.translation.finish();
-      mirrorItems(doc(),defs(),selection,axis,drag.anchor,touched,{avoidPinShorts:true,detach:!!drag.detach,split:false});
+    if (drag) {
+      if (drag.kind !== "move" || drag.segment) {info("Finish the drag first."); return;}
+      if (!drag.before && !liftDrag()) return;
+      const items = drag.translation.affected.filter(i => selection.has(i.id)), before = new Map(items.map(i => [i, {...i}])), kept = new Set();
+      // Its centre before the move, which the move then adds.
+      const to = pointMap(by, centreOf(doc(), items, by).map((v, k) => r6(v - (drag.lastDelta?.[k] || 0))));
+      drag.translation.turn(i => {const why = transformItem(i, by, to); if (why) kept.add(why);}, to);
       invalidateViews(doc());
-      drag.lastDelta = null;
-      drag.translation = makeTranslation(drag.frameOnly, drag.detach);
-      const nextPolys = globalThis.WaffleWireEdit?.wireSnapshot?.(doc(), defs(), drag.translation.affected) || [];
-      drag.beforePolys = drag.beforePolys ? [...drag.beforePolys, ...nextPolys] : nextPolys;
-      if (pointer) drag.translation.apply(...drag.anchor.map((v,k) => Waffle.snap(v+pointer[k]-drag.origin[k],Waffle.snapStep(doc()))-v));
-      invalidateViews(doc());
-      info("Mirrored " + word + ".");
-      draw();
+      info(report({items:items.filter(i => differs(before.get(i), i)), kept}, by)); draw();
       return;
     }
-    const ids = tool === "move-object" && movingObject ? new Set([movingObject.item.id]) : selection;
-    if (!ids.size) {info("Select parts, wires or graphics to mirror. While placing or dragging, press X or Y."); return;}
-    const touched = new Set();
-    let count = 0;
-    edit(() => {count = mirrorItems(doc(),defs(),ids,axis,undefined,touched,{avoidPinShorts:true});},undefined,touched);
-    info(count ? count + (count === 1 ? " object" : " objects") + " mirrored " + word + "." : "Nothing in the selection mirrors.");
+    if (!selection.size) {info("Select objects to rotate or mirror, or press the key while placing or dragging."); return;}
+    if (!guardLocked(selection)) return;
+    const run = (touched, trial) => transformItems(doc(), defs(), selection, by, undefined, touched, {trial, query}), result = run(null, true);
+    if (result.items.length) {const touched = new Set(); edit(() => {run(touched, false);}, undefined, touched);}
+    info(report(result, by));
   }
 
-  return Object.freeze({prefs, setPrefs, toggleAutoIncrement, increment, nextFree, prefixOf, refsIn, beginPart, ghostPart, decorate, setTemplate, mirrorGhost,
+  return Object.freeze({prefs, setPrefs, toggleAutoIncrement, increment, nextFree, prefixOf, refsIn, beginPart, ghostPart, decorate, setTemplate,
     power, unusedPins, noErcUnused, noErcCommand, lastName, placed, labelGhost, placeLabel, label:() => label, setLabel:t => {label = String(t);}, POWER_PRESETS,
-    mirrorItems, mirrorFloating, mirrorCommand, popover, closePopover:() => closePopover(null, false), isOpen:() => !!pop?.isConnected});
+    transformItems, transformCommand, popover, closePopover:() => closePopover(null, false), isOpen:() => !!pop?.isConnected});
 })();
 // Edit › Auto-increment toggle, registered once the navigation host exists.
 globalThis.WaffleNavHost?.registerAction?.("sch-auto-increment", () => {
