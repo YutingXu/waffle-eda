@@ -127,7 +127,7 @@ globalThis.WaffleDesignQueryIndex = (() => {
       return;
     }
     const kind=projection.placedKind(doc,item), childKind=doc.kind === "pcb" ? "pad" : "pin";
-    const parent=mode==="object" || kind===mode || mode==="part" && partKinds.has(kind) || mode==="note" && kind==="textframe" && !!G.Waffle?.isNoteTextFrame?.(item);
+    const parent=mode==="object" || kind===mode || mode==="part" && partKinds.has(kind);
     const children=kind==="part" && (mode==="object" || mode===childKind);
     if(!parent && !children || ctx.authority?.canReadItem && !ctx.authority.canReadItem(owner,doc.id))return;
     for(const row of projection.projectOwner(doc,item,ctx,{parent,terminals:children}))insert(cache,row,owner);

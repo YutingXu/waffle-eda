@@ -401,9 +401,7 @@ globalThis.WaffleDesignQuery = (() => {
       function acceptsKind(row) {
         if(kind==="object")return true;
         const k = ctx.kindOf(row);
-        // A note is a text frame flagged as a note (Waffle.isNoteTextFrame) or a rich notebook frame.
         return k === kind || kind === "part" && ["resistor","capacitor","inductor","led"].includes(k) ||
-          kind === "note" && k === "textframe" && !!G.Waffle?.isNoteTextFrame?.(row.item || row) ||
           partKind && k === "part" && ctx.partType(row) === kind;
       }
       const rowAllowed=row=>ctx.canReadDoc(row.docId || ctx.doc?.id) && (ctx.authority?.canReadItem?.(row.ownerId || row.id,row.docId || ctx.doc?.id) ?? true);
