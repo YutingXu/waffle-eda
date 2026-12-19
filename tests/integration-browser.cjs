@@ -594,6 +594,7 @@ async function main(){
     if(process.argv.includes("--editing-only")){await require("./editor/browser-editing-input.js")(browser);return;}
     if(process.argv.includes("--cold-drag-reroute-only")){await require("./pcb/browser-cold-drag-reroute.js")(browser);return;}
     if(process.argv.includes("--track-slide-only")){await require("./pcb/browser-track-slide.js")(browser);return;}
+    if(process.argv.includes("--live-tools-only")){await require("./pcb/browser-live-tools.cjs")(browser);return;}
     if(process.argv.includes("--bus-reroute-only")){await require("./pcb/browser-bus-reroute.cjs")(browser);return;}
     if(process.argv.includes("--schematic-terminal-drag-only")){await require("./schematic/browser-sch-terminal-drag.js")(browser);return;}
     const zoomCase=["settle","surfaces"].find(name=>process.argv.includes("--zoom-"+name+"-only"));
@@ -913,6 +914,7 @@ async function main(){
     await require("./pcb/browser-bus-reroute.cjs")(browser);
     await require("./pcb/browser-route-corridor.js")(browser);
     await require("./pcb/browser-polygon-actions.cjs")(browser);
+    await require("./pcb/browser-live-tools.cjs")(browser);
     await require("./pcb/browser-board-cutouts.cjs")(browser);
     await require("./pcb/browser-pour-cutout.cjs")(browser);
     await require("./pcb/browser-waffle-icon.cjs")(browser);

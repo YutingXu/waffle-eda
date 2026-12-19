@@ -11932,7 +11932,7 @@ globalThis.WafflePolygonPour=(()=>{
     const base = {doc, defs, unit: project.units || "mm", edit, info, layer: layer || "Top", options: {project}};
     const draw = globalThis.WafflePCBDraw;
     if (selected?.kind === "polygon" && !draw?.drawPour) { open({...base, polygon: selected}); return; }
-    if (draw?.drawPour(base)) return;
+    if (draw?.drawPour()) return;
     if (!doc.outline?.length) { info("Set the board perimeter first."); return; }
     open({...base, outline: doc.outline.map(p => [...p])});
   }

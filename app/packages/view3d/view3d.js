@@ -2019,7 +2019,7 @@ void main(){
         case "move-object": case "view3d-move": case "view3d-snap-face": case "rotate": case "rotate-ccw": case "rotate-cw": case "view3d-rotate": case "flip-side":
           return runEditCommand(a, param);
       }
-      if (BLOCKED.test(a)) { ctx.info?.("Press 2 to return to the 2D layout for that command."); return true; }
+      if (BLOCKED.test(a) || Object.hasOwn(globalThis.WafflePCBDraw?.TOOLS || {}, a)) { ctx.info?.("Press 2 to return to the 2D layout for that command."); return true; }
       return false;
     }
     function refresh() {

@@ -436,6 +436,14 @@ globalThis.WaffleKeymap = (() => {
     ["rename-object","Rename designator or net","Edit",{short:"Rename"}],["cheatsheet","Keyboard cheat sheet (overlay)","Help",{short:"Cheat sheet"}],
     ["shortcuts","Keyboard shortcut cheat sheet","Help"],["about","About Waffle","Help"],["licenses","Licences","Help"],["tutorial","Your first board tutorial","Help",{short:"Tutorial"}]
   ];
+  // What an action edits, for the editor to ask before it runs one under a live operation (editor.js ready): the
+  // selection, a turn (of the selection, or of what is being moved), the board as it stands, or the grid.
+  const EDITS=new Map(Object.entries({
+    selection:"cut duplicate delete nudge align-left align-right align-top align-bottom align-hcenter align-vcenter distribute-h distribute-v align-grid align-dialog make-row make-column spacing-h-more spacing-h-less spacing-v-more spacing-v-less lock unlock union-create union-add union-break swap-components swap-components-origin swap-variant swap-variant-back swap-variant-pick swap-library polygon-combine",
+    turn:"rotate rotate-cw rotate-ccw flip-side mirror-x mirror-y",
+    board:"repour repour-selected fence-selected polygon-subtract autoroute-all autoroute-net autoroute-connection autoroute-component autoroute-area autoroute-room fanout teardrops annotate-quiet annotate-force annotate-reset unroute-all unroute-connection unroute-component unroute-room delete-net-copper designators-place phase-tune-static diffpair-retrace diffpair-gloss route-gloss route-retrace route-tabs route-tabs-trapezoid route-bus bus-reroute bus-tune-group meander-retune meander-regenerate meander-remove",
+    grid:"grid-next grid-picker grid-custom"
+  }).flatMap(([kind,list])=>list.split(" ").map(a=>[a,kind])));
   const CATEGORIES=["File","Edit","Place","Routing","Cursor","View","Window","Design","Tools","Project","Reports","Help","Extensions"];
   const commands=new Map();
   let commandOrder=0;
@@ -963,7 +971,7 @@ globalThis.WaffleKeymap = (() => {
     CTRL,SHIFT,ALT,META,MODS,MODIFIER,SPACE,ESCAPE,ENTER,
     eventKey,eventMask,impliesShift:k=>k>=0&&shifted[k],table,isPrefix,live,anyPass,firstPass,hintText,invoke,
     parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,contextOf,describeWhen,
-    commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,categories:()=>CATEGORIES.slice(),
+    commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,edits:a=>EDITS.get(a)||"",categories:()=>CATEGORIES.slice(),
     documentFitRegistration,documentFitEntry,documentFitBinding,
     registerCommand,unregisterCommand,
     bindingsFor,setBindings,addBinding,replaceBinding,removeBinding,setWhen,resetCommand:id=>setBindings(id,null),

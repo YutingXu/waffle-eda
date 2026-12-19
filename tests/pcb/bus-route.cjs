@@ -905,7 +905,8 @@ require("../support/async-suite.cjs")(async () => {
     const plan = session.commit();
     assert.ok(plan.swaps.length);
     for (const m of plan.modify) { const p = board.items.find(i => i.id === m.id); if (m.pinNets) p.pinNets = m.pinNets; }  // the editor's edit
-    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(calls, [], "nothing before the editor has placed the route");
+    plan.applied();
     assert.deepEqual(calls, ["derive"], "no second undo step");
   }
   console.log("ok - pin swaps back-annotate in the route's undo step");
