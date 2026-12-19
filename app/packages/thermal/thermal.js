@@ -574,11 +574,11 @@ globalThis.WaffleThermal = (() => {
     if (n * nl > S.maxNodes * 2.5) throw Error("The grid needs " + n * nl + " nodes; raise the pitch.");
     // Copper of every net.
     const P = globalThis.WafflePDN, CS = globalThis.WaffleCopperSolver;
-    const pourLayer = new Set();
+    const pourLayer = new Set(), own = new Set();   // own: layers that carry copper objects of their own
     const {poured, missingReader} = P?.readPourRings?.(
       doc,
       r => index.has(r.layer),
-      (r, rings) => { L[index.get(r.layer)].shapes.push(rings); if (r.polygon == null) pourLayer.add(r.layer); },
+      (r, rings) => { L[index.get(r.layer)].shapes.push(rings); own.add(index.get(r.layer)); if (r.polygon == null) pourLayer.add(r.layer); },
       r => notes.push("A pour region on " + r.layer + " could not be read.")
     ) || {poured: new Set(), missingReader: Boolean(doc.pcbDrawing?.pours?.length)};
     if (missingReader) notes.push("Poured copper could not be read; polygons are assumed solid.");
@@ -611,14 +611,21 @@ globalThis.WaffleThermal = (() => {
       const l = index.get(i.layer || "Top");
       if (l == null || i.keepout || i.cutout || i.shelved) continue;
       if (i.kind === "polygon") {
+        own.add(l);
         if (poured.has(i.id) || pourLayer.has(i.layer) || !Array.isArray(i.points) || i.points.length < 3) continue;
         L[l].shapes.push([flat(i.points)]); assumed++;
       } else if ((i.kind === "track" || i.kind === "graphic") && Array.isArray(i.points)) {
-        if (i.fill && i.closed !== false && i.points.length >= 3) L[l].shapes.push([flat(i.points)]);
-        else if (i.kind === "track" && i.points.length >= 2 && +i.width > 0) L[l].tracks.push({pts: flat(i.points), w: +i.width});
+        if (i.fill && i.closed !== false && i.points.length >= 3) { L[l].shapes.push([flat(i.points)]); own.add(l); }
+        else if (i.kind === "track" && i.points.length >= 2 && +i.width > 0) { L[l].tracks.push({pts: flat(i.points), w: +i.width}); own.add(l); }
       }
     }
     if (assumed) notes.push(assumed + " unpoured polygon" + (assumed === 1 ? " is" : "s are") + " assumed solid.");
+    // A Plane layer without copper objects is a solid plane, as the return-path and PDN checks read it.
+    const outline = [flat(outer), ...holes.map(flat)];
+    for (const [l, layer] of L.entries()) if (layer.type === "Plane" && !own.has(l)) {
+      layer.shapes.push(outline);
+      notes.push(layer.key + " is a Plane layer without copper objects: assumed a solid plane.");
+    }
     // Heat.
     const q = L.map(() => new Float64Array(n));
     let gTop = null;
@@ -654,7 +661,6 @@ globalThis.WaffleThermal = (() => {
       const ring = s.points ? flat(s.points) : flat([[s.box[0], s.box[1]], [s.box[2], s.box[1]], [s.box[2], s.box[3]], [s.box[0], s.box[3]]]);
       sinks.push({layer: s.side === "bottom" ? nl - 1 : 0, ring, ...(s.mode === "fixed" ? {rise: s.rise} : {h: s.h}), name: s.name || s.id});
     }
-    const outline = [flat(outer), ...holes.map(flat)];
     return {x0, y0, nx, ny, h, outline, kCu: K_CU, plating: S.plating, layers: L, gaps: st.gaps, vias, hTop: S.hTop, hBottom: S.hBottom,
       edge: {mode: S.edge, h: S.hEdge}, sinks, q, ...(gTop ? {gTop} : {}), tol: 1e-6, maxIter: 20000,
       meta: {notes, sources, setup: S, thickness: st.thickness, board: bx}};
