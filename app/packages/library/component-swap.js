@@ -53,11 +53,11 @@ globalThis.WaffleSwap = (() => {
           changed=true;
         }
         if(changed){pts=pts.filter((p,i,a)=>!i||!A().same(p,a[i-1]));if(pts.length===1)pts.push(pts[0].slice());wires.push({doc:doc.id,id:w.id,points:pts.map(p=>p.map(round))});}
-      }else if((w.kind==="netlabel"||w.kind==="junction")&&Number.isFinite(w.x)){
+      }else if((A().isNetTag(w)||w.kind==="junction")&&Number.isFinite(w.x)){
         const k=key([w.x,w.y]),target=moved.get(k);
         if(target){
           ops.push({doc:doc.id,id:w.id,set:{x:round(target[0]),y:round(target[1])}});
-          if(w.kind==="netlabel")addMovedAt(k,w.id);
+          if(A().isNetTag(w))addMovedAt(k,w.id);
         }
       }
     }
@@ -205,9 +205,9 @@ globalThis.WaffleSwap = (() => {
     if(def&&code&&CHIP[code]&&baseId(defId)===baseId(def.id)&&def.footprint?.pads.length===2){const made=synthesize(def,code);return {def:made,added:made};}
     return {def:null,added:null};
   }
-  // Pad pairing [oldIndex,newIndex]: by number when the numbers match, else in order.
-  function pairing(fromDef,toDef,kind){
-    const a=terminals(fromDef,kind),b=terminals(toDef,kind);
+  // Pad pairing [oldIndex,newIndex] into a and b (all terminals, or one gate's pins): by number
+  // when the definitions' numbers match, else in order.
+  function pairing(fromDef,toDef,kind,a=terminals(fromDef,kind),b=terminals(toDef,kind)){
     if(signature(fromDef,kind)===signature(toDef,kind))return a.map((p,i)=>[i,b.findIndex(q=>String(q.number)===String(p.number))]);
     return a.map((_,i)=>[i,i]).filter(([,j])=>j<b.length);
   }
@@ -231,7 +231,7 @@ globalThis.WaffleSwap = (() => {
         if(doc.kind==="pcb"){const nets=remapNets(item,from,target);if(nets)set.pinNets=nets;}
         if(valueFrom&&item.value===(from.value??from.name))set.value=target.value??target.name;
         ops.push({doc:doc.id,id:item.id,set});
-        if(doc.kind==="schematic")moves.push(...pinMoves(item,from,"schematic",{defObject:target},pairing(from,target,"schematic")));
+        if(doc.kind==="schematic")moves.push(...pinMoves(item,from,"schematic",{defObject:target},pairing(from,target,"schematic",A().pins(item,from,"schematic"),A().pins(item,target,"schematic"))));
       }
       if(!moves.length)continue;
       const mineOps=ops.filter(o=>o.doc===doc.id),w=connected(doc,defs,mineOps,moves);

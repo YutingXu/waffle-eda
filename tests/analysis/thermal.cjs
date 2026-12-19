@@ -110,6 +110,31 @@ const part = (id, ref, def, x, y, extra = {}) => ({id, kind: "part", ref, def, x
   assert.ok(mid && Math.abs(mid.at[1] - 20) < 1 && mid.at[0] > 10 && mid.at[0] < 30, "the hottest point is on the track");
   log("PDN heating: " + (pdn * 1000).toFixed(1) + " mW in a 0.2 mm track at 2 A → peak rise " + r.report.summary.maxRise + " °C at " + mid.at.join(", "));
 }
+// ---- 5b. A Plane layer without copper objects is a solid plane, with a note
+{
+  const stackup = {version: 1, layers: S.build(["Signal", "Plane", "Plane", "Signal"]).layers};
+  const planes = ["Inner 1", "Inner 2"].map((layer, i) => ({id: "pl" + i, kind: "polygon", net: i ? "P" : "GND", layer, points: [[0, 0], [40, 0], [40, 40], [0, 40]]}));
+  const setup = TH.normalize({pitch: .5, includePDN: false});
+  const run = items => TH.analyze(board([part("u1", "U1", "qfn", 20, 20), ...items], stackup), defs, setup);
+  const bare = run([]), drawn = run(planes), notes = bare.result.meta.notes.filter(n => /Plane layer without copper objects/.test(n));
+  assert.deepEqual(notes.map(n => n.split(" is ")[0]), ["Inner 1", "Inner 2"], "each bare plane is noted");
+  assert.ok(!drawn.result.meta.notes.some(n => /Plane layer without copper objects/.test(n)), "a drawn plane is read as drawn");
+  near(bare.report.summary.maxRise, drawn.report.summary.maxRise, .02, "a bare plane spreads heat as a drawn one");
+  // What counts as copper of its own is what the return-path check counts: a netted polygon or filled shape.
+  // A track, or a polygon without a net, leaves the layer a plane.
+  const noted = items => run(items).result.meta.notes.filter(n => /Plane layer without copper objects/.test(n)).map(n => n.split(" is ")[0]);
+  assert.deepEqual(noted([{id: "t", kind: "track", net: "A", layer: "Inner 1", width: .2, points: [[5, 5], [35, 5]]}]), ["Inner 1", "Inner 2"]);
+  assert.deepEqual(noted([{...planes[0], net: ""}]), ["Inner 1", "Inner 2"]);
+  assert.deepEqual(noted([planes[0]]), ["Inner 2"]);
+  // A cutout drawn on a bare plane is a hole in it: under the part, the board runs hotter.
+  const hole = layer => ({id: "cut" + layer, kind: "polygon", cutout: true, layer, points: [[12, 12], [28, 12], [28, 28], [12, 28]]});
+  const holed = run([hole("Inner 1"), hole("Inner 2")]);
+  assert.ok(holed.report.summary.maxRise > bare.report.summary.maxRise * 1.2, "cutouts under the part: " + holed.report.summary.maxRise + " °C against " + bare.report.summary.maxRise);
+  // Cutouts that overlap cut once: the same hole drawn twice is still a hole.
+  const twice = run([hole("Inner 1"), {...hole("Inner 1"), id: "again1"}, hole("Inner 2"), {...hole("Inner 2"), id: "again2"}]);
+  near(twice.report.summary.maxRise, holed.report.summary.maxRise, 1e-6, "a cutout drawn twice");
+  log("bare Plane layers: assumed solid, peak rise " + bare.report.summary.maxRise + " °C against " + drawn.report.summary.maxRise + " °C drawn");
+}
 // ---- 6. MCP op and speed on a 100 × 160 mm four-layer board
 {
   const st = {version: 1, layers: S.build(["Signal", "Plane", "Plane", "Signal"]).layers};

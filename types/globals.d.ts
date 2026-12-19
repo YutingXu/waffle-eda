@@ -327,6 +327,8 @@ interface WaffleModelAPI {
   instantiate(proj: Project, def: Definition, p: Point, angle?: number, other?: {ref?: string; value?: string; link?: string} | null): Built<PartItem, "kind">;
   /** A later gate takes its package's link, value and parameters; the given value and parameters win. */
   joinGate<T extends object>(item: T, pkg: any, own?: {value?: string; parameters?: Record<string, any>}): T;
+  /** Designates pasted parts: the gates of one copied package keep one new designator (allocate gives it) and join its first gate. */
+  packageRefs(defs: Map<string, Definition>): (item: PartItem, sourceRef: string | undefined, allocate: () => string) => void;
   /** A wire's connecting vertices: its ends and bends, without collinear pass-through points (app/model.js). */
   wireVertices<T extends readonly number[]>(points: readonly T[]): T[];
   /** The kinds isNetTag accepts. */

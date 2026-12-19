@@ -11,6 +11,7 @@ module.exports = async function libraryPreview(browser) {
     for (const file of [
       "shared/encoding-crypto/uuid-v7.js", "kernel/model/model.js", "packages/library/parts.js", "packages/library/component-families.js", "packages/library/library-pairing.js", "packages/pcb-editing/pcb-appearance.js",
       "shell/canvas-host/canvas.js", "packages/library/catalogue.js", "shell/commands-keymap/keymap.js", "shell/ui/dialog.js", "shell/ui/kit.js", "shell/workbench/nav-common.js", "kernel/transactions/undo-store.js",
+      "shell/prefs-theme-i18n/i18n.js", "shell/prefs-theme-i18n/i18n-core.js", // the rows' plural counts (WaffleLibrary's dependency in lazy.js)
       "packages/library/library-ui.js", "packages/library/library-panel.js",
     ]) {
       await page.addScriptTag({path: path.join(__dirname, "../../app", file)});

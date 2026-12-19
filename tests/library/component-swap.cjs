@@ -2,6 +2,7 @@
 const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/packages/library/parts.js");
+require("../../app/packages/schematic-authoring/sch-objects.js");
 require("../../app/packages/library/component-swap.js");
 const A=Waffle,S=WaffleSwap;
 const fresh=()=>WaffleParts.example();
@@ -79,6 +80,14 @@ const clone=x=>JSON.parse(JSON.stringify(x));
   p=fresh();const sch=p.documents[0],c1=clone(byRef(sch,"C1")),c2=clone(byRef(sch,"C2"));
   plan=S.planSwap(sch,defsOf(p),["s-C1","s-C2"]);assert.equal(plan.netsExchanged,true);S.apply(p,plan);
   nearP([byRef(sch,"C1").x,byRef(sch,"C1").y],[c2.x,c2.y]);nearP([byRef(sch,"C2").x,byRef(sch,"C2").y],[c1.x,c1.y]);A.validate(p);
+  // Every net tag on a lead end (Waffle.isNetTag: net label, power port, port, off-sheet connector) moves with the pin.
+  for(const kind of A.NET_TAG_KINDS){
+    p=A.project("t",WaffleParts.catalogue);const s=p.documents[0];
+    for(const [ref,x,y] of [["R1",0,0],["R2",0,20]])s.items.push({id:"s-"+ref,kind:"part",def:"std-r",ref,value:"R",link:"l"+ref,x,y,angle:0,pinNets:{}});
+    for(const [name,x,y] of [["A",-4*u,0],["B",4*u,0],["C",-4*u,20],["D",4*u,20]])s.items.push({id:"t"+name,kind,text:name,x,y});
+    plan=S.planSwap(s,defsOf(p),["s-R1","s-R2"]);assert.equal(plan.netsExchanged,false,kind);
+    S.apply(p,plan);assert.deepEqual(netsOf(p,["R1","R2"]),["A/B","C/D"],kind+" tags follow the pins");
+  }
 }
 // ---------------------------------------------------------------- footprint variants
 {
@@ -122,5 +131,21 @@ const clone=x=>JSON.parse(JSON.stringify(x));
   const before=A.connectivity(fresh().documents[0],defsOf(fresh())).byPin.get("s-R1/1");
   assert.equal(A.connectivity(sch,defs).byPin.get("s-R1/1"),before);
   A.validate(p);
+}
+// ---------------------------------------------------------------- library replacement of a gate above unit 1 pairs that gate's pins
+{
+  const pin=(n,part,y,x)=>({number:String(n),name:"P"+n,x,y,part,length:5,dir:"left"}),box=[{kind:"rect",x:0,y:0,w:10,h:30}];
+  const gates=(x,order)=>({parts:2,shapes:box,pins:order.map(([n,part,y])=>pin(n,part,y,x))});
+  const p=A.project("g",[{id:"A",name:"A",prefix:"U",symbol:gates(-10,[[1,1,0],[2,1,10],[3,1,20],[5,2,0],[6,2,10],[7,2,20]])},
+    {id:"B",name:"B",prefix:"U",symbol:gates(-20,[[1,1,0],[2,1,10],[3,1,20],[6,2,10],[7,2,20],[5,2,0]])}]),sch=p.documents.find(d=>d.kind==="schematic"),defs=defsOf(p);
+  sch.items=[];
+  for(const unit of [1,2]){
+    const g={id:"u"+unit,kind:"part",def:"A",ref:"U1",unit,x:100*unit,y:0};sch.items.push(g);
+    for(const q of A.pins(g,defs.get("A"),"schematic"))sch.items.push({id:"w"+unit+"_"+q.number,kind:"wire",points:[q.at.slice(),[q.at[0]-30,q.at[1]]]},{id:"l"+unit+"_"+q.number,kind:"netlabel",text:"N"+q.number,x:q.at[0]-30,y:q.at[1]});
+  }
+  const before=A.connectivity(sch,defs).byPin;
+  for(const unit of [1,2]){const plan=S.planLibrary(sch,defs,"u"+unit,"B");assert.equal(plan.ok,true,"unit "+unit+": "+plan.message);S.apply(p,plan);}
+  const after=A.connectivity(sch,defsOf(p)).byPin;
+  for(const n of ["1","2","3","5","6","7"])assert.equal(after.get("u"+(n<"5"?1:2)+"/"+n),before.get("u"+(n<"5"?1:2)+"/"+n),"pin "+n+" keeps its net");
 }
 console.log("PASS component swap: positions, rotation and side exchanged, centroid/origin anchors, cycle swap, nets preserved on boards, schematic wiring follows or stays, footprint variants with pin mapping, library replacement.");
