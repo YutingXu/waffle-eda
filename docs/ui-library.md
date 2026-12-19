@@ -125,6 +125,7 @@ The user approved every family as the gallery shows it (2026-11-23), including t
 - **Matrix values** use `.ui-field-number[data-value-source]` for compact clearance cells. `inherited` shows the faint fallback, `authored` marks a stored constraint, and `override` marks a per-object rule override. Lay the cells out in `table.ui-matrix`: muted column heads (`th[scope=col]`), end-aligned row heads (`th[scope=row]`) and 8 px by 6 px between cells; a lower-triangular matrix leaves the upper cells empty. The Rules dialog's clearance matrix uses it.
 - **Tokens** `--field`, `--input-line`, `--field-height`, `--field-number-width`, `--fs-12`.
 - **Field with a button** `K.fieldWith(field, control)` (`.ui-field-with`): the field fills and one trailing icon button, button or compact select keeps its width on the field's centre line. A read-only value with a trailing select takes the same shape.
+- **Text position** every single-line field (text, number, search, combobox, select, a stepper's value, a number with its unit inside) of one height has the same padding and line, so their text sits on one baseline, the same-row caption's (`--field-text-lift`, [Field text alignment](design-system.md)). A feature rule never sets a field's padding-block or line-height; a field of another height sets `--ui-field-box` (a compact field and the pager's do).
 - **Short field** `K.field({short:true})` (`input.ui-field[data-short]`) keeps a code of four characters or fewer (a revision letter, a prefix) at the stepper's width instead of filling its column.
 - **Text boxes** in a dialog, popover or tool have no resize grip: the surface sizes the box.
 - **Do** use a native `<label>` or `aria-label`. Centre a same-row caption on the field's box and keep a unit on the value's baseline ([Field text alignment](design-system.md)); the shared rows do both. **Don't** turn on spelling or autocorrect in single-line fields. `shell.js` turns them off.
@@ -667,7 +668,7 @@ Build modern, sleek surfaces with the rules above. These are the house conventio
 
 **Density.** Desktop rows are 24 px (`--chrome-row-height`), controls are 24 px (`--ctl-h`), fields are 28 px and chips are 22 px. On touch, hit areas grow (`--ctl-h-touch` 44 px), but painted chrome stays on the same grid. Prefer compact rows, as in Altium's Output Job dialog, to cards. Tables use tabular figures.
 
-**Motion.** Use the tokens only ([Motion](design-system.md#motion)). Use `--motion-instant` for hover, press and hover-triggered reveals. Use `--motion-fast` for other reveals, indicators and popovers, and `--motion-base` for panels and dialogs. Animate opacity and transform. Exits are faster than entrances, and an animation never holds input. Reduced keeps fades and removes movement. Off is instant. An exit never holds the document either: when it cannot run (the window hidden, as while a file chooser is open, or its animation cancelled), it completes at once and what it closed leaves the document (`shell/ui/motion.js`, the one exit path of menus, popovers and dialogs through `shell/ui/surface-motion.js`); an entrance only pauses.
+**Motion.** Use the tokens only ([Motion](design-system.md#motion)). Use `--motion-instant` for hover, press and hover-triggered reveals. Use `--motion-fast` for other reveals, indicators and popovers, and `--motion-base` for panels and dialogs. Animate opacity and transform. Exits are faster than entrances, and an animation never holds input. Reduced keeps fades and removes movement. Off is instant. An exit never holds the document either. It ends when its animation ends or by its own clock (its delay and duration plus two frames), whichever comes first, and at once when it cannot run (the window hidden, its animation cancelled); what it closed then leaves the document (`shell/ui/motion.js`, the one exit path of menus, popovers and dialogs through `shell/ui/surface-motion.js`). A closing menu or popover is out of the accessibility tree while it fades, and its exit ends at once when a dialog opens above it or another menu or popover opens beside it, so one menu with its entries is ever in the document. An entrance only pauses.
 
 Hover keeps the resting border colour across the app. The UI library lint checks authored stylesheets for hover border changes and timing. Its reviewed exception is the layer colour swatch, whose fill represents the exact authored colour.
 
@@ -731,16 +732,15 @@ These sites still draw their own face. They differ from the settled face, so mov
 
 | Family | Sites | Difference from the library |
 | --- | --- | --- |
-| Chips | `.query-chip`, `.thp-chip` (a colour swatch, not a chip), and others | Many are pills (`--r-pill`), several use accent or tint fills when on (`--tint-accent`, `--selection` with an accent border), and heights vary from 16 to 24 px. |
+| Chips | `.thp-chip` (a colour swatch, not a chip) and others | Many are pills (`--r-pill`), several use accent or tint fills when on (`--tint-accent`, `--selection` with an accent border), and heights vary from 16 to 24 px. |
 | Avatars and overlay labels | The collaboration roster and toolbar faces (`.collab-face`, `#collab-more`, 24 px with a `currentColor` border) and Clipboard History's kind label (`.clip-kind`, over the thumbnail) | Same families as `.ui-avatar` and `.ui-overlay-label`, but not named in the 2026-11-23 decisions (proposal). |
 | Icon buttons | `.dv-tool`, `.fe-tool` | Their own sizes and radii; `.ui-icon-button` is 24 px with a 6 px radius. |
 | Empty states | 14 module `*-empty` classes listed in `polish.css`, plus about 20 more (`inventory`) with their own margins | Margins and font sizes (11 or 12 px) differ. New code uses `.ui-empty`. |
-| Search fields | `.sheet-overview-search`, `.symbol-search`; the Board Revisions change search (`.rev-controls`, placed by `workflows.css`) | Without the library field: no clear button or match count. |
+| Search fields | `.sheet-overview-search` | Without the library field: no clear button or match count. |
 | Progress | `.tut-meter` | Radius and track colour differ from `.ui-progress`. |
 | Section headers | 55 `*-head`/`*-heading` classes | Sizes and weights vary. Some sit in bordered boxes. |
 | List rows | 67 `*-row`/`*-item` classes. The Projects tree (`style.css`) and Library rows (`.lib-row`) are settled. | Heights (22–28 px), selection fills and hover rules vary. |
 | Data swatches | Datasheet display and worker sources | The lint checks the authored `.mjs` inputs and verifies the generated, ignored `datasheet-worker-source.js` bundle. PDF.js annotation colours stay in the pinned vendor source. |
-| Notices | `.lib-notice`, `.fab-alert` | Inline notices with borders and different paddings. (`.about-notice` is the About dialog's legal disclaimer paragraph, not a state notice, so it stays text.) |
 | Editable grids | `.cm-cell`, `.cm-editor`, `.rules-matrix input.is-set`, `.erc-matrix` buttons, `.erc-level` selects | Cell editors and the ERC matrix. `shell/ui/spreadsheet.css` does not cover them yet. The ERC severity colours are theme tokens (`--erc-*`), not data, so they stay in CSS rather than `--swatch`. |
 
 ## Settled faces

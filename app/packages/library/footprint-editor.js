@@ -118,7 +118,7 @@ globalThis.WaffleFootprintEditor = (() => {
     };
   }
   const LIFE_STATES = ["draft", "review", "released", "deprecated", "obsolete"];
-  const LIFE_LABELS = {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
+  const LIFE_LABELS = {draft: "Draft", review: "In review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
   function lifecycleOptions() {
     const S = globalThis.WaffleLibraryStore;
     const states = S?.LIFECYCLE_STATES || LIFE_STATES, labels = S?.LIFECYCLE_LABELS || LIFE_LABELS;

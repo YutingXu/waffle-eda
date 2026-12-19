@@ -1991,7 +1991,7 @@ def install_merge_driver(project=None, repo=None, plan=None):
     passing its token back) or --install-merge-driver. It never touches the global or system config."""
     p = merge_driver_plan(project, repo)
     if plan is not None and plan != p["plan"]:
-        raise BaselineError("The repository changed since the setup was shown. Open Set Up Merge Driver again.")
+        raise BaselineError("The repository changed since the setup was shown. Open Set up Git merge driver again.")
     history, command, attributes = p["history"], p["driver"], Path(p["attributes"])
     text = _read_attributes(attributes)
     history.git(["config", "--local", "merge.waffle.name", "Waffle semantic merge"], "Unable to write the repository's Git config.", cwd=history.origin, allow=WRITE_ONLY)

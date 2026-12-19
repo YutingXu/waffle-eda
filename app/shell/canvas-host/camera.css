@@ -5,8 +5,6 @@
   width:min(300px,100% - 2 * var(--s-8));max-height:calc(100% - 2 * var(--s-8));display:flex;flex-direction:column;
   font-size:var(--fs-12);line-height:var(--lh)
 }
-.cam-head{display:flex;align-items:center;min-height:28px;padding:0 4px 0 8px;background:var(--panel-head);border-bottom:1px solid var(--line);border-radius:var(--r-lg) var(--r-lg) 0 0}
-.cam-title{flex:1;font-weight:var(--fw-semibold)}
 /* Selection memory: main's card width, so at the stage's top end it sits under the Active Bar rather than in the gap
    beside it (which a wider bar of another editor closes); its slots scroll in the height placeCard leaves it. */
 .selection-memory-card{width:min(362px,100% - 2 * var(--s-8))}
