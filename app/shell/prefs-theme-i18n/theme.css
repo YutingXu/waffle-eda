@@ -72,7 +72,6 @@
 /* Motion levels: style.css (data-motion full / reduce = fades only / off; absent follows the system). */
 
 /* Preferences → Appearance. Builds on .work-dialog (workflows.css). */
-.thp-head {flex:none;display:flex;align-items:center;height:calc(34px + var(--d-bar));padding:0 16px;background:var(--panel-head);border-bottom:1px solid var(--line)}
 .thp-page {flex:1;min-width:0;overflow:auto;padding:4px 18px 12px}
 .thp-group,.thp-card {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:0}
 .thp-group ~ .thp-group {border-block-start:1px solid var(--line);margin-block-start:16px;padding-block-start:24px}

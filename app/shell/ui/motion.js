@@ -112,6 +112,7 @@ globalThis.WaffleMotionUI = (() => {
   function finish(track, completed) {
     if (!track.live) return;
     track.live = false;
+    if (track.deadline) G.clearTimeout(track.deadline);
     if (active.get(track.element) === track) active.delete(track.element);
     stopIfIdle();
     track.animation.cancel();
@@ -176,6 +177,10 @@ globalThis.WaffleMotionUI = (() => {
     // completes: its done removes or hides what it closed.
     animation.finished.then(() => finish(track,true), () => finish(track,leaving))
       .catch(error => G.console?.error?.(error));
+    // An exit also ends by its own clock: at its delay and duration, plus two frames for the last one to paint. Its
+    // end does not wait on the animation, whose frames may never come (a native file chooser, a modal opened above
+    // it, a held timeline), so what it closed never stays in the document, faded and inert.
+    if (leaving) track.deadline = G.setTimeout(() => finish(track,true), lag + ms + 34);
     return {get running() { return track.live; }, finished,
       cancel({finish:complete = false} = {}) { finish(track,complete); }};
   }

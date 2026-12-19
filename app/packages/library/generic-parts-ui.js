@@ -185,7 +185,7 @@ globalThis.WaffleGenericPartsUI = (() => {
     const side = el("div", null, "ui-manager-side"), main = el("div", null, "ui-manager-main gp-main"), split = el("div", null, "ui-split-manager");
     side.append(list); main.append(form, preview); split.append(side, main);
     const place = {label: "Place", role: "primary", run: onPlace};
-    const d = WaffleShell.dialog({title, size: "large", height: 470, labelWidth: 120, body: [split],
+    const d = WaffleShell.dialog({title, size: "large", height: 470, labelWidth: 120, className: "gp-generic", body: [split],
       actions: [...utilities.map(([label, run]) => ({label, role: "utility", run})), {label: "Cancel", role: "dismiss"}, place]});
     if (shortcutLabel) globalThis.WaffleNavCommon?.shortcutTitle(place.button, globalThis.WaffleI18n?.text(shortcutLabel, "generic") || shortcutLabel, "Enter");
     // Enter places from anywhere in the dialog but a button or a list; with Command or Ctrl, from a button too.
@@ -320,7 +320,7 @@ globalThis.WaffleGenericPartsUI = (() => {
       dialog.close();
       startPlace(host, {...spec, value: def.value});
     };
-    d = WaffleShell.dialog({title: editing ? "Edit connector " + o.part.ref : "Connector and header generator", size: "large", labelWidth: 120, body: [body],
+    d = WaffleShell.dialog({title: editing ? "Edit connector " + o.part.ref : "Connector and header generator", size: "large", labelWidth: 120, className: "gp-generic", body: [body],
       actions: [{label: "Cancel", role: "dismiss"}, {label: editing ? "Apply" : "Place", role: "primary", run: go}]});
     build();
     return d;
@@ -417,7 +417,7 @@ globalThis.WaffleGenericPartsUI = (() => {
     });
     const candidates = K().list(rows, {label: "Matching parts", fixed: true, onSelect: row => { chosen = list[Number(row.dataset.key)]; bind.button.disabled = false; }});
     const family = GP().UNIT[host.project().library.find(x => x.id === part.def)?.generic?.family];
-    return WaffleShell.dialog({title: "Bind " + part.ref + " to a manufacturer part", labelWidth: 120,
+    return WaffleShell.dialog({title: "Bind " + part.ref + " to a manufacturer part", labelWidth: 120, className: "gp-generic",
       body: [el("p", "Parts from the project library and your library sources with a manufacturer part number, the same package" + (family ? " and value (" + part.value + ")" : "") + "."),
         list.length ? candidates : K().empty({text: "No library part matches. Add one with an MPN (Library panel or a library source), or assign part numbers from Reports › Bill of materials › Optimise › Suppliers."}),
         el("p", part.ref + " stays generic; its Manufacturer and MPN fields are copied from the part you choose.")],
@@ -461,7 +461,7 @@ globalThis.WaffleGenericPartsUI = (() => {
       host.select([part.id], part.id);
       host.info(frozen.name + " is now a normal component" + saved + ".");
     };
-    return WaffleShell.dialog({title: "Finalise " + part.ref, labelWidth: 120,
+    return WaffleShell.dialog({title: "Finalise " + part.ref, labelWidth: 120, className: "gp-generic",
       body: [el("p", "Freezes the " + n + "-pin dynamic connector into a normal component. Wires stay connected; new wires no longer add pins."),
         K().propRow("Name", name), K().propRow("", save), library, named],
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Finalise", role: "primary", run: go}]});
@@ -482,7 +482,7 @@ globalThis.WaffleGenericPartsUI = (() => {
       host.select([made.id], made.id);
       host.info("Added " + made.ref + String.fromCharCode(64 + made.unit) + " on " + target.name + ". Draw wires to its edge to add pins.");
     };
-    return WaffleShell.dialog({title: "Add a part of " + part.ref, labelWidth: 120,
+    return WaffleShell.dialog({title: "Add a part of " + part.ref, labelWidth: 120, className: "gp-generic",
       body: [el("p", "Adds part " + String.fromCharCode(65 + Math.max(1, host.project().library.find(x => x.id === part.def).dynamic.parts || 1)) + " of " + part.ref + " to a sheet. Wire to its edge there to add pins; they are numbered on from the other parts."),
         K().propRow("Sheet", sheet)],
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Add part", role: "primary", run: go}]});

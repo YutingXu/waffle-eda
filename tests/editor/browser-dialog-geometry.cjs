@@ -631,6 +631,11 @@ async function auditDialogs(page, session, report, action, context, original) {
     const locator = page.locator(`${surfaces}[data-geometry-surface="${surface.id}"]`);
     if (!await locator.isVisible()) continue;
     try {
+      // Another suite's own check of each opened surface, in place of the geometry (browser-accessible-names.cjs).
+      if (report.audit) {
+        report.dialogs.push({...surface, action, context, ...await report.audit(page, session, surface), failures:[]});
+        continue;
+      }
       const items = await G.fields(page, session, locator), sections = await G.dialogSections(locator);
       const fieldText = await G.measureFieldText(page, session, locator);
       const {census, metrics:coverage} = await fieldCoverage(locator,fieldText);
@@ -934,6 +939,8 @@ async function run(browser, options = {}) {
 }
 
 module.exports = run;
+// The page setup and the fixtures, for a suite that checks the same surfaces for something else.
+Object.assign(run, {profiles, fixtureGroups, openFixture, demo, prepareDialogProject, shortcuts, dialogs, dialogFixtures, dismiss});
 if (require.main === module) {
   (async () => {
     const browser = await chromium.launch({...(process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"}),

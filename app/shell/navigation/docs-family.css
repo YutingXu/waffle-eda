@@ -79,11 +79,6 @@
 .docs-clip-flash {position:absolute;border-radius:var(--r-sm);outline:var(--focus-w) solid var(--accent);background:color-mix(in srgb,var(--accent) 16%,transparent);pointer-events:none}
 .docs-pages[data-snip=true] .docs-page:not([data-state]) {cursor:crosshair;touch-action:none}
 .docs-snip-mark {position:absolute;outline:var(--focus-w) solid var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);pointer-events:none}
-.docs-snip-card {position:absolute;left:var(--s-8);top:var(--s-8);z-index:var(--z-popover);inline-size:min(320px,calc(100% - 2 * var(--s-8)));padding:var(--s-8);display:grid;gap:var(--s-6)}
-.docs-snip-art {min-block-size:64px;display:grid;place-items:center;background:var(--paper);border-radius:var(--r-sm)}
-.docs-snip-art > img {display:block;max-inline-size:100%;max-block-size:200px}
-.docs-snip-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s-4)}
-.docs-snip-secondary {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s-4);padding-block-start:var(--s-4);border-block-start:1px solid var(--line)}
 .docs-scroll {padding:0 var(--s-8)}
 .docs-scroll[hidden] {display:none}
 .docs-foot {flex:none;display:flex;align-items:center;gap:var(--s-4);padding:var(--s-2) var(--s-8) var(--s-4) var(--s-4);border-block-start:1px solid var(--line)}
