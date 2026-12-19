@@ -1419,11 +1419,11 @@
       guard:(ids,retry)=>!pcbEdit||pcbEdit.guardLocked(ids,"Move",retry),wires:part=>view.connectedWires(doc(),defs,part),followDesignators});
   }
   // Returns whether the objects went: a lock, a linked channel or a read-only document keeps them.
+  // Whether the selection may go: a lock or a linked channel that stops it says so.
+  const deletable=()=>selectedIds.size>0&&!(pcbEdit&&!pcbEdit.guardLocked(selectedIds))&&!(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(doc(),selectedItems()));
   function deleteSelection(){
-    if(!selectedIds.size)return false;
-    if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Delete",()=>deleteSelection()))return false;
+    if(!deletable())return false;
     const d=doc(),targets=selectedItems();
-    if(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(d,targets))return false;
     const ids=new Set(targets.map(i=>i.id)),left=[...selectedIds].filter(id=>!ids.has(id));
     let touched;
     return edit(()=>{
@@ -1436,11 +1436,9 @@
     const explicit=copy.items.filter(item=>!A.isImplicitWire?.(item)||selectedIds.has(item.id));
     if(cut && (copy.doc!==current || selectedItems().length!==explicit.length || explicit.some(item=>!selectedIds.has(item.id))))
       throw Error("Selection changed. Cut again to remove the selected objects.");
-    // A cut that removes nothing leaves the objects on the clipboard as a copy, and what refused it says why.
-    const removed=cut && deleteSelection();
-    if(cut && !removed)copy.cut=false;
+    if(cut && !deleteSelection())return;
     clipboard=copy;syncTools();
-    if(removed || !cut)info(explicit.length+(explicit.length===1?" object":" objects")+(cut?" cut":" copied"));
+    info(explicit.length+(explicit.length===1?" object":" objects")+(cut?" cut":" copied"));
     return copy;
   }
   function placePlan(plan){
@@ -3059,7 +3057,7 @@
       .catch(e=>{if(!scope.signal.aborted)info(e.message);}).finally(scope.close);
     return true;
   }
-  const designClipboard=WaffleSelectionClipboard.install({capture:cut=>WaffleEditSelection.capture(doc(),defs,selectedIds,cut,project.blobs,project),
+  const designClipboard=WaffleSelectionClipboard.install({capture:cut=>cut&&!deletable()?null:WaffleEditSelection.capture(doc(),defs,selectedIds,cut,project.blobs,project),
     store:storeSelection,local:()=>clipboard,attachment:file=>placeAttachment(file,pointer,"paste"),memberFiles:rows=>globalThis.__waffleCopyNativeDocuments(rows),
     place:clip=>beginPaste(clip),report:info,context:()=>doc(),revision:()=>revision});
   const shortcuts=WaffleEditorKeys.create(executeKey,text=>{
