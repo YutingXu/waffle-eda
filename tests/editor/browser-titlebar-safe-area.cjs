@@ -149,8 +149,6 @@ function install() {
       test:(el, float) => el.matches(".palette-insert-launch") && float.matches(".cam-minimap")},
     {name:"floating dock over the Active Bar", why:"a floating dock (ECO) opens over the Active Bar, and on touch its selected tab's × covers a tool: floating docks are not placed clear of the canvas controls (#528)",
       test:(el, float, top) => el.matches("#tools > .tool") && !!top.closest(".dock-in-float")},
-    {name:"short dock tab", why:"a dock tab narrower than 50 px (PCB List) has its × over its centre whenever the × shows (hover, keyboard focus, the selected tab on touch): the tab minimum width is a pending design decision (#528)",
-      test:(el, float) => el.matches(".dock-tab") && float.matches(".ui-tab-close") && float.parentElement === el.parentElement && el.getBoundingClientRect().width < 50},
   ];
   const allowedHits = new Map();
   function reach() {
