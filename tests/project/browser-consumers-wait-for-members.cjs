@@ -53,7 +53,7 @@ const UNDRIVABLE = {
   "export-schlib": "exports the library panel's selection, not the project",
   "export-settings": "exports the app's preferences, not the project",
   "gerber-diff": "compares two Gerber sets the user picks from disk",
-  "revision-release": "Start Rev only marks a draft; Release runs DRC, ERC and the output jobs (driven above) before it freezes"
+  "revision-release": "refused in this version and reads nothing (tests/project/browser-release-refused.cjs)"
 };
 
 require("../support/async-suite.cjs")(async () => {
