@@ -55,10 +55,17 @@ compatibility notes above.
   - macOS: open the download and move Waffle.app to Applications, replacing the old one.
   - Linux: install the downloaded `waffle-eda_<version>_all.deb` with `sudo apt install ./<downloaded-file>.deb`.
   - Windows: unzip it and replace the old Waffle folder.
-- **Install Update (Windows portable ZIP, Linux Debian package).** These builds also show
-  **Install Update**. Waffle checks the manifest's signature, the version and the download again
-  itself, refuses an older or the same version, and asks to restart. Waffle saves your open
-  documents first; Cancel leaves everything as it was.
+- **Install update (macOS, Windows portable ZIP, Linux Debian package).** These builds also show
+  **Install update**. Waffle checks the manifest's signature, the version and the download again
+  itself, refuses an older or the same version, and asks to restart; Cancel is the default answer.
+  Waffle saves your open documents first; Cancel leaves everything as it was.
+  - macOS: Waffle checks that the new app is signed with the same certificate as the copy you run,
+    quits, swaps the new Waffle.app in place of the old one in a single step and opens it. If the
+    new version doesn't start, Waffle puts the previous one back and says so. Waffle downloads the
+    update itself, so macOS doesn't ask for **Open Anyway** again. Install update isn't offered
+    when macOS runs Waffle from a temporary location (move it to Applications and open it from
+    there), from a read-only volume such as the installer disk, or from a folder you can't write,
+    or for a build that isn't signed with Waffle's release certificate; those offer the download.
   - Windows: Waffle quits, swaps the new folder in beside the old one and starts the new version.
     If the new version doesn't start, Waffle puts the previous one back and says so. Your settings
     and the WebView2 data in `%LOCALAPPDATA%\Waffle` are not touched. Install Update isn't offered
@@ -81,7 +88,8 @@ compatibility notes above.
 To go back to an earlier Waffle:
 
 1. Quit Waffle.
-2. Install the earlier build from a trusted copy. Replace Waffle.app, install the earlier Debian package with your package manager, or extract the earlier Windows ZIP. Install Update never installs an older version.
+2. Install the earlier build from a trusted copy. Replace Waffle.app, install the earlier Debian package with your package manager, or extract the earlier Windows ZIP. Install update never installs an older version.
+   If a macOS update stopped part-way, a `.waffle-update.…` folder beside Waffle.app may hold the previous version as `archive/Waffle.app`. Waffle removes that folder the next time it starts and opens a window; to go back before then, quit Waffle and move that app in place of Waffle.app.
    If a Windows update stopped part-way (for example, power was lost), the `.waffle-update-…` folder beside the Waffle folder holds what Waffle needs. What the next start of Waffle does:
    - The new version had not moved in: Waffle removes the update folder. The installed version is the one you had.
    - The new version had moved in: that start is the new version. Once its window has opened, Waffle removes the previous version. If it doesn't get that far, the start after says where the previous version is (`previous` in the update folder).

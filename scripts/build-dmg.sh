@@ -1,5 +1,6 @@
 #!/bin/sh
-# Packages Waffle.app into a drag-to-Applications disk image.
+# Packages Waffle.app into a drag-to-Applications disk image, and the same signed app into
+# Waffle-<version>-macOS.zip, the package Install update downloads (native/macos/Updater.swift).
 # Usage: scripts/build-dmg.sh [APP] [OUT_DIR]   (defaults: dist/Waffle.app, dist)
 # Signing: ad hoc by default, or the stable self-signed identity with WAFFLE_SIGN_IDENTITY
 # (scripts/mac-sign.sh). Read Me First explains how to approve the app on first launch.
@@ -30,6 +31,10 @@ else
   codesign --force --options runtime --timestamp --sign "$identity" --identifier org.waffle.editor "$stage/root/Waffle.app"
 fi
 codesign --verify --strict --deep "$stage/root/Waffle.app"
+# No extended attributes, resource forks, quarantine or ACLs: the app inside is exactly the signed bundle.
+zip="$out/Waffle-$version-macOS.zip"
+rm -f "$zip"
+ditto -c -k --keepParent --norsrc --noextattr --noqtn --noacl "$stage/root/Waffle.app" "$zip"
 
 # Finder reads these bundled view settings on the mounted volume. The background
 # reference in the layout uses this volume name and the path /.background.tiff.

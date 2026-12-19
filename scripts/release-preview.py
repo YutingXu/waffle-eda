@@ -110,6 +110,8 @@ def verify_app(app, source, version, flavour, expected):
         minimum = re.search(r"^\s+minos\s+(\S+)", build, re.MULTILINE)
         require(minimum and minimum[1] == info["LSMinimumSystemVersion"], f"macOS {arch.decode()} minimum differs from the plist")
     resources = contents / "Resources"
+    leaf = os.environ.get("WAFFLE_SIGN_LEAF") or (source / "native/macos/signing-leaf.txt").read_text().strip()
+    require((resources / "signing-leaf.txt").read_text() == leaf + "\n", "macOS bundle: signing-leaf.txt differs from the signing certificate")
     files = (p.relative_to(resources).as_posix() for p in resources.rglob("*") if not p.is_dir())
     verify_payload(lambda name: (resources / name).read_bytes(), files, expected, app.name)
     icon = "Waffle-" + flavour.lower().replace(" ", "-") + ".icns"
@@ -120,7 +122,23 @@ def verify_app(app, source, version, flavour, expected):
                 f"macOS bundle: {installed} differs from the release asset")
 
 
-def verify_dmg(dmg, source, version, release_name, flavour, expected):
+def tree(root):
+    """{relative path: file bytes, or the link target}, for comparing two copies of an app exactly."""
+    return {p.relative_to(root).as_posix(): ("link", os.readlink(p)) if p.is_symlink() else p.read_bytes()
+            for p in sorted(root.rglob("*")) if p.is_symlink() or p.is_file()}
+
+
+def verify_zip(path, app, source, version, flavour, expected):
+    """Waffle-<version>-macOS.zip (Install update's package) holds exactly the disk image's signed app."""
+    with tempfile.TemporaryDirectory(prefix="waffle-preview-zip-") as directory:
+        run("ditto", "-x", "-k", path, directory)
+        unpacked = Path(directory)
+        require(sorted(p.name for p in unpacked.iterdir()) == ["Waffle.app"], "macOS ZIP: expected Waffle.app alone")
+        require(tree(unpacked / "Waffle.app") == tree(app), "macOS ZIP: the app differs from the disk image's")
+        verify_app(unpacked / "Waffle.app", source, version, flavour, expected)
+
+
+def verify_dmg(dmg, source, version, release_name, flavour, expected, macos_zip):
     verify_signature(dmg)
     run("hdiutil", "verify", "-quiet", dmg)
     with tempfile.TemporaryDirectory(prefix="waffle-preview-mount-") as directory:
@@ -139,6 +157,7 @@ def verify_dmg(dmg, source, version, release_name, flavour, expected):
                 require((volume / item).read_bytes() == (source / "native/macos" / name).read_bytes(),
                         f"Disk image: installer asset differs from the source: {item}")
             verify_app(volume / "Waffle.app", source, version, flavour, expected)
+            verify_zip(macos_zip, volume / "Waffle.app", source, version, flavour, expected)
         finally:
             run("hdiutil", "detach", volume, capture=True)
 
@@ -255,11 +274,11 @@ def verify_debian(path, source, expected, mac_app):
                     f"Debian package: incorrect {theme_dir} icon")
 
 
-def write_preview_checksums(source, products, dmg, windows, deb):
+def write_preview_checksums(source, products, dmg, windows, deb, *more):
     notes = products / "Release-Notes.md"
     notes_source = script(source, "scripts/release-version.py", "--notes", capture=True).decode().strip()
     shutil.copyfile(source / notes_source, notes)
-    sums = {p.name: digest(p) for p in (dmg, windows, deb, notes)}
+    sums = {p.name: digest(p) for p in (dmg, windows, deb, notes, *more)}
     require((products / f"{dmg.name}.sha256").read_text().split() == [sums[dmg.name], dmg.name],
             "Disk image checksum does not match the verified image")
     (products / "SHA256SUMS").write_text("".join(f"{sha}  {name}\n" for name, sha in sums.items()), encoding="ascii")
@@ -321,14 +340,22 @@ def main():
         script(source, "scripts/build-deb.py", "--output", deb)
         expected = payload(source)
         dmg = products / f"Waffle-{version}.dmg"
+        macos_zip = products / f"Waffle-{version}-macOS.zip"
         windows = products / f"Waffle-{version}-windows.zip"
-        print("Verifying the macOS bundle and disk image, Windows ZIP, and Debian package", flush=True)
+        print("Verifying the macOS bundle, disk image and ZIP, Windows ZIP, and Debian package", flush=True)
         verify_app(app, source, version, flavour, expected)
-        verify_dmg(dmg, source, version, name, flavour, expected)
+        verify_dmg(dmg, source, version, name, flavour, expected, macos_zip)
         verify_windows(windows, source, version, expected)
         verify_debian(deb, source, expected, app)
         shutil.rmtree(products / "Waffle-windows")
-        write_preview_checksums(source, products, dmg, windows, deb)
+        packages = [macos_zip]
+        if args.repository:
+            # The three packages Install update installs; signing it is a separate step (docs/ci.md).
+            manifest = products / "waffle-release.json"
+            script(source, "scripts/release-manifest.py", "build", "--version", version, "--out", manifest,
+                   "--url-base", f"https://github.com/{args.repository}/releases/download/v{version}", macos_zip, windows, deb)
+            packages.append(manifest)
+        write_preview_checksums(source, products, dmg, windows, deb, *packages)
         deliver(products, destination)
     print(f"Verified Waffle EDA {version} ({name}) at {destination}")
 

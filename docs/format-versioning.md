@@ -171,17 +171,18 @@ and runs the opt-in update check (docs/upgrading.md). Release side:
 ```sh
 # once, outside the repository; put the printed key in PUBLIC_KEY (64 lower-case hex digits)
 scripts/release-manifest.py keygen ~/waffle-release-signing.pem
-scripts/release-manifest.py build --version 0.5.0 --out waffle-release.json \
-  --url-base https://github.com/OWNER/REPO/releases/download/v0.5.0 dist/*
-scripts/release-manifest.py sign --key ~/waffle-release-signing.pem waffle-release.json
+# each release: scripts/release-preview.sh --repository OWNER/REPO builds the manifest (docs/ci.md)
+WAFFLE_UPDATE_KEY=~/waffle-release-signing.pem scripts/release-manifest.py sign waffle-release.json
+scripts/release-manifest.py verify waffle-release.json
 ```
 
 Keep the private key out of the repository and its backups; `*.pem` is ignored so it is never
-committed by accident. The Windows and Linux hosts read `PUBLIC_KEY` from that one line to check
-Install Update, and `scripts/compat-guard.py` checks its format.
+committed by accident. `PUBLIC_KEY` is committed. The macOS, Windows and Linux hosts read it from
+that one line to check Install update, and `scripts/compat-guard.py` checks its format and that it
+is a canonical key of prime order.
 
 Upload `waffle-release.json` and `waffle-release.json.sig` with the release. The manifest lists
 each file's SHA-256 and size, the project format the release writes and the extension API versions
-it provides; the app shows the compatibility notes from it. `PUBLIC_KEY` is empty until the
-maintainer sets it, and then nothing is fetched or trusted. When releasing a new format, add it to
+it provides; the app shows the compatibility notes from it. A build whose `PUBLIC_KEY` is empty
+fetches and trusts nothing. When releasing a new format, add it to
 `FORMATS` in `app/shell/workbench/update-check.js` with the first Waffle version that writes it.

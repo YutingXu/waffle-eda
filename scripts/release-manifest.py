@@ -14,11 +14,13 @@ docs/upgrading.md). Uses only the Python standard library and the openssl comman
       app/kernel/runtime/atrium-api.js, so the manifest states what the release reads and writes.
       Pass downloadable files only. Use --notes for the text the updater should show.
 
-  scripts/release-manifest.py sign --key <private.pem> waffle-release.json
-      Write waffle-release.json.sig (base64 Ed25519 signature of the exact manifest bytes).
+  scripts/release-manifest.py sign [--key <private.pem>] waffle-release.json
+      Write waffle-release.json.sig (base64 Ed25519 signature of the exact manifest bytes). The key is
+      --key or $WAFFLE_UPDATE_KEY; nothing else reads it, and the preview build never needs it.
 
-  scripts/release-manifest.py verify --public <hex> waffle-release.json
-      Check a signature with the public key, as the app does.
+  scripts/release-manifest.py verify [--public <hex>] waffle-release.json
+      Check the signature as the app and the Install update hosts do, with --public or the PUBLIC_KEY
+      committed in app/shell/workbench/update-check.js; OpenSSL checks it too.
 
 Upload waffle-release.json and waffle-release.json.sig to the GitHub Release with the builds.
 """
@@ -98,9 +100,7 @@ def build(args):
                 "rollback": args.url_base.split("/releases/", 1)[0].rstrip("/") + "/blob/main/docs/upgrading.md#rolling-back"}
     data = (json.dumps(manifest, indent=2) + "\n").encode()
     # Every reader applies the same rules (tests/fixtures/compat/release/manifest-rules.json): check with the Linux host's.
-    spec = importlib.util.spec_from_file_location("waffle_self_update", ROOT / "native/linux/self_update.py")
-    host = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(host)
+    host = linux_host()
     try:
         host.parse_manifest(data)
     except host.UpdateError:
@@ -109,23 +109,48 @@ def build(args):
     print("wrote", args.out, "(%d assets, format %s, API %d)" % (len(assets), fmt, api))
 
 
+def linux_host():
+    """native/linux/self_update.py: the rules every Waffle reader applies (tests/fixtures/compat/release/)."""
+    spec = importlib.util.spec_from_file_location("waffle_self_update", ROOT / "native/linux/self_update.py")
+    host = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(host)
+    return host
+
+
 def sign(args):
     manifest = Path(args.manifest)
-    signature = openssl("pkeyutl", "-sign", "-inkey", args.key, "-rawin", "-in", str(manifest))
+    key = args.key or os.environ.get("WAFFLE_UPDATE_KEY")
+    if not key:
+        sys.exit("Pass --key or set WAFFLE_UPDATE_KEY to the update signing key's path.")
+    signature = openssl("pkeyutl", "-sign", "-inkey", key, "-rawin", "-in", str(manifest))
     Path(str(manifest) + ".sig").write_text(base64.b64encode(signature).decode() + "\n")
-    print("wrote", str(manifest) + ".sig", "(public key %s)" % public_hex(args.key))
+    print("wrote", str(manifest) + ".sig", "(public key %s)" % public_hex(key))
 
 
 def verify(args):
     manifest = Path(args.manifest)
-    signature = base64.b64decode(Path(str(manifest) + ".sig").read_text().strip())
-    with tempfile.TemporaryDirectory() as tmp:
-        pub, sig = Path(tmp) / "pub.der", Path(tmp) / "sig"
-        pub.write_bytes(DER_PREFIX + bytes.fromhex(args.public))
-        sig.write_bytes(signature)
-        ok = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", str(pub), "-rawin",
-                             "-in", str(manifest), "-sigfile", str(sig)], capture_output=True).returncode == 0
-    print("signature OK" if ok else "signature INVALID")
+    public = args.public
+    if public is None:
+        line = re.search(r'^  const PUBLIC_KEY = "([0-9a-f]{64})";$', (ROOT / "app/shell/workbench/update-check.js").read_text(), re.M)
+        if not line:
+            sys.exit("No --public, and app/shell/workbench/update-check.js has no PUBLIC_KEY.")
+        public = line[1]
+    host, data, text = linux_host(), manifest.read_bytes(), Path(str(manifest) + ".sig").read_text()
+    signature = host.signature_bytes(text)
+    ok = signature is not None and host.verify(data, signature, bytes.fromhex(public))
+    if ok:
+        try:
+            host.parse_manifest(data)
+        except host.UpdateError:
+            print("signature OK, but Waffle would not read this manifest")
+            return 1
+        with tempfile.TemporaryDirectory() as tmp:
+            pub, sig = Path(tmp) / "pub.der", Path(tmp) / "sig"
+            pub.write_bytes(DER_PREFIX + bytes.fromhex(public))
+            sig.write_bytes(signature)
+            ok = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", str(pub), "-rawin",
+                                 "-in", str(manifest), "-sigfile", str(sig)], capture_output=True).returncode == 0
+    print(("signature OK (public key %s)" if ok else "signature INVALID (public key %s)") % public)
     return 0 if ok else 1
 
 
@@ -144,10 +169,10 @@ def main(argv):
     b.add_argument("--notes", action="append")
     b.add_argument("files", nargs="+")
     s = sub.add_parser("sign")
-    s.add_argument("--key", required=True)
+    s.add_argument("--key")
     s.add_argument("manifest")
     v = sub.add_parser("verify")
-    v.add_argument("--public", required=True)
+    v.add_argument("--public")
     v.add_argument("manifest")
     args = parser.parse_args(argv)
     if args.cmd == "configure":
