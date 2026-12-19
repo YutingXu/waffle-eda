@@ -250,7 +250,7 @@ globalThis.WaffleImportReports = (() => {
     });
   }
   function retained() { return retainedForSession(null); }
-  // unreadable: notes for the project's import records this reader could not use (import-sidecars.js).
+  // unreadable: the project's import records this reader could not use (import-sidecars.js unreadable).
   function installRetained(session, entries, unreadable = []) {
     const old=sessions.get(session), s={...empty(),loadedRetained:true,unreadable};
     if(old?.loadedRetained)return;

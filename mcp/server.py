@@ -477,6 +477,7 @@ class Server:
         self.scoped_paths = None
         self.scoped_members = {}
         self.scoped_rules = []
+        self.scoped_rule_notes = []
         self.open_projects = OrderedDict()
         self.block_cache = OrderedDict()
         self.client_workspace_roots = []
@@ -808,6 +809,7 @@ class Server:
         if self.folder and (document_id is not None or libraries):
             p, head, paths = self.folder.scoped(document_id, libraries, source_rules)
             self.scoped_rules = head.get("source_rules", [])
+            self.scoped_rule_notes = head.get("source_rule_notes", [])
             self.scoped_members = head.get("scoped_members", {})
             if self.scoped_paths != paths:
                 self.release_design()
@@ -1186,7 +1188,8 @@ class Server:
         if name == "list_source_rules":
             rows = [r for r in report["rules"]
                     if priority is None or r["priority"] == str(priority)]
-            return dict(common, source_rule_count=len(report["rules"]), minimum_units="mm", **page(rows, args))
+            return dict(common, source_rule_count=len(report["rules"]), minimum_units="mm",
+                        **({"import_notes": self.scoped_rule_notes} if self.folder and self.scoped_rule_notes else {}), **page(rows, args))
         common.update(excluded=report["excluded"], unassigned=report["unassigned"])
         if name == "check_board_rules":
             return dict(common, rules_source=report["rules_source"], **page(report["issues"], args))
